@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import type { PushState } from '@/application/pushState';
@@ -119,5 +119,23 @@ describe('the budget form, signed in', () => {
     fireEvent.click(screen.getByTestId('budgetform-carry'));
     fireEvent.click(screen.getByTestId('budgetform-save'));
     await waitFor(() => expect(sent.at(-1)).toMatchObject({ notifyAtPct: null, resetDay: null, carryOver: 0, carryMode: null, carryPeriods: null, carryCapCents: null }));
+  }, 20_000);
+
+  it('the empty amount shows the decimals of the space currency: yen, euro and dinar', async () => {
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+    ]);
+    for (const [currency, hint] of [['JPY', '0'], ['EUR', '0.00'], ['KWD', '0.000']]) {
+      cleanup();
+      renderApp('/budgets/new');
+      await screen.findByTestId('screen-budget-form');
+      const db = new MunniDB('munni_demo');
+      await new Repo(new DexieBackend(db), new HlcClock('hint'), { trackOutbox: false }).upsert('space', 'demo_space', 'demo_space', { currency });
+      db.close();
+      await waitFor(() => expect((screen.getByTestId('budgetform-amount') as HTMLInputElement).placeholder, currency).toBe(hint));
+    }
   }, 20_000);
 });

@@ -1,112 +1,95 @@
 using System.Globalization;
-using System.Xml.Linq;
-using Microsoft.Extensions.Caching.Memory;
+using Munni.Api.Data;
 
 namespace Munni.Api.Rates;
 
-// ECB reference rates, EUR-based; never for bookkeeping: raw amounts keep their currency, the client converts at render
-// three files, coarsest first (daily, 90-day, full history), each parse cached so the ECB sees one download per window
+// ECB reference rates, EUR-based; never for bookkeeping: raw amounts keep their currency, the client converts at render.
+// Every answer comes from the rates table (RatesFetchService fills it): the ECB out of reach fails nothing the table holds
 public static class RatesEndpoints
 {
     public const string EcbClientName = "ecb";
-    private static readonly TimeSpan DailyCacheFor = TimeSpan.FromHours(1);
-    private static readonly TimeSpan HistoryCacheFor = TimeSpan.FromHours(6);
-    private static readonly TimeSpan FullHistoryCacheFor = TimeSpan.FromHours(24);
+    private const int MaxRangeDays = 1100;
+    private const int MaxCurrencies = 40;
 
     public sealed record DayRates(string Date, string Base, IReadOnlyDictionary<string, decimal> Rates);
 
+    public sealed record RangeRates(string Source, string Base, string From, string To, IReadOnlyList<RangeDay> Days);
+
+    public sealed record RangeDay(string Date, IReadOnlyDictionary<string, string> Rates);
+
+    private sealed record RangeAsk(DateOnly From, DateOnly To, IReadOnlyList<string> Currencies);
+
+    public static IServiceCollection AddRates(this IServiceCollection services, IConfiguration config)
+    {
+        services.AddHttpClient(EcbClientName, client =>
+        {
+            client.BaseAddress = new Uri("https://www.ecb.europa.eu"); // NOSONAR(S1075) vendor API base
+            // the full-history file is a few MB — allow it time on slow links
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+        // the rates table is filled in the background; a test host starts it only by hand (Rates:Fetch)
+        if (RatesFetchService.Enabled(config)) services.AddHostedService<RatesFetchService>();
+        return services;
+    }
+
     public static void MapRates(this IEndpointRouteBuilder app)
     {
-        app.MapGet("/rates", async (string? date, IHttpClientFactory http, IMemoryCache cache, CancellationToken ct) =>
-        {
-            if (date is null)
-            {
-                var latest = await LatestAsync(http, cache, ct);
-                return latest is null ? Results.StatusCode(StatusCodes.Status502BadGateway) : Results.Ok(latest);
-            }
-
-            if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
-                return Results.BadRequest();
-
-            // rates for a day = the last ECB fixing ON OR BEFORE it
-            // (weekends/holidays have no fixing; future dates get the
-            // newest known — a skewed client clock must not 404)
-            var recent = await HistoryAsync(http, cache, "rates:hist90", "/stats/eurofxref/eurofxref-hist-90d.xml", HistoryCacheFor, ct);
-            var hit = Lookup(recent, day);
-            if (hit is null && recent is { Count: > 0 } && day < recent[^1].DayOnly)
-            {
-                var full = await HistoryAsync(http, cache, "rates:histfull", "/stats/eurofxref/eurofxref-hist.xml", FullHistoryCacheFor, ct);
-                hit = Lookup(full, day);
-            }
-            if (hit is not null) return Results.Ok(hit.ToDayRates());
-            return recent is null ? Results.StatusCode(StatusCodes.Status502BadGateway) : Results.NotFound();
-        }).RequireAuthorization();
+        // builds already installed read this shape: numbers, EUR at 1, the fixing's own date
+        app.MapGet("/rates", DayAsync).RequireAuthorization();
+        app.MapGet("/rates/range", RangeAsync).RequireAuthorization();
     }
 
-    private sealed record ParsedDay(string Date, DateOnly DayOnly, Dictionary<string, decimal> Rates)
+    /// <summary>The newest fixing day held, as the health answer names it; null before the first fetch.</summary>
+    public static async Task<string?> NewestDayTextAsync(AppDbContext db, CancellationToken ct) =>
+        await RateBook.NewestDayAsync(db, ct) is { } day ? Iso(day) : null;
+
+    private static async Task<IResult> DayAsync(string? date, AppDbContext db, TimeProvider time, CancellationToken ct)
     {
-        public DayRates ToDayRates() => new(Date, "EUR", Rates);
+        var day = default(DateOnly);
+        if (date is not null && !TryDay(date, out day)) return Results.BadRequest();
+        // nothing fetched yet: the answer the ECB out of reach always gave
+        if (await RateBook.NewestDayAsync(db, ct) is not { } newest) return Results.StatusCode(StatusCodes.Status502BadGateway);
+        // a client clock ahead of the server's must not lose its answer
+        var today = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
+        var asked = date is null ? newest : Earlier(day, today);
+        var fixing = await RateBook.OnAsync(db, asked, ct);
+        if (fixing is null) return Results.NotFound();
+        var rates = fixing.PerEur.ToDictionary(r => r.Key, r => RateBook.Trimmed(r.Value), StringComparer.Ordinal);
+        rates["EUR"] = 1m;
+        return Results.Ok(new DayRates(Iso(fixing.Date), "EUR", rates));
     }
 
-    /// <summary>newest fixing on or before the requested day (list is newest-first)</summary>
-    private static ParsedDay? Lookup(List<ParsedDay>? days, DateOnly day) =>
-        days?.FirstOrDefault(d => d.DayOnly <= day);
-
-    private static async Task<DayRates?> LatestAsync(IHttpClientFactory http, IMemoryCache cache, CancellationToken ct)
+    private static async Task<IResult> RangeAsync(string? from, string? to, string? currencies, AppDbContext db, CancellationToken ct)
     {
-        if (cache.TryGetValue("rates:daily", out DayRates? cached)) return cached;
-        var days = await FetchAsync(http, "/stats/eurofxref/eurofxref-daily.xml", ct);
-        var latest = days?.FirstOrDefault()?.ToDayRates();
-        if (latest is not null) cache.Set("rates:daily", latest, DailyCacheFor);
-        return latest;
+        if (Read(from, to, currencies) is not { } ask) return Results.BadRequest();
+        if (await RateBook.NewestDayAsync(db, ct) is null)
+            return Results.Json(new { error = "no rates fetched yet" }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        var days = await RateBook.RangeAsync(db, ask.From, ask.To, ask.Currencies, ct);
+        var eur = ask.Currencies.Contains("EUR");
+        var answer = days.Select(d => new RangeDay(Iso(d.Date), Texts(d.PerEur, eur))).ToList();
+        return Results.Ok(new RangeRates(ExchangeRate.Ecb, "EUR", Iso(ask.From), Iso(ask.To), answer));
     }
 
-    private static async Task<List<ParsedDay>?> HistoryAsync(
-        IHttpClientFactory http, IMemoryCache cache, string key, string path, TimeSpan cacheFor, CancellationToken ct)
+    private static RangeAsk? Read(string? from, string? to, string? currencies)
     {
-        if (cache.TryGetValue(key, out List<ParsedDay>? cached)) return cached;
-        var days = await FetchAsync(http, path, ct);
-        if (days is not null) cache.Set(key, days, cacheFor);
-        return days;
+        if (!TryDay(from, out var first) || !TryDay(to, out var last)) return null;
+        if (last < first || last.DayNumber - first.DayNumber >= MaxRangeDays) return null;
+        var codes = (currencies ?? string.Empty).Split(',');
+        if (codes.Length > MaxCurrencies || !codes.All(EcbFeed.IsCode)) return null;
+        return new RangeAsk(first, last, codes.Distinct(StringComparer.Ordinal).ToList());
     }
 
-    private static async Task<List<ParsedDay>?> FetchAsync(IHttpClientFactory http, string path, CancellationToken ct)
+    private static Dictionary<string, string> Texts(IReadOnlyDictionary<string, decimal> perEur, bool eur)
     {
-        try
-        {
-            using var client = http.CreateClient(EcbClientName);
-            using var response = await client.GetAsync(path, ct);
-            if (!response.IsSuccessStatusCode) return null;
-            var doc = XDocument.Load(await response.Content.ReadAsStreamAsync(ct));
-            // namespace-agnostic: <Cube time="…"><Cube currency="…" rate="…"/></Cube>
-            var days = doc.Descendants()
-                .Where(e => e.Name.LocalName == "Cube" && e.Attribute("time") is not null)
-                .Select(ParseDayCube)
-                .OfType<ParsedDay>()
-                .ToList();
-            days.Sort((a, b) => b.DayOnly.CompareTo(a.DayOnly));
-            return days.Count > 0 ? days : null;
-        }
-        catch (Exception e) when (e is HttpRequestException or System.Xml.XmlException or TaskCanceledException)
-        {
-            return null; // vendor down → 502/404 upstream, client keeps its cache
-        }
+        var texts = perEur.ToDictionary(r => r.Key, r => RateBook.Text(r.Value), StringComparer.Ordinal);
+        if (eur) texts["EUR"] = "1";
+        return texts;
     }
 
-    private static ParsedDay? ParseDayCube(XElement dayCube)
-    {
-        var time = dayCube.Attribute("time")!.Value;
-        if (!DateOnly.TryParseExact(time, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var dayOnly)) return null;
-        // EUR itself rides along at 1.0 so clients convert any pair
-        var rates = new Dictionary<string, decimal> { ["EUR"] = 1m };
-        foreach (var rateCube in dayCube.Elements().Where(e => e.Name.LocalName == "Cube"))
-        {
-            var currency = rateCube.Attribute("currency")?.Value;
-            var rate = rateCube.Attribute("rate")?.Value;
-            if (currency is null || rate is null) continue;
-            if (decimal.TryParse(rate, NumberStyles.Any, CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
-                rates[currency] = parsed;
-        }
-        return rates.Count > 1 ? new ParsedDay(time, dayOnly, rates) : null;
-    }
+    private static DateOnly Earlier(DateOnly a, DateOnly b) => a < b ? a : b;
+
+    private static bool TryDay(string? text, out DateOnly day) =>
+        DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out day);
+
+    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }

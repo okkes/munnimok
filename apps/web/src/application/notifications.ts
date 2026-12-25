@@ -2,7 +2,7 @@ import type { StorageBackend } from '@/db/backend';
 
 // device-local per-identity meta list (the txSeen pattern); clearing travels to other devices (#580, inboxClear.ts)
 // the service worker imports this module: no network or window code
-export type InboxKind = 'whatsnew' | 'recurringDue' | 'debtRate' | 'digest' | 'planOverspent' | 'syncFailed' | 'rowsReplaced' | 'sourceSwitched';
+export type InboxKind = 'whatsnew' | 'recurringDue' | 'debtRate' | 'digest' | 'planOverspent' | 'syncFailed' | 'rowsReplaced' | 'sourceSwitched' | 'recurringRefiled';
 
 /** #640: one row per connection, failure and day — a sync that keeps failing is not news every time it is tried */
 export const syncFailedKey = (connectionId: string, code: string, day: string): string => `syncFailed_${connectionId}_${code}_${day}`;
@@ -58,17 +58,17 @@ export async function appendNotification(
 ): Promise<void> {
   // one step with the clear: the app and the worker both write this list, and a write between
   // the other's read and write loses the new entry or brings cleared ones back
-  await store.transact(['meta'], async () => {
-    const list = await readInbox(store);
+  await store.transact(['meta'], async (tx) => {
+    const list = await readInbox(tx);
     if (dedupeKey && list.some((e) => e.kind === kind && e.payload?.dedupe === dedupeKey)) return;
-    if (dedupeKey && (await readRetired(store)).includes(retiredKey(kind, dedupeKey))) return;
+    if (dedupeKey && (await readRetired(tx)).includes(retiredKey(kind, dedupeKey))) return;
     const entry: InboxEntry = {
       id: crypto.randomUUID(),
       kind,
       ts: new Date().toISOString(),
       payload: { ...payload, ...(dedupeKey ? { dedupe: dedupeKey } : {}) },
     };
-    await store.metaPut(LIST_KEY, [entry, ...list].slice(0, CAP));
+    await tx.metaPut(LIST_KEY, [entry, ...list].slice(0, CAP));
   });
 }
 
@@ -76,8 +76,8 @@ export async function appendNotification(
 // nothing is retired, so what stopped being true may be said again
 export async function reviseInbox(store: StorageBackend, revise: (entry: InboxEntry) => InboxEntry | null): Promise<InboxEntry[]> {
   const dropped: InboxEntry[] = [];
-  await store.transact(['meta'], async () => {
-    const list = await readInbox(store);
+  await store.transact(['meta'], async (tx) => {
+    const list = await readInbox(tx);
     const next: InboxEntry[] = [];
     let changed = false;
     for (const entry of list) {
@@ -86,7 +86,7 @@ export async function reviseInbox(store: StorageBackend, revise: (entry: InboxEn
       else next.push(revised);
       changed ||= revised !== entry;
     }
-    if (changed) await store.metaPut(LIST_KEY, next);
+    if (changed) await tx.metaPut(LIST_KEY, next);
   });
   return dropped;
 }
@@ -113,10 +113,10 @@ export async function unreadNotifCount(store: StorageBackend, scopes: readonly s
 // per part: one moment for the whole list would mark another space's rows as read before the bell ever showed them
 export async function stampNotifSeen(store: StorageBackend, scopes: readonly string[]): Promise<void> {
   const now = new Date().toISOString();
-  await store.transact(['meta'], async () => {
-    const seenBy = await readMoments(store, SEEN_BY_KEY);
+  await store.transact(['meta'], async (tx) => {
+    const seenBy = await readMoments(tx, SEEN_BY_KEY);
     for (const scope of scopes) seenBy[scope] = now;
-    await store.metaPut(SEEN_BY_KEY, seenBy);
+    await tx.metaPut(SEEN_BY_KEY, seenBy);
   });
 }
 
@@ -128,10 +128,10 @@ export async function readInboxClearedAt(store: Pick<StorageBackend, 'metaGet'>)
 // #580: a clear made on another device; false when the list was already cleared that far
 export async function clearInboxUpTo(store: StorageBackend, at: string): Promise<boolean> {
   let moved = false;
-  await store.transact(['meta'], async () => {
-    const cleared = await readInboxClearedAt(store);
+  await store.transact(['meta'], async (tx) => {
+    const cleared = await readInboxClearedAt(tx);
     if (cleared && cleared >= at) return;
-    await dropFromInbox(store, at, (e) => e.ts <= at);
+    await dropFromInbox(tx, at, (e) => e.ts <= at);
     moved = true;
   });
   return moved;
@@ -145,12 +145,12 @@ export const readClearedBy = (store: Pick<StorageBackend, 'metaGet'>): Promise<R
  */
 export async function clearScopesNow(store: StorageBackend, scopes: readonly string[]): Promise<InboxEntry[]> {
   let dropped: InboxEntry[] = [];
-  await store.transact(['meta'], async () => {
-    const clearedBy = await readClearedBy(store);
+  await store.transact(['meta'], async (tx) => {
+    const clearedBy = await readClearedBy(tx);
     const now = new Date().toISOString();
     for (const scope of scopes) clearedBy[scope] = clearedBy[scope] && clearedBy[scope] > now ? clearedBy[scope] : now;
-    await store.metaPut(CLEARED_BY_KEY, clearedBy);
-    dropped = await removeEntries(store, (e) => scopes.includes(scopeOf(e)));
+    await tx.metaPut(CLEARED_BY_KEY, clearedBy);
+    dropped = await removeEntries(tx, (e) => scopes.includes(scopeOf(e)));
   });
   return dropped;
 }
@@ -158,11 +158,11 @@ export async function clearScopesNow(store: StorageBackend, scopes: readonly str
 /** #614: a clear of one part made on another device; nothing when the part was already cleared that far */
 export async function clearScopeUpTo(store: StorageBackend, scope: string, at: string): Promise<InboxEntry[] | null> {
   let dropped: InboxEntry[] | null = null;
-  await store.transact(['meta'], async () => {
-    const clearedBy = await readClearedBy(store);
+  await store.transact(['meta'], async (tx) => {
+    const clearedBy = await readClearedBy(tx);
     if (clearedBy[scope] && clearedBy[scope] >= at) return;
-    await store.metaPut(CLEARED_BY_KEY, { ...clearedBy, [scope]: at });
-    dropped = await removeEntries(store, (e) => scopeOf(e) === scope && e.ts <= at);
+    await tx.metaPut(CLEARED_BY_KEY, { ...clearedBy, [scope]: at });
+    dropped = await removeEntries(tx, (e) => scopeOf(e) === scope && e.ts <= at);
   });
   return dropped;
 }

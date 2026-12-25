@@ -9,7 +9,7 @@ import { cardFileIds, isPictureData } from '@/domain/eventCard';
 import { planFollow, unitsOf, withUnitEvents } from '@/domain/eventClaims';
 import type { ClaimFacts, FollowInput, FollowUnit, FollowWrite, Unit } from '@/domain/eventClaims';
 import { eventScopeId, eventTxId } from '@/domain/eventIds';
-import { eventTotals } from '@/domain/events';
+import { OWN_CURRENCY, eventTotals } from '@/domain/events';
 import { txMetaId } from '@/domain/feedIds';
 import { netAmountCents, partNetCents } from '@/domain/reimbursement';
 import { txTitle } from '@/lib/text';
@@ -82,7 +82,7 @@ function unitAlone(tx: SpaceTx, unit: Unit, eventId: string): TxView {
 export function claimFactsOf(tx: SpaceTx, unit: Unit, eventId: string): ClaimFacts {
   const part = unit.partIndex === undefined ? undefined : tx.splits?.[unit.partIndex];
   const sign = tx.amountCents < 0 ? -1 : 1;
-  const { spentCents, receivedCents } = eventTotals([unitAlone(tx, unit, eventId)], eventId);
+  const { spentCents, receivedCents } = eventTotals([unitAlone(tx, unit, eventId)], eventId, OWN_CURRENCY);
   return {
     txId: tx.id,
     home: tx.feedSpaceId ?? tx.spaceId,
@@ -165,7 +165,8 @@ async function stamped(repo: Repo, spaceId: string, entity: EntityName, entityId
 async function writeUnits(repo: Repo, side: SpaceSide, tx: SpaceTx, writes: readonly Extract<FollowWrite, { kind: 'unit' }>[]): Promise<number> {
   const stored = storedOf(side, tx);
   const live = stored?.deleted === 0;
-  const fields = withUnitEvents({ amountCents: tx.amountCents, eventId: live ? stored.eventId : undefined, splits: live ? stored.splits : undefined }, new Map(writes.map((w) => [w.key, w.eventId])));
+  const source = { amountCents: tx.amountCents, currency: tx.currency, eventId: live ? stored.eventId : undefined, splits: live ? stored.splits : undefined };
+  const fields = withUnitEvents(source, new Map(writes.map((w) => [w.key, w.eventId])));
   if (Object.keys(fields).length === 0) return 0;
   const after = [...writes.flatMap((w) => w.after), ...Object.keys(fields).map((field) => stored?.fieldVersions?.[field]), stored?.fieldVersions?.[DELETED_FIELD]];
   if (!tx.feedSpaceId) return stamped(repo, side.space.id, 'transaction', tx.id, fields, false, after);

@@ -33,6 +33,9 @@ public sealed record CsvSchema
     // 03-04-2026 is a real date under both readings and nothing in the file resolves it:
     // the schema declares the order, the reader never infers it
     public CsvDateOrder DateOrder { get; init; } = CsvDateOrder.DayFirst;
+
+    // Unstated for exports whose decimal mark varies between providers; a schema that knows its bank's mark states it
+    public MoneyFormat AmountFormat { get; init; } = MoneyFormat.Unstated;
 }
 
 // columns resolve by ALIAS, never by position: after a bank inserts a column, positions silently write wrong data into the
@@ -373,19 +376,21 @@ public sealed class CsvRow
         Text(key) ?? throw ConnectorException.ProviderChanged(
             $"{_schema.Name}: row {LineNumber} has no value for required column '{key}'");
 
-    // the kit's parser accepts both decimal separators and refuses the ambiguous.
-    // the unit is declared, never inferred from the value's shape
-    public long MinorUnits(string key, MoneyUnit unit = MoneyUnit.MajorString) =>
-        MoneyParser.ToMinor(Require(key), unit, $"{_schema.Name}: row {LineNumber} column '{key}'");
+    // the schema's format governs; with none stated either mark is the decimal point and a value that reads two ways
+    // ("1.234") is refused. The unit is declared, never inferred from the value's shape
+    public long MinorUnits(string key, MoneyUnit unit = MoneyUnit.MajorString, string? currency = null) =>
+        MoneyParser.ToMinor(
+            Require(key), unit, $"{_schema.Name}: row {LineNumber} column '{key}'", _schema.AmountFormat, currency: currency);
 
-    public long? MinorUnitsOrNull(string key, MoneyUnit unit = MoneyUnit.MajorString) =>
-        Text(key) is null ? null : MinorUnits(key, unit);
+    public long? MinorUnitsOrNull(string key, MoneyUnit unit = MoneyUnit.MajorString, string? currency = null) =>
+        Text(key) is null ? null : MinorUnits(key, unit, currency);
 
     // reads the separate Af/Bij shape; an unrecognised indicator is refused, never defaulted to credit: a silently inverted sign
     // is the most damaging thing a bank parser can do
-    public long SignedMinorUnits(string amountKey, string indicatorKey, MoneyUnit unit = MoneyUnit.MajorString)
+    public long SignedMinorUnits(
+        string amountKey, string indicatorKey, MoneyUnit unit = MoneyUnit.MajorString, string? currency = null)
     {
-        var magnitude = Math.Abs(MinorUnits(amountKey, unit));
+        var magnitude = Math.Abs(MinorUnits(amountKey, unit, currency));
         var indicator = Text(indicatorKey);
 
         if (indicator is null)

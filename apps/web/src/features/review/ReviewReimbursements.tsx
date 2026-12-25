@@ -1,12 +1,25 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import type { SpaceTx } from '@/application/transactions';
 import { useData } from '@/app/data';
 import { visibleTransactions } from '@/db/joined';
+import type { Repo } from '@/db/repo';
 import type { TxSplit } from '@/db/types';
 import { REIMBURSED_ID } from '@/domain/categories';
-import { creditPartGivenCents, creditRemainingCents, givenCents, partNetCents, remainingCents, rowNetCents } from '@/domain/reimbursement';
+import {
+  creditPartGivenCents,
+  creditRemainingCents,
+  currencyIndex,
+  givenCents,
+  linkCreditCents,
+  linkExpenseCents,
+  openCentsOf,
+  partNetCents,
+  reimbursedCentsOf,
+  rowNetCents,
+} from '@/domain/reimbursement';
 import { partOpenCents } from '@/domain/reimburseMatch';
 import type { ReviewDraft } from '@/domain/reviewDraft';
 import { useLang } from '@/i18n';
@@ -15,21 +28,17 @@ import { Icon } from '@/ui/Icon';
 import { ReimburseLinkPicker, StagedLinkRows, linkEntriesFor } from '@/features/transactions/ReimburseLinkScreen';
 import type { PickedLink } from '@/features/transactions/ReimburseLinkScreen';
 import { useReimburseLinks } from '@/features/transactions/useReimburseLinks';
+import { useWriteFailure } from '@/ui/WriteFailedNote';
 
 /** the staged picks' key for the whole card; a part's picks go under the part's id */
 const WHOLE = '';
-
-const centsOf = (links: readonly { amountCents: number }[]): number => links.reduce((sum, link) => sum + link.amountCents, 0);
 
 const pickedCents = (picks: readonly PickedLink[]): number => picks.reduce((sum, pick) => sum + pick.cents, 0);
 
 /** the card's amount as its Confirm leaves it: the net every list and the payment's page show, the picks counted in —
  *  an expense holds its links, a credit is named by the expenses it pays back */
 function cardNetCents(card: SpaceTx, picks: readonly PickedLink[], allTxs: readonly SpaceTx[]): number {
-  if (card.amountCents < 0) {
-    const links = picks.map((pick) => ({ txId: pick.row.id, amountCents: pick.cents }));
-    return rowNetCents({ ...card, reimbursements: [...(card.reimbursements ?? []), ...links] }, 0);
-  }
+  if (card.amountCents < 0) return Math.min(0, card.amountCents + reimbursedCentsOf(card, currencyIndex(allTxs)) + pickedCents(picks));
   return rowNetCents(card, givenCents(allTxs, card.id) + pickedCents(picks));
 }
 
@@ -37,21 +46,39 @@ function cardNetCents(card: SpaceTx, picks: readonly PickedLink[], allTxs: reado
 const partNetWith = (part: TxSplit, picks: readonly PickedLink[]): number =>
   partNetCents(picks.length ? { ...part, cats: [...(part.cats ?? []), { catId: REIMBURSED_ID, amountCents: pickedCents(picks) }] } : part);
 
-/** what is linked already: an expense holds its links, a credit is named by the expenses it pays back */
-function linkedSoFar(card: SpaceTx, partId: string | undefined, allTxs: readonly SpaceTx[]): { n: number; cents: number } {
+interface LinkedSoFar {
+  n: number;
+  /** in the card's own currency */
+  cents: number;
+  /** links whose amounts the person still has to give */
+  toConfirm: number;
+}
+
+const tally = (sides: readonly (number | null)[]): LinkedSoFar => ({
+  n: sides.length,
+  cents: sides.reduce<number>((sum, cents) => sum + (cents ?? 0), 0),
+  toConfirm: sides.filter((cents) => cents === null).length,
+});
+
+/** what is linked already, each link read on the card's side: an expense holds its links, a credit is named by the
+ *  expenses it pays back */
+function linkedSoFar(card: SpaceTx, partId: string | undefined, allTxs: readonly SpaceTx[]): LinkedSoFar {
   if (card.amountCents < 0) {
+    const currencyOf = currencyIndex(allTxs);
     const own = (card.reimbursements ?? []).filter((link) => !partId || link.partId === partId);
-    return { n: own.length, cents: centsOf(own) };
+    return tally(own.map((link) => linkExpenseCents(link, { expenseCurrency: card.currency, creditCurrency: link.creditCurrency ?? currencyOf(link.txId) })));
   }
-  const naming = allTxs.flatMap((row) =>
-    (row.reimbursements ?? []).filter((link) => link.txId === card.id && (!partId || link.creditPartId === partId)),
+  const sides = allTxs.flatMap((row) =>
+    (row.reimbursements ?? [])
+      .filter((link) => link.txId === card.id && (!partId || link.creditPartId === partId))
+      .map((link) => linkCreditCents(link, { expenseCurrency: row.currency, creditCurrency: card.currency })),
   );
-  return { n: naming.length, cents: centsOf(naming) };
+  return tally(sides);
 }
 
 function openCents(card: SpaceTx, partId: string | undefined, allTxs: readonly SpaceTx[]): number {
   const part = partId ? (card.splits ?? []).find((p) => p.id === partId) : undefined;
-  if (card.amountCents < 0) return part ? partOpenCents(card, part) : remainingCents(card);
+  if (card.amountCents < 0) return part ? partOpenCents(card, part) : openCentsOf(card, currencyIndex(allTxs));
   if (part?.id) return Math.max(0, Math.abs(part.amountCents) - creditPartGivenCents(allTxs, card.id, part.id));
   return creditRemainingCents(card, givenCents(allTxs, card.id));
 }
@@ -59,13 +86,14 @@ function openCents(card: SpaceTx, partId: string | undefined, allTxs: readonly S
 function rowFace(
   card: SpaceTx,
   staged: readonly PickedLink[],
-  linked: { n: number; cents: number },
+  linked: LinkedSoFar,
   t: ReturnType<typeof useLang>['t'],
   lang: ReturnType<typeof useLang>['lang'],
 ): { text: string; quiet: boolean } {
   if (staged.length > 0) {
-    return { text: t('review.reimbStaged', { n: staged.length, amount: fmtCents(centsOf(staged.map((s) => ({ amountCents: s.cents }))), card.currency, lang) }), quiet: false };
+    return { text: t('review.reimbStaged', { n: staged.length, amount: fmtCents(pickedCents(staged), card.currency, lang) }), quiet: false };
   }
+  if (linked.toConfirm > 0) return { text: t('reimb.toConfirm'), quiet: false };
   if (linked.n > 0) return { text: t('review.reimbLinked', { n: linked.n, amount: fmtCents(linked.cents, card.currency, lang) }), quiet: false };
   return { text: t(card.amountCents < 0 ? 'txform.reimbExpense' : 'txform.reimbCredit'), quiet: true };
 }
@@ -132,7 +160,80 @@ export interface ReviewReimbursements {
   picking: boolean;
   picker: ReactNode;
   /** inside the confirm's burst, after the card's own writes: the links go onto the row as the confirm left it */
-  writeStaged: () => Promise<void>;
+  /** writes the staged links through the confirm's own set: they stand or fall with the card */
+  writeStaged: (set: Repo) => Promise<void>;
+}
+
+/** #814: after a Confirm that linked its card, the similar rows confirmed with it come up one by one in the same
+ *  picker. Each link is written as it is made; the run is one entry of history, so back leaves it */
+export function BulkLinkWalk({
+  queue,
+  allTxs,
+  host,
+  onPicking,
+  onDone,
+}: Readonly<{
+  queue: readonly SpaceTx[];
+  allTxs: SpaceTx[] | undefined;
+  /** where the picker is drawn: it stands in for the whole screen */
+  host: HTMLElement | null;
+  onPicking: (picking: boolean) => void;
+  /** fires once: the last row answered, or the person went back */
+  onDone: () => void;
+}>) {
+  const navigate = useNavigate();
+  const router = useRouter();
+  const search = useSearch({ strict: false }) as { space?: string; reimb?: string };
+  const { linkMany } = useReimburseLinks(allTxs);
+  const failure = useWriteFailure('reimburse.link');
+  const [index, setIndex] = useState(0);
+  const asked = useRef(false);
+  const entered = useRef(false);
+  const open = search.reimb === 'walk';
+  const space = search.space;
+
+  useEffect(() => {
+    if (asked.current) return;
+    asked.current = true;
+    void navigate({ to: '/review', search: { ...(space ? { space } : {}), reimb: 'walk' } });
+  }, [navigate, space]);
+  useEffect(() => {
+    if (open) entered.current = true;
+    else if (entered.current) onDone();
+  }, [open, onDone]);
+  useLayoutEffect(() => {
+    onPicking(open);
+    return () => onPicking(false);
+  }, [onPicking, open]);
+
+  const row = allTxs?.find((item) => item.id === queue[index]?.id);
+  const onward = () => {
+    if (index + 1 >= queue.length) router.history.back();
+    else setIndex(index + 1);
+  };
+  // a row that left while the run stood (deleted on another device) is passed over
+  const gone = open && !!allTxs && !row;
+  useEffect(() => {
+    if (gone) onward();
+  });
+  if (!open || !host || !row) return null;
+  return createPortal(
+    <ReimburseLinkPicker
+      // each row starts clean: nothing picked for the row before rides along
+      key={row.id}
+      tx={row}
+      allTxs={allTxs}
+      walk={{ at: index + 1, of: queue.length, onSkip: onward }}
+      onConfirm={async (picks) => {
+        const saved = await failure.run(() => linkMany(linkEntriesFor(row, undefined, picks)));
+        if (saved) onward();
+        return saved;
+      }}
+      writeFailed={failure.failed}
+      onBack={() => router.history.back()}
+    />,
+    host,
+  );
 }
 
 /** reimbursement links picked on a review card wait for its Confirm, like everything else the card stages */
@@ -145,11 +246,11 @@ export function useReviewReimbursements(args: {
   onCreditPicked: () => void;
 }): ReviewReimbursements {
   const { tx, draft, multiPart, allTxs } = args;
-  const { store, spaceId } = useData();
+  const { spaceId } = useData();
   const navigate = useNavigate();
   const router = useRouter();
   const search = useSearch({ strict: false }) as { space?: string; reimb?: string; part?: string };
-  const { linkMany } = useReimburseLinks(allTxs);
+  const { linkManyIn } = useReimburseLinks(allTxs);
   const [staged, setStaged] = useState<Readonly<Record<string, readonly PickedLink[]>>>({});
 
   // the picker reads the card as staged: its parts, its category's earmark; a confirmed row is what it will be
@@ -181,15 +282,16 @@ export function useReviewReimbursements(args: {
     return (draft?.splits ?? []).flatMap((part) => (part.id && stagedFor(part.id).length ? [{ partId: part.id, picks: stagedFor(part.id) }] : []));
   };
 
-  const writeStaged = async () => {
+  const writeStaged = async (set: Repo) => {
     const targets = activeTargets();
     if (!tx || targets.length === 0) return;
-    // read back what the confirm wrote: a split's parts may have gained their counter legs on the way
-    const rows = await visibleTransactions(store, spaceId);
+    // read back, inside the set, what the confirm wrote: a split's parts may have gained their counter legs on the way
+    const rows = await visibleTransactions(set.store, spaceId);
     const fresh = rows.find((row) => row.id === tx.id);
     if (!fresh) return;
     const byId = new Map(rows.map((row) => [row.id, row]));
-    linkMany(
+    await linkManyIn(
+      set,
       targets.flatMap(({ partId: target, picks }) =>
         linkEntriesFor(fresh, target, picks.map((pick) => ({ ...pick, row: byId.get(pick.row.id) ?? pick.row }))),
       ),

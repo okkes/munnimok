@@ -60,7 +60,9 @@ export interface StorageBackend {
   quoteCacheAll(): Promise<QuoteCacheRow[]>;
   quoteCachePutAll(rows: QuoteCacheRow[]): Promise<void>;
 
-  transact(tables: TableScope[], fn: () => Promise<void>): Promise<void>;
+  /** all of fn stands or none of it. Inside fn every read and write goes through `tx`: on a phone a write sent
+   *  through the store itself waits until the transaction has ended, so one awaited inside fn would never return */
+  transact(tables: TableScope[], fn: (tx: StorageBackend) => Promise<void>): Promise<void>;
   /** a fresh start: every synced row, every queued op and the meta keys `drops` names go, all or nothing — the copy is
    *  filled again from the server. What lives on the device alone (the rest of meta, its kept sign-ins) stays */
   emptySynced(drops: (key: string) => boolean): Promise<void>;
@@ -225,7 +227,7 @@ export class DexieBackend implements StorageBackend {
     await this.db.quoteCache.bulkPut(rows);
   }
 
-  async transact(tables: TableScope[], fn: () => Promise<void>) {
+  async transact(tables: TableScope[], fn: (tx: StorageBackend) => Promise<void>) {
     const dexieTables = tables.map((t) => {
       if (t === 'outbox') return this.db.outbox;
       if (t === 'meta') return this.db.meta;
@@ -233,7 +235,9 @@ export class DexieBackend implements StorageBackend {
     });
     this.writesInFlight += 1;
     try {
-      await this.db.transaction('rw', dexieTables, fn);
+      // Dexie keeps what runs inside to its own transaction by itself, so the store stands in for the view. The scope
+      // must be an async function: Dexie holds its place across layered awaits only for one it can see is async
+      await this.db.transaction('rw', dexieTables, async () => fn(this));
     } finally {
       this.writesInFlight -= 1;
       this.lastCommitAt = performance.now();

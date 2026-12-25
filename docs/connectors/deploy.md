@@ -72,6 +72,7 @@ environment as `Connector__<Section>__<Key>`:
 | `Connector:MaxQueuedJobs` | back-pressure: a login is refused when the queue is this deep |
 | `Connector:Timeouts:*` | ticket 900 s, lease 120 s, heartbeat 30 s, agent poll 30 s, login wait 3 s, fetch wait 25 s, job 300 s, abandoned job 1800 s, overrun grace 7200 s (`OverrunGraceSeconds`: a held job that old is failed whatever its lease says), credential bundle 30 days, politeness 800 ms, challenge grace 300 s, live frame poll 5 s, live stream 600 s (`LiveStreamSeconds`) with a keep-alive after 10 s of quiet (`LiveStreamKeepAliveSeconds`), result retention 1 day, enrollment code 900 s, sweeps 15 s / 60 s |
 | `BankAdapters`, `ShopAdapters`, `RegistryAdapters` | the packs' provider facts (see adapters.md) — keep in step with the agents |
+| `Connectors:StandIns` | whether this host registers the stand-in banks, shops and registries beside the real ones; `false` when unset, and the platform renders `true` everywhere but production — keep in step with the agents |
 | `BankAdapters:GoCardless:SecretId`, `BankAdapters:GoCardless:SecretKey`, `BankAdapters:EnableBanking:ApplicationId`, `BankAdapters:EnableBanking:PrivateKeyPem` | the operator's aggregator accounts (#414): the party exists when its keys do; the platform renders them from the same four secrets the api once took (`GOCARDLESS_*`, `ENABLEBANKING_*`) and never hands them to an agent — a manifest does not depend on them, so the catalogue digest stays equal on both sides |
 
 The host runs the background work (expiry sweep, canaries, inline T1 jobs)
@@ -93,6 +94,7 @@ in memory — one replica per environment.
 | `AgentName`, `StateFilePath`, `ProfileRootDirectory`, `WorkRootDirectory` | identity and disk |
 | `BrowserDevice`, `BrowserChannel`, `BrowserLocale`, `BrowserTimezoneId`, `KeptSessionLifetime` | the browser it presents |
 | `BankAdapters`, `ShopAdapters`, `RegistryAdapters` | the same provider facts as the control plane's |
+| `Connectors:StandIns` (top level, `Connectors__StandIns`) | the same switch as the control plane's: an agent carries the stand-ins only where it is `true`; the household compose leaves it unset |
 
 The agent enrolls once with the code, keeps its token in the state file
 (owner-only on Unix), and resumes that enrollment on every later start;

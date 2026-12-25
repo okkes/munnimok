@@ -4,7 +4,7 @@ import { logActivity } from './activity';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
 import { AttachRefused, attachAccount, detachAccount, fetchSpaceLinks } from '@/features/accounts/feedGateway';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
-import { partyTypeOf } from '@/db/joined';
+import { FOLD_DEPTH, partyTypeOf } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import type { AccountLinkRow, AccountRow, AccountType } from '@/db/types';
@@ -89,11 +89,23 @@ async function liveTwinOf(store: StorageBackend, link: AccountLinkRow): Promise<
   return live.find((a) => a.source !== 'camt053') ?? (live.length === 1 ? live[0] : undefined);
 }
 
+/** the account's merges lead to one the space shows, however many merges on */
+async function mergedIntoShown(store: StorageBackend, account: AccountRow, shown: ReadonlySet<string>): Promise<boolean> {
+  let next = account.mergedInto ?? undefined;
+  for (let step = 0; next && step < FOLD_DEPTH; step++) {
+    if (shown.has(next)) return true;
+    next = (await store.get('account', next))?.mergedInto ?? undefined;
+  }
+  return false;
+}
+
 /** a live account a bank connection feeds, one not synced here yet, a live statement import, a deleted one */
-async function linkRank(store: StorageBackend, link: ServerSpaceLink): Promise<number> {
+async function linkRank(store: StorageBackend, link: ServerSpaceLink, shown: ReadonlySet<string>): Promise<number> {
   const account = await store.get('account', link.accountId);
   if (!account) return 1;
   if (account.deleted !== 0) return 3;
+  // the space already shows the account this one was merged into: it is a merge ahead of the server, not a link to mirror
+  if (await mergedIntoShown(store, account, shown)) return 3;
   return account.source === 'camt053' ? 2 : 0;
 }
 
@@ -101,14 +113,14 @@ async function linkRank(store: StorageBackend, link: ServerSpaceLink): Promise<n
 // import beside the bank's account) settle on one, else every start flipped the space between them
 async function linkShownFor(store: StorageBackend, links: readonly ServerSpaceLink[], local: readonly AccountLinkRow[]): Promise<ServerSpaceLink | null> {
   const shown = new Set(local.map((l) => l.accountId));
-  const ranked = await Promise.all(links.map(async (link) => ({ link, rank: await linkRank(store, link) })));
+  const ranked = await Promise.all(links.map(async (link) => ({ link, rank: await linkRank(store, link, shown) })));
   ranked.sort(
     (a, b) =>
       a.rank - b.rank ||
       Number(shown.has(b.link.accountId)) - Number(shown.has(a.link.accountId)) ||
       a.link.accountId.localeCompare(b.link.accountId),
   );
-  // an account the device knows is deleted shows nothing: the space keeps what it has
+  // an account the device knows is deleted, or merged into the one the space shows, shows nothing: the space keeps what it has
   return ranked[0] && ranked[0].rank < 3 ? ranked[0].link : null;
 }
 
@@ -120,6 +132,22 @@ async function takeDeadLinksOver(store: StorageBackend, spaceId: string, dead: r
   if (!shown || account?.deleted !== 0 || account.spaceId !== shown.feedSpaceId) return;
   await attachAccount(spaceId, shown.feedSpaceId, account.id, shown.historyFrom || dead[0].historyFrom, partyTypeOf(account) ?? shown.type ?? dead[0].type);
   for (const link of dead) await detachAccount(spaceId, link.id);
+}
+
+// a merge across two feeds leaves the server to attach the staying account beside the old one's link; a device that got
+// the merge by sync alone asks for it, or the space's other members never read that account. A feed's non-owner is refused
+async function attachMergedInto(store: StorageBackend, spaceId: string, server: readonly ServerSpaceLink[], local: readonly AccountLinkRow[]): Promise<void> {
+  const onServer = new Set(server.map((link) => link.accountId));
+  for (const link of server) {
+    const old = await store.get('account', link.accountId);
+    if (old?.deleted !== 0 || !old.mergedInto) continue;
+    for (const shown of local.filter((l) => l.feedSpaceId !== link.feedSpaceId && !onServer.has(l.accountId))) {
+      const stay = await store.get('account', shown.accountId);
+      if (stay?.deleted !== 0 || !(await mergedIntoShown(store, old, new Set([stay.id])))) continue;
+      await attachAccount(spaceId, shown.feedSpaceId, stay.id, shown.historyFrom || link.historyFrom, partyTypeOf(stay) ?? shown.type ?? link.type);
+      onServer.add(stay.id);
+    }
+  }
 }
 
 // server links → local mirrors for attachments this client never saw: the bank-connect completion runs anonymously on
@@ -148,6 +176,7 @@ export async function reconcileSpaceLinks(store: StorageBackend, repo: Repo, spa
     });
     mirrored++;
   }
+  await attachMergedInto(store, spaceId, server, local).catch(() => undefined);
   return mirrored;
 }
 

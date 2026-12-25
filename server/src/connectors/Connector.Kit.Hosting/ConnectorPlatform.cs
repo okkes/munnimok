@@ -110,7 +110,6 @@ public static class ConnectorPlatform
         // what each party last said about its budget, and the logos a lookup vendors (#414)
         services.AddSingleton<ProviderQuotaService>();
         services.AddSingleton<FleetReadiness>();
-        services.AddMemoryCache();
         services.AddSingleton<LookupService>();
         if (platform.RunInlineJobs) services.AddHostedService<InlineJobPump>();
         if (platform.RunExpiryService) services.AddHostedService<ExpiryService>();
@@ -177,6 +176,7 @@ public static class ConnectorPlatform
         JobEndpoints.Map(api);
         AgentAdminEndpoints.Map(api, admin);
         PrivateAgentEndpoints.Map(api, admin);
+        SubjectEndpoints.Map(api);
         OperatorEndpoints.Map(admin);
 
         return app;
@@ -185,8 +185,8 @@ public static class ConnectorPlatform
     private static ProducesResponseTypeMetadata Envelope(int status) =>
         new(status, typeof(ConnectorErrorEnvelope), ["application/json"]);
 
-    /// development only, absent in production rather than authenticated: production /v1/* needs a client certificate
-    /// and an M2M token no browser can present; in dev it opens no door that is not already open (localhost-only stack)
+    /// development only, absent in production rather than authenticated: production /v1/* needs an M2M token no browser
+    /// can present; in dev it opens no door that is not already open (localhost-only stack)
     public static WebApplication MapConnectorReference(this WebApplication app)
     {
         ArgumentNullException.ThrowIfNull(app);

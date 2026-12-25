@@ -961,6 +961,7 @@ describe('Connections hub (signed-in user)', () => {
 
     fireEvent.click(screen.getByTestId('conn-manage-c-dead'));
     fireEvent.click(await screen.findByTestId('conn-remove'));
+    fireEvent.click(await screen.findByTestId('conn-remove-delete'));
     await screen.findByTestId('conn-remove-body');
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
     await waitFor(() => expect(screen.queryByTestId('conn-card-c-dead')).toBeNull());
@@ -1012,6 +1013,7 @@ describe('Connections hub (signed-in user)', () => {
 
     fireEvent.click(screen.getByTestId('conn-manage-c-elsewhere'));
     fireEvent.click(await screen.findByTestId('conn-remove'));
+    fireEvent.click(await screen.findByTestId('conn-remove-delete'));
     await screen.findByTestId('conn-remove-body');
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
     await waitFor(() => expect(screen.queryByTestId('conn-card-c-elsewhere')).toBeNull());
@@ -1718,10 +1720,11 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     db.close();
   }, 20_000);
 
-  it('removing a connection says how many transactions lose their receipt, and then takes the receipts and the links to them along', async () => {
+  it('removing a connection says how many transactions lose their receipt, and then takes the receipts, their files and the links to them along', async () => {
     await seedConnection('c-gone', { lastSyncAt: new Date(Date.now() - 60_000).toISOString() });
     const feed = await seedReceipts('c-gone');
     await seedRows(async (repo) => {
+      await repo.upsert('receiptFile', feed, 'rfile-factuur-2', { ownerId: 'rcp2:mock:c-gone:2', dataUrl: 'data:application/pdf;base64,JVBERi0=' });
       await repo.upsert('receiptLink', 's-user', receiptLinkId('s-user', 'rcp2:mock:c-gone:1'), { receiptId: 'rcp2:mock:c-gone:1', feedSpaceId: feed, txId: 'tx-1', auto: 0 });
       await repo.upsert('receiptLink', 's-user', receiptLinkId('s-user', 'rcp2:mock:c-gone:2'), { receiptId: 'rcp2:mock:c-gone:2', feedSpaceId: feed, txId: 'tx-2', alsoTxIds: ['tx-3'], auto: 0 });
     });
@@ -1735,6 +1738,8 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     });
     fireEvent.click(await screen.findByTestId('conn-manage-c-gone', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('conn-remove'));
+    expect((await screen.findByTestId('conn-remove-keep')).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(screen.getByTestId('conn-remove-delete'));
     const body = await screen.findByTestId('conn-remove-body');
     expect(body.textContent).toMatch(/also from the transactions they are on\. 3 transactions lose their receipt\.$/);
     fireEvent.click(screen.getByTestId('conn-remove-confirm'));
@@ -1742,9 +1747,93 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     const db = await userDb();
     await waitFor(async () => {
       expect((await db.receipts.toArray()).map((r) => r.deleted)).toEqual([1, 1]);
+      expect(await db.receiptFiles.get('rfile-factuur-2')).toMatchObject({ dataUrl: '', deleted: 1 });
       expect((await db.receiptLinks.toArray()).map((l) => l.deleted)).toEqual([1, 1]);
       expect((await db.storeConns.toArray()).every((c) => c.deleted === 1)).toBe(true);
     });
+    db.close();
+  }, 20_000);
+
+  it('removing a connection keeps its receipts by default: imports stop, the receipts and their files stay readable, and the connection shows as ended', async () => {
+    await seedConnection('c-kept', { lastSyncAt: new Date(Date.now() - 60_000).toISOString() });
+    const feed = await seedReceipts('c-kept');
+    await seedRows(async (repo) => {
+      await repo.upsert('receiptFile', feed, 'rfile-factuur-2', { ownerId: 'rcp2:mock:c-kept:2', dataUrl: 'data:application/pdf;base64,JVBERi0=' });
+      await repo.upsert('receiptLink', 's-user', receiptLinkId('s-user', 'rcp2:mock:c-kept:1'), { receiptId: 'rcp2:mock:c-kept:1', feedSpaceId: feed, txId: 'tx-1', auto: 0 });
+    });
+    renderAppAsUser('/connections', {
+      api: { ...catalogue, ...granting(feed), [`DELETE /connectors/${PROVIDER}/sessions/ses_1`]: () => ({ loggedOut: true }) },
+    });
+    fireEvent.click(await screen.findByTestId('conn-manage-c-kept', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('conn-remove'));
+    expect((await screen.findByTestId('conn-remove-body')).textContent).toBe('The party is signed out and nothing more is imported. Its receipts stay, also on the transactions they are on.');
+    fireEvent.click(screen.getByTestId('conn-remove-confirm'));
+    expect((await screen.findByTestId('conn-ended-c-kept', {}, { timeout: 5000 })).textContent).toContain('Disconnected');
+    const db = await userDb();
+    await waitFor(async () => expect((await db.storeConns.get('c-kept'))?.status).toBe('ended'));
+    expect((await db.receipts.toArray()).map((r) => r.deleted)).toEqual([0, 0]);
+    expect(await db.receiptFiles.get('rfile-factuur-2')).toMatchObject({ dataUrl: 'data:application/pdf;base64,JVBERi0=', deleted: 0 });
+    expect((await db.receiptLinks.toArray()).map((l) => l.deleted)).toEqual([0]);
+    expect(await db.connectorConns.get('c-kept')).toBeUndefined();
+    db.close();
+  }, 20_000);
+
+  it('a connection ended on another device is not imported here: this device forgets its sign-in, and its receipts can still be deleted', async () => {
+    await seedConnection('c-elsewhere');
+    const feed = await seedReceipts('c-elsewhere');
+    await seedRows(async (repo) => {
+      const { USER_TEST_SUB } = await import('@/test/harness');
+      const { storeFeedId } = await import('@/domain/feedIds');
+      await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), 'c-elsewhere', { status: 'ended' });
+    });
+    const synced = vi.fn(() => ({ sessionId: 'ses_1', state: 'active', ingested: NO_INGEST }));
+    renderAppAsUser('/connections', { api: { ...catalogue, ...granting(feed), [`POST /connectors/${PROVIDER}/sync`]: synced, [`DELETE /me/feeds/${feed}`]: () => ({}) } });
+    await screen.findByTestId('conn-ended-c-elsewhere', {}, { timeout: 5000 });
+    const db = await userDb();
+    await waitFor(async () => expect(await db.connectorConns.get('c-elsewhere')).toBeUndefined());
+    db.close();
+    expect(synced).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('conn-card-c-elsewhere')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('conn-ended-delete-c-elsewhere'));
+    fireEvent.click(await screen.findByTestId('conn-remove-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('conn-ended-c-elsewhere')).toBeNull(), { timeout: 5000 });
+    const after = await userDb();
+    await waitFor(async () => expect((await after.receipts.toArray()).map((r) => r.deleted)).toEqual([1, 1]));
+    after.close();
+  }, 20_000);
+
+  it('signing in again on a disconnected shop takes up the same connection, so its kept receipts are met again rather than fetched twice', async () => {
+    await seedConnection('c-back');
+    const feed = await seedReceipts('c-back');
+    await seedRows(async (repo) => {
+      const { USER_TEST_SUB } = await import('@/test/harness');
+      const { storeFeedId } = await import('@/domain/feedIds');
+      await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), 'c-back', { status: 'ended' });
+    });
+    let request: { connectionId?: string } = {};
+    renderAppAsUser('/connections', {
+      api: {
+        ...catalogue,
+        ...granting(feed),
+        ...quietSync,
+        [`POST /connectors/${PROVIDER}/login`]: (body) => {
+          request = body as typeof request;
+          return { sessionId: 'ses_back', state: 'active', bundle: 'sb_v1.back', providerAccount: { displayName: 'Tester', externalId: '777' }, custody: 'ephemeral', notes: [] };
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId('conn-ended-reconnect-c-back', {}, { timeout: 5000 }));
+    fireEvent.change(await screen.findByTestId('connect-field-username'), { target: { value: 'a@b.nl' } });
+    fireEvent.change(screen.getByTestId('connect-field-password'), { target: { value: 'pw' } });
+    fireEvent.click(screen.getByTestId('connect-next'));
+    await waitFor(() => expect(screen.queryByTestId('connect-form')).toBeNull(), { timeout: 5000 });
+    expect(request).toMatchObject({ connectionId: 'c-back' });
+    await screen.findByTestId('conn-card-c-back', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('conn-ended-c-back')).toBeNull();
+    const db = await userDb();
+    expect((await db.storeConns.get('c-back'))?.status).toBe('ok');
+    expect((await db.receipts.toArray()).map((r) => r.deleted)).toEqual([0, 0]);
     db.close();
   }, 20_000);
 
@@ -1754,6 +1843,7 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     renderAppAsUser('/connections', { api: { ...catalogue, ...granting(feed) } });
     fireEvent.click(await screen.findByTestId('conn-manage-c-quiet', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('conn-remove'));
+    fireEvent.click(await screen.findByTestId('conn-remove-delete'));
     expect((await screen.findByTestId('conn-remove-body')).textContent).toBe(
       'The party is signed out. Its receipts are deleted with this connection, also from the transactions they are on.',
     );
@@ -1873,16 +1963,16 @@ describe('The person’s own receipts (#648)', () => {
       expect(screen.getByTestId('receipts-cleanup-off').getAttribute('aria-pressed')).toBe('true');
       fireEvent.click(screen.getByTestId('receipts-cleanup-certain'));
       await waitFor(() => expect(screen.getByTestId('receipts-cleanup-row').textContent).toContain('Delete it when the reading adds up'));
-      expect(localStorage.getItem('munni_receipt_photo_cleanup')).toBe('certain');
+      expect(localStorage.getItem(`munni_receipt_photo_cleanup:user:${USER_TEST_SUB}`)).toBe('certain');
 
       fireEvent.click(screen.getByTestId('receipts-cleanup-row'));
       fireEvent.click(await screen.findByTestId('receipts-cleanup-verified'));
       await waitFor(() => expect(screen.getByTestId('receipts-cleanup-row').textContent).toContain('Delete it once I use the reading'));
-      expect(localStorage.getItem('munni_receipt_photo_cleanup')).toBe('verified');
+      expect(localStorage.getItem(`munni_receipt_photo_cleanup:user:${USER_TEST_SUB}`)).toBe('verified');
       fireEvent.click(screen.getByTestId('receipts-cleanup-row'));
       fireEvent.click(await screen.findByTestId('receipts-cleanup-off'));
       await waitFor(() => expect(screen.getByTestId('receipts-cleanup-row').textContent).toContain('Keep the photo'));
-      expect(localStorage.getItem('munni_receipt_photo_cleanup')).toBeNull();
+      expect(localStorage.getItem(`munni_receipt_photo_cleanup:user:${USER_TEST_SUB}`)).toBeNull();
     } finally {
       caps.mockRestore();
     }
@@ -1917,6 +2007,8 @@ describe('The person’s own receipts (#648)', () => {
   it('after a clean sync the automatic pass looks every fetched receipt up, and has the reader read only what a shop handed over since the standing order', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice, setReceiptAutoCategorise } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const { localToday } = await import('@/application/recurring');
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
@@ -1963,6 +2055,8 @@ describe('The person’s own receipts (#648)', () => {
   it('“categorise the receipts you have” asks the reader about the lines without an answer, one receipt per call, and says how many receipts got answers', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-cat', { lastSyncAt: new Date().toISOString() });
@@ -1993,6 +2087,8 @@ describe('The person’s own receipts (#648)', () => {
   it('a fetched receipt of mine offers the reader’s categories for its lines; the lines then show them and the offer is gone', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-door', { lastSyncAt: new Date().toISOString() });
@@ -2016,6 +2112,8 @@ describe('The person’s own receipts (#648)', () => {
   it('a scan of mine whose lines have no answer offers the same: its stored lines are asked, not the photo again', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const { scansFeedId } = await import('@/domain/feedIds');
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
@@ -2037,6 +2135,8 @@ describe('The person’s own receipts (#648)', () => {
   it('the reader says it has done all it may: the receipt says to try later and keeps its lines as they were', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');
     await seedConnection('c-later', { lastSyncAt: new Date().toISOString() });
@@ -2056,6 +2156,8 @@ describe('The person’s own receipts (#648)', () => {
   it('a member who only reads another person’s shop receipts is not offered to categorise them', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
+    // the consent is the account's own: given while it is signed in
+    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
     const { SPACE_ROLES_KEY } = await import('@/sync/spaceAccess');
     const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
     setReceiptAiChoice('yes');

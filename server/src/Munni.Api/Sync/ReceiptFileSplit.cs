@@ -91,10 +91,6 @@ public static class ReceiptFileSplit
         new Dictionary<string, JsonElement> { [DocumentsField] = documents },
         hlc);
 
-    /// the stamp right behind another: it replaces exactly the value that stamp wrote and loses to every later write —
-    /// a removed row stays removed, and a field a device has changed since keeps the device's value
-    private static string Behind(string stamp) => stamp + "~";
-
     private static async Task<int> SplitAsync(AppDbContext db, string spaceId, IEnumerable<RowKey> keys, CancellationToken ct)
     {
         var space = await db.Spaces.FindAsync([spaceId], ct);
@@ -133,7 +129,7 @@ public static class ReceiptFileSplit
         var picture = image.GetString();
         if (string.IsNullOrEmpty(picture) || !stamps.TryGetValue(ImageField, out var stamp) || stamp.Length == 0) return;
         var imageId = ImportIds.ReceiptFileId(row.EntityId, ImportIds.ReceiptImageSlot);
-        var hlc = Behind(stamp);
+        var hlc = ReceiptFeeds.Behind(stamp);
         ops.Add(FileOp(row.SpaceId, row.EntityId, imageId, picture, hlc));
         ops.Add(RowOp(row, ImageField, new Dictionary<string, JsonElement>
         {
@@ -146,7 +142,7 @@ public static class ReceiptFileSplit
     {
         if (!data.TryGetValue(DocumentsField, out var documents) || documents.ValueKind != JsonValueKind.Array) return;
         if (!stamps.TryGetValue(DocumentsField, out var stamp) || stamp.Length == 0) return;
-        var hlc = Behind(stamp);
+        var hlc = ReceiptFeeds.Behind(stamp);
         var listed = new JsonArray();
         var files = new List<SyncOpDto>();
         foreach (var (document, index) in documents.EnumerateArray().Select((document, index) => (document, index)))

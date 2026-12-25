@@ -6,7 +6,8 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { linkAllCounterparties } from './counterLink';
-import { mirrorTxId } from '@/domain/feedIds';
+import { mintId } from '@/domain/feedIds';
+import { shownBalance } from '@/test/balances';
 
 // connecting a credit card after months of checking history links every old top-up (matching counter-IBAN) to it;
 // deliberate types and existing links survive
@@ -61,27 +62,46 @@ describe('linkAllCounterparties', () => {
       accountId: 'acct-main', currency: 'EUR', needsReview: 0, date: '2026-07-01',
       amountCents: -10000, merchant: 'TO SAVINGS', counterIban: 'NL02SAVE0000000002',
     });
-    await repo.upsert('account', 's1', 'acct-save', { name: 'Buffer', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, iban: 'NL02 SAVE 0000 0000 02' });
+    await repo.upsert('account', 's1', 'acct-save', { name: 'Buffer', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, iban: 'NL02 SAVE 0000 0000 02' });
     await linkAllCounterparties(new DexieBackend(db), repo, 's1');
     // the counter's kind names the family: the source leg reads "Set aside", never a blanket Transfer out
     const source = await db.transactions.get('tx-save');
     expect(source).toMatchObject({ linkedAccountId: 'acct-save', catId: 'savingDeposit' });
-    expect(source?.transferPeerId).toBe(mirrorTxId('tx-save'));
-    const mirror = await db.transactions.get(mirrorTxId('tx-save'));
+    expect(source?.transferPeerId).toBe(mintId('tx-save', 'acct-save'));
+    const mirror = await db.transactions.get(mintId('tx-save', 'acct-save'));
     expect(mirror).toMatchObject({ accountId: 'acct-save', amountCents: 10000, catId: 'savingDeposit', transferPeerId: 'tx-save' });
-    expect((await db.accounts.get('acct-save'))?.balanceCents).toBe(10000);
+    expect((await shownBalance(db, 'acct-save'))).toBe(10000);
     db.close();
   });
 
   it('#663: a savings account’s own rows read from the pot’s side: money leaving it was taken out, money arriving was set aside', async () => {
     const { db, repo } = await setup();
-    await repo.upsert('account', 's1', 'acct-save', { name: 'Piggy', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, iban: 'NL02SAVE0000000002' });
+    await repo.upsert('account', 's1', 'acct-save', { name: 'Piggy', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, iban: 'NL02SAVE0000000002' });
     const row = { accountId: 'acct-save', currency: 'EUR', needsReview: 1 as const, merchant: 'Checking', counterIban: 'NL01MAIN0000000001' };
     await repo.upsert('transaction', 's1', 'tx-out', { ...row, date: '2026-09-24', amountCents: -5000 });
     await repo.upsert('transaction', 's1', 'tx-in', { ...row, date: '2026-09-25', amountCents: 2500 });
     expect(await linkAllCounterparties(new DexieBackend(db), repo, 's1')).toBe(2);
     expect(await db.transactions.get('tx-out')).toMatchObject({ linkedAccountId: 'acct-main', catId: 'savingWithdraw' });
     expect(await db.transactions.get('tx-in')).toMatchObject({ linkedAccountId: 'acct-main', catId: 'savingDeposit' });
+    db.close();
+  });
+
+  it('#814: money from an own account that the person filed as a reimbursement stays as filed', async () => {
+    const { db, repo } = await setup();
+    await repo.upsert('account', 's1', 'acct-other', { name: 'Other Bank', type: 'checking', source: 'manual', currency: 'EUR', iban: 'NL02TEST0000000002' });
+    const row = { accountId: 'acct-main', currency: 'EUR', needsReview: 0 as const, merchant: 'Sam Example', counterIban: 'NL02TEST0000000002' };
+    await repo.upsert('transaction', 's1', 'tx-back', { ...row, date: '2026-09-24', amountCents: 7500, catId: 'reimburse' });
+    await repo.upsert('transaction', 's1', 'tx-settled', { ...row, date: '2026-09-25', amountCents: 2500, catId: 'reimbursed' });
+    await repo.upsert('transaction', 's1', 'tx-plain', { ...row, date: '2026-09-26', amountCents: 1000 });
+    expect(await linkAllCounterparties(new DexieBackend(db), repo, 's1')).toBe(1);
+    const back = await db.transactions.get('tx-back');
+    expect(back?.catId).toBe('reimburse');
+    expect(back?.linkedAccountId ?? undefined).toBeUndefined();
+    const settled = await db.transactions.get('tx-settled');
+    expect(settled?.catId).toBe('reimbursed');
+    expect(settled?.linkedAccountId ?? undefined).toBeUndefined();
+    // a row nobody filed is still a move between the person's own accounts
+    expect(await db.transactions.get('tx-plain')).toMatchObject({ linkedAccountId: 'acct-other', catId: 'transferIn' });
     db.close();
   });
 });

@@ -1,10 +1,8 @@
-import { apiFetch } from '@/lib/api';
-import { fmtCents } from '@/lib/money';
-import type { Lang } from '@/i18n';
+import { decimalText, namedCurrency } from '@/domain/currency';
+import { parseDecimal } from '@/lib/money';
 
-// conversion is a rendering aid, never applied in storage, marked ≈; rates are the ECB daily reference via /rates,
-// every day seen is cached in meta so offline renders the last known rate;
-// offline profiles have no rate source and pin manual rates per pair
+// conversion is a rendering aid, never applied in storage; the device keeps the ECB fixings of every currency it holds,
+// per day and as the server's decimal text, so an old flow converts at its own day and offline still has the last ones
 
 export interface DayRates {
   /** the ECB fixing day actually used (≤ the requested day) */
@@ -13,18 +11,39 @@ export interface DayRates {
   rates: Record<string, number>;
 }
 
+/** the per-day view the older helpers read, built from the stored cache */
 export interface RatesCache {
-  /** keyed by request: 'latest' or the requested yyyy-mm-dd */
+  /** keyed by fixing day, and 'latest' for the newest fixing of each currency */
   days: Record<string, DayRates>;
-  latestAt?: number;
+}
+
+/** what the device stores: per fixing day, units per euro as decimal text per currency (EUR implied) */
+export interface FxCache {
+  v: 2;
+  fixings: Record<string, Record<string, string>>;
+  /** per currency, the days already asked by range and when its newest edge was last asked */
+  asked: Record<string, AskedSpan>;
+}
+
+export interface AskedSpan {
+  from: string;
+  to: string;
+  at: number;
 }
 
 export const RATES_META_KEY = 'fxRates';
-/** manual pairs for offline profiles: 'USD>TRY' → units of TRY per 1 USD */
+/** pairs the person typed: 'USD>TRY' → units of TRY per 1 USD */
 export const MANUAL_RATES_META_KEY = 'fxManualRates';
 
-const LATEST_STALE_MS = 12 * 60 * 60 * 1000;
-const MAX_CACHED_DAYS = 180;
+/** today's fixing arrives in the afternoon: the newest edge is asked again after this */
+export const NEWEST_STALE_MS = 12 * 60 * 60 * 1000;
+/** what one range request asks at most: below the server's own limits of 1,100 days and 40 currencies */
+export const RANGE_MAX_DAYS = 1000;
+export const RANGE_MAX_CURRENCIES = 40;
+
+const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/;
+const CURRENCY_CODE = /^[A-Z]{3}$/;
+const RATE_TEXT = /^\d+(\.\d+)?$/;
 
 /** the slice of the store this module needs (avoids an import cycle) */
 interface MetaStore {
@@ -32,9 +51,91 @@ interface MetaStore {
   metaPut(key: string, value: unknown): Promise<void>;
 }
 
-export async function readRatesCache(store: MetaStore): Promise<RatesCache> {
-  const raw = (await store.metaGet(RATES_META_KEY))?.value as RatesCache | undefined;
-  return raw && typeof raw === 'object' && raw.days ? raw : { days: {} };
+export const emptyFxCache = (): FxCache => ({ v: 2, fixings: {}, asked: {} });
+
+/** a currency the cache keeps a fixing for: EUR is the base and never stored, and "no currency" (XXX) has no rate to keep */
+export const isRateCurrency = (code: string): boolean => code !== 'EUR' && CURRENCY_CODE.test(code) && namedCurrency(code) !== '';
+
+function rateText(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const text = value.trim();
+    return RATE_TEXT.test(text) && Number(text) > 0 ? text : null;
+  }
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? decimalText(value) : null;
+}
+
+/** one day's answer merged into the fixings, without touching the day objects it was given */
+function mergeDay(fixings: FxCache['fixings'], day: unknown, rates: unknown): void {
+  if (typeof day !== 'string' || !DAY_KEY.test(day) || !rates || typeof rates !== 'object') return;
+  const kept: Record<string, string> = {};
+  for (const [code, value] of Object.entries(rates as Record<string, unknown>)) {
+    const text = isRateCurrency(code) ? rateText(value) : null;
+    if (text) kept[code] = text;
+  }
+  if (Object.keys(kept).length > 0) fixings[day] = { ...fixings[day], ...kept };
+}
+
+/** the stored cache, whatever shape an older build left it in: an older per-request cache gives its fixings */
+export function fxCacheOf(raw: unknown): FxCache {
+  if (!raw || typeof raw !== 'object') return emptyFxCache();
+  const value = raw as { v?: unknown; fixings?: unknown; asked?: unknown; days?: unknown };
+  if (value.v === 2 && value.fixings && typeof value.fixings === 'object') {
+    const asked = value.asked && typeof value.asked === 'object' ? (value.asked as FxCache['asked']) : {};
+    return { v: 2, fixings: value.fixings as FxCache['fixings'], asked };
+  }
+  const cache = emptyFxCache();
+  if (value.days && typeof value.days === 'object') {
+    for (const day of Object.values(value.days as Record<string, Partial<DayRates> | undefined>)) mergeDay(cache.fixings, day?.date, day?.rates);
+  }
+  return cache;
+}
+
+/** a currency the server was asked for and gave no fixing on any day: the ECB does not publish it */
+export const unpublished = (cache: FxCache, code: string): boolean =>
+  isRateCurrency(code) && !!cache.asked[code] && !Object.values(cache.fixings).some((rates) => code in rates);
+
+export async function readFxCache(store: MetaStore): Promise<FxCache> {
+  return fxCacheOf((await store.metaGet(RATES_META_KEY))?.value);
+}
+
+/** the one-time move of an older build's cache into the stored shape: the device's own key, no sync change; a second
+ *  run finds nothing to do */
+export async function moveRatesCache(store: MetaStore): Promise<boolean> {
+  const raw = (await store.metaGet(RATES_META_KEY))?.value;
+  if (raw === undefined || (raw as { v?: unknown } | null)?.v === 2) return false;
+  await store.metaPut(RATES_META_KEY, fxCacheOf(raw));
+  return true;
+}
+
+export const daysBefore = (date: string, days: number): string => {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() - days);
+  return day.toISOString().slice(0, 10);
+};
+
+/** a fixing older than this no longer speaks for the day asked: a rate weeks old can be off by more than a match allows */
+export const NEAREST_FIXING_DAYS = 7;
+
+const numbersOf = (rates: Record<string, string>): Record<string, number> =>
+  Object.fromEntries(Object.entries(rates).map(([code, text]) => [code, Number(text)]));
+
+/** each currency's newest fixing on or before `newest`, no older than a week before it */
+function newestRates(cache: FxCache, newest: string): Record<string, number> {
+  const floor = daysBefore(newest, NEAREST_FIXING_DAYS);
+  const rates: Record<string, number> = { EUR: 1 };
+  const days = Object.keys(cache.fixings)
+    .filter((day) => day <= newest && day >= floor)
+    .sort((a, b) => b.localeCompare(a));
+  for (const day of days) for (const [code, value] of Object.entries(numbersOf(cache.fixings[day]))) rates[code] ??= value;
+  return rates;
+}
+
+export function dayView(cache: FxCache): RatesCache {
+  const days: Record<string, DayRates> = {};
+  for (const [day, rates] of Object.entries(cache.fixings)) days[day] = { date: day, rates: { EUR: 1, ...numbersOf(rates) } };
+  const newest = Object.keys(cache.fixings).sort((a, b) => a.localeCompare(b)).at(-1);
+  if (newest) days.latest = { date: newest, rates: newestRates(cache, newest) };
+  return { days };
 }
 
 export async function readManualRates(store: MetaStore): Promise<Record<string, number>> {
@@ -42,65 +143,89 @@ export async function readManualRates(store: MetaStore): Promise<Record<string, 
   return raw && typeof raw === 'object' ? raw : {};
 }
 
-// 'latest' refreshes every 12h, dated days never change so they cache forever; signed-in identities only: callers guard
-export async function ensureRates(store: MetaStore, dates: readonly string[]): Promise<void> {
-  const cache = await readRatesCache(store);
-  const now = Date.now();
-  const wanted = [...new Set(dates)].filter((d) =>
-    d === 'latest' ? !cache.days.latest || now - (cache.latestAt ?? 0) > LATEST_STALE_MS : !cache.days[d],
-  );
-  if (wanted.length === 0) return;
+// no currency is worth ten million of another: a rate beyond it is a slip of the keyboard
+export const MANUAL_RATE_MAX = 10_000_000;
 
-  let changed = false;
-  for (const d of wanted) {
-    const res = await apiFetch(d === 'latest' ? '/rates' : `/rates?date=${d}`).catch(() => null);
-    if (!res?.ok) continue; // offline/unavailable — the cache keeps serving
-    const day = (await res.json()) as DayRates;
-    if (!day?.rates) continue;
-    cache.days[d] = day;
-    // the actual fixing day doubles as a key: a weekend request and a request for the Friday share one entry's data
-    cache.days[day.date] = day;
-    if (d === 'latest') cache.latestAt = now;
-    changed = true;
+/** the manual rates with one pair as typed: an emptied field clears it; null when the text is no usable rate, so a
+ *  slip never deletes the rate that was saved */
+export function withTypedRate(saved: Record<string, number>, pair: string, typed: string): Record<string, number> | null {
+  if (!typed.trim()) {
+    const rest = { ...saved };
+    delete rest[pair];
+    return rest;
   }
-  if (!changed) return;
-
-  // prune to 'latest' plus the newest dated keys: the cache must not grow unbounded on a long-lived device
-  const dated = Object.keys(cache.days).filter((k) => k !== 'latest');
-  if (dated.length > MAX_CACHED_DAYS) {
-    dated.sort((a, b) => b.localeCompare(a));
-    for (const stale of dated.slice(MAX_CACHED_DAYS)) delete cache.days[stale];
-  }
-  await store.metaPut(RATES_META_KEY, cache);
+  const value = parseDecimal(typed);
+  if (value === null || value <= 0 || value > MANUAL_RATE_MAX) return null;
+  return { ...saved, [pair]: value };
 }
 
-/** null when no rate is known: callers then render the original amount unconverted */
-export function convertCents(
-  cents: number,
-  from: string,
-  to: string,
-  day: DayRates | undefined,
-  manual?: Record<string, number>,
-): number | null {
-  if (from === to) return cents;
-  const rFrom = day?.rates[from];
-  const rTo = day?.rates[to];
-  if (rFrom && rTo) return Math.round((cents * rTo) / rFrom);
-  const direct = manual?.[`${from}>${to}`];
-  if (direct && direct > 0) return Math.round(cents * direct);
-  const inverse = manual?.[`${to}>${from}`];
-  if (inverse && inverse > 0) return Math.round(cents / inverse);
-  return null;
+export interface RangeAsk {
+  from: string;
+  to: string;
+  currencies: string[];
 }
 
-/** a fixing older than this no longer speaks for the day asked: a rate weeks old can be off by more than a match allows */
-const NEAREST_FIXING_DAYS = 7;
+const daysAfter = (date: string, days: number): string => daysBefore(date, -days);
 
-const daysBefore = (date: string, days: number): string => {
-  const day = new Date(`${date}T00:00:00Z`);
-  day.setUTCDate(day.getUTCDate() - days);
-  return day.toISOString().slice(0, 10);
-};
+/** a span cut into requests the server takes, oldest first */
+function cutAsks(from: string, to: string, currencies: readonly string[]): RangeAsk[] {
+  const asks: RangeAsk[] = [];
+  for (let start = from; start <= to; start = daysAfter(start, RANGE_MAX_DAYS)) {
+    const last = daysAfter(start, RANGE_MAX_DAYS - 1);
+    const end = last < to ? last : to;
+    for (let i = 0; i < currencies.length; i += RANGE_MAX_CURRENCIES) asks.push({ from: start, to: end, currencies: currencies.slice(i, i + RANGE_MAX_CURRENCIES) });
+  }
+  return asks;
+}
+
+/** the ECB's first reference rates: a row dated earlier (a slip, an old import) has nothing older to ask for */
+const ECB_FIRST_DAY = '1999-01-04';
+
+/** what is still to ask so every currency in use has its fixings from `need.from` to today, the newest edge fresh;
+ *  currencies with the same gap share a request */
+export function rangeAsks(cache: FxCache, need: { from: string; currencies: readonly string[] }, today: string, now: number): RangeAsk[] {
+  const gaps = new Map<string, string[]>();
+  const gap = (from: string, to: string, code: string) => {
+    if (from > to) return;
+    const key = `${from}|${to}`;
+    gaps.set(key, [...(gaps.get(key) ?? []), code]);
+  };
+  const wanted = need.from > ECB_FIRST_DAY ? need.from : ECB_FIRST_DAY;
+  const from = wanted < today ? wanted : today;
+  for (const code of [...new Set(need.currencies)].filter(isRateCurrency).sort((a, b) => a.localeCompare(b))) {
+    const asked = cache.asked[code];
+    if (!asked) {
+      gap(from, today, code);
+      continue;
+    }
+    if (from < asked.from) gap(from, daysBefore(asked.from, 1), code);
+    if (asked.to < today || now - asked.at > NEWEST_STALE_MS) gap(asked.to, today, code);
+  }
+  return [...gaps].flatMap(([key, codes]) => {
+    const [start, end] = key.split('|');
+    return cutAsks(start, end, codes);
+  });
+}
+
+/** a range answer merged in; every currency asked counts as asked for the span, so one the ECB does not publish is
+ *  not asked again until its newest edge is stale. An answer without days changes nothing */
+export function withRange(cache: FxCache, ask: RangeAsk, answer: unknown, now: number): FxCache {
+  const days = (answer as { days?: unknown } | null)?.days;
+  if (!Array.isArray(days)) return cache;
+  const fixings = { ...cache.fixings };
+  for (const entry of days as { date?: unknown; rates?: unknown }[]) mergeDay(fixings, entry?.date, entry?.rates);
+  const asked = { ...cache.asked };
+  for (const code of ask.currencies) {
+    const was = asked[code];
+    const reachesNewest = !was || ask.to >= was.to;
+    asked[code] = {
+      from: was && was.from < ask.from ? was.from : ask.from,
+      to: reachesNewest ? ask.to : was.to,
+      at: reachesNewest ? now : was.at,
+    };
+  }
+  return { v: 2, fixings, asked };
+}
 
 /** a day's fixing: its own entry, else the nearest earlier day the cache holds (a device that could not fetch it) */
 export function dayRatesOn(cache: RatesCache, date: string): DayRates | undefined {
@@ -113,54 +238,4 @@ export function dayRatesOn(cache: RatesCache, date: string): DayRates | undefine
   let nearest: (typeof earlier)[number] | undefined;
   for (const entry of earlier) if (!nearest || entry[0] > nearest[0]) nearest = entry;
   return nearest?.[1];
-}
-
-/** cents of one currency in another at a given day's fixing (pinned pairs where the cache has none); null when unknown */
-export function convertOnDay(cache: RatesCache, manual: Record<string, number>): (cents: number, from: string, to: string, date: string) => number | null {
-  return (cents, from, to, date) => convertCents(cents, from, to, dayRatesOn(cache, date), manual);
-}
-
-// unknown rates fall back to the raw amount; the total says ≈ whenever any real conversion happened
-export function sumCents(
-  items: readonly { cents: number; currency: string }[],
-  target: string,
-  day: DayRates | undefined,
-  manual?: Record<string, number>,
-): { cents: number; approximate: boolean } {
-  let total = 0;
-  let approximate = false;
-  for (const item of items) {
-    const converted = convertCents(item.cents, item.currency, target, day, manual);
-    if (converted === null) {
-      total += item.cents;
-    } else {
-      total += converted;
-      approximate = approximate || item.currency !== target;
-    }
-  }
-  return { cents: total, approximate };
-}
-
-export interface DisplayContext {
-  /** null = "as recorded": no conversion anywhere */
-  currency: string | null;
-  cache: RatesCache;
-  manual: Record<string, number>;
-}
-
-// `date` picks that day's cached fixing for historically honest lists;
-// totals and balances omit it and use the latest rate
-export function fmtDisplay(
-  cents: number,
-  currency: string,
-  lang: Lang,
-  display: DisplayContext | null | undefined,
-  opts?: { sign?: boolean; date?: string },
-): string {
-  const target = display?.currency;
-  if (!display || !target || target === currency || !Number.isFinite(cents)) return fmtCents(cents, currency, lang, opts);
-  const day = (opts?.date ? display.cache.days[opts.date] : undefined) ?? display.cache.days.latest;
-  const converted = convertCents(cents, currency, target, day, display.manual);
-  if (converted === null) return fmtCents(cents, currency, lang, opts);
-  return `≈ ${fmtCents(converted, target, lang, opts)}`;
 }

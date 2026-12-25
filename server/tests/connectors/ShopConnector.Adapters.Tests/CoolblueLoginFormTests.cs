@@ -1,6 +1,5 @@
 using System.Text.RegularExpressions;
 using ShopConnector.Adapters.Coolblue;
-using ShopConnector.Adapters.Fixtures;
 using Xunit;
 
 namespace ShopConnector.Adapters.Tests;

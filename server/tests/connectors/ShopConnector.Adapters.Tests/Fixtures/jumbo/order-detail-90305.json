@@ -1,0 +1,58 @@
+{
+  "data": {
+    "order": {
+      "orderId": 90305,
+      "customerId": "cust-4471",
+      "deliveryDate": "2026-07-27",
+      "fulfilmentType": "HOME_DELIVERY",
+      "paymentMethod": "IDEAL",
+      "items": [
+        {
+          "lineId": 1,
+          "sku": "181122",
+          "quantity": 2,
+          "orderedQuantity": 2,
+          "pickedQuantity": 2,
+          "unit": "PIECE",
+          "linePriceExDiscount": { "amount": "6.98", "currency": "EUR" },
+          "linePriceIncDiscount": { "amount": "6.98", "currency": "EUR" },
+          "pricePerUnit": { "price": { "amount": "3.49", "currency": "EUR" }, "unit": "PIECE" },
+          "promotions": [],
+          "deposits": [],
+          "surcharges": [],
+          "details": { "id": "p-181122", "sku": "181122", "title": "Jumbo Pindakaas 600g" }
+        },
+        {
+          "lineId": 2,
+          "sku": "192233",
+          "quantity": 1,
+          "orderedQuantity": 1,
+          "pickedQuantity": 1,
+          "unit": "PIECE",
+          "linePriceExDiscount": { "amount": "12.99", "currency": "EUR" },
+          "linePriceIncDiscount": { "amount": "10.99", "currency": "EUR" },
+          "pricePerUnit": { "price": { "amount": "12.99", "currency": "EUR" }, "unit": "PIECE" },
+          "promotions": [
+            {
+              "id": "PROMO-9901",
+              "discount": { "amount": "2.00", "currency": "EUR" },
+              "type": "AMOUNT_OFF",
+              "scope": "LINE",
+              "description": "2 euro korting"
+            }
+          ],
+          "deposits": [],
+          "surcharges": [],
+          "details": { "id": "p-192233", "sku": "192233", "title": "Jumbo Koffiebonen 1kg" }
+        }
+      ],
+      "totals": {
+        "totalToPay": { "amount": "15.47", "currency": "EUR" },
+        "totalTax": { "amount": "1.28", "currency": "EUR" },
+        "itemSubtotal": { "amount": "17.97", "currency": "EUR" },
+        "itemDiscounts": { "amount": "2.00", "currency": "EUR" },
+        "orderDiscounts": { "amount": "2.50", "currency": "EUR" }
+      }
+    }
+  }
+}

@@ -35,6 +35,7 @@ const receipt = (lineCats: Record<string, LineCat>, source = 'ah') => ({ source,
 describe('the mark of a receipt line', () => {
   it('is the same as the server’s: FNV-1a over the name and the amount, base 36', () => {
     expect(lineMark({ name: 'KRUIMELVLAAI', totalCents: 1299 })).toBe('1n2ur4j');
+    expect(lineMark({ name: 'MADE-UP TEA', totalCents: null })).toBe('y5cgk6');
     expect(lineMark({ name: 'Crème fraîche 200 ml', totalCents: 189 })).toBe('8lu99t');
     expect(lineMark({ name: 'USB-C KABEL 1M', totalCents: 999 })).toBe('1vi15kw');
   });

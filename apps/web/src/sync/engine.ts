@@ -8,8 +8,9 @@ import { ENTITY_NAMES } from '@/db/types';
 import type { EntityName, OutboxRow } from '@/db/types';
 import type { Repo } from '@/db/repo';
 import type { SyncBackend } from './backend';
-import { SPACE_DELETED, SPACE_UNBORN, SyncHttpError, isLostConnection } from './backend';
+import { DAILY_PUSH_LIMITS, SPACES_TOTAL, SPACE_DELETED, SPACE_UNBORN, SyncHttpError, isLostConnection } from './backend';
 import { cursorKey, drainPull, snapshotKey } from './drain';
+import { evictedKey, pushChunks } from './push';
 import { dropUnstamped, unstampWrites } from './merge';
 import type { SyncEnvelope } from './merge';
 import { followReadableFrom } from './readableFrom';
@@ -17,6 +18,8 @@ import { followFeedAttention } from './feedAttention';
 import { noteUnsavedUndone } from './spaceAccess';
 import type { SpaceAccess } from './spaceAccess';
 import { parkedKey, purgeSpaceData, undoKey } from './purge';
+import { sendable } from './refused';
+import type { ParkedRow } from './refused';
 import { isScopeShaped } from '@/domain/eventIds';
 import { heldScopeIds, scopesLast } from './scopes';
 import { reopenSkippedSpaces, retakeScopesOnce } from './skippedKinds';
@@ -25,8 +28,6 @@ import { reopenSkippedSpaces, retakeScopesOnce } from './skippedKinds';
 export const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
 import { publishConnectorFrame } from '@/features/connectors/events';
 
-/** #306: durable per-identity eviction tombstone — mirrored in swSync.ts */
-const evictedKey = (spaceId: string) => `evictedSpace_${spaceId}`;
 const KNOWN_ENTITIES: ReadonlySet<string> = new Set(ENTITY_NAMES);
 /** "entity:id" — entity names carry no colon, ids may */
 const splitRowKey = (key: string): [EntityName, string] => {
@@ -35,29 +36,6 @@ const splitRowKey = (key: string): [EntityName, string] => {
 };
 const entitiesOf = (keys: readonly string[]): EntityName[] => [...new Set(keys.map((key) => splitRowKey(key)[0]))];
 
-/** ops per push request — the server caps at 1000, proxies cap body size */
-const PUSH_CHUNK = 300;
-/** …and characters of what they carry (#630): a receipt's photo is one op, and a request that never finishes is retried whole */
-export const PUSH_CHARS = 2_000_000;
-
-/** an op larger than a push goes alone */
-export function pushChunks(ops: readonly OutboxRow[]): OutboxRow[][] {
-  const chunks: OutboxRow[][] = [];
-  let chunk: OutboxRow[] = [];
-  let chars = 0;
-  for (const op of ops) {
-    const size = JSON.stringify(op.fields).length;
-    if (chunk.length === PUSH_CHUNK || (chunk.length > 0 && chars + size > PUSH_CHARS)) {
-      chunks.push(chunk);
-      chunk = [];
-      chars = 0;
-    }
-    chunk.push(op);
-    chars += size;
-  }
-  if (chunk.length > 0) chunks.push(chunk);
-  return chunks;
-}
 export const LAST_SYNC_KEY = 'lastSyncAt';
 /** #569: how long a pause lasts when the server asked for one without saying how long (its limiter says ten seconds) */
 export const DEFAULT_PAUSE_MS = 10_000;
@@ -82,6 +60,9 @@ export type RoundProgress = { phase: 'server' } | { phase: 'spaces'; done: numbe
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// a stream that stayed open this long ended on purpose, not on a fault
+const STREAM_LIVED_MS = 60_000;
+
 // any interleaving is safe: pushes are idempotent (op ids), pulls cursor-based, the merge commutative
 // freshness: SSE stream, a 10s visible poll as fallback, wake-ups on focus/online; web push covers a closed app
 export class SyncEngine {
@@ -90,6 +71,7 @@ export class SyncEngine {
   private roundOk = false;
   private readonly listeners = new Set<(status: SyncStatus) => void>();
   private readonly progressListeners = new Set<(progress: RoundProgress) => void>();
+  private readonly pulledListeners = new Set<(rows: number) => void>();
   private status: SyncStatus = 'idle';
   private eventsAbort: AbortController | null = null;
   private eventDebounce: ReturnType<typeof setTimeout> | null = null;
@@ -97,6 +79,8 @@ export class SyncEngine {
   private rerun = false;
   /** #569: until when the server asked for quiet (Retry-After); no request leaves before it */
   private pausedUntil = 0;
+  /** a limit of the server that means later: no push leaves until then, for every space ('*') or for one */
+  private readonly pushHolds = new Map<string, { until: number; code: string }>();
   private pauseTimer: ReturnType<typeof setTimeout> | null = null;
   /** the identity is leaving sync: a round now would read its ended memberships as evictions and purge */
   private halted = false;
@@ -133,6 +117,12 @@ export class SyncEngine {
     return () => this.progressListeners.delete(listener);
   }
 
+  /** a round that brought rows has ended: what reads them (the budget check after a push) looks again, once per round */
+  onPulled(listener: (rows: number) => void): () => void {
+    this.pulledListeners.add(listener);
+    return () => this.pulledListeners.delete(listener);
+  }
+
   private tell(progress: RoundProgress): void {
     for (const listener of this.progressListeners) listener(progress);
   }
@@ -159,12 +149,18 @@ export class SyncEngine {
   }
 
   stop(): void {
+    // a nudge from a write just before sign-out would otherwise run one more round against the closed store
+    this.halted = true;
     window.removeEventListener('online', this.handleWake);
     document.removeEventListener('visibilitychange', this.handleWake);
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
     if (this.pauseTimer) clearTimeout(this.pauseTimer);
     this.pauseTimer = null;
+    if (this.debounceTimer) clearTimeout(this.debounceTimer);
+    this.debounceTimer = null;
+    if (this.eventDebounce) clearTimeout(this.eventDebounce);
+    this.eventDebounce = null;
     this.eventsAbort?.abort();
     this.eventsAbort = null;
   }
@@ -201,6 +197,7 @@ export class SyncEngine {
     const { signal } = this.eventsAbort;
     let retryMs = 1_000;
     while (!signal.aborted) {
+      const opened = this.now();
       try {
         await this.backend.events(signal, (frame) => {
           if (frame.kind === 'connector') {
@@ -211,6 +208,8 @@ export class SyncEngine {
           this.eventDebounce = setTimeout(() => void this.syncAll(), 300);
         });
         retryMs = 1_000;
+        // the server ends a stream by itself so its device proves itself again: nothing went wrong, come straight back
+        if (!signal.aborted && this.now() - opened >= STREAM_LIVED_MS) continue;
       } catch {
         // connection lost/refused — the poll keeps us fresh meanwhile
       }
@@ -255,6 +254,9 @@ export class SyncEngine {
     // kept apart from roundOk: the follow-up round below resets that flag before a waiting caller reads it
     this.finishedOk = this.roundOk;
     this.inFlight = null;
+    // read before a follow-up round resets the count
+    const pulled = this.pulled;
+    if (pulled > 0) for (const listener of this.pulledListeners) listener(pulled);
     if (this.rerun && this.now() >= this.pausedUntil) void this.syncAll();
   }
 
@@ -391,28 +393,75 @@ export class SyncEngine {
     }, ms);
   }
 
+  /** the longest hold a limit of the server put on pushes and that still lasts; the Sync page names it */
+  pushHold(): { until: number; code: string } | null {
+    let longest: { until: number; code: string } | null = null;
+    for (const [key, hold] of this.pushHolds) {
+      if (hold.until <= this.now()) this.pushHolds.delete(key);
+      else if (!longest || hold.until > longest.until) longest = hold;
+    }
+    return longest;
+  }
+
+  private heldFor(spaceId: string): boolean {
+    this.pushHold();
+    return this.pushHolds.has('*') || this.pushHolds.has(spaceId);
+  }
+
+  // a day's share of the person's holds every space; a new space past the day's count holds only that space
+  private hold(spaceId: string, err: SyncHttpError & { limit: { code: string } }): void {
+    const key = DAILY_PUSH_LIMITS.has(err.limit.code) ? '*' : spaceId;
+    this.pushHolds.set(key, { until: this.now() + (err.retryAfterMs ?? DEFAULT_PAUSE_MS), code: err.limit.code });
+  }
+
   // a 400 means the server REJECTS an op in the chunk, and endless retries wedge the space as "offline" until reinstall
   // bisect to the guilty op(s) and QUARANTINE them in meta (kept: a later server fix can rescue them), so the rest syncs
-  private async pushChunk(spaceId: string, chunk: OutboxRow[]): Promise<void> {
+  // false: the space takes nothing more in this round
+  private async pushChunk(spaceId: string, chunk: OutboxRow[]): Promise<boolean> {
     try {
       await this.backend.push(spaceId, this.clientId, chunk);
       await this.store.outboxDelete(chunk.map((o) => o.opId));
       this.pushed += chunk.length;
+      return true;
     } catch (err) {
       // 413: the request outgrew what the server or a proxy before it takes — the same ops fit in smaller pushes
       if (!(err instanceof SyncHttpError) || (err.status !== 400 && err.status !== 413)) throw err;
+      if (err.limit?.code === SPACES_TOTAL) {
+        await this.parkSpace(spaceId, err.limit.code);
+        return false;
+      }
       if (chunk.length === 1) {
-        const op = chunk[0];
-        const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as OutboxRow[] | undefined) ?? [];
-        await this.store.metaPut(parkedKey(spaceId), [...parked, op].slice(-500));
-        await this.store.outboxDelete([op.opId]);
-        reportError('sync', new Error(`server rejected op (${err.status}), parked: entity=${op.entity} entityId=${String(op.entityId).slice(0, 140)} space=${spaceId}`));
-        return;
+        await this.park(spaceId, chunk[0], err);
+        return true;
       }
       const mid = Math.ceil(chunk.length / 2);
-      await this.pushChunk(spaceId, chunk.slice(0, mid));
-      await this.pushChunk(spaceId, chunk.slice(mid));
+      return (await this.pushChunk(spaceId, chunk.slice(0, mid))) && this.pushChunk(spaceId, chunk.slice(mid));
     }
+  }
+
+  private async park(spaceId: string, op: OutboxRow, err: SyncHttpError): Promise<void> {
+    const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+    // no cut-off: a refused change is the person's data, and the Sync page counts and lists every one
+    await this.store.metaPut(parkedKey(spaceId), [...parked, err.limit ? { ...op, refusedFor: err.limit.code } : op]);
+    await this.store.outboxDelete([op.opId]);
+    // a limit is the server's rule working, and its log says so; anything else may be a rule that is wrong
+    // the kind and the answer are enough to find the server rule: a row's or space's id is the person's
+    if (!err.limit) reportError('sync', new Error(`server rejected op (${err.status}), parked: entity=${op.entity}`));
+  }
+
+  private async refusedAtBirth(spaceId: string): Promise<boolean> {
+    const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+    return parked.some((op) => op.refusedFor === SPACES_TOTAL);
+  }
+
+  // nothing of a space past the person's count is taken: its whole queue is kept aside at once, not change by change
+  private async parkSpace(spaceId: string, code: string): Promise<void> {
+    const queued = await this.store.outboxBySpace(spaceId);
+    await this.store.transact(['outbox', 'meta'], async (tx) => {
+      const parked = ((await tx.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+      await tx.metaPut(parkedKey(spaceId), [...parked, ...queued.map((op) => ({ ...op, refusedFor: code }))]);
+      await tx.outboxDelete(queued.map((op) => op.opId));
+    });
   }
 
   /** once per app session, parked ops are offered back to the server: a fixed validator accepts them */
@@ -420,22 +469,31 @@ export class SyncEngine {
   private async retryParked(spaceId: string): Promise<void> {
     if (this.parkedRetried.has(spaceId)) return;
     this.parkedRetried.add(spaceId);
-    const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as OutboxRow[] | undefined) ?? [];
+    const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
     if (!parked.length) return;
-    const stillParked: OutboxRow[] = [];
+    const stillParked: ParkedRow[] = [];
     for (const [i, op] of parked.entries()) {
       try {
-        await this.backend.push(spaceId, this.clientId, [op]);
+        await this.backend.push(spaceId, this.clientId, [sendable(op)]);
       } catch (err) {
         stillParked.push(op);
         // #306: 403 = the space denies us as a whole (read-only role or lost membership): the rest would fail identically
-        if (err instanceof SyncHttpError && err.status === 403) {
+        // a 429 = later, and a space past the count = not at all, for the rest as much as for this one
+        if (err instanceof SyncHttpError && (err.status === 403 || err.status === 429 || err.limit?.code === SPACES_TOTAL)) {
           stillParked.push(...parked.slice(i + 1));
           break;
         }
       }
     }
     if (stillParked.length !== parked.length) await this.store.metaPut(parkedKey(spaceId), stillParked);
+  }
+
+  /** asked for on the Sync page: every space offers its refused changes again in a round of their own; true when it reached its end */
+  async retryRefused(): Promise<boolean> {
+    // cleared only once the round in flight is over: it may already have passed a space
+    while (this.inFlight) await this.inFlight;
+    this.parkedRetried.clear();
+    return this.catchUp();
   }
 
   /** what leaves for a space before its pull; a 403 on the push means write access is gone */
@@ -445,10 +503,16 @@ export class SyncEngine {
       await this.undoUnsaved(spaceId);
       return { queued: 0, writeDenied: false };
     }
+    // the queue waits for the time the server named; the pull goes on
+    if (this.heldFor(spaceId)) return { queued: 0, writeDenied: false };
     await this.retryParked(spaceId);
     try {
       return { queued: await this.pushOutbox(spaceId, round), writeDenied: false };
     } catch (err) {
+      if (err instanceof SyncHttpError && err.status === 429 && err.limit) {
+        this.hold(spaceId, err as SyncHttpError & { limit: { code: string } });
+        return { queued: 0, writeDenied: false };
+      }
       // a scope's link names a space the server has not seen yet: the queue waits for the round that brings it
       if (err instanceof SyncHttpError && err.status === 409 && err.reason === SPACE_UNBORN) return { queued: 0, writeDenied: false, unborn: true };
       if (!(err instanceof SyncHttpError) || err.status !== 403) throw err;
@@ -465,6 +529,8 @@ export class SyncEngine {
       const { queued, writeDenied, unborn } = await this.pushPhase(spaceId, round);
       // a scope the server may not hold yet refuses its pull, and a refused pull would purge the queue that births it
       if (unborn) return;
+      // the same for a space the server would not create, or not yet: a refused pull would purge it and its changes
+      if (head === undefined && (this.heldFor(spaceId) || (await this.refusedAtBirth(spaceId)))) return;
 
       // an undo waits for the server's values from the START, never the cursor: another tab or the worker may stamp it past them
       const undoing = !!(await this.store.metaGet(undoKey(spaceId)));
@@ -494,7 +560,9 @@ export class SyncEngine {
       async (push) => {
         const outbox = await this.store.outboxBySpace(spaceId);
         push.setAttribute('sync.ops', outbox.length);
-        for (const chunk of pushChunks(outbox)) await this.pushChunk(spaceId, chunk);
+        for (const chunk of pushChunks(outbox)) {
+          if (!(await this.pushChunk(spaceId, chunk))) break;
+        }
         return outbox.length;
       },
       undefined,
@@ -532,21 +600,21 @@ export class SyncEngine {
     const space = await this.store.get('space', spaceId);
     // a feed has no space row: the notice names the account another member shares through it
     const accountName = space ? undefined : (await this.store.bySpace('account', spaceId)).find((a) => a.deleted === 0)?.name;
-    await this.store.transact([...entitiesOf(rows), 'outbox', 'meta'], async () => {
+    await this.store.transact([...entitiesOf(rows), 'outbox', 'meta'], async (tx) => {
       for (const key of rows) {
         const [entity, entityId] = splitRowKey(key);
-        const row = (await this.store.get(entity, entityId)) as (Record<string, unknown> & SyncEnvelope & { id: string }) | undefined;
-        if (row) await this.store.put(entity, unstampWrites(row, own));
+        const row = (await tx.get(entity, entityId)) as (Record<string, unknown> & SyncEnvelope & { id: string }) | undefined;
+        if (row) await tx.put(entity, unstampWrites(row, own));
       }
-      await this.store.outboxDelete(queued.map((o) => o.opId));
-      await this.store.metaDelete(parkedKey(spaceId));
-      await this.store.metaDelete(cursorKey(spaceId));
+      await tx.outboxDelete(queued.map((o) => o.opId));
+      await tx.metaDelete(parkedKey(spaceId));
+      await tx.metaDelete(cursorKey(spaceId));
       // a snapshot cut short would go on at the page it stopped: the rows before it would keep their unstamped fields
-      await this.store.metaDelete(snapshotKey(spaceId));
-      await this.store.metaPut(undoKey(spaceId), [...new Set([...pending, ...rows])]);
+      await tx.metaDelete(snapshotKey(spaceId));
+      await tx.metaPut(undoKey(spaceId), [...new Set([...pending, ...rows])]);
       // counted by row: one change of the person is several ops, and the app's own passes queued ops too
       if (rows.length > 0) {
-        await noteUnsavedUndone(this.store, { spaceId, spaceName: space?.name ?? '', ...(accountName ? { accountName } : {}), count: rows.length });
+        await noteUnsavedUndone(tx, { spaceId, spaceName: space?.name ?? '', ...(accountName ? { accountName } : {}), count: rows.length });
       }
     });
     return true;
@@ -556,16 +624,16 @@ export class SyncEngine {
   private async settleUndo(spaceId: string): Promise<void> {
     const rows = (await this.store.metaGet(undoKey(spaceId)))?.value as string[] | undefined;
     if (!rows) return;
-    await this.store.transact([...entitiesOf(rows), 'meta'], async () => {
+    await this.store.transact([...entitiesOf(rows), 'meta'], async (tx) => {
       for (const key of rows) {
         const [entity, entityId] = splitRowKey(key);
-        const row = (await this.store.get(entity, entityId)) as (Record<string, unknown> & SyncEnvelope & { id: string }) | undefined;
+        const row = (await tx.get(entity, entityId)) as (Record<string, unknown> & SyncEnvelope & { id: string }) | undefined;
         if (!row) continue;
         const kept = dropUnstamped(row);
-        if (kept) await this.store.put(entity, kept);
-        else await this.store.deleteRow(entity, entityId);
+        if (kept) await tx.put(entity, kept);
+        else await tx.deleteRow(entity, entityId);
       }
-      await this.store.metaDelete(undoKey(spaceId));
+      await tx.metaDelete(undoKey(spaceId));
     });
   }
 

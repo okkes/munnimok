@@ -3,57 +3,72 @@ import type { ReactNode } from 'react';
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { leftoverCat, picksSpread, picksStand, receiptLines, suggestedPicks, txMoneyOf } from '@/domain/receiptCats';
+import { leftoverCat, picksSpread, picksStandAll, receiptLines, suggestedPicks, txMoneyOf, unpricedLines } from '@/domain/receiptCats';
 import type { TxMoney } from '@/domain/receiptCats';
-import { foreignTotal } from '@/domain/storeReceipts';
+import { foreignTotal, inOtherCurrency, knownTotal } from '@/domain/storeReceipts';
 import { withCats } from '@/domain/reviewDraft';
 import type { ReviewDraft } from '@/domain/reviewDraft';
 import type { ReceiptPick, ReceiptRow, TxSplitCat } from '@/db/types';
 import { useLang } from '@/i18n';
 import type { Catalog } from '@/features/categories/useCategories';
 import { ReceiptCatsSheet } from '@/features/shopping/ReceiptCatsSheet';
-import { photoGoes } from '@/features/shopping/ReceiptSection';
+import type { CatsPicks, CatsReceipt } from '@/features/shopping/ReceiptCatsSheet';
+import { photoGoes, receiptWho } from '@/features/shopping/ReceiptSection';
 import { Icon } from '@/ui/Icon';
 import type { ReceiptFiled } from './useReceiptFiled';
+
+/** the lines' filing stands while its receipts are on the card: those shown, or — between the card's two reads while they
+ *  change hands — those the card holds; a person's pick of other receipts, or of none, lets it go */
+export const keepsFiling = (filedOn: readonly string[], receipts: readonly Pick<ReceiptRow, 'id'>[], holds: (receiptId: string) => boolean): boolean =>
+  receipts.length > 0
+    ? receipts.length === filedOn.length && receipts.every((receipt) => filedOn.includes(receipt.id))
+    : filedOn.every((receiptId) => holds(receiptId));
 
 const largest = (entries: readonly TxSplitCat[]): TxSplitCat => entries.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), entries[0]);
 
 /** mounted only while open: the card need not keep the sheet's state */
 function LinesSheet({
-  receipt,
+  shown,
   currency,
   money,
-  initial,
+  initialOf,
   cats,
   onClose,
   onApply,
 }: Readonly<{
-  receipt: ReceiptRow;
+  shown: readonly ReceiptRow[];
   currency: string;
   money: TxMoney;
-  initial: readonly ReceiptPick[];
+  initialOf: (receiptId: string) => readonly ReceiptPick[];
   cats: Catalog;
   onClose: () => void;
-  onApply: (picks: ReceiptPick[]) => void;
+  onApply: (groups: CatsPicks[]) => void;
 }>) {
-  const suggestions = useMemo(() => {
+  const { t } = useLang();
+  const receipts = useMemo((): CatsReceipt[] => {
     const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-    return new Map(suggestedPicks(receipt, known).map((pick) => [pick.line, pick.catId]));
-  }, [receipt, cats]);
+    return shown.map((receipt) => ({
+      key: receipt.id,
+      header: { who: receiptWho(receipt, t), date: receipt.date, totalCents: knownTotal(receipt), totalSure: receipt.totalSure },
+      items: receipt.items,
+      lineCats: receipt.lineCats,
+      receiptCents: foreignTotal(receipt, currency),
+      initial: initialOf(receipt.id),
+      suggestions: new Map(suggestedPicks(receipt, known).map((pick) => [pick.line, pick.catId])),
+    }));
+    // initialOf is read as it stands when the sheet mounts: the sheet owns its lines while open
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown, cats, currency, t]);
   return (
     <ReceiptCatsSheet
       open
       onOpenChange={(next) => {
         if (!next) onClose();
       }}
-      items={receipt.items}
-      lineCats={receipt.lineCats}
-      receiptCents={foreignTotal(receipt, currency)}
+      receipts={receipts}
       currency={currency}
       netCents={money.netCents}
       settledCents={money.settledCents}
-      initial={initial}
-      suggestions={suggestions}
       onApply={onApply}
     />
   );
@@ -75,9 +90,13 @@ export function useReviewReceiptLines(args: {
   /** what the lines refine: the person's staged draft, else the card's own */
   base: ReviewDraft | null;
   staged: ReviewDraft | null;
-  receipt: ReceiptRow | null;
-  /** the receipt attached now, with the picks it holds for this payment */
-  entry: ReceiptEntry | null | undefined;
+  /** #806: the receipts the card holds once confirmed as it stands */
+  receipts: readonly ReceiptRow[];
+  /** the receipts attached now, with the picks each holds for this payment */
+  entries: readonly ReceiptEntry[];
+  /** #802: the receipt is this card's — suggested, being attached or attached — even while the card's own read of it
+   *  has not caught up: a filing made on it stays */
+  holds: (receiptId: string) => boolean;
   autoFiled: ReceiptFiled | null;
   /** the settled slice a spread keeps aside, re-attached on stage */
   settledEntry: TxSplitCat | undefined;
@@ -88,28 +107,41 @@ export function useReviewReceiptLines(args: {
   /** the filing replaces what was staged by hand before it */
   onFiled: () => void;
 }): ReviewReceiptLines {
-  const { tx, receipt, entry } = args;
+  const { tx, receipts, entries } = args;
   const { t } = useLang();
   const [open, setOpen] = useState(false);
   // the draft the lines refined stays with them: reopened, the sheet leaves the rest where it left it the first time
-  const [filedState, setFiledState] = useState<{ filed: ReceiptFiled; base: ReviewDraft } | null>(null);
+  const [filedState, setFiledState] = useState<{ filed: ReceiptFiled; base: ReviewDraft; receipts: readonly ReceiptRow[] } | null>(null);
 
-  const handFiled = !args.staged && filedState && filedState.filed.receiptId === receipt?.id ? filedState.filed : null;
-  const base = handFiled && filedState ? filedState.base : args.base;
+  const kept = !args.staged && filedState && keepsFiling(filedState.filed.sets.map((set) => set.receiptId), receipts, args.holds) ? filedState : null;
+  const handFiled = kept?.filed ?? null;
+  // receipts changing hands (suggested, then attached) are still the ones the lines were picked on
+  const shown = receipts.length > 0 ? receipts : (kept?.receipts ?? []);
+  const base = kept ? kept.base : args.base;
   const money = useMemo(() => txMoneyOf({ amountCents: tx?.amountCents ?? 0, catId: base?.catId, cats: base?.cats }), [tx?.amountCents, base?.catId, base?.cats]);
-  const storedPicks = entry?.data.id === receipt?.id ? entry?.picks?.[tx?.id ?? ''] : undefined;
-  const initial = handFiled?.picks ?? args.autoFiled?.picks ?? (picksStand(storedPicks, receipt?.items, money.held) ? (storedPicks ?? []) : []);
-  const lineCount = useMemo(() => receiptLines(receipt?.items).length, [receipt?.items]);
+  const storedOf = (receiptId: string) => entries.find((one) => one.data.id === receiptId)?.picks?.[tx?.id ?? ''];
+  const stand = picksStandAll(shown.map((receipt) => ({ picks: storedOf(receipt.id), items: receipt.items })), money.held);
+  const filedSets = handFiled?.sets ?? args.autoFiled?.sets;
+  const initialOf = (receiptId: string): readonly ReceiptPick[] => {
+    if (filedSets) return filedSets.find((set) => set.receiptId === receiptId)?.picks ?? [];
+    return stand ? (storedOf(receiptId) ?? []) : [];
+  };
+  // a line without its price counts: it takes a typed amount
+  const lineCount = useMemo(() => shown.reduce((sum, receipt) => sum + receiptLines(receipt.items).length + unpricedLines(receipt.items).length, 0), [shown]);
+  // several receipts are read together only in the payment's own currency
+  const oneMoney = shown.length === 1 || shown.every((receipt) => !inOtherCurrency(receipt, tx?.currency));
   const files =
-    args.mayFile && !args.base?.splits?.length && !!tx && !!base && !!receipt && tx.amountCents < 0 && base.txType === 'expense' && !base.linkedAccountId &&
-    lineCount > 0 && money.netCents > 0;
+    args.mayFile && !args.base?.splits?.length && !!tx && !!base && shown.length > 0 && oneMoney && tx.amountCents < 0 && base.txType === 'expense' &&
+    !base.linkedAccountId && lineCount > 0 && money.netCents > 0;
 
-  const apply = (picks: ReceiptPick[]) => {
-    if (!base || !receipt) return;
-    const entries = picksSpread(picks, money.netCents, leftoverCat(picks, args.cats));
-    if (entries.length === 0) return;
-    const full = args.settledEntry ? [...entries, args.settledEntry] : entries;
-    setFiledState({ filed: { draft: { ...withCats(base, full), catId: largest(entries).catId }, picks, receiptId: receipt.id }, base });
+  const apply = (groups: CatsPicks[]) => {
+    if (!base || shown.length === 0) return;
+    const picks = groups.flatMap((group) => group.picks);
+    const spread = picksSpread(picks, money.netCents, leftoverCat(picks, args.cats));
+    if (spread.length === 0) return;
+    const full = args.settledEntry ? [...spread, args.settledEntry] : spread;
+    const sets = groups.map((group) => ({ receiptId: group.key, picks: group.picks }));
+    setFiledState({ filed: { draft: { ...withCats(base, full), catId: largest(spread).catId }, sets }, base, receipts: shown });
     args.onFiled();
   };
 
@@ -129,8 +161,8 @@ export function useReviewReceiptLines(args: {
   ) : null;
 
   const sheet =
-    open && files && tx && receipt ? (
-      <LinesSheet receipt={receipt} currency={tx.currency} money={money} initial={initial} cats={args.cats} onClose={() => setOpen(false)} onApply={apply} />
+    open && files && tx ? (
+      <LinesSheet shown={shown} currency={tx.currency} money={money} initialOf={initialOf} cats={args.cats} onClose={() => setOpen(false)} onApply={apply} />
     ) : null;
 
   return {
@@ -138,7 +170,8 @@ export function useReviewReceiptLines(args: {
     door,
     sheet,
     settlePhoto: async () => {
-      if (handFiled && receipt && photoGoes(receipt, args.ops)) await args.ops.removePhoto(receipt);
+      if (!handFiled) return;
+      for (const receipt of shown) if (photoGoes(receipt, args.ops)) await args.ops.removePhoto(receipt);
     },
   };
 }

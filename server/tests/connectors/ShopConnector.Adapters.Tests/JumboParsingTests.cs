@@ -28,27 +28,51 @@ public sealed class JumboParsingTests
         var correct = JumboOrders.ParseSummary(row, Options, Dutch);
         Assert.NotNull(correct);
 
-        Assert.Equal(3113, correct.Total.Value);
-        Assert.Equal("EUR", correct.Total.Currency);
+        Assert.Equal(3113, correct.Total?.Value);
+        Assert.Equal("EUR", correct.Total?.Currency);
 
         // the old default: a silent hundredth is a wrong number no reviewer spots
         var inverted = JumboOrders.ParseSummary(row, Options with { OrderTotalUnit = MoneyUnit.Minor }, Dutch);
         Assert.NotNull(inverted);
-        Assert.Equal(31, inverted.Total.Value);
+        Assert.Equal(31, inverted.Total?.Value);
+    }
+
+    // the unit price only informs: unreadable, it is left out and the line keeps the total it states
+    [Fact]
+    public void A_unit_price_that_cannot_be_read_is_left_out_and_the_line_is_kept()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            FixtureCatalog.Read("jumbo/order-detail.json")
+                .Replace("\"amount\": \"1.29\"", "\"amount\": \"1,29\"", StringComparison.Ordinal));
+
+        var milk = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211").Items[0];
+
+        Assert.Null(milk.UnitPrice);
+        Assert.Equal(258, milk.Total?.Value);
+    }
+
+    // a decimal comma would make the same text 1250 euros
+    [Fact]
+    public void An_order_total_written_as_text_is_read_with_a_decimal_point()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            FixtureCatalog.Read(ListFixture).Replace("\"31.13\"", "\"1.250\"", StringComparison.Ordinal));
+        var row = JumboOrders.Rows(document.RootElement, Options)[0];
+
+        Assert.Equal(125, JumboOrders.ParseSummary(row, Options, Dutch)!.Total?.Value);
+        Assert.Equal(
+            125_000, JumboOrders.ParseSummary(row, Options with { OrderAmountFormat = MoneyFormat.DecimalComma }, Dutch)!.Total?.Value);
     }
 
     // orders are euros, the catalogue is cents; "correcting" the first from the second was the mistake made once
     [Fact]
-    public void The_two_money_conventions_are_declared_and_are_not_the_same()
+    public void Order_amounts_are_declared_in_euros_and_not_in_the_cents_of_the_catalogue()
     {
         var options = new JumboOptions();
 
         Assert.Equal(MoneyUnit.MajorString, options.OrderTotalUnit);
         Assert.Equal(MoneyUnit.MajorString, options.OrderLineUnit);
         Assert.Equal(MoneyUnit.MajorString, options.StoreReceiptUnit);
-
-        // never read by the adapter; recorded because it is where the confusion came from
-        Assert.Equal(MoneyUnit.Minor, options.CataloguePriceUnit);
     }
 
     [Fact]
@@ -112,8 +136,9 @@ public sealed class JumboParsingTests
         Assert.Null(JumboOrders.ParseSummary(JumboOrders.Rows(document.RootElement, Options)[0], Options, Dutch));
     }
 
+    // the order is still a purchase on a day: it is kept, and its total is missing instead of the whole page failing
     [Fact]
-    public void An_order_with_no_stated_total_raises_provider_changed()
+    public void An_order_that_states_no_total_is_kept_without_one()
     {
         var root = JumboFixtures.OrdersFixture();
         JumboFixtures.Orders(root)[0]!.AsObject().Remove("totalToPayMoneyType");
@@ -121,10 +146,11 @@ public sealed class JumboParsingTests
         using var document = Fixture.Reparse(root);
         var row = JumboOrders.Rows(document.RootElement, Options)[0];
 
-        var error = Assert.Throws<ConnectorException>(() => JumboOrders.ParseSummary(row, Options, Dutch));
+        var summary = JumboOrders.ParseSummary(row, Options, Dutch);
 
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
-        Assert.Contains("totalToPayMoneyType", error.Detail, StringComparison.Ordinal);
+        Assert.NotNull(summary);
+        Assert.Equal("90211", summary.OrderId);
+        Assert.Null(summary.Total);
     }
 
     [Fact]
@@ -143,7 +169,7 @@ public sealed class JumboParsingTests
     }
 
     [Fact]
-    public void Malformed_money_raises_provider_changed()
+    public void An_order_total_that_cannot_be_read_is_missing_and_never_a_guess()
     {
         var root = JumboFixtures.OrdersFixture();
         JumboFixtures.Orders(root)[0]!["totalToPayMoneyType"]!.AsObject()["amount"] = "31,1,3";
@@ -151,8 +177,10 @@ public sealed class JumboParsingTests
         using var document = Fixture.Reparse(root);
         var row = JumboOrders.Rows(document.RootElement, Options)[0];
 
-        var error = Assert.Throws<ConnectorException>(() => JumboOrders.ParseSummary(row, Options, Dutch));
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        var summary = JumboOrders.ParseSummary(row, Options, Dutch);
+
+        Assert.NotNull(summary);
+        Assert.Null(summary.Total);
     }
 
     [Fact]
@@ -167,7 +195,7 @@ public sealed class JumboParsingTests
         var summary = JumboOrders.ParseSummary(JumboOrders.Rows(document.RootElement, Options)[0], Options, Dutch);
 
         Assert.NotNull(summary);
-        Assert.Equal(3113, summary.Total.Value);
+        Assert.Equal(3113, summary.Total?.Value);
     }
 
     [Fact]
@@ -182,18 +210,73 @@ public sealed class JumboParsingTests
         Assert.Contains(detail.Items, i => i.Name == "SMALL_ORDER_FEE");
 
         var milk = Assert.Single(detail.Items, i => i.Name == "Jumbo Halfvolle Melk 1L");
-        Assert.Equal(258, milk.Total.Value);
+        Assert.Equal(258, milk.Total?.Value);
         Assert.Equal(2m, milk.Quantity);
         Assert.Equal(129, milk.UnitPrice?.Value);
 
         var deposit = Assert.Single(detail.Items, i => i.Name == "Statiegeld fles");
-        Assert.Equal(30, deposit.Total.Value);          // 2 x 0.15
+        Assert.Equal(30, deposit.Total?.Value);          // 2 x 0.15
 
         Assert.Equal("ideal", detail.Payment.Method);
 
         // no card or IBAN tail in the document: an explicit null tells the consumer its match is weaker
         Assert.Null(detail.Payment.CardLast4);
         Assert.Null(detail.Payment.IbanTail);
+    }
+
+    // what the order paid beside its products says what it is: a deposit is handed back, a fee is no product
+    [Fact]
+    public void A_deposit_is_a_deposit_line_and_a_surcharge_a_fee_line()
+    {
+        using var document = Fixture.Doc("jumbo/order-detail.json");
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211");
+
+        Assert.Equal(ReceiptLineKind.Deposit, Assert.Single(detail.Items, i => i.Name == "Statiegeld fles").Kind);
+        Assert.Equal(ReceiptLineKind.Fee, Assert.Single(detail.Items, i => i.Name == "SMALL_ORDER_FEE").Kind);
+        Assert.Equal(7, detail.Items.Count(i => i.Kind == ReceiptLineKind.Product));
+    }
+
+    // totals.orderDiscounts comes off the whole order, not off one line; left out, the lines stay above the stated total
+    [Fact]
+    public void An_order_wide_discount_is_a_discount_line_and_the_lines_meet_the_stated_total()
+    {
+        using var document = Fixture.Doc("jumbo/order-detail-90305.json");
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90305");
+
+        var discount = Assert.Single(detail.Items, i => i.Kind == ReceiptLineKind.Discount);
+        Assert.Equal(new Money(-250, "EUR"), discount.Total);
+        Assert.Equal("receipt.line.order_discount", discount.Name);
+
+        var receipt = ReceiptFactory.Build(
+            "ses_test", "order-90305", JumboReceipts.Merchant(null),
+            DateTimeOffset.Parse("2026-07-27T00:00:00+02:00", System.Globalization.CultureInfo.InvariantCulture),
+            new Money(1547, "EUR"), detail.Payment, detail.Items);
+        Assert.True(receipt.Reconciled);
+    }
+
+    [Fact]
+    public void No_order_wide_discount_adds_no_line()
+    {
+        using var document = Fixture.Doc("jumbo/order-detail-90118.json");
+
+        Assert.DoesNotContain(
+            JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90118").Items,
+            i => i.Kind == ReceiptLineKind.Discount);
+    }
+
+    [Theory]
+    [InlineData("2,50")]
+    [InlineData("about two")]
+    public void An_order_wide_discount_that_cannot_be_read_is_left_out_and_the_order_still_imports(string stated)
+    {
+        var root = Fixture.Object("jumbo/order-detail-90305.json");
+        root["data"]!["order"]!["totals"]!["orderDiscounts"]!["amount"] = stated;
+
+        using var document = Fixture.Reparse(root);
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90305");
+
+        Assert.DoesNotContain(detail.Items, i => i.Kind == ReceiptLineKind.Discount);
+        Assert.Equal(2, detail.Items.Count);
     }
 
     // a discount is the gap between the two stated prices; promotions[].discount would add a third number to agree with them
@@ -207,7 +290,7 @@ public sealed class JumboParsingTests
         Assert.Equal("Jumbo Kipfilet 500g", discounted.Name);
 
         // 7.99 before, 6.99 after.
-        Assert.Equal(799, discounted.Total.Value);
+        Assert.Equal(799, discounted.Total?.Value);
         Assert.Equal(-100, discounted.Discount!.Amount.Value);
         Assert.Equal("2e halve prijs", discounted.Discount.Label);
 
@@ -247,7 +330,7 @@ public sealed class JumboParsingTests
         var milk = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211").Items[0];
 
         Assert.Null(milk.ProductId);
-        Assert.Equal(258, milk.Total.Value);
+        Assert.Equal(258, milk.Total?.Value);
     }
 
     [Fact]
@@ -292,21 +375,47 @@ public sealed class JumboParsingTests
 
         var receipt = ReceiptFactory.Build(
             "ses_test", "order-90211", JumboReceipts.Merchant(summary.StoreName),
-            summary.PurchasedAt, summary.Total, detail.Payment, detail.Items);
+            summary.PurchasedAt, new ReceiptAmount(ReceiptFactory.Worked(summary.Total, detail.Items), summary.Currency),
+            detail.Payment, detail.Items);
 
         // 32.13 in lines less a 1.00 promotion is the stated 31.13; total from the list, lines from the detail, so a real pair
-        Assert.Equal(3213, detail.Items.Sum(i => i.Total.Value));
-        Assert.Equal(3113, receipt.Total.Value);
+        Assert.Equal(3213, detail.Items.Sum(i => i.Total?.Value));
+        Assert.Equal(3113, receipt.Total?.Value);
         Assert.True(receipt.Reconciled);
     }
 
-    [Fact]
-    public void A_line_with_neither_price_field_raises_provider_changed()
+    // one line without a readable price is a line whose price is missing, kept for its name; never a zero
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("unreadable")]
+    public void A_line_whose_price_cannot_be_read_is_kept_with_the_price_missing(string how)
     {
         var root = Fixture.Object("jumbo/order-detail.json");
         var line = root["data"]!["order"]!["items"]![0]!.AsObject();
-        line.Remove("linePriceExDiscount");
-        line.Remove("linePriceIncDiscount");
+        foreach (var field in new[] { "linePriceExDiscount", "linePriceIncDiscount" })
+        {
+            if (how == "absent") line.Remove(field);
+            else line[field] = new JsonObject { ["amount"] = "1.234,5x", ["currency"] = "EUR" };
+        }
+
+        using var document = Fixture.Reparse(root);
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211");
+
+        var milk = Assert.Single(detail.Items, i => i.Name == "Jumbo Halfvolle Melk 1L");
+        Assert.Equal(((Money?)null, (ReceiptDiscount?)null), (milk.Total, milk.Discount));
+        Assert.Equal(7, detail.Items.Count(i => i.Kind == ReceiptLineKind.Product));
+    }
+
+    // no line of the order states a price: that is the document moving, not a basket of unknown prices
+    [Fact]
+    public void An_order_none_of_whose_lines_states_a_price_raises_provider_changed()
+    {
+        var root = Fixture.Object("jumbo/order-detail.json");
+        foreach (var line in root["data"]!["order"]!["items"]!.AsArray().OfType<JsonObject>())
+        {
+            line.Remove("linePriceExDiscount");
+            line.Remove("linePriceIncDiscount");
+        }
 
         using var document = Fixture.Reparse(root);
 
@@ -315,6 +424,48 @@ public sealed class JumboParsingTests
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
         Assert.Contains("linePriceExDiscount", error.Detail, StringComparison.Ordinal);
+    }
+
+    // a deposit states a unit price and a count, no line total: the multiplied total says it is worked out; a deposit or a
+    // surcharge whose amount cannot be read keeps its name with the price missing
+    [Fact]
+    public void A_deposit_s_total_is_worked_out_and_an_unreadable_charge_keeps_its_name()
+    {
+        var root = Fixture.Object("jumbo/order-detail.json");
+        var items = root["data"]!["order"]!["items"]!.AsArray();
+        var unread = new JsonObject { ["amount"] = "1.234,5x", ["currency"] = "EUR" };
+        items[1]!["deposits"] = new JsonArray(new JsonObject { ["quantity"] = 1, ["unitPrice"] = unread.DeepClone(), ["description"] = "Statiegeld krat" });
+        items[1]!["surcharges"] = new JsonArray(new JsonObject { ["type"] = "BAG_FEE", ["value"] = unread.DeepClone() });
+
+        using var document = Fixture.Reparse(root);
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211");
+
+        var bottle = Assert.Single(detail.Items, i => i.Name == "Statiegeld fles");
+        Assert.Equal((30L, true), (bottle.Total?.Value ?? 0, bottle.TotalIsDerived));
+        Assert.Null(Assert.Single(detail.Items, i => i.Name == "Statiegeld krat").Total);
+        Assert.Null(Assert.Single(detail.Items, i => i.Name == "BAG_FEE").Total);
+    }
+
+    // made-up count: no recording holds a deposit this large
+    [Fact]
+    public void A_deposit_whose_worked_out_total_is_too_large_to_be_an_amount_keeps_its_name_without_one()
+    {
+        var root = Fixture.Object("jumbo/order-detail.json");
+        var items = root["data"]!["order"]!["items"]!.AsArray();
+        items[1]!["deposits"] = new JsonArray(new JsonObject
+        {
+            ["quantity"] = 1000000000000000000L,
+            ["unitPrice"] = new JsonObject { ["amount"] = "0.25", ["currency"] = "EUR" },
+            ["description"] = "Statiegeld krat",
+        });
+
+        using var document = Fixture.Reparse(root);
+        var detail = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90211");
+
+        var crate = Assert.Single(detail.Items, i => i.Name == "Statiegeld krat");
+        Assert.Null(crate.Total);
+        Assert.False(crate.TotalIsDerived);
+        Assert.Equal(25, crate.UnitPrice?.Value);
     }
 
     [Fact]

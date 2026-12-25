@@ -2,6 +2,8 @@ import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
 import { knownCents } from '@/lib/money';
 import { decodeHlc } from '@/sync/hlc';
 import { isRetiredDefault } from './defaultAccounts';
+import { sumIn } from './fx';
+import type { RateBook } from './fx';
 import { nextDueDate } from './recurring';
 
 // loans v2: the liability ACCOUNT is the debt: its balance is the remaining truth and the story fields live on it;
@@ -30,7 +32,7 @@ export const hasNoFixedPayment = (loan: Pick<AccountRow, 'paymentCents'>): boole
 /** remaining owed: the account's balance is the truth (stored negative →
  *  owed is its magnitude); an overpaid card sits at 0 owed */
 export function loanRemainingCents(account: Pick<AccountRow, 'balanceCents'>): number {
-  return Math.max(0, -account.balanceCents);
+  return Math.max(0, -knownCents(account.balanceCents));
 }
 
 /** #697: the calendar year a loan was marked paid off, read from the clock its `archived` field was last written with —
@@ -87,46 +89,6 @@ export function loanProgress(account: Pick<AccountRow, 'originalCents'>, remaini
 export function paymentsPerYear(every?: RecurringEvery, everyN?: number): number {
   const base = { week: 52, month: 12, year: 1 }[every ?? 'month'];
   return base / Math.max(1, everyN ?? 1);
-}
-
-export interface PayoffProjection {
-  months: number;
-  endMonth: string;
-  totalInterestCents: number;
-}
-
-const MAX_STEPS = 2600; // 50 years of weekly payments — beyond that the payment isn't working
-
-/** the period follows the loan's cadence; null when there is no payment or it does not beat the interest */
-export function projectPayoff(
-  remainingCents: number,
-  paymentCents: number | undefined,
-  interestPctYear: number | undefined,
-  today: string,
-  perYear = 12,
-): PayoffProjection | null {
-  if (!paymentCents || paymentCents <= 0 || remainingCents <= 0 || perYear <= 0) return null;
-  const periodRate = (interestPctYear ?? 0) / 100 / perYear;
-  let balance = remainingCents;
-  let totalInterest = 0;
-  let steps = 0;
-  const maxSteps = Math.min(MAX_STEPS, Math.ceil(perYear * 50));
-  while (balance > 0 && steps < maxSteps) {
-    const interest = Math.round(balance * periodRate);
-    if (paymentCents <= interest) return null;
-    totalInterest += interest;
-    balance = balance + interest - paymentCents;
-    steps++;
-  }
-  if (balance > 0) return null;
-  const months = Math.max(1, Math.round((steps * 12) / perYear));
-  const [y, m] = today.split('-').map(Number);
-  const end = new Date(y, m - 1 + months, 1);
-  return {
-    months,
-    endMonth: `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}`,
-    totalInterestCents: totalInterest,
-  };
 }
 
 export interface PaymentEstimate {
@@ -195,14 +157,24 @@ export function monthlyPaymentCents(loan: Pick<AccountRow, 'paymentCents' | 'pay
 }
 
 export interface DebtsOverview {
-  totalOwedCents: number;
-  totalMonthlyCents: number;
+  /** what is owed and paid a month, per currency, each in its own */
+  byCurrency: { currency: string; owedCents: number; monthlyCents: number }[];
+  /** the totals in the space's currency at the latest rates; a currency without a rate is missing, never added */
+  owed: ReturnType<typeof sumIn>;
+  monthly: ReturnType<typeof sumIn>;
 }
 
-export function debtsOverview(loans: readonly AccountRow[]): DebtsOverview {
+export function debtsOverview(loans: readonly AccountRow[], to: string, book: RateBook): DebtsOverview {
   const active = loans.filter((a) => a.deleted === 0 && a.archived !== 1 && isDebtTracked(a));
-  return {
-    totalOwedCents: active.reduce((sum, a) => sum + loanRemainingCents(a), 0),
-    totalMonthlyCents: active.reduce((sum, a) => sum + monthlyPaymentCents(a), 0),
-  };
+  const groups = new Map<string, { owedCents: number; monthlyCents: number }>();
+  for (const loan of active) {
+    const currency = (loan.currency || to).trim().toUpperCase();
+    const group = groups.get(currency) ?? { owedCents: 0, monthlyCents: 0 };
+    groups.set(currency, { owedCents: group.owedCents + loanRemainingCents(loan), monthlyCents: group.monthlyCents + monthlyPaymentCents(loan) });
+  }
+  const byCurrency = [...groups.entries()].map(([currency, sums]) => ({ currency, ...sums }));
+  byCurrency.sort((a, b) => a.currency.localeCompare(b.currency));
+  const totalOf = (field: 'owedCents' | 'monthlyCents') =>
+    sumIn(byCurrency.map((group) => ({ money: { cents: group[field], currency: group.currency }, on: 'latest' })), to, book);
+  return { byCurrency, owed: totalOf('owedCents'), monthly: totalOf('monthlyCents') };
 }

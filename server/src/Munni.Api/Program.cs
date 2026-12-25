@@ -34,8 +34,12 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 builder.Services.AddMemoryCache();
 builder.Services.AddValidatorsFromAssemblyContaining<Program>(ServiceLifetime.Singleton);
 builder.Services.AddSingleton<SpaceEventBroadcaster>();
+// what one person may put on the sync server, and the day's count of it (Sync/SyncLimits.cs)
+builder.Services.AddSingleton(SyncLimits.From(builder.Configuration));
+builder.Services.AddSingleton<SyncUsage>();
 // the account's full cleanup, party-side consents first (its optional services resolve to null where absent)
 builder.Services.AddScoped<Munni.Api.Social.AccountDeletion>();
+builder.Services.AddHostedService<Munni.Api.Social.AccountErasureService>();
 
 builder.Services.AddOpenApi();
 
@@ -96,12 +100,7 @@ builder.Services.AddHttpClient(QuoteEndpoints.CoinGeckoClientName, client =>
     client.Timeout = TimeSpan.FromSeconds(8);
 });
 
-builder.Services.AddHttpClient(RatesEndpoints.EcbClientName, client =>
-{
-    client.BaseAddress = new Uri("https://www.ecb.europa.eu"); // NOSONAR(S1075) vendor API base
-    // the full-history file is a few MB — allow it time on slow links
-    client.Timeout = TimeSpan.FromSeconds(30);
-});
+builder.Services.AddRates(builder.Configuration);
 
 var logosEnabled = LogoEndpoints.Usable(builder.Configuration["Logos:SecretKey"], builder.Configuration["Logos:PublicToken"]);
 if (logosEnabled)
@@ -142,7 +141,8 @@ if (imageSearchEnabled)
         .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 }
 
-if (builder.Configuration.GetValue<bool>("Auth:TestMode"))
+var headerIdentities = TestAuthMode.Enabled(builder.Configuration);
+if (headerIdentities)
 {
     builder.Services
         .AddAuthentication(TestAuthHandler.SchemeName)
@@ -192,6 +192,7 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
 builder.Services.AddApiRateLimits(builder.Configuration);
 
 var app = builder.Build();
+if (headerIdentities) app.Logger.LogWarning("Auth:TestMode is on: every identity comes from request headers and no rate limit applies");
 
 if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
 {
@@ -207,6 +208,15 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await NeedsReviewRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // reserved-row repair (#508): untracked reserved rows go to a connection that settles them, once per database
     await Munni.Api.Connectors.ReservedRowRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // registry debts written above zero are turned below it, where the app reads a debt; once per database
+    await Munni.Api.Connectors.RegistryDebtSignRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // a hand-kept account's balance becomes an opening plus its own rows, written as every device writes it; once per
+    // database, before any client of this protocol can add a row to such an account
+    await ManualOpeningFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    await MinorUnitFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #820: a counter entry two spaces hold under one id becomes an entry of each; after the folds above, which read
+    // the rows as every app of that protocol held them
+    await SharedMintFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // receipt-file repair (#630): photos and invoices leave the receipts that held them, once per database
     await ReceiptFileSplit.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #653: the catalog's groceries main — a merged sub is replaced, and what listed the old main keeps what it counted
@@ -238,6 +248,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await ReceiptLineCatsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #734: invoices that came after their receipt were filed, but the receipt never named them, once per database
     await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // a reader model chosen by name moves to its successor, once per database
+    await ReaderModelFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
 }
 
 // the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it
@@ -279,6 +291,8 @@ app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs
     // so clients compare both directions before syncing and refuse a mismatch
     protocol = ApiProtocol.Version,
     minClientProtocol = ApiProtocol.MinClient,
+    // the newest day the rates table holds: a fill that stopped shows from outside
+    ratesDay = await RatesEndpoints.NewestDayTextAsync(db, ct),
     capabilities = new
     {
         testAuth = app.Configuration.GetValue<bool>("Auth:TestMode"),

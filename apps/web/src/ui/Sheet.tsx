@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } fr
 import { createPortal } from 'react-dom';
 import type { ReactNode } from 'react';
 import { Sheet as ModalSheet, type SheetRef } from 'react-modal-sheet';
+import { useRouter, type AnyRouter } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import { isMinaSheetGuarded } from '@/features/mina/lock';
 // desktop ruling: at lg a sheet renders as a centered dialog, with the page still visible around it
 import { useLgViewport as usePanelMode } from '@/lib/viewport';
 import { isIOS, isNativeApp } from '@/lib/platform';
 import { Button } from './Button';
+import { sheetHistory } from './sheetHistory';
 
 /** `full` is the whole screen bar the status bar (the streamed login needs every pixel); on desktop the dialog's ceiling */
 /** `long` is a form with many fields: that same height on a phone, while its desktop dialog still grows with the content */
@@ -357,6 +359,8 @@ interface SheetProps {
   // (its stop at the sheet body killed the streamed page's taps once the keyboard reveal scrolled the sheet)
   // the host offers its own close; backdrop and Escape still dismiss
   dragLock?: boolean;
+  /** false: no history entry of its own, for a sheet that already is a step (a search parameter, a route, its own entry) or must not be one */
+  historyEntry?: boolean;
 }
 
 // controls with their own gesture (slider, picker, data-sheet-no-drag) and scrollers not at their top keep it
@@ -501,7 +505,7 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAc
 
 // the one shared bottom sheet; never build inline overlays
 // react-modal-sheet replaced vaul: its gesture capture cancelled inputs mid-typing
-export function Sheet({ open, onOpenChange, title, titleAction, header, children, size, height, footer, dirty, busyNote, wide, fitWindow, steady, dragLock }: Readonly<SheetProps>) {
+export function Sheet({ open, onOpenChange, title, titleAction, header, children, size, height, footer, dirty, busyNote, wide, fitWindow, steady, dragLock, historyEntry = true }: Readonly<SheetProps>) {
   const { t } = useLang();
   const full = size === 'full';
   const fillsPhone = full || size === 'long';
@@ -539,18 +543,20 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
     setHidden(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirty]);
-  const requestDismiss = () => {
+  /** false when the sheet stays open: the tutorial holds it, work is in flight, or the "discard?" ask comes up */
+  const requestDismiss = (): boolean => {
     // the tutorial locks only the ROOT sheet: a nested picker must stay dismissible or the user is trapped one level down
-    if (isMinaSheetGuarded() && depth === 0) return;
+    if (isMinaSheetGuarded() && depth === 0) return false;
     if (busyNote) {
       flashBusy();
-      return;
+      return false;
     }
     if (dirty) {
       setConfirmDiscard(true);
-      return;
+      return false;
     }
     onOpenChange(false);
+    return true;
   };
   useEffect(() => {
     if (!open) return;
@@ -582,6 +588,14 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
   // the lib does no keyboard dismissal: Escape closes the TOP sheet
   const requestRef = useRef(requestDismiss);
   requestRef.current = requestDismiss;
+  // back (the button, the mouse's, a gesture, the Android key) closes the top sheet through the backdrop's path;
+  // outside a router (a component rendered alone) there is no history to own an entry in
+  const router: AnyRouter | undefined = useRouter({ warn: false });
+  const routerHistory = router?.history;
+  useEffect(() => {
+    if (!open || !routerHistory || !historyEntry) return;
+    return sheetHistory(routerHistory).opened(() => requestRef.current());
+  }, [open, routerHistory, historyEntry]);
   useEffect(() => {
     if (!open || panel || isLocked) return;
     const onKey = (e: KeyboardEvent) => {

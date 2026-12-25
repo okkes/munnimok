@@ -1,86 +1,29 @@
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { receiptLinkId } from '@/domain/feedIds';
-import { answeredItems } from '@/domain/receiptLineCats';
+import { deleteReceipt } from './receiptFiles';
+import { isLinkedTo, isSpaceOwn, linkedReceipts, linkedTxIds, naming, shownReceipt } from './receiptLinkRows';
+import type { ReceiptRef } from './receiptLinkRows';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
-import type { LinkedReceipt, ReceiptLinkRow, ReceiptPick, ReceiptRow, ShownReceipt, StoreConnLinkRow } from '@/db/types';
+import type { LinkedReceipt, ReceiptLinkRow, ReceiptPick, ReceiptRow, ShownReceipt } from '@/db/types';
+
+export {
+  attachReceiptTo,
+  includedFeeds,
+  isLinkedTo,
+  isSpaceOwn,
+  joinReceipt,
+  linkedReceipts,
+  linkedTxIds,
+  receiptsInSpace,
+  shownReceipt,
+  writeReceiptLink,
+} from './receiptLinkRows';
+export type { ReceiptRef } from './receiptLinkRows';
 
 // #648: a receiptLink names a receipt and holds what the space decided about it; the receipt is read where it lives —
 // a feed the space includes, or the space itself — and a link whose receipt is not there shows nothing
-
-/** the first attachment is `txId`, the others `alsoTxIds`; deduped, empties dropped; no `txId` = attached to nothing */
-export function linkedTxIds(link: Pick<ReceiptLinkRow, 'txId' | 'alsoTxIds'>): string[] {
-  if (!link.txId) return [];
-  return [...new Set([link.txId, ...(link.alsoTxIds ?? [])].filter((id) => !!id))];
-}
-
-export const isLinkedTo = (link: Pick<ReceiptLinkRow, 'txId' | 'alsoTxIds'>, txId: string): boolean => linkedTxIds(link).includes(txId);
-
-/** a receipt the space made itself (a photo taken on a payment): it lives and dies with the space's use of it */
-export const isSpaceOwn = (link: Pick<ReceiptLinkRow, 'spaceId' | 'feedSpaceId'>): boolean => link.feedSpaceId === link.spaceId;
-
-/** which receipt, by where it lives */
-export type ReceiptRef = Pick<ReceiptRow, 'id' | 'spaceId'>;
-
-/** what a link says about which receipt it is; written with every first write, never changed */
-const naming = (receipt: ReceiptRef) => ({ receiptId: receipt.id, feedSpaceId: receipt.spaceId });
-
-/** the feeds a space reads (a connection's receipts, a person's scans), each with the row the space keeps for it */
-export async function includedFeeds(store: StorageBackend, spaceId: string): Promise<Map<string, StoreConnLinkRow>> {
-  const feeds = new Map<string, StoreConnLinkRow>();
-  for (const link of await store.bySpace('storeConnLink', spaceId)) {
-    if (link.deleted === 0 && link.feedSpaceId) feeds.set(link.feedSpaceId, link);
-  }
-  return feeds;
-}
-
-/** a receipt as it is shown and filed by: each line carries the reader's key for it, the same in every space (what a
- *  space makes of the key is its own catalogue's business); in memory only, never written back */
-export function shownReceipt(receipt: ReceiptRow): ShownReceipt {
-  const items = answeredItems(receipt);
-  return items === receipt.items ? receipt : { ...receipt, items: items && [...items] };
-}
-
-/** every receipt a space may put on a payment: its own and those of the feeds it reads; newest first */
-export async function receiptsInSpace(store: StorageBackend, spaceId: string): Promise<ShownReceipt[]> {
-  const rows = await store.bySpace('receipt', spaceId);
-  for (const feedId of (await includedFeeds(store, spaceId)).keys()) rows.push(...(await store.bySpace('receipt', feedId)));
-  return rows.filter((row) => row.deleted === 0).map(shownReceipt).sort((a, b) => b.date.localeCompare(a.date));
-}
-
-export async function writeReceiptLink(
-  repo: Repo,
-  spaceId: string,
-  receipt: ReceiptRef,
-  txId: string | undefined,
-  auto: boolean,
-): Promise<string> {
-  const id = receiptLinkId(spaceId, receipt.id);
-  await repo.upsert('receiptLink', spaceId, id, {
-    ...naming(receipt),
-    txId: txId ?? (null as never), // explicit null clears a stale link
-    // a tombstone revived by this write would keep the attachments it had: a fresh link proves one transaction
-    alsoTxIds: null as never,
-    auto: auto ? 1 : 0,
-    proposedTxId: null as never, // an attachment settles any open proposal
-  });
-  return id;
-}
-
-/** `txId` stays the first attachment, further ones ride `alsoTxIds`; already attached = no-op */
-export async function attachReceiptTo(repo: Repo, spaceId: string, receipt: ReceiptRef, txId: string): Promise<string> {
-  const id = receiptLinkId(spaceId, receipt.id);
-  const link = await repo.store.get('receiptLink', id);
-  if (link?.deleted !== 0 || !link.txId) return writeReceiptLink(repo, spaceId, receipt, txId, false);
-  if (isLinkedTo(link, txId)) return id;
-  await repo.upsert('receiptLink', spaceId, id, {
-    alsoTxIds: [...linkedTxIds(link).filter((other) => other !== link.txId), txId],
-    auto: 0,
-    proposedTxId: null as never,
-  });
-  return id;
-}
 
 const withRejected = (link: Pick<ReceiptLinkRow, 'rejectedTxIds'>, txIds: readonly string[]): string[] => [
   ...new Set([...(link.rejectedTxIds ?? []), ...txIds]),
@@ -91,7 +34,7 @@ const withRejected = (link: Pick<ReceiptLinkRow, 'rejectedTxIds'>, txIds: readon
 export async function releaseLink(repo: Repo, spaceId: string, link: ReceiptLinkRow, txIds: readonly string[]): Promise<void> {
   if (isSpaceOwn(link)) {
     await repo.remove('receiptLink', spaceId, link.id);
-    await repo.remove('receipt', spaceId, link.receiptId);
+    await deleteReceipt(repo, { id: link.receiptId, spaceId });
     return;
   }
   await repo.upsert('receiptLink', spaceId, link.id, {
@@ -160,37 +103,6 @@ export function useProposedMatches(): LinkedReceipt[] | undefined {
   return useQuery(store, async () => (await spaceReceipts(store, spaceId)).filter((l) => !!l.proposedTxId && !l.txId), [spaceId]);
 }
 
-export const joinReceipt = (link: ReceiptLinkRow, stored: ReceiptRow, receipt = shownReceipt(stored)): LinkedReceipt => ({
-  ...link,
-  source: receipt.source,
-  instanceId: receipt.instanceId,
-  date: receipt.date,
-  totalCents: receipt.totalCents,
-  merchant: receipt.merchant,
-  items: receipt.items,
-  lineCats: receipt.lineCats,
-  reconciled: receipt.reconciled,
-  currency: receipt.currency,
-  imageId: receipt.imageId,
-  moreImageIds: receipt.moreImageIds,
-  payment: receipt.payment,
-  documents: receipt.documents,
-  receipt,
-});
-
-/** the links of a space with the receipts they name, newest first; a link whose receipt is gone (or not here yet) is left out */
-export async function linkedReceipts(store: StorageBackend, links: readonly ReceiptLinkRow[]): Promise<LinkedReceipt[]> {
-  const live = links.filter((link) => link.deleted === 0 && !!link.receiptId);
-  if (live.length === 0) return [];
-  const receipts = new Map((await store.getMany('receipt', [...new Set(live.map((link) => link.receiptId))])).map((receipt) => [receipt.id, receipt]));
-  const joined = live.flatMap((link) => {
-    const receipt = receipts.get(link.receiptId);
-    return receipt?.deleted === 0 ? [joinReceipt(link, receipt)] : [];
-  });
-  joined.sort((a, b) => b.date.localeCompare(a.date));
-  return joined;
-}
-
 export async function spaceReceipts(store: StorageBackend, spaceId: string): Promise<LinkedReceipt[]> {
   return linkedReceipts(store, await store.bySpace('receiptLink', spaceId));
 }
@@ -224,18 +136,17 @@ export const linkAsEntry = (link: LinkedReceipt): ReceiptEntry => ({
 
 export const globalAsEntry = (row: ReceiptRow): ReceiptEntry => ({ kind: 'global', data: shownReceipt(row) });
 
-export function useTxReceiptEntry(txId: string | undefined): ReceiptEntry | null | undefined {
+/** #806: every receipt a payment holds, the oldest receipt first, then by id, so the order never moves */
+export async function txReceiptEntries(store: StorageBackend, spaceId: string, txId: string): Promise<ReceiptEntry[]> {
+  const links = (await store.bySpace('receiptLink', spaceId)).filter((l) => l.deleted === 0 && isLinkedTo(l, txId));
+  const joined = await linkedReceipts(store, links);
+  joined.sort((a, b) => a.date.localeCompare(b.date) || a.receiptId.localeCompare(b.receiptId));
+  return joined.map(linkAsEntry);
+}
+
+export function useTxReceiptEntries(txId: string | undefined): ReceiptEntry[] | undefined {
   const { store, spaceId } = useData();
-  return useQuery(
-    store,
-    async () => {
-      if (!txId) return null;
-      const links = (await store.bySpace('receiptLink', spaceId)).filter((l) => l.deleted === 0 && isLinkedTo(l, txId));
-      const [link] = await linkedReceipts(store, links);
-      return link ? linkAsEntry(link) : null;
-    },
-    [spaceId, txId],
-  );
+  return useQuery(store, async () => (txId ? txReceiptEntries(store, spaceId, txId) : []), [spaceId, txId]);
 }
 
 /** #648: how many payments lose their receipt when these receipts go — across every space this device holds */

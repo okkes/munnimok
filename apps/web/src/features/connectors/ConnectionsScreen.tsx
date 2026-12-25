@@ -11,6 +11,7 @@ import {
   mergedRange,
   useConnectionOps,
   useConnections,
+  useEndedConnections,
   useConnectorAccounts,
   useFetchedRanges,
   useLiveConnectionIds,
@@ -39,6 +40,7 @@ import { connectorApi } from './api';
 import { usePendingLogins } from './pendingLogins';
 import type { PendingLogin } from './pendingLogins';
 import { ConnectionSheet } from './ConnectionSheet';
+import { EndedConnections } from './EndedConnections';
 import { JoinAccountSheet } from './JoinAccountSheet';
 import { rangeLine } from './ConnectionReceiptsScreen';
 import { RESULT_TTL_MS, resultStillFresh, useSyncActivity } from './syncActivity';
@@ -197,6 +199,7 @@ export function ConnectionHub({
   const router = useRouter();
   const { store, spaceId } = useData();
   const connections = useConnections();
+  const endedShops = useEndedConnections();
   const bankAccounts = useConnectorAccounts();
   const ops = useConnectionOps();
   const catalogue = useCatalogue();
@@ -633,13 +636,15 @@ export function ConnectionHub({
           const starting = Object.values(pendingLogins).filter(
             (l) => !known.has(l.connectionId) && (catalogue.byId.get(l.provider)?.kind ?? 'store') === kind,
           );
-          if (rows.length === 0 && starting.length === 0) return null;
+          const endedRows = kind === 'store' ? (endedShops ?? []) : [];
+          if (rows.length === 0 && starting.length === 0 && endedRows.length === 0) return null;
           return (
             <div key={kind}>
               <div className="m-cap mt-4 mb-1 px-1">{t(banks ? 'conn.bankConnections' : captionKey)}</div>
               <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid={`conn-list-${kind}`}>
                 {starting.map(renderPending)}
                 {rows.map(renderCard)}
+                <EndedConnections rows={endedRows} reconnectFor={(row) => signInAgainFor({ meta: row, hasBundle: false })} />
               </div>
             </div>
           );

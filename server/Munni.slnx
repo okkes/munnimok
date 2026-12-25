@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Munni.Api/Munni.Api.csproj" />
+    <Project Path="src/Munni.Currency/Munni.Currency.csproj" />
   </Folder>
   <Folder Name="/src/connectors/">
     <Project Path="src/connectors/Connector.Kit/Connector.Kit.csproj" />

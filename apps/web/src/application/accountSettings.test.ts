@@ -10,6 +10,7 @@ vi.mock('@/app/data', () => ({ useData: () => ({ store: session.store }) }));
 vi.mock('@/app/session', () => ({ readSessionIdentity: () => session.identity }));
 
 const { syncAccountSettings, useAccountSettingsSync, useSettingsArrivals } = await import('./accountSettings');
+const { forgetReceiptSettings, takeOverDeviceSettings } = await import('@/features/shopping/receiptConsent');
 
 interface Entry {
   value: string | null;
@@ -85,7 +86,7 @@ describe('#700: settings follow the account', () => {
     expect(puts).toEqual([]);
 
     localStorage.setItem('munni_theme', 'dark');
-    localStorage.setItem('munni_receipt_auto_read', 'yes');
+    localStorage.setItem('munni_receipt_auto_read:user:sam', 'yes');
     await syncAccountSettings(store, 'sam', clock(1));
     expect(puts).toEqual([{ theme: { value: 'dark', at: at(1).toISOString() }, receiptAutoRead: { value: 'yes', at: at(1).toISOString() } }]);
 
@@ -99,7 +100,7 @@ describe('#700: settings follow the account', () => {
     await syncAccountSettings(store, 'sam', clock(4));
     off();
     expect(localStorage.getItem('munni_theme')).toBe('light');
-    expect(localStorage.getItem('munni_receipt_auto_read')).toBe('yes');
+    expect(localStorage.getItem('munni_receipt_auto_read:user:sam')).toBe('yes');
     expect(arrived).toHaveBeenCalledTimes(1);
     expect(puts).toHaveLength(1);
   });
@@ -209,5 +210,55 @@ describe('#700: settings follow the account', () => {
     const { puts } = account();
     await syncAccountSettings(device(), 'kim', clock(2));
     expect(puts).toEqual([{ theme: { value: 'dark', at: at(2).toISOString() } }]);
+  });
+
+  it('the receipt reader\'s consent is each account\'s own: the next person starts without it, the first gets theirs back', async () => {
+    const { held } = account();
+    const ana = device();
+    await syncAccountSettings(ana, 'ana', clock(0));
+    localStorage.setItem('munni_receipt_ai:user:ana', 'yes');
+    localStorage.setItem('munni_receipt_auto_read:user:ana', 'yes');
+    await syncAccountSettings(ana, 'ana', clock(1));
+    expect(held.receiptAi?.value).toBe('yes');
+    // signed out: nothing of the consent is left on the device
+    forgetReceiptSettings({ kind: 'user', sub: 'ana' });
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('munni_receipt_'))).toEqual([]);
+
+    const { puts: bensPuts } = account();
+    await syncAccountSettings(device(), 'ben', clock(2));
+    expect(bensPuts.flatMap(Object.keys)).not.toContain('receiptAi');
+    expect(localStorage.getItem('munni_receipt_ai:user:ben')).toBeNull();
+
+    // back on the device, the account's own entry returns and the default is never sent over it
+    const { puts: anasPuts } = account(held);
+    await syncAccountSettings(ana, 'ana', clock(3));
+    expect(localStorage.getItem('munni_receipt_ai:user:ana')).toBe('yes');
+    expect(localStorage.getItem('munni_receipt_auto_read:user:ana')).toBe('yes');
+    expect(anasPuts).toEqual([]);
+  });
+
+  it('a consent older builds kept for the whole device goes only to an account whose confirmed entry says the same', async () => {
+    const confirmed = (known: Record<string, string | null>, pending: string[] = []) =>
+      JSON.stringify({ at: Object.fromEntries(Object.keys(known).map((key) => [key, at(0).toISOString()])), known, pending, adopted: true });
+    localStorage.setItem('munni_receipt_ai', 'yes');
+    localStorage.setItem('munni_receipt_auto_read', 'yes');
+    localStorage.setItem('munni_account_settings:ana', confirmed({ receiptAi: 'yes', receiptAutoRead: 'yes' }));
+    // the account says otherwise, or has not confirmed it yet
+    localStorage.setItem('munni_account_settings:ben', confirmed({ receiptAi: 'no', receiptAutoRead: null }));
+    localStorage.setItem('munni_account_settings:cem', confirmed({ receiptAi: 'yes' }, ['receiptAi']));
+
+    takeOverDeviceSettings();
+
+    expect(localStorage.getItem('munni_receipt_ai:user:ana')).toBe('yes');
+    expect(localStorage.getItem('munni_receipt_auto_read:user:ana')).toBe('yes');
+    for (const owner of ['user:ben', 'user:cem', 'demo']) expect(localStorage.getItem(`munni_receipt_ai:${owner}`)).toBeNull();
+    expect(localStorage.getItem('munni_receipt_ai')).toBeNull();
+    expect(localStorage.getItem('munni_receipt_auto_read')).toBeNull();
+
+    // ben gets his own entry back from the account instead of sending the default over it
+    const { puts } = account({ receiptAi: { value: 'no', at: at(0).toISOString() } });
+    await syncAccountSettings(device(), 'ben', clock(1));
+    expect(localStorage.getItem('munni_receipt_ai:user:ben')).toBe('no');
+    expect(puts.flatMap(Object.keys)).not.toContain('receiptAi');
   });
 });

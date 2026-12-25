@@ -1,9 +1,12 @@
 import type { AccountRow, AccountType, RecurringRow, SpaceRow, SpendSetAside, TxView } from '@/db/types';
 import { knownCents } from '@/lib/money';
+import { namedCurrency } from './currency';
 import { debtPaymentCadence, isDebtTracked } from './debts';
 import { periodAt, periodLengthDays } from './planning';
 import type { Period } from './periods';
-import { addDays, cycleMonths, occurrencesBetween } from './recurring';
+import { addDays, cycleMonths, occurrencesBetween, recurringCurrency } from './recurring';
+import { inLens } from './spaceLens';
+import type { SpaceLens } from './spaceLens';
 import { txSliceViews } from './txSlices';
 
 // #541: the balances of the accounts spent from, minus the hard facts (recurring costs and loan payments due before
@@ -177,12 +180,59 @@ export interface SafeToSpend {
   setAsideCents: number;
   cents: number;
   perDayCents: number;
+  /** a balance or a payment in another currency is in the figure, converted */
+  estimated: boolean;
+  /** accounts in another currency without a rate, left out of the figure */
+  missing: string[];
+}
+
+/** null when a figure of its own currency has no rate; an amount the bank does not state stays what it is */
+function amountInLens(cents: number | undefined, currency: string, lens: SpaceLens): number | undefined | null {
+  if (cents === undefined || !Number.isFinite(cents) || cents === 0) return cents;
+  const out = inLens(lens, cents, currency, 'latest');
+  return out.kind === 'noRate' ? null : out.cents;
+}
+
+/** an account's balance and payment in the lens currency at the newest rate; null without a rate */
+function accountInLens(account: AccountRow, lens: SpaceLens): AccountRow | null {
+  if (!namedCurrency(account.currency) || account.currency === lens.currency) return account;
+  const balance = amountInLens(account.balanceCents, account.currency, lens);
+  const payment = amountInLens(account.paymentCents, account.currency, lens);
+  if (balance === null || payment === null) return null;
+  return { ...account, balanceCents: balance ?? account.balanceCents, ...(payment === undefined ? {} : { paymentCents: payment }) };
+}
+
+/** a recurring cost's amount in the lens currency at the newest rate (a cost that names no currency is in the space's,
+ *  which the lens is); null without a rate */
+function recurringInLens(rec: RecurringRow, lens: SpaceLens): { rec: RecurringRow; converted: boolean } | null {
+  const currency = recurringCurrency(rec, lens.currency);
+  if (currency === lens.currency) return { rec, converted: false };
+  const amountCents = amountInLens(rec.amountCents, currency, lens);
+  return amountCents == null ? null : { rec: { ...rec, amountCents }, converted: true };
+}
+
+/** the live costs in the lens currency, the ones without a rate apart, and the ids of those that were converted */
+function costsInLens(recurrings: readonly RecurringRow[], lens: SpaceLens): { priced: RecurringRow[]; unpriced: RecurringRow[]; converted: string[] } {
+  const out = { priced: [] as RecurringRow[], unpriced: [] as RecurringRow[], converted: [] as string[] };
+  for (const own of recurrings) {
+    if (own.deleted !== 0 || own.active !== 1) continue;
+    const lensed = recurringInLens(own, lens);
+    if (lensed === null) {
+      out.unpriced.push(own);
+      continue;
+    }
+    out.priced.push(lensed.rec);
+    if (lensed.converted) out.converted.push(own.id);
+  }
+  return out;
 }
 
 /** null when the space has no account money is spent from at all — nothing honest to say */
 export function safeToSpend(input: {
-  /** the space's accounts, balances already in the ledger currency */
+  /** the space's accounts, each in its own currency */
   accounts: readonly AccountRow[];
+  /** the ledger currency every balance and payment is converted into */
+  lens: SpaceLens;
   space: Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccountIds' | 'spendSetAsides'>;
   recurrings: readonly RecurringRow[];
   txs: readonly TxView[];
@@ -192,9 +242,21 @@ export function safeToSpend(input: {
 }): SafeToSpend | null {
   if (!input.accounts.some(isSpendCandidate)) return null;
   const period = periodAt(input.space, input.today);
-  const accounts = input.accounts.filter((a) => isSpendAccount(a, input.space));
+  const inLedger = input.accounts.map((a) => ({ own: a, lensed: accountInLens(a, input.lens) }));
+  const missing = inLedger
+    .filter(({ own, lensed }) => lensed === null && (isSpendAccount(own, input.space) || (own.deleted === 0 && isDebtTracked(own))))
+    .map(({ own }) => own.id);
+  const counted = inLedger.flatMap(({ lensed }) => (lensed ? [lensed] : []));
+  const accounts = counted.filter((a) => isSpendAccount(a, input.space));
   const balanceCents = accounts.reduce((sum, a) => sum + knownCents(a.balanceCents), 0);
-  const dues = spendDues({ ...input, spendIds: new Set(accounts.map((a) => a.id)), period });
+  const costs = costsInLens(input.recurrings, input.lens);
+  const spendIds = new Set(accounts.map((a) => a.id));
+  const dues = spendDues({ ...input, recurrings: costs.priced, accounts: counted, spendIds, period });
+  // a cost without a rate is named only when it would have come off
+  const unpricedDues = spendDues({ ...input, recurrings: costs.unpriced, accounts: counted, spendIds, period });
+  missing.push(...unpricedDues.filter((due) => due.kind === 'recurring').map((due) => due.id));
+  const foreign = new Set([...counted.filter((a) => namedCurrency(a.currency) && a.currency !== input.lens.currency).map((a) => a.id), ...costs.converted]);
+  const estimated = accounts.some((a) => foreign.has(a.id)) || dues.some((due) => foreign.has(due.id));
   const dueCents = dues.reduce((sum, due) => sum + due.cents, 0);
   const chosen = new Set(input.space.spendSetAsides ?? []);
   const held = input.held;
@@ -202,5 +264,5 @@ export function safeToSpend(input: {
   const setAsideCents = setAsides.reduce((sum, line) => sum + (line.picked ? line.cents : 0), 0);
   const cents = balanceCents - dueCents - setAsideCents;
   const days = periodLengthDays({ start: input.today, end: period.end });
-  return { period, days, accounts, balanceCents, dues, dueCents, setAsides, setAsideCents, cents, perDayCents: Math.floor(cents / days) };
+  return { period, days, accounts, balanceCents, dues, dueCents, setAsides, setAsideCents, cents, perDayCents: Math.floor(cents / days), estimated, missing };
 }

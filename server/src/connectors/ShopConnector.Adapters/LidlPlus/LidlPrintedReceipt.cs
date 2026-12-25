@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
+using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
 using ShopConnector.Adapters.Support;
 
@@ -78,15 +79,17 @@ internal static partial class LidlPrintedReceipt
                 continue;
             }
 
-            if (Total(line.Text) is not { } total) continue;
-
             article = line.ArticleId;
             items.Add(new ReceiptItem
             {
                 Name = line.Description ?? "?",
-                Quantity = Decimal(line.Quantity) ?? 1m,
+                // no count printed is one article; a count that cannot be read is missing
+                Quantity = line.Quantity is null ? 1m : Decimal(line.Quantity),
                 UnitPrice = Money(line.UnitPrice, options, currency),
-                Total = new Money(Minor(total, options), currency),
+                // an article line the till printed without an amount keeps its name, its price missing
+                Total = Total(line.Text) is { } total && Minor(total, options, currency) is { } minor
+                    ? new Money(minor, currency)
+                    : null,
                 // the article's id, which its continuation line repeats under a line id of its own
                 ProductId = ProductIds.Shape(line.ArticleId),
             });
@@ -108,7 +111,7 @@ internal static partial class LidlPrintedReceipt
 
         var last = items[^1];
         if (Decimal(printed.Groups["weight"].Value) != last.Quantity) return;
-        if (!WeighedLine.QuantityIsTheMeasure(last.Quantity, last.UnitPrice, last.Total)) return;
+        if (last.Total is not { } printedTotal || !WeighedLine.QuantityIsTheMeasure(last.Quantity, last.UnitPrice, printedTotal)) return;
 
         items[^1] = last with { QuantityUnit = QuantityUnits.Kilogram };
     }
@@ -152,16 +155,19 @@ internal static partial class LidlPrintedReceipt
 
         var amount = Total(line.Text);
         if (amount is not { } value || value >= 0) return;
+        if (Minor(value, options, currency) is not { } minor) return;
 
         var label = Amount.Replace(line.Text, string.Empty).Trim();
         var last = items[^1];
+        var off = new Money(minor, currency);
 
         items[^1] = last with
         {
+            // a second line under the same article adds to the first, which keeps its label
             Discount = new ReceiptDiscount
             {
-                Amount = new Money(Minor(value, options), currency),
-                Label = string.IsNullOrWhiteSpace(label) ? null : label,
+                Amount = last.Discount is { } before ? before.Amount + off : off,
+                Label = last.Discount?.Label ?? (string.IsNullOrWhiteSpace(label) ? null : label),
             },
 
             // the printed line total is BEFORE this markdown and items plus discounts must equal the total, so the discount carries it
@@ -169,30 +175,8 @@ internal static partial class LidlPrintedReceipt
         };
     }
 
-    /// null stays null: a guess weakens the receipt-to-transaction match;
-    /// "Bankpas" (Dutch debit) would be "other" in the shared mapping
-    private static string? Method(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-
-        if (raw.Contains("ideal", StringComparison.OrdinalIgnoreCase)) return "ideal";
-
-        if (raw.Contains("contant", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("cash", StringComparison.OrdinalIgnoreCase))
-        {
-            return "cash";
-        }
-
-        return raw.Contains("bankpas", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("pin", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("card", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("kaart", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("maestro", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("visa", StringComparison.OrdinalIgnoreCase)
-               || raw.Contains("mastercard", StringComparison.OrdinalIgnoreCase)
-            ? "card"
-            : "other";
-    }
+    /// null stays null: a guess weakens the receipt-to-transaction match
+    private static string? Method(string? raw) => PaymentWords.MethodOrOther(raw);
 
     private static bool StartsWithDescription(Line line) =>
         line.Description is { Length: > 0 } description &&
@@ -203,25 +187,60 @@ internal static partial class LidlPrintedReceipt
     {
         decimal? last = null;
 
+        // the token's shape is fixed by the pattern (groups of three behind a point, two decimals behind a comma)
         foreach (Match match in Amount.Matches(text))
         {
-            if (decimal.TryParse(match.Value, NumberStyles.Number, Dutch, out var value)) last = value;
+            if (Decimal(match.Value.Replace(".", string.Empty, StringComparison.Ordinal)) is { } value) last = value;
         }
 
         return last;
     }
 
-    private static readonly CultureInfo Dutch = CultureInfo.GetCultureInfo("nl-NL");
+    /// the till writes a comma before the decimals and no point at all: a point reads two ways ("0.850" is 0.85 or 850), so
+    /// such a figure is not read. Written out, not taken from a culture
+    private static decimal? Decimal(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Contains('.', StringComparison.Ordinal)) return null;
 
-    private static decimal? Decimal(string? raw) =>
-        decimal.TryParse(raw, NumberStyles.Number, Dutch, out var value) ? value : null;
+        return decimal.TryParse(
+            raw.Trim().Replace(',', '.'), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out var value)
+            ? value
+            : null;
+    }
 
-    private static Money? Money(string? raw, LidlPlusOptions options, string currency) =>
-        Decimal(raw) is { } value ? new Money(Minor(value, options), currency) : null;
+    /// read by the till's own format only: under a culture "1.15" passes as 115, a figure nobody stated. A price per kilo
+    /// may carry a third decimal
+    private static Money? Money(string? raw, LidlPlusOptions options, string currency)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
 
-    /// the till prints major units with a comma; half-cent rounding is the platform converter's
-    private static long Minor(decimal major, LidlPlusOptions options) =>
-        MoneyParser.ToMinor(major, options.PrintedAmountUnit);
+        try
+        {
+            return new Money(
+                MoneyParser.ToMinor(raw, options.PrintedAmountUnit, "printed unit price", MoneyFormat.DecimalComma,
+                    allowSubCent: true, currency: currency),
+                currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+    }
+
+    /// the till prints major units with a comma; half-cent rounding is the platform converter's. One too large to be an
+    /// amount is that figure missing (null), never the run over
+    private static long? Minor(decimal major, LidlPlusOptions options, string currency)
+    {
+        try
+        {
+            return MoneyParser.ToMinor(major, options.PrintedAmountUnit, currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+    }
 
     /// Lidl repeats the id and data attributes on every styled span: a line is the spans sharing an id, in receipt order
     private static IReadOnlyList<Line> Lines(string? printed)

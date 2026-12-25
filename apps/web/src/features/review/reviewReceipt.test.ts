@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ReceiptRow } from '@/db/types';
-import { autoReceiptFor } from './reviewReceipt';
+import { autoReceiptFor, stageOf } from './reviewReceipt';
 
 const receipt = (id: string, partial: Partial<ReceiptRow>): ReceiptRow =>
   ({ id, spaceId: 'feed', source: 'ah', date: '2026-11-14', totalCents: 9776, deleted: 0, ...partial }) as ReceiptRow;
@@ -10,6 +10,14 @@ const payment = (partial: { amountCents?: number; merchant?: string; date?: stri
   amountCents: -9776,
   merchant: 'Albert Heijn 1842',
   ...partial,
+});
+
+describe('#806: the receipts a review card stages', () => {
+  it('stand oldest first, then by id: the order the payment holds them in once confirmed', () => {
+    const staged = stageOf([receipt('b', { date: '2026-11-14' }), receipt('c', { date: '2026-11-12' }), receipt('a', { date: '2026-11-14' })]);
+    expect(staged.kind === 'picked' && staged.receipts.map((row) => row.id)).toEqual(['c', 'a', 'b']);
+    expect(stageOf([])).toEqual({ kind: 'none' });
+  });
 });
 
 describe('the receipt a review card picks by itself (#650)', () => {

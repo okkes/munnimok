@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 
 const normSerial = (s) => String(s ?? '').trim().toUpperCase().replace(/^0+/, '');
-const REPAIR = 'Repair: dispatch mint-apple-cert.yml (the wizard\'s iOS build does it for the local track), then store the new p12 + password as APPLE_DEV_CERT_P12 / APPLE_DEV_CERT_PASSWORD at repository level AND in every environment that overrides them (staging, production, local) — the whole Apple team shares ONE certificate.';
+const REPAIR = 'Repair: dispatch mint-apple-cert.yml (the wizard\'s iOS build does it for the local track), then store the new p12 + password as APPLE_DEV_CERT_P12 / APPLE_DEV_CERT_PASSWORD at repository level AND in every GitHub environment that overrides them — the whole Apple team shares ONE certificate.';
 
 function jwt() {
   const key = fs.readFileSync(process.env.ASC_KEY_PATH, 'utf8');

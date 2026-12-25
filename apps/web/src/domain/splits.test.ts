@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { balanceOpenRow, balanceTargetIndex, pctRemainder, primaryCatId, resolveSplitsFor, splitRemainderCents, splitsArePct, splitsTotalCents, validatePctSplits, validateSplits } from './splits';
+import { balanceOpenRow, balanceTargetIndex, pctLeft, pctRemainder, primaryCatId, resolveSplitsFor, splitRemainderCents, splitsArePct, splitsTotalCents, validatePctSplits, validateSplits } from './splits';
 
 const split = (catId: string, amountCents: number) => ({ catId, amountCents });
 const pct = (catId: string, value: number) => ({ catId, amountCents: 0, pct: value });
@@ -60,12 +60,40 @@ describe('percentage splits', () => {
     expect(resolveSplitsFor(-1000, [split('a', 400), split('b', 600)])).toEqual([split('a', 400), split('b', 600)]);
   });
 
+  it('a percent with decimals lands on its own cent, and whole percents come out as they always did', () => {
+    // 1.13 % of 100.00 is 1.13: counted as a fraction it came to 1.12 and the cent went to the other part
+    expect(resolveSplitsFor(-10_000, [pct('a', 1.13), pct('b', 98.87)]).map((s) => s.amountCents)).toEqual([113, 9887]);
+    expect(resolveSplitsFor(-10_000, [pct('a', 0.57), pct('b', 99.43)]).map((s) => s.amountCents)).toEqual([57, 9943]);
+    expect(resolveSplitsFor(-10_000, [pct('a', 33.33), pct('b', 33.33), pct('c', 33.34)]).map((s) => s.amountCents)).toEqual([3333, 3333, 3334]);
+    // pinned: zero, one cent, an odd amount, a very large one, money in and money out alike
+    expect(resolveSplitsFor(0, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([0, 0]);
+    expect(resolveSplitsFor(-1, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([1, 0]);
+    expect(resolveSplitsFor(-1001, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([501, 500]);
+    expect(resolveSplitsFor(1001, [pct('a', 50), pct('b', 50)]).map((s) => s.amountCents)).toEqual([501, 500]);
+    expect(resolveSplitsFor(-1000, [pct('a', 34), pct('b', 33), pct('c', 33)]).map((s) => s.amountCents)).toEqual([340, 330, 330]);
+    expect(resolveSplitsFor(-99_999_999_999, [pct('a', 34), pct('b', 33), pct('c', 33)]).map((s) => s.amountCents)).toEqual([33_999_999_999, 33_000_000_000, 33_000_000_000]);
+  });
+
+  it('a left-over cent goes to the part with the largest remainder, a tie to the earlier part', () => {
+    expect(resolveSplitsFor(-10, [pct('a', 50), pct('b', 25), pct('c', 25)]).map((s) => s.amountCents)).toEqual([5, 3, 2]);
+    expect(resolveSplitsFor(-10, [pct('a', 25), pct('b', 50), pct('c', 25)]).map((s) => s.amountCents)).toEqual([3, 5, 2]);
+    expect(resolveSplitsFor(-100, [pct('a', 60.5), pct('b', 39.5)]).map((s) => s.amountCents)).toEqual([61, 39]);
+    expect(resolveSplitsFor(-7, [pct('a', 70), pct('b', 20), pct('c', 10)]).map((s) => s.amountCents)).toEqual([5, 1, 1]);
+  });
+
   it('validates pct: 2+, positive, unique, exactly 100', () => {
     expect(validatePctSplits([pct('a', 100)])).toBe('tooFew');
     expect(validatePctSplits([pct('a', 100), pct('b', 0)])).toBe('emptyAmount');
     expect(validatePctSplits([pct('a', 50), pct('a', 50)])).toBe('duplicateCategory');
     expect(validatePctSplits([pct('a', 50), pct('b', 40)])).toBe('notBalanced');
     expect(validatePctSplits([pct('a', 60), pct('b', 40)])).toBeNull();
+    // as floats 5.1 + 64.1 + 30.8 is 99.99999999999999 and 0.01 + 65.4 + 34.59 a hair over 100
+    expect(validatePctSplits([pct('a', 5.1), pct('b', 64.1), pct('c', 30.8)])).toBeNull();
+    expect(validatePctSplits([pct('a', 0.01), pct('b', 65.4), pct('c', 34.59)])).toBeNull();
+    expect(pctRemainder([pct('a', 5.1), pct('b', 64.1), pct('c', 30.8)])).toBe(0);
+    expect(pctRemainder([pct('a', 33.33), pct('b', 33.33)])).toBe(33.34);
+    expect(pctRemainder([pct('a', 70.5), pct('b', 30)])).toBe(-0.5);
+    expect(pctLeft([])).toBe(100);
     expect(pctRemainder([pct('a', 60), pct('b', 15)])).toBe(25);
   });
 });

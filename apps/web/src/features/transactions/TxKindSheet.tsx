@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import { fromMinor } from '@/domain/currency';
+import { localDate } from '@/domain/periods';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
-import { useRecurrings } from '@/application/recurring';
+import { useOutsideAccounts } from '@/application/accounts';
+import { localToday, useRecurrings } from '@/application/recurring';
+import { useRateBook } from '@/application/fxBook';
+import { useQuery } from '@/db/useQuery';
 import { useData } from '@/app/data';
 import { accountTail, counterPlanOf, planFits } from '@/domain/counterPlan';
 import { cadenceLabel } from '@/features/recurring/RecurringVisual';
@@ -25,6 +31,7 @@ import { SearchField } from '@/ui/SearchField';
 import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 export const TX_KIND_VISUAL: Record<TxKind, { icon: string; color: string }> = {
   standard: { icon: 'cash-multiple', color: '#27AE60' },
@@ -121,8 +128,11 @@ export function CounterpartySheet({
   const { fmtSensitive } = useDisplayMoney();
   const { store, repo, spaceId } = useData();
   const allAccounts = useSpaceAccounts();
+  const everyOutside = useOutsideAccounts();
   const allTxs = useSpaceTransactions();
   const recurrings = useRecurrings();
+  const rates = useRateBook();
+  const spaceCurrency = useQuery(store, async () => (await store.get('space', spaceId))?.currency, [spaceId]);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [forkFor, setForkFor] = useState<CounterForkTarget | null>(null);
 
@@ -135,15 +145,26 @@ export function CounterpartySheet({
       ),
     [allAccounts, excludeAccountId, counterTypes],
   );
+  // #815: the person's accounts this space does not show: one of them is only named, so it asks no question after the tap
+  const outside = useMemo(
+    () =>
+      (everyOutside ?? [])
+        .filter(({ account }) => account.id !== excludeAccountId && (!counterTypes || counterTypes.includes(account.type)))
+        .sort((a, b) => a.account.name.localeCompare(b.account.name)),
+    [everyOutside, excludeAccountId, counterTypes],
+  );
   // #556: what each account is regularly paid tells look-alikes apart; the one whose payment THIS is leads
+  // the payment is in its own account's currency; a plan in another one is compared through the rate of its day
+  const paidIn = (anchor && allTxs?.find((row) => row.id === anchor.id)?.currency) ?? allAccounts?.find((a) => a.id === excludeAccountId)?.currency;
   const rows = useMemo(() => {
     const money = amountCents ?? anchor?.amountCents;
+    const payment = money === undefined || !paidIn ? undefined : { amountCents: money, currency: paidIn, date: anchor?.date ?? localToday() };
     const withPlans = candidates.map((account) => {
-      const plan = counterPlanOf(account, recurrings ?? []);
-      return { account, plan, fits: !!plan && money !== undefined && planFits(plan, money) };
+      const plan = counterPlanOf(account, recurrings ?? [], spaceCurrency ?? account.currency);
+      return { account, plan, fits: !!plan && !!payment && planFits(plan, payment, rates) === true };
     });
     return [...withPlans.filter((r) => r.fits), ...withPlans.filter((r) => !r.fits)];
-  }, [candidates, recurrings, amountCents, anchor?.amountCents]);
+  }, [candidates, recurrings, amountCents, anchor?.amountCents, anchor?.date, paidIn, spaceCurrency, rates]);
 
   const choose = (account: { id: string; type: AccountType }, peer?: { txId: string }) => {
     onChoose(account, peer);
@@ -168,7 +189,7 @@ export function CounterpartySheet({
     <>
     <Sheet open={open} onOpenChange={onOpenChange} title={t('tx.counterparty')} size="form">
       <p className="pb-2 text-[12px] text-ink-3">
-        {t(counterTypes?.length === 1 && counterTypes[0] === 'funding' ? 'tx.counterFundingHint' : 'tx.counterAccountHint')}
+        {t(counterHintKey(counterTypes, outside.length > 0))}
       </p>
       {pinsWallet && (
         <button
@@ -204,7 +225,7 @@ export function CounterpartySheet({
                 </span>
                 {plan && (
                   <span className="block truncate text-[11px] text-ink-3" data-testid={`counter-plan-${account.id}`}>
-                    {fmtCents(plan.cents, account.currency, lang)} · {cadenceLabel(plan, t)}
+                    {fmtCents(plan.cents, plan.currency, lang)} · {cadenceLabel(plan, t)}
                   </span>
                 )}
               </span>
@@ -225,6 +246,38 @@ export function CounterpartySheet({
             </p>
           )}
         </div>
+      {outside.length > 0 && (
+        <>
+          <p className="m-cap px-1 pt-4 pb-1" data-testid="counter-outside-title">
+            {t('tx.counterOutsideMark')}
+          </p>
+          <div className="overflow-hidden rounded-card border border-dashed border-line bg-surface" data-testid="counter-outside">
+            {outside.map(({ account, spaceName }) => (
+              <button
+                key={account.id}
+                data-testid={`counter-pick-${account.id}`}
+                onClick={() => choose({ id: account.id, type: account.type })}
+                className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left last:border-0"
+              >
+                <Icon name={typeDef(account.type).icon} size={18} color="var(--m-ink-3)" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[14px] text-ink">{account.name}</span>
+                  <span className="block truncate text-[11px] text-ink-4">
+                    {t(typeDef(account.type).labelKey)}
+                    {accountTail(account) && <span> · •••• {accountTail(account)}</span>}
+                    {spaceName && <span> · {t('tx.counterOutsideIn', { space: spaceName })}</span>}
+                  </span>
+                </span>
+                {account.source !== 'manual' && <Pill tone="info">{t('tx.counterBankBadge')}</Pill>}
+                {currentLinkedId === account.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
+              </button>
+            ))}
+          </div>
+          <p className="px-1 pt-1.5 text-[12px] leading-snug text-ink-4" data-testid="counter-outside-hint">
+            {t('tx.counterOutsideHint')}
+          </p>
+        </>
+      )}
       {onDetach && currentLinkedId && (
         <button
           data-testid="counter-detach"
@@ -276,6 +329,11 @@ export function CounterpartySheet({
   );
 }
 
+function counterHintKey(counterTypes: readonly AccountType[] | undefined, withOutside: boolean) {
+  if (counterTypes?.length === 1 && counterTypes[0] === 'funding') return 'tx.counterFundingHint' as const;
+  return withOutside ? ('tx.counterAccountHintBoth' as const) : ('tx.counterAccountHint' as const);
+}
+
 export interface CounterForkTarget {
   id: string;
   type: AccountType;
@@ -317,6 +375,7 @@ export function CounterMatchSheet({
   onPick,
   contextRow,
   progress,
+  notice,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -329,6 +388,8 @@ export function CounterMatchSheet({
   onPick: (txId: string) => void;
   contextRow?: TransactionRow;
   progress?: string;
+  /** under the row it is about: what became of the last pick (a queue's write that did not land) */
+  notice?: ReactNode;
 }>) {
   const { t, lang } = useLang();
   const [query, setQuery] = useState('');
@@ -350,7 +411,7 @@ export function CounterMatchSheet({
     else if (needle.startsWith('-')) sign = -1;
     if (sign !== 0 && Math.sign(row.amountCents) !== sign) return false;
     const bare = sign === 0 ? needle : needle.slice(1).trim();
-    return (Math.abs(row.amountCents) / 100).toFixed(2).includes(bare.replace(',', '.'));
+    return fromMinor(Math.abs(row.amountCents), row.currency).includes(bare.replace(',', '.'));
   };
   const suggested = allSuggested.filter(matches);
   const rest = allRest.filter(matches);
@@ -365,7 +426,7 @@ export function CounterMatchSheet({
   const anchorRow = rows.find((row) => row.id === anchor.id);
   const anchorLine = [
     anchorRow && txTitle(anchorRow),
-    new Date(anchor.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' }),
+    localDate(anchor.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' }),
     anchorRow && fmtCents(anchor.amountCents, anchorRow.currency, lang, { sign: true }),
   ]
     .filter(Boolean)
@@ -429,12 +490,13 @@ export function CounterMatchSheet({
               </div>
               <p className="truncate text-[13px] font-medium text-ink">{txTitle(contextRow)}</p>
               <p className="text-[12px] text-ink-3">
-                {new Date(contextRow.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}
+                {localDate(contextRow.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}
                 {' · '}
                 {fmtCents(contextRow.amountCents, contextRow.currency, lang, { sign: true })}
               </p>
             </div>
           )}
+          {notice}
           {onCreate && door('counter-fork-create', 'plus-circle-outline', t('tx.counterForkCreate'), t('tx.counterForkCreateSub'), onCreate)}
           {/* #255: "link and wait" is the one honest exit; a separate None door confused more than it solved */}
           {onWait && door('counter-fork-wait', 'clock-outline', t('tx.counterForkWait'), t('tx.counterForkWaitSub'), onWait)}
@@ -505,8 +567,9 @@ export function BulkCounterQueue({
   queue: readonly TransactionRow[];
   target: { id: string; name: string } | null;
   rows: readonly TransactionRow[];
-  /** peerId = the picked existing row; null = link-and-wait */
-  onResolve: (tx: TransactionRow, peerId: string | null) => void;
+  /** peerId = the picked existing row; null = link-and-wait. A write handed back as a promise is waited for: one that
+   *  fails is said on the queue, which stays on its row */
+  onResolve: (tx: TransactionRow, peerId: string | null) => unknown;
   /** fires once — queue exhausted or dismissed early */
   onDone: (resolved: number) => void;
 }>) {
@@ -514,20 +577,38 @@ export function BulkCounterQueue({
   const resolvedRef = useRef(0);
   // a pick closes the inner sheet — that close must not read as dismiss
   const advancingRef = useRef(false);
+  const busyRef = useRef(false);
+  const doneRef = useRef(false);
+  const failure = useWriteFailure('review-confirm');
   const current = queue[index];
   if (!current) return null;
-  const advance = () => {
+  const finish = () => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    onDone(resolvedRef.current);
+  };
+  const resolve = (peerId: string | null) => {
     advancingRef.current = true;
-    resolvedRef.current += 1;
-    if (index + 1 >= queue.length) onDone(resolvedRef.current);
-    else setIndex(index + 1);
+    if (busyRef.current) return;
+    busyRef.current = true;
+    void failure
+      .run(async () => {
+        await Promise.resolve(onResolve(current, peerId));
+      })
+      .then((landed) => {
+        busyRef.current = false;
+        if (!landed) return;
+        resolvedRef.current += 1;
+        if (index + 1 >= queue.length) finish();
+        else setIndex(index + 1);
+      });
   };
   return (
     <CounterMatchSheet
       key={current.id}
       open
       onOpenChange={(next) => {
-        if (!next && !advancingRef.current) onDone(resolvedRef.current);
+        if (!next && !advancingRef.current) finish();
         advancingRef.current = false;
       }}
       target={target}
@@ -535,14 +616,9 @@ export function BulkCounterQueue({
       rows={rows}
       contextRow={current}
       progress={`${index + 1}/${queue.length}`}
-      onWait={() => {
-        onResolve(current, null);
-        advance();
-      }}
-      onPick={(txId) => {
-        onResolve(current, txId);
-        advance();
-      }}
+      notice={<WriteFailedNote show={failure.failed} testId="counter-queue-failed" className="mb-2" />}
+      onWait={() => resolve(null)}
+      onPick={(txId) => resolve(txId)}
     />
   );
 }

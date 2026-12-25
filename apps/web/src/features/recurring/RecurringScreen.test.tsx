@@ -2,19 +2,34 @@
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { clearRecurringView } from './recurringView';
 import { AXIS_W } from '@/ui/charts/MultiLine';
 import { daysFromToday } from './RecurringScreen';
+import { currencyPatch, formFromRec, formFromSuggestion, formFromTx, notifyLabel } from './RecurringFormSheet';
+import type { RecurringRow } from '@/db/types';
+import type { RecurringSuggestion } from '@/domain/detectRecurring';
+import { recurringPaymentStats } from './RecurringDetailScreen';
+import { NO_RATE_BOOK } from '@/domain/spaceLens';
+import type { RateBook } from '@/domain/fx';
+import { interpolate, type TFunc } from '@/i18n';
+import { en } from '@/i18n/en';
+import { nl } from '@/i18n/nl';
+import { tr } from '@/i18n/tr';
 import { propagateRecurringCategory, reconcileRecurringLinks } from '@/application/recurring';
-import { mirrorTxId } from '@/domain/feedIds';
+import { mintId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
+
+vi.mock('@/application/recurring', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/application/recurring')>();
+  return { ...real, propagateRecurringCategory: vi.fn(real.propagateRecurringCategory) };
+});
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const monthsAgo = (n: number, day = 7) => {
@@ -37,12 +52,24 @@ async function seedNetflixPattern(db: MunniDB, needsReview: 0 | 1 = 0) {
   }
 }
 
+// the fill pass writes munni's guess into a payment that waits for review, a recurring cost it fits included, whenever
+// it gets there: held off where a test reads what is linked before the person applied
+const holdFillPass = (): void => {
+  vi.doMock('@/application/autoFill', async (original) => ({
+    ...(await original<typeof import('@/application/autoFill')>()),
+    autoFillSpaces: () => Promise.resolve(0),
+  }));
+};
+
 describe('RecurringScreen (demo identity)', () => {
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
     clearRecurringView(); // #168 r5: the tab memory outlives renderApp by design
+  });
+  afterEach(() => {
+    vi.doUnmock('@/application/autoFill');
   });
 
   it('a sustained price change badges the row and the detail while the cost’s own amount waits for it; taken over, the list lets go and the detail keeps the news (#682)', async () => {
@@ -103,6 +130,9 @@ describe('RecurringScreen (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Rent' } });
     fireEvent.click(screen.getByTestId('recform-kind-fixed'));
     fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '740' } });
+    // every account of the space is in its currency: nothing to choose, the field names it
+    expect(screen.queryByTestId('recform-currency')).toBeNull();
+    expect(screen.getByTestId('currency-of-recform-amount').textContent).toBe('EUR');
     fireEvent.click(screen.getByTestId('recform-save'));
 
     await waitFor(() => expect(screen.getByText('Rent')).toBeTruthy(), { timeout: 5000 });
@@ -162,7 +192,7 @@ describe('RecurringScreen (demo identity)', () => {
       // the person edited the RECURRING, not this row: it keeps waiting in the review
       expect(row?.needsReview).toBe(1);
       // manual counterparty: the choke minted the pot's own leg
-      const mirror = await db.transactions.get(mirrorTxId('rt1'));
+      const mirror = await db.transactions.get(mintId('rt1', 'demo_save'));
       expect(mirror?.accountId).toBe('demo_save');
       expect(mirror?.amountCents).toBe(10_000);
     }, { timeout: 8000 });
@@ -192,6 +222,148 @@ describe('RecurringScreen (demo identity)', () => {
     expect(daysFromToday('2026-11-04', noon)).toBe(30);
     expect(daysFromToday('2026-10-01', noon)).toBe(-4);
   });
+
+  it('the reminder reads one day in the singular and more days in the plural, in every language', () => {
+    for (const [dict, one, three] of [
+      [en, '1 day before', '3 days before'],
+      [nl, '1 dag vooraf', '3 dagen vooraf'],
+      [tr, '1 gün önce', '3 gün önce'],
+    ] as const) {
+      const t: TFunc = (key, vars) => interpolate((dict as Partial<Record<keyof typeof en, string>>)[key] ?? en[key], vars);
+      expect(notifyLabel(1, t)).toBe(one);
+      expect(notifyLabel(3, t)).toBe(three);
+    }
+  });
+
+  it('the detail figures count only the part of a split payment that belongs to the cost', () => {
+    const row = (id: string, date: string, amountCents: number, extra: object = {}) => ({
+      id, date, amountCents, currency: 'EUR', catId: 'x', txType: 'expense' as const, eventId: undefined, linkedAccountId: undefined, transferPeerId: undefined, cats: undefined, splits: undefined, recurringId: undefined as string | undefined, ...extra,
+    });
+    const stats = recurringPaymentStats(
+      [
+        row('whole', '2026-03-01', -2000, { recurringId: 'rec_a' }),
+        row('split', '2026-04-01', -12000, { splits: [{ catId: 'groceries', amountCents: 11000 }, { catId: 'subs', amountCents: 1000, recurringId: 'rec_a' }] }),
+        row('lastYear', '2025-05-01', -3000, { recurringId: 'rec_a' }),
+      ],
+      'rec_a',
+      '2026',
+      { currency: 'EUR', book: NO_RATE_BOOK },
+    );
+    expect(stats).toEqual({ yearCents: 3000, count: 3, avgCents: 2000, estimated: false, notCounted: 0 });
+  });
+
+  it('the detail figures of a dollar cost are in dollars: a euro payment counts converted at its date, or not at all without a rate', () => {
+    const row = (id: string, date: string, amountCents: number, currency: string) => ({
+      id, date, amountCents, currency, catId: 'x', txType: 'expense' as const, eventId: undefined, linkedAccountId: undefined, transferPeerId: undefined, cats: undefined, splits: undefined, recurringId: 'rec_usd',
+    });
+    const payments = [row('a', '2026-03-09', -999, 'USD'), row('b', '2026-04-09', -800, 'EUR')];
+    const dollarsPerEuro: RateBook = { between: (from, to, on) => (from === 'EUR' && to === 'USD' ? { rate: 1.25, on, source: 'ECB' } : null) };
+    expect(recurringPaymentStats(payments, 'rec_usd', '2026', { currency: 'USD', book: dollarsPerEuro })).toEqual({
+      yearCents: 1999, count: 2, avgCents: 1000, estimated: true, notCounted: 0,
+    });
+    expect(recurringPaymentStats(payments, 'rec_usd', '2026', { currency: 'USD', book: NO_RATE_BOOK })).toEqual({
+      yearCents: 999, count: 2, avgCents: 999, estimated: false, notCounted: 1,
+    });
+  });
+
+  it('a space with a dollar account offers the cost’s currency beside its amount, and the cost is kept in the one picked', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-form'), { trackOutbox: false });
+    await repo.upsert('account', DEMO_SPACE_ID, 'usd_card', { name: 'Dollar card', type: 'checking', source: 'camt053', currency: 'USD', balanceCents: 50_000 });
+
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Streambox' } });
+    fireEvent.click(await screen.findByTestId('recform-currency-USD', {}, { timeout: 5000 }));
+    expect(screen.getByTestId('recform-currency-EUR').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('currency-of-recform-amount').textContent).toBe('USD');
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '9.99' } });
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await waitFor(async () => expect((await db.recurrings.toArray()).find((r) => r.name === 'Streambox')).toMatchObject({ amountCents: 999, currency: 'USD' }), { timeout: 5000 });
+    db.close();
+  }, 20_000);
+
+  it('a dollar cost’s page shows it in dollars, and a payment it has no rate for is named as not counted', async () => {
+    holdFillPass();
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-detail'), { trackOutbox: false });
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'rec_usd', { name: 'Streambox', kind: 'subscription', amountCents: 999, currency: 'USD', every: 'month', dueDay: 9, active: 1 });
+    const year = String(new Date().getFullYear());
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'sbx_usd', { accountId: 'demo_main', date: `${year}-01-09`, amountCents: -999, currency: 'USD', merchant: 'STREAMBOX', recurringId: 'rec_usd', needsReview: 0 });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'sbx_eur', { accountId: 'demo_main', date: `${year}-01-10`, amountCents: -800, currency: 'EUR', merchant: 'STREAMBOX', recurringId: 'rec_usd', needsReview: 0 });
+    cleanup();
+    renderApp('/recurring/rec_usd');
+    await waitFor(() => expect(screen.getByTestId('recdetail-not-counted').textContent).toBe('1 amount without an exchange rate is not counted'));
+    expect(screen.getByTestId('recdetail-amount').textContent).toBe('$9.99');
+    expect(screen.getByTestId('recdetail-stats').textContent).toContain('$9.99');
+    expect(screen.getByTestId('recdetail-stats').textContent).not.toContain('€');
+    db.close();
+  }, 20_000);
+
+  it('a dollar cost shows in dollars and counts in the totals at the newest rate, marked ≈; one with no rate stays out and is named', async () => {
+    holdFillPass();
+    const { localToday } = await import('@/application/recurring');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-list'), { trackOutbox: false });
+    const dueDay = Math.min(new Date().getDate(), 28);
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'rec_usd', { name: 'Streambox', kind: 'subscription', amountCents: 999, currency: 'USD', every: 'month', dueDay, active: 1 });
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'rec_chf', { name: 'Bergbahn', kind: 'subscription', amountCents: 5_000, currency: 'CHF', every: 'month', dueDay, active: 1 });
+    await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
+    cleanup();
+    renderApp('/recurring');
+    await waitFor(() => expect(screen.getByTestId('recurring-not-counted').textContent).toBe('1 amount without an exchange rate is not counted'));
+    expect(screen.getByTestId('recurring-row-rec_usd').textContent).toContain('$9.99');
+    expect(screen.getByTestId('recurring-row-rec_chf').textContent).toContain('CHF');
+    expect(screen.getByTestId('recurring-summary').textContent).toContain('≈ €');
+    expect(screen.getByTestId('recurring-year-total').textContent).toContain('≈ €');
+    db.close();
+  }, 20_000);
+
+  it('an amount of nothing is refused with the reason, where Save used to do nothing', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Free Trial' } });
+
+    for (const typed of ['0', ',', '0,00']) {
+      fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: typed } });
+      fireEvent.click(screen.getByTestId('recform-save'));
+      expect((await screen.findByTestId('recform-save-blocker')).textContent).toContain('Enter an amount first');
+      expect(screen.getByTestId('recform-amount').getAttribute('aria-invalid')).toBe('true');
+    }
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '0,01' } });
+    await waitFor(() => expect(screen.queryByTestId('recform-save-blocker')).toBeNull());
+  }, 15_000);
+
+  it('Add tapped twice writes the cost once', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Double Tap Gym' } });
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '25' } });
+    const add = screen.getByTestId('recform-save');
+    // the sheet stays up until the write is through: a second tap lands on the same button
+    fireEvent.click(add);
+    fireEvent.click(add);
+
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    const written = await waitFor(async () => {
+      const rows = (await db.recurrings.toArray()).filter((row) => row.name === 'Double Tap Gym');
+      expect(rows.length).toBeGreaterThan(0);
+      return rows;
+    }, { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByTestId('recform-save')).toBeNull(), { timeout: 5000 });
+    expect(written).toHaveLength(1);
+    expect((await db.recurrings.toArray()).filter((row) => row.name === 'Double Tap Gym')).toHaveLength(1);
+    db.close();
+  }, 15_000);
 
   it('luxury subscriptions show the badge and the luxury line', async () => {
     renderApp('/recurring');
@@ -344,6 +516,7 @@ describe('RecurringScreen (demo identity)', () => {
   }, 15_000);
 
   it('accepting a suggestion prefills the sheet, links past payments as reviewed, detail lists them', async () => {
+    holdFillPass();
     const db = new MunniDB('munni_demo');
     const first = renderApp('/recurring');
     await screen.findByTestId('screen-recurring');
@@ -377,6 +550,8 @@ describe('RecurringScreen (demo identity)', () => {
     first.unmount();
 
     const rec = (await db.recurrings.toArray()).find((r) => r.name === 'NETFLIX.COM')!;
+    // a cost in the space's own currency is stored as every cost was before it could name one
+    expect(rec.currency).toBeUndefined();
     renderApp(`/recurring/${rec.id}`);
     await screen.findByTestId('screen-recurring-detail');
     const payments = await screen.findByTestId('recdetail-payments', {}, { timeout: 5000 });
@@ -384,6 +559,121 @@ describe('RecurringScreen (demo identity)', () => {
     expect(screen.getByTestId('recdetail-stats').textContent).toContain('Per year');
     db.close();
   }, 20_000);
+
+  it('a cost found in dollar payments in a euro space is kept in dollars and its form says so', async () => {
+    holdFillPass();
+    const db = new MunniDB('munni_demo');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd'), { trackOutbox: false });
+    await repo.upsert('account', DEMO_SPACE_ID, 'usd_card', { name: 'Dollar card', type: 'checking', source: 'camt053', currency: 'USD', balanceCents: 50_000 });
+    for (let i = 0; i < 4; i++) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, `sbx_${i}`, {
+        accountId: 'usd_card',
+        date: monthsAgo(i, Math.min(new Date().getDate(), 28)),
+        amountCents: -999,
+        currency: 'USD',
+        merchant: 'STREAMBOX',
+        needsReview: 0,
+      });
+    }
+
+    fireEvent.click(await screen.findByTestId('recurring-suggestions-banner', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('recurring-accept-streambox'));
+    await screen.findByTestId('recform-name');
+    expect((screen.getByTestId('recform-amount') as HTMLInputElement).value).toBe('9.99');
+    expect(screen.getByTestId('currency-of-recform-amount').textContent).toBe('USD');
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await screen.findByTestId('recmatch-list', {}, { timeout: 5000 });
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(4));
+    const rec = (await db.recurrings.toArray()).find((r) => r.name === 'STREAMBOX')!;
+    expect(rec).toMatchObject({ amountCents: 999, currency: 'USD' });
+    db.close();
+  }, 20_000);
+
+  it('the picked payments are put under the cost together or not at all', async () => {
+    holdFillPass();
+    const db = new MunniDB('munni_demo');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    await seedNetflixPattern(db, 1);
+    fireEvent.click(await screen.findByTestId('recurring-suggestions-banner', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('recurring-accept-netflix com'));
+    fireEvent.click(await screen.findByTestId('recform-save'));
+    await screen.findByTestId('recmatch-list', {}, { timeout: 5000 });
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(4));
+
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'nfx_2') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('recmatch-apply'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+      // a write of its own takes its turn after the sheet's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await db.transactions.filter((t) => !!t.recurringId).count()).toBe(0);
+    expect(await db.transactions.filter((t) => t.id.startsWith('nfx_') && t.needsReview === 1).count()).toBe(4);
+    // said where the person tapped; a second try puts all four under the cost and the line goes
+    expect((await screen.findByTestId('recmatch-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    fireEvent.click(screen.getByTestId('recmatch-apply'));
+    await waitFor(async () => expect(await db.transactions.filter((t) => !!t.recurringId).count()).toBe(4), { timeout: 5000 });
+    expect(screen.queryByTestId('recmatch-failed')).toBeNull();
+    db.close();
+  }, 20_000);
+
+  it('a counter pick on the match sheet that does not save says so on the queue, which stays on its payment', async () => {
+    holdFillPass();
+    const db = new MunniDB('munni_demo');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const seedRepo = new Repo(new DexieBackend(db), new HlcClock('seed-pot'), { trackOutbox: false });
+    // a pot at a bank: its side of a payment is a row the bank brings, so each payment picks its own
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'pot_bank', {
+      name: 'Bank Pot', type: 'savings', source: 'connector', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
+    });
+    await seedNetflixPattern(db, 1);
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'pot_0', {
+      accountId: 'pot_bank', date: monthsAgo(0, Math.min(new Date().getDate(), 28)), amountCents: 1399, currency: 'EUR',
+      merchant: 'Pot side', catId: 'uncategorized', needsReview: 0,
+    });
+
+    fireEvent.click(await screen.findByTestId('recurring-suggestions-banner', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('recurring-accept-netflix com'));
+    fireEvent.click(await screen.findByTestId('recform-cat'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    fireEvent.click(await screen.findByTestId('recform-counter'));
+    fireEvent.click(await screen.findByTestId('recform-counter-acct-pot_bank'));
+    await waitFor(() => expect(screen.getByTestId('recform-counter').textContent).toContain('Bank Pot'));
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await screen.findByTestId('recmatch-list', {}, { timeout: 5000 });
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(4));
+    for (const id of ['nfx_1', 'nfx_2', 'nfx_3']) fireEvent.click(screen.getByTestId(`recmatch-pick-${id}`));
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('recmatch-apply'));
+    expect((await screen.findByTestId('counter-queue-context', {}, { timeout: 8000 })).textContent).toContain('1/1');
+
+    const failing = vi.spyOn(Repo.prototype, 'atomic').mockRejectedValueOnce(new Error('the store refused the write'));
+    try {
+      fireEvent.click((await screen.findByTestId('counter-dup-pot_0')).querySelector('button')!);
+      expect((await screen.findByTestId('counter-queue-failed')).textContent).toContain('Not saved');
+    } finally {
+      failing.mockRestore();
+    }
+    expect(screen.getByTestId('counter-queue-context').textContent).toContain('1/1');
+    expect((await db.transactions.get('nfx_0'))?.transferPeerId ?? null).toBeNull();
+
+    fireEvent.click((await screen.findByTestId('counter-dup-pot_0')).querySelector('button')!);
+    await waitFor(async () => expect((await db.transactions.get('nfx_0'))?.transferPeerId).toBe('pot_0'), { timeout: 8000 });
+    expect((await db.transactions.get('pot_0'))?.transferPeerId).toBe('nfx_0');
+    db.close();
+  }, 30_000);
 
   it('a steady loan-shaped pattern (DUO) is offered on the debts screen and tracks in place, prefilled', async () => {
     const db = new MunniDB('munni_demo');
@@ -438,6 +728,77 @@ describe('RecurringScreen editing (demo identity)', () => {
     indexedDB.deleteDatabase('munni_demo');
     clearRecurringView(); // #168 r5: the tab memory outlives renderApp by design
   });
+
+  it('a cost whose payments could not take its new category stays open and says so; Save tries them again', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Gym' } });
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '25' } });
+    fireEvent.click(screen.getByTestId('recform-save'));
+    const row = await screen.findByText('Gym', {}, { timeout: 5000 });
+
+    fireEvent.click(row.closest('button')!);
+    fireEvent.click(await screen.findByTestId('recdetail-edit'));
+    fireEvent.click(await screen.findByTestId('recform-cat'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    await waitFor(() => expect(screen.getByTestId('recform-counter')).toBeTruthy());
+    const refile = vi.mocked(propagateRecurringCategory);
+    refile.mockClear();
+    refile.mockRejectedValueOnce(new Error('store busy'));
+    fireEvent.click(screen.getByTestId('recform-save'));
+
+    const note = await screen.findByTestId('recform-refile-failed', {}, { timeout: 5000 });
+    expect(note.textContent).toContain('could not be moved');
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await waitFor(() => expect(screen.queryByTestId('recform-save')).toBeNull(), { timeout: 5000 });
+    expect(refile).toHaveBeenCalledTimes(2);
+  }, 15_000);
+
+  it('a new category reaches every payment of the cost or none of them', async () => {
+    const db = new MunniDB('munni_demo');
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-refile'), { trackOutbox: false });
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'rec-refile', {
+      name: 'Reading club', kind: 'subscription', amountCents: 1_500, every: 'month', everyN: 1, dueDay: 3, active: 1, catId: 'subs',
+    });
+    for (const id of ['refile-a', 'refile-b']) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, id, {
+        accountId: 'demo_main', date: id === 'refile-a' ? monthsAgo(1, 3) : monthsAgo(2, 3), amountCents: -1_500, currency: 'EUR',
+        merchant: 'Reading club', catId: 'subs', needsReview: 0, recurringId: 'rec-refile',
+      });
+    }
+    cleanup();
+    renderApp('/recurring/rec-refile');
+    fireEvent.click(await screen.findByTestId('recdetail-edit', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('recform-cat'));
+    fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
+
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'refile-b') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('recform-save'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await db.transactions.get('refile-a'))?.catId).toBe('subs');
+    expect((await db.transactions.get('refile-b'))?.catId).toBe('subs');
+    await screen.findByTestId('recform-refile-failed');
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await waitFor(async () => {
+      expect((await db.transactions.get('refile-a'))?.catId).toBe('restaurants');
+      expect((await db.transactions.get('refile-b'))?.catId).toBe('restaurants');
+    }, { timeout: 5000 });
+    db.close();
+  }, 20_000);
 
   it('year view multiplies, editing toggles active, delete needs a second tap', async () => {
     renderApp('/recurring');
@@ -730,6 +1091,27 @@ describe('RecurringScreen editing (demo identity)', () => {
     expect(screen.queryByTestId('recurring-luxury-line')).toBeNull();
   }, 20_000);
 
+  it('the luxury line says a year by each cost’s own rhythm, not twelve of this period', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Flowers' } });
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByTestId('recform-luxury'));
+    fireEvent.click(screen.getByTestId('recform-every-custom'));
+    fireEvent.change(await screen.findByTestId('recform-everyn'), { target: { value: '2' } });
+    fireEvent.blur(screen.getByTestId('recform-everyn'));
+    fireEvent.change(screen.getByTestId('recform-every-unit'), { target: { value: 'week' } });
+    fireEvent.change(screen.getByTestId('recform-firstdue'), { target: { value: iso(new Date()) } });
+    await waitFor(() => expect(screen.queryByTestId('recform-save-blocker')).toBeNull());
+    fireEvent.click(screen.getByTestId('recform-save'));
+
+    await screen.findByText('Flowers', {}, { timeout: 5000 });
+    // every two weeks is about 26 times a year, whatever the month in view holds
+    await waitFor(() => expect(screen.getByTestId('recurring-luxury-line').textContent).toContain('260.70 a year'));
+  }, 15_000);
+
   it('custom cadence: every 2 weeks needs an anchor date and shows its rhythm', async () => {
     renderApp('/recurring');
     await screen.findByTestId('screen-recurring');
@@ -886,6 +1268,40 @@ describe('brand picker online search (user identity)', () => {
   }, 15_000);
 });
 
+describe('the recurring form fills its amount in its currency', () => {
+  const cases = [
+    { currency: 'JPY', shown: '1234' },
+    { currency: 'EUR', shown: '12.34' },
+    { currency: 'KWD', shown: '1.234' },
+  ];
+
+  it('from a cost without a currency in the space currency, and from a suggestion and a payment in theirs', () => {
+    for (const { currency, shown } of cases) {
+      const rec = { id: 'r1', spaceId: 's1', name: 'Gym', kind: 'subscription', amountCents: 1234, every: 'month', dueDay: 5, active: 1 } as RecurringRow;
+      const suggestion = { merchantKey: 'gym', key: 'gym:1234', name: 'Gym', amountCents: 1234, currency, every: 'month', dueDay: 5 } as RecurringSuggestion;
+      expect(formFromRec(rec, currency).amount, currency).toBe(shown);
+      expect(formFromRec(rec, currency).currency, currency).toBeUndefined();
+      expect(formFromSuggestion(suggestion).amount, currency).toBe(shown);
+      expect(formFromSuggestion(suggestion).currency, currency).toBe(currency);
+      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }).amount, currency).toBe(shown);
+      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }).currency, currency).toBe(currency);
+    }
+  });
+
+  it('from a cost in its own currency, whatever the space keeps', () => {
+    const rec = { id: 'r1', spaceId: 's1', name: 'Gym', kind: 'subscription', amountCents: 1234, currency: 'JPY', every: 'month', dueDay: 5, active: 1 } as RecurringRow;
+    expect(formFromRec(rec, 'EUR')).toMatchObject({ amount: '1234', currency: 'JPY' });
+  });
+
+  it('a cost in the space’s currency writes no currency, one in another names it, and an edit back names the space’s', () => {
+    expect(currencyPatch({ id: null, currency: 'EUR' }, 'EUR')).toEqual({});
+    expect(currencyPatch({ id: null, currency: undefined }, 'EUR')).toEqual({});
+    expect(currencyPatch({ id: 'r1', currency: undefined }, 'EUR')).toEqual({});
+    expect(currencyPatch({ id: null, currency: 'USD' }, 'EUR')).toEqual({ currency: 'USD' });
+    expect(currencyPatch({ id: 'r1', currency: 'EUR' }, 'EUR')).toEqual({ currency: 'EUR' });
+  });
+});
+
 describe('reconcileRecurringLinks', () => {
   it('links matching unlinked expenses at most once per billing cycle', async () => {
     const db = new MunniDB(`munni_test_rec_${Math.random().toString(36).slice(2)}`);
@@ -924,6 +1340,34 @@ describe('reconcileRecurringLinks', () => {
     expect((await db.transactions.get('g3'))?.recurringId).toBe('rec1');
     expect((await db.transactions.get('g4'))?.recurringId).toBeUndefined();
     expect(await reconcileRecurringLinks(new DexieBackend(db), repo, 's1')).toBe(0);
+    db.close();
+  });
+
+  it('a dollar cost in a euro space takes its dollar payments, never a euro payment of the same figure', async () => {
+    const db = new MunniDB(`munni_test_rec_${Math.random().toString(36).slice(2)}`);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('space', 's1', 's1', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('recurring', 's1', 'rec_usd', {
+      name: 'Streambox',
+      kind: 'subscription',
+      amountCents: 999,
+      currency: 'USD',
+      every: 'month',
+      dueDay: 9,
+      active: 1,
+      merchantKey: 'streambox',
+    });
+    const rows: [string, string, number, string][] = [
+      ['u1', '2026-06-09', -999, 'USD'],
+      ['e1', '2026-07-09', -999, 'EUR'],
+    ];
+    for (const [id, date, amountCents, currency] of rows) {
+      await repo.upsert('transaction', 's1', id, { accountId: currency === 'USD' ? 'usd' : 'eur', date, amountCents, currency, merchant: 'STREAMBOX', needsReview: 0 });
+    }
+
+    expect(await reconcileRecurringLinks(new DexieBackend(db), repo, 's1')).toBe(1);
+    expect((await db.transactions.get('u1'))?.recurringId).toBe('rec_usd');
+    expect((await db.transactions.get('e1'))?.recurringId).toBeUndefined();
     db.close();
   });
 });

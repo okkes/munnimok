@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import type { PlanRow } from '@/db/types';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
@@ -11,7 +12,7 @@ import { AheadCircle } from './AheadCircle';
 import type { MoneyFmt } from './SegmentSection';
 
 export const periodLabel = (period: Period, lang: keyof typeof LOCALES): string => {
-  const fmt = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  const fmt = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   return `${fmt(period.start)} – ${fmt(period.end)}`;
 };
 

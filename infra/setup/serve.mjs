@@ -120,7 +120,9 @@ const stepRunner = (spawnImpl) => (res, label, cmd, args, opts = {}) =>
   new Promise((resolve) => {
     if (label) res.write(`▶ ${label}\n`);
     // windowsHide: a restarted helper has no console, so every gh/git/docker child would flash its own window
-    const child = spawnImpl(cmd, args, { ...opts, shell: false, windowsHide: true });
+    const { input, ...spawnOpts } = opts;
+    const child = spawnImpl(cmd, args, { ...spawnOpts, shell: false, windowsHide: true });
+    if (input !== undefined) child.stdin?.end(input);
     let out = '';
     const mask = opts.mask ?? ((s) => s);
     child.stdout.on('data', (d) => { const s = String(d); out += s; res.write(mask(s)); });
@@ -544,7 +546,9 @@ async function pendingEndpoint(req, res) {
 }
 
 const envPgService = (name) => `postgres-${parseStackName(name).env}`;
-const envPsql = (name, db, sql) => [...composeArgs(name), 'exec', '-T', envPgService(name), 'psql', '-U', 'munni', '-d', db, '-v', 'ON_ERROR_STOP=1', ...sql.flatMap((s) => ['-c', s])];
+// the statements go to psql's standard input (envPsqlInput): they carry secrets, and a command line is readable by every process
+const envPsql = (name, db) => [...composeArgs(name), 'exec', '-T', envPgService(name), 'psql', '-U', 'munni', '-d', db, '-v', 'ON_ERROR_STOP=1'];
+const envPsqlInput = (sql) => `${sql.join('\n')}\n`;
 
 async function logtoSetupEndpoint(req, res, spawnImpl) {
   const body = await readBody(req);
@@ -565,7 +569,7 @@ async function logtoSetupEndpoint(req, res, spawnImpl) {
     `insert into applications_roles (tenant_id, id, application_id, role_id) select 'admin', 'link1' || substr(md5('${admId}'), 1, 16), '${admId}', ar.role_id from applications_roles ar where ar.tenant_id = 'admin' and ar.application_id = 'm-admin' on conflict do nothing;`,
   ];
   const mask = (s) => s.replaceAll(secret, '(secret)').replaceAll(admSecret, '(secret)');
-  const ins = await run(res, `seed the machine credentials inside ${stack.stack}'s Logto`, 'docker', envPsql(stack.stack, 'logto', sql), { cwd: renderedDir(stack.stack), mask });
+  const ins = await run(res, `seed the machine credentials inside ${stack.stack}'s Logto`, 'docker', envPsql(stack.stack, 'logto'), { cwd: renderedDir(stack.stack), mask, input: envPsqlInput(sql) });
   if (ins.code !== 0) {
     res.write('\nIs this environment running? Its logto dot must be green — then retry.\n');
     return res.end('[exit 1]\n');
@@ -681,6 +685,18 @@ async function accessToggleEndpoint(req, res, netFetchImpl) {
   }
 }
 
+/** GoCardless answers the requisitions a page at a time; a clean-up that stopped at the first would leave consents behind */
+export async function allRequisitions(gc) {
+  const rows = [];
+  for (let offset = 0; ;) {
+    const page = await (await gc(`/requisitions/?limit=100&offset=${offset}`)).json();
+    const results = page.results ?? [];
+    rows.push(...results);
+    if (!page.next || !results.length) return rows;
+    offset += results.length;
+  }
+}
+
 async function purgeGcRequisitions(target, res) {
   const values = wizardValues(LCL);
   if (!values.GOCARDLESS_SECRET_ID || !values.GOCARDLESS_SECRET_KEY) {
@@ -698,8 +714,7 @@ async function purgeGcRequisitions(target, res) {
   if (!tokenRes.ok) { res.write(`GoCardless token mint failed (${tokenRes.status}) — skipping the provider purge\n`); return false; }
   const { access } = await tokenRes.json();
   const gc = (path, init = {}) => fetch(`https://bankaccountdata.gocardless.com/api/v2${path}`, { ...init, headers: { authorization: `Bearer ${access}`, accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
-  const list = await (await gc('/requisitions/?limit=100')).json();
-  const mine = (list.results ?? []).filter((r) => String(r.redirect ?? '').startsWith(prefix));
+  const mine = (await allRequisitions(gc)).filter((r) => String(r.redirect ?? '').startsWith(prefix));
   if (!mine.length) { res.write('no requisitions at GoCardless belong to this stack — nothing to purge\n'); return true; }
   let removed = 0;
   for (const r of mine) {
@@ -1420,8 +1435,9 @@ async function mintKeystoreEndpoint(req, res, spawnImpl) {
   const pass = randomBytes(24).toString('hex');
   const run = stepRunner(spawnImpl);
   const mint = await run(res, 'mint the upload keystore (JDK in a container — the first run pulls the image)', 'docker',
-    ['run', '--rm', '-e', `KS_PASS=${pass}`, 'eclipse-temurin:21-jdk', 'sh', '-c', 'keytool -genkeypair -keystore /tmp/u.ks -alias munni-upload -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KS_PASS" -keypass "$KS_PASS" -dname "CN=munni upload key" >/dev/null 2>&1 && echo "KEYSTORE_B64:$(base64 -w0 /tmp/u.ks)" && keytool -exportcert -rfc -keystore /tmp/u.ks -alias munni-upload -storepass "$KS_PASS"'],
-    { cwd: ROOT, mask: (s) => s.replaceAll(pass, '(pass)').replace(/KEYSTORE_B64:\S+/g, 'KEYSTORE_B64:(captured)') });
+    ['run', '--rm', '-e', 'KS_PASS', 'eclipse-temurin:21-jdk', 'sh', '-c', 'keytool -genkeypair -keystore /tmp/u.ks -alias munni-upload -keyalg RSA -keysize 2048 -validity 10000 -storepass "$KS_PASS" -keypass "$KS_PASS" -dname "CN=munni upload key" >/dev/null 2>&1 && echo "KEYSTORE_B64:$(base64 -w0 /tmp/u.ks)" && keytool -exportcert -rfc -keystore /tmp/u.ks -alias munni-upload -storepass "$KS_PASS"'],
+    // docker copies a bare -e NAME from its own environment: the password stays off the command line
+    { cwd: ROOT, env: { ...process.env, KS_PASS: pass }, mask: (s) => s.replaceAll(pass, '(pass)').replace(/KEYSTORE_B64:\S+/g, 'KEYSTORE_B64:(captured)') });
   if (mint.code !== 0) { res.write('minting failed — is Docker running?\n'); return res.end('[exit 1]\n'); }
   const b64 = /KEYSTORE_B64:(\S+)/.exec(mint.out)?.[1];
   const cert = /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/.exec(mint.out)?.[0];
@@ -1857,7 +1873,8 @@ async function validateEndpoint(req, res, validateImpl) {
 
 function serveHtml(res, token) {
   const html = readFileSync(HTML, 'utf8').replace('</head>', `<script>window.__SETUP_HELPER__={token:${JSON.stringify(token)}};</script></head>`);
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
+  // the page carries the helper's token: it is never shown inside another site's frame
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'content-security-policy': "frame-ancestors 'none'", 'x-frame-options': 'DENY' });
   res.end(html);
 }
 

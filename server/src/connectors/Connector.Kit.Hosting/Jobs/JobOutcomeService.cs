@@ -3,6 +3,7 @@ using Connector.Kit.Adapters;
 using Connector.Kit.AgentProtocol;
 using Connector.Kit.Errors;
 using Connector.Kit.Hosting.Data;
+using Connector.Kit.Hosting.Infrastructure;
 using Connector.Kit.Hosting.Live;
 using Connector.Kit.Hosting.Providers;
 using Connector.Kit.Hosting.Staging;
@@ -26,6 +27,7 @@ public sealed class JobOutcomeService(
     JobArtifactService artifactStore,
     LiveChannel live,
     RowSecrets secrets,
+    ConnectorSignals signals,
     ILogger<JobOutcomeService> logger)
 {
     private static readonly IReadOnlyDictionary<string, string> EmptyInputs =
@@ -50,6 +52,9 @@ public sealed class JobOutcomeService(
         var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == job.SessionId, ct)
                       ?? throw ConnectorException.Unsupported($"unknown session '{job.SessionId}'");
 
+        // the records, the job, the bundle and the session's state stand or fall together: a result that lost its job to
+        // a cancel or a sweep leaves nothing behind
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
         var cursor = await results.StageAsync(job, result, ct);
         job.Complete = result.Complete;
         job.NotesJson = Infrastructure.ConnectorJson.Serialize(result.Notes);
@@ -85,13 +90,22 @@ public sealed class JobOutcomeService(
         if (session.State == SessionState.AwaitingInput) sessions.Stage(session, SessionState.Running);
         if (SessionStateMachine.CanTransition(session.State, SessionState.Active)) sessions.Stage(session, SessionState.Active);
 
-        // ONE write for the job, the bundle and the session's state. A reader between two writes finds the bundle under
+        // ONE commit for the job, the bundle and the session's state. A reader between two writes finds the bundle under
         // `running`, takes it and stops asking (#631); and the sync interval, which measures from the job table, must
         // never see an active session before its succeeded job
-        await queue.CompleteAsync(job.Id, leaseOwner, ct);
+        if (!await queue.CompleteAsync(job.Id, leaseOwner, ct))
+        {
+            await transaction.RollbackAsync(ct);
+            return await EndedElsewhereAsync(job.Id, cursor, result.Complete, ct);
+        }
 
-        // a job that had ended already wrote nothing and woke nobody
-        await sessions.CommitAsync(session, ct);
+        await db.SaveChangesAsync(ct);
+        await transaction.CommitAsync(ct);
+        await db.Entry(job).ReloadAsync(ct);
+
+        // woken after the commit: a waiter woken inside it would read the rows as they were and wait again
+        signals.Signal(ConnectorSignals.Job(job.Id));
+        signals.Signal(ConnectorSignals.Session(session.Id));
 
         // recovers only `degraded` (machine-set): `paused` and `retired` are human decisions a success must not overrule
         await providerStatus.RecoverAsync(job.ProviderId, ct);
@@ -104,6 +118,16 @@ public sealed class JobOutcomeService(
             LogSafe.Line(result.Via ?? "-"));
 
         return new JobOutcome(job, session, bundle, cursor, result.Complete);
+    }
+
+    // nothing of the result is kept; the caller answers from the rows as the other outcome left them
+    private async Task<JobOutcome> EndedElsewhereAsync(string jobId, string cursor, bool complete, CancellationToken ct)
+    {
+        db.ChangeTracker.Clear();
+        var job = await db.Jobs.FirstAsync(j => j.Id == jobId, ct);
+        var session = await db.Sessions.FirstAsync(s => s.Id == job.SessionId, ct);
+        logger.LogInformation("job {JobId} had already ended as {State}: its result was not kept", job.Id, job.State);
+        return new JobOutcome(job, session, null, cursor, complete);
     }
 
     public async Task<JobRow> FailAsync(string jobId, string? leaseOwner, JobFailRequest failure, CancellationToken ct)

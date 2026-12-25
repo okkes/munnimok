@@ -11,6 +11,7 @@ import { MunniDB } from '@/db/schema';
 import { saveEvent } from '@/application/eventStore';
 import { receiptLinkId } from '@/domain/feedIds';
 import { lineMark } from '@/domain/receiptLineCats';
+import { shownBalance } from '@/test/balances';
 
 describe('the review card: prepared suggestions and every row standing', () => {
   beforeEach(() => {
@@ -163,10 +164,51 @@ describe('the review card: prepared suggestions and every row standing', () => {
     db.close();
   }, 30_000);
 
+  it('#815: a payment to an account of the person outside the space is named on the card with its mark, and confirming makes no row there', async () => {
+    const number = 'NL00FAKE0123456789';
+    await land(async (repo) => {
+      await repo.upsert('account', 'feed-outside', 'out-bank', { name: 'Joint Checking', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: number });
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'to-joint', { ...flagged, date: '2026-01-01', amountCents: -25000, merchant: 'Monthly share', counterIban: number, catId: 'uncategorized' });
+    });
+    await prepared('to-joint');
+    await openReview('Monthly share');
+    await waitFor(() => expect(screen.getByTestId('review-counter-row').textContent).toContain('Joint Checking'));
+    expect(screen.getByTestId('review-counter-outside').textContent).toBe('Not in this space');
+    // nothing to pair or to make on an account this space does not show
+    expect((screen.getByTestId('review-countertx-row') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect(await db.transactions.get('to-joint')).toMatchObject({ linkedAccountId: 'out-bank', needsReview: 0 }), { timeout: 8000 });
+    expect((await db.transactions.toArray()).filter((row) => row.deleted === 0 && row.accountId === 'out-bank')).toEqual([]);
+    db.close();
+  }, 30_000);
+
+  it('#815: a part of a payment that went to an account outside the space names it with the same mark', async () => {
+    await land(async (repo) => {
+      await repo.upsert('account', 'feed-outside', 'out-bank', { name: 'Joint Checking', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'in-parts', {
+        ...flagged, date: '2026-01-01', amountCents: -25000, merchant: 'Shared costs', catId: 'uncategorized',
+        splits: [
+          { id: 'p1', amountCents: 15000, catId: 'transferOut', txType: 'transfer', linkedAccountId: 'out-bank' },
+          { id: 'p2', amountCents: 10000, catId: 'groceries' },
+        ],
+      });
+    });
+    await prepared('in-parts');
+    await openReview('Shared costs');
+    await screen.findByTestId('review-part-deck');
+    await waitFor(() => expect(screen.getByTestId('deck-counter-0').textContent).toContain('Joint Checking'));
+    expect(screen.getByTestId('deck-counter-outside-0').textContent).toBe('Not in this space');
+    // the part that names no account carries no mark
+    fireEvent.click(screen.getByTestId('deck-part-1'));
+    await screen.findByTestId('deck-cat-1');
+    expect(screen.queryByTestId('deck-counter-outside-1')).toBeNull();
+  }, 30_000);
+
   it('#693: a payment larger than what its loan still owes is said on the card before it is confirmed', async () => {
     await land(async (repo) => {
-      await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792 });
-      await repo.upsert('account', DEMO_SPACE_ID, 'loan-b', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 2', balanceCents: -274631 });
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, openingCents: -43792 });
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-b', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 2', balanceCents: -274631, openingCents: -274631 });
       await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-big', { ...flagged, date: '2026-01-01', amountCents: -60000, merchant: 'ING BANK NV', catId: 'loanRepayment' });
     });
     await openReview('ING BANK NV');
@@ -181,10 +223,28 @@ describe('the review card: prepared suggestions and every row standing', () => {
     expect(screen.queryByTestId('review-loan-over')).toBeNull();
   }, 30_000);
 
+  it.each([
+    ['JPY', '¥43,792 left'],
+    ['KWD', /KWD\s43\.792 left/],
+    ['EUR', '€437.92 left'],
+  ])('what a loan kept in %s still owes is said in its own currency', async (currency, owed) => {
+    await land(async (repo) => {
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-cur', { type: 'loan', source: 'manual', currency, name: 'Car fund', balanceCents: -43792, openingCents: -43792 });
+      // a second loan keeps the payment from being linked on its own as it lands
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-other', { type: 'loan', source: 'manual', currency: 'EUR', name: 'Other loan', balanceCents: -274631, openingCents: -274631 });
+      // paid in the loan's own currency: a figure in another one says nothing about the loan without a rate
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-cur', { ...flagged, currency, date: '2026-01-01', amountCents: -60000, merchant: 'Transfer 17', catId: 'loanRepayment' });
+    });
+    await openReview('Transfer 17');
+    fireEvent.click(screen.getByTestId('review-counter-row'));
+    fireEvent.click(await screen.findByTestId('counter-pick-loan-cur'));
+    expect((await screen.findByTestId('review-loan-over')).textContent).toMatch(owed);
+  }, 30_000);
+
   it('#565: a payment munni linked to its loan when it landed has moved the loan — the card says what went beyond', async () => {
     await land(async (repo) => {
       // its plan is €600 a month, so a €600 payment is this loan's
-      await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, balanceAsOf: '2025-12-01', paymentCents: 60000, paymentEvery: 'month' });
+      await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, openingCents: -43792, balanceAsOf: '2025-12-01', paymentCents: 60000, paymentEvery: 'month' });
       await repo.upsert('transaction', DEMO_SPACE_ID, 'repay-big', { ...flagged, date: '2026-01-01', amountCents: -60000, merchant: 'ING BANK NV', catId: 'loanRepayment' });
     });
     await openReview('ING BANK NV');
@@ -194,7 +254,7 @@ describe('the review card: prepared suggestions and every row standing', () => {
     await waitFor(() => expect(screen.getByTestId('review-loan-over').textContent).toBe('€162.08 of this went beyond what ING Loan 1 still owed'), { timeout: 8000 });
     const db = new MunniDB('munni_demo');
     expect(await db.transactions.get('repay-big')).toMatchObject({ linkedAccountId: 'loan-a', needsReview: 1 });
-    expect((await db.accounts.get('loan-a'))?.balanceCents).toBe(16208);
+    expect((await shownBalance(db, 'loan-a'))).toBe(16208);
     db.close();
   }, 30_000);
 

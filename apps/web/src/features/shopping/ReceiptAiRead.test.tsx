@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '@/lib/api';
 import type { LineCat, ReceiptItem, ReceiptRow } from '@/db/types';
 import { shownReceipt } from '@/application/receiptLinks';
+import { useSession } from '@/app/session';
 import { lineMark } from '@/domain/receiptLineCats';
 import { renderWithData } from '@/test/harness';
 import { ReceiptAiRead } from './ReceiptAiRead';
@@ -36,6 +37,8 @@ describe('reading a receipt photo', () => {
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
+    // the consent belongs to whoever is signed in: the demo, as renderWithData starts it
+    useSession.setState({ identity: { kind: 'demo' } });
   });
   afterEach(() => {
     cleanup();
@@ -102,6 +105,53 @@ describe('reading a receipt photo', () => {
       '2': said(items[2], { s: 'na', off: 'r', v: '0' }),
       '3': said(items[3], { s: 'na', v: '0' }),
     });
+  });
+
+  it('#797: a figure the reader could not read stays unknown, one it worked out keeps its mark; neither is a reading that adds up', async () => {
+    receiptAi.setReceiptAiChoice('yes');
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos');
+    const onRead = vi.fn(async () => undefined);
+    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={onRead} />);
+    const lines = [
+      { name: 'Made-up plums', quantity: 1, unitCents: 0, totalCents: null, kind: 'item' as const, result: 'none' as const, key: null },
+      { name: 'Made-up pears', quantity: 2, unitCents: 150, totalCents: 300, sure: 'est' as const, kind: 'item' as const, result: 'none' as const, key: null },
+    ];
+    read.mockResolvedValueOnce(reply({ receipt: receipt({ totalCents: 300, totalSure: 'est', reconciled: null, lines }) }));
+    fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+    await waitFor(() => expect(onRead).toHaveBeenCalledTimes(1));
+    expect(onRead.mock.calls[0]).toEqual([
+      expect.objectContaining({
+        totalCents: 300,
+        totalSure: 'est',
+        items: [
+          { name: 'Made-up plums', totalCents: null },
+          { name: 'Made-up pears', qty: 2, unitCents: 150, totalCents: 300, sure: 'est' },
+        ],
+      }),
+    ]);
+    read.mockResolvedValueOnce(reply({ receipt: receipt({ totalCents: null, totalSure: null, reconciled: false, lines: [{ ...lines[0] }] }) }));
+    fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+    await waitFor(() => expect(onRead).toHaveBeenCalledTimes(2));
+    expect(onRead.mock.calls[1]).toEqual([expect.objectContaining({ totalCents: null })]);
+    expect(onRead.mock.calls[1]).not.toEqual([expect.objectContaining({ totalSure: expect.anything() })]);
+    const items = [{ name: 'Made-up pears', totalCents: 300 }];
+    expect(receiptAi.readingAddsUp({ reconciled: true, totalCents: 300, items })).toBe(true);
+    expect(receiptAi.readingAddsUp({ reconciled: true, totalCents: 300, totalSure: 'est', items })).toBe(false);
+    expect(receiptAi.readingAddsUp({ reconciled: true, totalCents: null, items })).toBe(false);
+  });
+
+  it('a reading’s amounts are kept as the reader gave them, in minor units of the currency it read', async () => {
+    receiptAi.setReceiptAiChoice('yes');
+    const line = { name: 'Test Tea', quantity: 1, unitCents: 1234, totalCents: 1234, kind: 'item' as const, result: 'none' as const, key: null };
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos');
+    const onRead = vi.fn(async () => undefined);
+    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={onRead} />);
+    for (const [index, currency] of ['JPY', 'EUR', 'KWD'].entries()) {
+      read.mockResolvedValueOnce(reply({ receipt: receipt({ currency, totalCents: 1234, lines: [line] }) }));
+      fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+      await waitFor(() => expect(onRead).toHaveBeenCalledTimes(index + 1));
+      expect(onRead.mock.calls[index]).toEqual([expect.objectContaining({ currency, totalCents: 1234, items: [{ name: 'Test Tea', totalCents: 1234 }] })]);
+    }
   });
 
   it('once agreed, a tap reads straight away — and every way it can come to nothing says what happened', async () => {
@@ -310,5 +360,44 @@ describe('reading a receipt photo', () => {
     fireEvent.click(all);
     expect(screen.getByText('Line 9')).toBeTruthy();
     expect(screen.queryByTestId('card-items-all')).toBeNull();
+  });
+
+  it('a consent is the person’s own: the next one on a shared device is asked again before any photo goes out', async () => {
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
+    useSession.getState().login({ kind: 'user', sub: 'ana' });
+    receiptAi.setReceiptAiChoice('yes');
+    receiptAi.setReceiptAutoRead(true);
+    receiptAi.setReceiptAutoCategorise(true, '2026-12-01');
+    expect(receiptAi.receiptAutoRead()).toBe(true);
+    useSession.getState().logout();
+    expect(Object.keys(localStorage).filter((key) => key.startsWith('munni_receipt_'))).toEqual([]);
+
+    useSession.getState().login({ kind: 'user', sub: 'ben' });
+    expect(receiptAi.receiptAiChoice()).toBeNull();
+    expect(receiptAi.receiptAutoRead()).toBe(false);
+    expect(receiptAi.receiptAutoCategoriseFrom()).toBeNull();
+    receiptAi.markFreshPhoto('r1');
+    expect(receiptAi.takeFreshPhoto('r1')).toBe(false);
+    useSession.getState().logout();
+
+    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={vi.fn(async () => undefined)} />);
+    fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+    expect((await screen.findByTestId('receipt-ai-ask')).textContent).toContain('Claude, by Anthropic');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('an offline profile keeps its consent through the others who use the device', () => {
+    useSession.getState().login({ kind: 'offline', profileId: 'p1' });
+    receiptAi.setReceiptAiChoice('yes');
+    receiptAi.setReceiptPhotoCleanup('verified');
+    useSession.getState().logout();
+    useSession.getState().login({ kind: 'user', sub: 'ben' });
+    expect(receiptAi.receiptAiChoice()).toBeNull();
+    expect(receiptAi.receiptPhotoCleanup()).toBe('off');
+    useSession.getState().logout();
+    useSession.getState().login({ kind: 'offline', profileId: 'p1' });
+    expect(receiptAi.receiptAiChoice()).toBe('yes');
+    expect(receiptAi.receiptPhotoCleanup()).toBe('verified');
+    useSession.getState().logout();
   });
 });

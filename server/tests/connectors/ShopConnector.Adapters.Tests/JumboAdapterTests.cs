@@ -1,9 +1,10 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Connector.Kit.Errors;
 using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
+using Connector.Kit.Normalization;
 using Connector.Kit.Security;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Jumbo;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
@@ -57,8 +58,8 @@ public sealed class JumboAdapterTests
         Assert.Equal(3, result.Receipts.Count);
         Assert.Equal(NewestFirstIds, result.Receipts.Select(r => r.ExternalId));
 
-        Assert.Equal(NewestFirstTotals, result.Receipts.Select(r => r.Total.Value));
-        Assert.All(result.Receipts, r => Assert.Equal("EUR", r.Total.Currency));
+        Assert.Equal(NewestFirstTotals, result.Receipts.Select(r => r.Total?.Value ?? 0));
+        Assert.All(result.Receipts, r => Assert.Equal("EUR", r.Total?.Currency));
         Assert.All(result.Receipts, r => Assert.True(r.Reconciled));
         Assert.All(result.Receipts, r => Assert.Equal(TimeSpan.FromHours(2), r.PurchasedAt.Offset));
 
@@ -90,6 +91,24 @@ public sealed class JumboAdapterTests
         Assert.DoesNotContain(graphql.Calls, c =>
             c.OperationName == "GetDigitalReceipt" &&
             c.Variables["transactionId"]!.GetValue<string>() == "90211-2026-07-20-0001");
+    }
+
+    // the order is dated by its delivery and the till record by the evening before: the order belongs to a later window,
+    // and its till record must not stand in for it in this one
+    [Fact]
+    public async Task An_online_order_s_till_receipt_stays_out_when_the_order_falls_outside_the_window()
+    {
+        var page = FixtureCatalog.Read("jumbo/orders-and-receipts.json")
+            .Replace("\"deliveryDate\": \"2026-07-20\"", "\"deliveryDate\": \"2026-07-21\"", StringComparison.Ordinal);
+        var graphql = FakeJumboGraphQl.Recorded(page);
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var result = await Adapter(graphql).FetchAsync(
+            ctx, Requests.Receipts(since: Requests.Day(2026, 7, 1), until: Requests.Day(2026, 7, 20)), CancellationToken.None);
+
+        Assert.DoesNotContain(result.Receipts, r => r.ExternalId == "order-90211");
+        Assert.DoesNotContain(result.Receipts, r => r.ExternalId == "receipt-90211-2026-07-20-0001");
+        Assert.Contains(result.Receipts, r => r.ExternalId == "order-90118");
     }
 
     [Fact]
@@ -259,12 +278,12 @@ public sealed class JumboAdapterTests
 
         Assert.DoesNotContain(graphql.Calls, c => c.OperationName == "OrderPagesOrder");
 
-        Assert.Equal(3113, result.Receipts.First(r => r.ExternalId == "order-90211").Total.Value);
+        Assert.Equal(3113, result.Receipts.First(r => r.ExternalId == "order-90211").Total?.Value);
 
         // a till receipt's list entry has no total, so its detail is fetched whether or not items were asked for
         Assert.Single(graphql.Calls, c => c.OperationName == "GetDigitalReceipt");
         Assert.Equal(1106, result.Receipts.First(r => r.ExternalId.StartsWith("receipt-", StringComparison.Ordinal))
-            .Total.Value);
+            .Total?.Value);
     }
 
     // a total without items is still a purchase: emitted and flagged, never claiming to reconcile
@@ -280,7 +299,7 @@ public sealed class JumboAdapterTests
 
         var till = Assert.Single(result.Receipts, r => r.ExternalId == "receipt-TX-2026-07-19-778812");
 
-        Assert.Equal(1106, till.Total.Value);
+        Assert.Equal(1106, till.Total?.Value);
         Assert.Empty(till.Items);
         Assert.False(till.Reconciled);
 
@@ -289,35 +308,36 @@ public sealed class JumboAdapterTests
             r => Assert.True(r.Reconciled));
     }
 
+    // a till receipt still proves the purchase without a readable total: kept with the total missing, and said
     [Fact]
-    public async Task A_receipt_with_no_readable_total_names_what_was_missing()
+    public async Task A_receipt_with_no_readable_total_is_kept_without_one_and_names_what_was_missing()
     {
         var graphql = FakeJumboGraphQl.Recorded();
         graphql.DigitalReceipts["*"] = FixtureCatalog.Read("jumbo/digital-receipt-no-total.json");
 
         using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
 
-        var error = await Assert.ThrowsAsync<ConnectorException>(
-            () => Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None));
+        var result = await Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None);
 
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
-        Assert.Contains("TX-2026-07-19-778812", error.Detail, StringComparison.Ordinal);
-        Assert.Contains("Totaal", error.Detail, StringComparison.Ordinal);
+        var till = Assert.Single(result.Receipts, r => r.ExternalId.Contains("TX-2026-07-19-778812", StringComparison.Ordinal));
+        Assert.Equal(((Money?)null, "EUR", (bool?)null), (till.Total, till.Currency, till.Reconciled));
+        Assert.True(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("TX-2026-07-19-778812", StringComparison.Ordinal) && n.Contains("Totaal", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task A_receipt_rendered_as_a_picture_states_that_nothing_else_carries_its_total()
+    public async Task A_receipt_rendered_as_a_picture_is_kept_as_the_purchase_it_proves()
     {
         var graphql = FakeJumboGraphQl.Recorded();
         graphql.DigitalReceipts["*"] = FixtureCatalog.Read("jumbo/digital-receipt-image-only.json");
 
         using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
 
-        var error = await Assert.ThrowsAsync<ConnectorException>(
-            () => Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None));
+        var result = await Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None);
 
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
-        Assert.Contains("JSON", error.Detail, StringComparison.Ordinal);
+        var till = Assert.Single(result.Receipts, r => !r.ExternalId.StartsWith("order-", StringComparison.Ordinal));
+        Assert.Equal(((Money?)null, "EUR", 0), (till.Total, till.Currency, till.Items.Count));
+        Assert.Contains(ctx.Notes, n => n.Contains("JSON", StringComparison.Ordinal));
     }
 
     // escape hatch: an operator can keep syncing past a legacy image-only receipt; the pass reports itself partial
@@ -335,6 +355,80 @@ public sealed class JumboAdapterTests
         Assert.Equal(2, result.Receipts.Count);
         Assert.All(result.Receipts, r => Assert.StartsWith("order-", r.ExternalId, StringComparison.Ordinal));
         Assert.False(result.Complete);
+    }
+
+    // the list row is the one statement of an order's total; without it the lines give an estimate, marked as one
+    [Fact]
+    public async Task An_order_whose_row_states_no_readable_total_is_kept_with_a_total_worked_out_from_its_lines()
+    {
+        var page = JumboFixtures.OrdersFixture();
+        JumboFixtures.Orders(page)[0]!.AsObject().Remove("totalToPayMoneyType");
+        var graphql = FakeJumboGraphQl.Recorded(page.ToJsonString());
+
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var result = await Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None);
+
+        Assert.Equal(3, result.Receipts.Count);
+        Assert.True(result.Complete);
+
+        var order = Assert.Single(result.Receipts, r => r.ExternalId == "order-90211");
+        Assert.Equal((3113L, true, (bool?)null), (order.Total?.Value, order.TotalIsDerived, order.Reconciled));
+        Assert.NotEmpty(order.Items);
+
+        Assert.Contains(ctx.Notes, n => n.Contains("90211", StringComparison.Ordinal) && n.Contains("total", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Such_an_order_fetched_without_its_lines_is_kept_with_no_total_at_all()
+    {
+        var page = JumboFixtures.OrdersFixture();
+        JumboFixtures.Orders(page)[0]!["totalToPayMoneyType"]!.AsObject()["amount"] = "31,1,3";
+        var graphql = FakeJumboGraphQl.Recorded(page.ToJsonString());
+
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var result = await Adapter(graphql).FetchAsync(
+            ctx, Requests.Receipts(since: Requests.Day(2026, 7, 1), items: false), CancellationToken.None);
+
+        var order = Assert.Single(result.Receipts, r => r.ExternalId == "order-90211");
+        Assert.Equal(((Money?)null, "EUR", 0), (order.Total, order.Currency, order.Items.Count));
+
+        Assert.Equal(1240, result.Receipts.First(r => r.ExternalId == "order-90118").Total?.Value);
+        Assert.DoesNotContain(graphql.Calls, c => c.OperationName == "OrderPagesOrder");
+    }
+
+    [Fact]
+    public async Task A_page_of_orders_with_no_readable_total_among_them_ends_the_run_as_a_changed_list()
+    {
+        var page = JumboFixtures.OrdersFixture();
+        foreach (var order in JumboFixtures.Orders(page)) order!.AsObject().Remove("totalToPayMoneyType");
+        var graphql = FakeJumboGraphQl.Recorded(page.ToJsonString());
+
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("totalToPayMoneyType", error.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(graphql.Calls, c => c.OperationName == "OrderPagesOrder");
+    }
+
+    [Fact]
+    public async Task An_order_row_without_an_id_is_counted_and_leaves_the_pass_partial()
+    {
+        var page = JsonNode.Parse(FixtureCatalog.Read("jumbo/orders-and-receipts.json"))!;
+        page["data"]!["onlineOrders"]!["orders"]![1]!.AsObject().Remove("orderId");
+        var graphql = FakeJumboGraphQl.Recorded(page.ToJsonString());
+
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+
+        var result = await Adapter(graphql).FetchAsync(ctx, SinceJuly, CancellationToken.None);
+
+        Assert.Equal(2, result.Receipts.Count);
+        Assert.False(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("1 row(s)", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -55,6 +55,13 @@ public sealed class ContentHashTests
         Assert.Equal(baseline, ContentHash.Of(Tx() with { ContentHash = "sha256:whatever" }));
     }
 
+    // pinned before amounts were scaled by their currency: a euro record keeps its hash, so nothing is written twice
+    [Fact]
+    public void A_euro_transaction_hashes_as_it_did_before_amounts_were_scaled_by_their_currency()
+    {
+        Assert.Equal("sha256:1526d51f9edcc39e725e8a9cdcb93eec12ae2c24fb3b0c6248d63cf4da0653f0", ContentHash.Of(Tx()));
+    }
+
     [Fact]
     public void Changes_when_the_amount_changes()
     {
@@ -149,6 +156,37 @@ public sealed class ContentHashTests
             "sha256:305bba739afaad144cbd884b4c06d1a5ed2882fffc6b87ff9a9d5d075a7d26a0", ContentHash.Of(receipt));
     }
 
+    // a figure that becomes known, or turns from worked out to stated, is new content from the shop
+    [Theory]
+    [InlineData("total-missing")]
+    [InlineData("total-worked-out")]
+    [InlineData("line-missing")]
+    [InlineData("line-worked-out")]
+    public void A_receipt_hash_moves_when_a_figure_is_stated_worked_out_or_missing(string change)
+    {
+        var stated = Make.Rcp(1_000, Make.Item("Kaas", 600), Make.Item("Melk", 400));
+
+        var changed = change switch
+        {
+            "total-missing" => stated with { Total = null, Currency = "EUR" },
+            "total-worked-out" => stated with { TotalIsDerived = true },
+            "line-missing" => Make.Rcp(1_000, Make.Item("Kaas", 600), Make.Item("Melk", 400) with { Total = null }),
+            _ => Make.Rcp(1_000, Make.Item("Kaas", 600), Make.Item("Melk", 400) with { TotalIsDerived = true }),
+        };
+
+        Assert.NotEqual(ContentHash.Of(stated), ContentHash.Of(changed));
+    }
+
+    // a missing price is not a price of nothing: the two must never pass for each other
+    [Fact]
+    public void A_line_without_a_price_does_not_hash_as_a_line_of_zero()
+    {
+        var zero = Make.Rcp(600, Make.Item("Kaas", 600), Make.Item("Tas", 0));
+        var missing = Make.Rcp(600, Make.Item("Kaas", 600), Make.Item("Tas", 0) with { Total = null });
+
+        Assert.NotEqual(ContentHash.Of(zero), ContentHash.Of(missing));
+    }
+
     // the api writes a re-fetched receipt again only under a new hash: a line that learned its product must move it
     [Theory]
     [InlineData("product")]
@@ -170,6 +208,41 @@ public sealed class ContentHashTests
         };
 
         Assert.NotEqual(ContentHash.Of(receipt), ContentHash.Of(changed));
+    }
+
+    // a corrected discount, a stated unit price or a line moved to another kind is new content from the shop
+    [Theory]
+    [InlineData("discount")]
+    [InlineData("other-discount")]
+    [InlineData("discount-label")]
+    [InlineData("unit-price")]
+    [InlineData("other-unit-price")]
+    [InlineData("kind")]
+    public void A_receipt_hash_moves_when_a_line_s_discount_unit_price_or_kind_moves(string change)
+    {
+        var line = Make.Item("Koffie", 450, discountMinorUnits: -50) with { UnitPrice = Money.Eur(500) };
+        var receipt = Make.Rcp(450, line);
+
+        var changed = change switch
+        {
+            "discount" => Make.Rcp(450, line with { Discount = null }),
+            "other-discount" => Make.Rcp(450, line with { Discount = new ReceiptDiscount { Amount = Money.Eur(-75) } }),
+            "discount-label" => Make.Rcp(450, line with { Discount = line.Discount! with { Label = "2e halve prijs" } }),
+            "unit-price" => Make.Rcp(450, line with { UnitPrice = null }),
+            "other-unit-price" => Make.Rcp(450, line with { UnitPrice = Money.Eur(450) }),
+            _ => Make.Rcp(450, line with { Kind = ReceiptLineKind.Deposit }),
+        };
+
+        Assert.NotEqual(ContentHash.Of(receipt), ContentHash.Of(changed));
+    }
+
+    [Fact]
+    public void A_discount_cannot_pass_for_a_unit_price()
+    {
+        var discounted = Make.Rcp(450, Make.Item("Koffie", 450) with { Discount = new ReceiptDiscount { Amount = Money.Eur(500) } });
+        var priced = Make.Rcp(450, Make.Item("Koffie", 450) with { UnitPrice = Money.Eur(500) });
+
+        Assert.NotEqual(ContentHash.Of(discounted), ContentHash.Of(priced));
     }
 
     [Fact]

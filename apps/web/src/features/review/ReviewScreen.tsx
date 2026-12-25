@@ -1,27 +1,39 @@
+import { localDate } from '@/domain/periods';
 import { SelectAllRow } from '@/ui/SelectAllRow';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
+import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
+import { writeTxTransform } from '@/db/joined';
+import { useCounterAccounts } from '@/application/accounts';
+import type { TxTransformFields } from '@/db/joined';
+import type { Repo } from '@/db/repo';
+import type { StorageBackend } from '@/db/backend';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { useReviewedSettle } from './useReviewedSettle';
-import { ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
+import { BulkLinkWalk, ReviewReimbRow, useReviewReimbursements } from './ReviewReimbursements';
 import { useReviewReceiptLines } from './useReviewReceiptLines';
 import { requestReviewSuggestions, suggestionFor, useReviewSuggestions } from '@/application/reviewSuggestions';
 import type { ReviewSuggestion, ReviewSuggestions } from '@/application/reviewSuggestions';
 import { fileRememberedCounter, storyBasis } from '@/domain/reviewSuggest';
-import { linkAsEntry, useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
+import { linkAsEntry, linkedTxIds, useProposedMatches, useTxReceiptEntries } from '@/application/receiptLinks';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useAttachableReceipts } from '@/application/connections';
-import { isTwin, useReceiptOps } from '@/application/receipts';
-import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, dropAttached, suggestionsFor } from '@/features/shopping/receiptPick';
+import type { AttachableReceipts } from '@/application/connections';
+import { isTwin, logReceiptNotes, receiptLinkOpsIn, useReceiptOps } from '@/application/receipts';
+import type { ReceiptNote } from '@/application/receipts';
+import { attachedElsewhere, candidatesFor, describeTxFor, markedGap, markedSum, receiptName, suggestionsFor } from '@/features/shopping/receiptPick';
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
+import { receiptFigureText } from '@/features/shopping/ReceiptFigure';
+import { useReceiptCurrencyOf } from '@/features/shopping/useReceiptCurrency';
+import { knownTotal, receiptSetFor } from '@/domain/storeReceipts';
+import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { ReceiptShotsStep, useReceiptShots } from '@/features/shopping/ReceiptShots';
 import { OfferedTwinNote } from '@/features/shopping/ReceiptDuplicate';
 import { BulkReceiptQueue } from '@/features/shopping/BulkReceiptQueue';
 import { receiptsToVerify } from '@/features/shopping/receiptWalk';
-import { partyName } from '@/features/connectors/logos';
 import { useRecurringOps, useRecurrings } from '@/application/recurring';
 import { useEvents } from '@/application/events';
 import { EventFormSheet } from '@/features/events/EventsScreen';
@@ -38,25 +50,34 @@ import type { DefaultFamily } from '@/application/defaultAccounts';
 import { hapticNotify } from '@/lib/platform';
 import { measure } from '@/lib/perf';
 import { StruckGross, TxRow } from '@/ui/TxRow';
-import { fetchSettlementCandidates } from '@/features/splits/settlementCandidates';
+import { fetchSettlementCandidates, settlementFor } from '@/features/splits/settlementCandidates';
 import type { SettlementCandidate } from '@/features/splits/settlementCandidates';
 import { useSession } from '@/app/session';
 import type { DraftCatalog, ReviewDraft } from '@/domain/reviewDraft';
 import type { AccountType, EventRow, LinkedReceipt, ReceiptRow, RecurringEvery, RecurringRow, TxSplit, TxSplitCat, TxType } from '@/db/types';
+import { useQuery } from '@/db/useQuery';
 import { setChooserLoanPrefill } from '@/features/accounts/AddAccountChooser';
 import { resolveSplitsFor, splitsArePct } from '@/domain/splits';
+import { partsForSibling } from '@/domain/txSlices';
 import { cardRowGates } from './cardRows';
-import { canBeRecurringCost } from '@/domain/recurring';
+import { canBeRecurringCost, recurringCurrency } from '@/domain/recurring';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
 import { loanOwedOf, overpaidByPayment, wouldOverpayCents } from '@/application/loanBalance';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
-import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
+import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
+import { linkWalkTargets } from '@/features/transactions/similarRows';
 import { clearCounterPayments, clearCounterRow, showsFundedPurchases } from '@/domain/counterMatch';
 import { CatSaid } from '@/features/categories/CatSaid';
 import { catParts, useCategories } from '@/features/categories/useCategories';
-import { fmtCents } from '@/lib/money';
+import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
+import { legInOtherCurrency, setTypedLeg } from '@/application/mirrorMint';
+import { useRateBook } from '@/application/fxBook';
+import { suggestCounter } from '@/domain/counterAmount';
+import type { RateBook } from '@/domain/fx';
+import { isOwnMint, txMetaId } from '@/domain/feedIds';
+import { CounterAmountField } from '@/ui/CounterAmountField';
 import { cleanBankText, orDefaultLabel, txTitle } from '@/lib/text';
 import { HelpButton } from '@/features/help/HelpButton';
 import { IntroCard } from '@/features/help/IntroCard';
@@ -77,7 +98,7 @@ import { RecurringVisual, cadenceLabel } from '@/features/recurring/RecurringVis
 import { TX_TYPE_VISUAL } from '@/features/transactions/TxTypeSheet';
 import { BulkCounterQueue, CounterMatchSheet, CounterpartySheet } from '@/features/transactions/TxKindSheet';
 import { setReviewReturn, takeReviewReturn } from './reviewReturn';
-import { AUTO_STAGE, cardReceipt, markedReceiptId, receiptSettlement } from './reviewReceipt';
+import { AUTO_DAYS, AUTO_STAGE, cardReceipts, receiptSettlement, sheetMarks, stageOf } from './reviewReceipt';
 import type { ReceiptStage } from './reviewReceipt';
 import { keepFiledPicks, useReceiptFiled } from './useReceiptFiled';
 
@@ -260,6 +281,13 @@ const shownCard = (held: SpaceTx | null, remaining: SpaceTx[] | undefined): Spac
   held ?? remaining?.[0];
 
 // a container carries no note of its own
+/** #814: a Confirm that links money that came in brings its ticked similar rows up to be linked too */
+function linkWalkFor(container: boolean, staged: boolean, rows: SpaceTx[] | undefined, tx: SpaceTx, bulk: readonly SpaceTx[]): SpaceTx[] {
+  if (!container || !staged) return [];
+  const ticked = new Set(bulk.map((item) => item.id));
+  return linkWalkTargets(rows, tx).filter((item) => ticked.has(item.id));
+}
+
 function stagedNoteFor(noteDraft: string | null, container: boolean, current: string | undefined): string | undefined {
   const staged = noteDraft?.trim();
   if (!container || staged === undefined) return undefined;
@@ -364,6 +392,26 @@ function counterTxDescriptor(
   return { face, onEdit };
 }
 
+/** #802: a receipt stays the card's while it is on no payment yet (suggested, asked about) or on this one (being
+ *  attached, attached): the list of receipts says so before the card's own read of its attachment does */
+function holdsReceipt(receipts: AttachableReceipts | undefined, txId: string, receiptId: string): boolean {
+  if (!receipts) return true;
+  const on = receipts.attachedTo.get(receiptId);
+  return on ? on.includes(txId) : receipts.rows.some((row) => row.id === receiptId);
+}
+
+/** #802: the walk asks what each similar card would have asked, munni's own answers included: a receipt the matcher put on
+ *  a sibling that still waits (`auto`) — even one the fill pass took from a proposal a moment before — is asked about
+ *  like the proposal it was. Read before the bulk writes, while the siblings still wait */
+async function walkedReceipts(store: StorageBackend, spaceId: string, bulk: readonly SpaceTx[], asked: readonly SpaceTx[]): Promise<SpaceTx[]> {
+  const waiting = new Set(bulk.filter((tx) => tx.needsReview === 1).map((tx) => tx.id));
+  const ids = new Set(asked.map((tx) => tx.id));
+  for (const link of await store.bySpace('receiptLink', spaceId)) {
+    if (link.deleted === 0 && link.auto === 1) for (const txId of linkedTxIds(link)) if (waiting.has(txId)) ids.add(txId);
+  }
+  return bulk.filter((tx) => ids.has(tx.id));
+}
+
 async function writeConfirmation(args: {
   tx: SpaceTx;
   draft: ReviewDraft;
@@ -372,12 +420,15 @@ async function writeConfirmation(args: {
   /** #324 (user): the staged note — undefined leaves the row's own alone */
   note?: string;
   bulk: SpaceTx[];
-  transform: ReturnType<typeof useTxTransform>;
+  /** the confirm's set: the card and its similar rows are written in it */
+  set: Repo;
   pairPeerId?: string;
   /** a stored pair released on the card: the row forgets its peer; the peer leg was released beforehand */
   releasePeer?: boolean;
   /** #745: a similar row's own plain other side, by row id — it rides that row's write like the card's does */
   bulkPeers?: ReadonlyMap<string, string>;
+  spaceId: string;
+  rows: SpaceTx[] | undefined;
 }): Promise<void> {
   const { draft } = args;
   // cleared fields on a tx that had them need an explicit null; a landed split always writes cats null so the
@@ -388,7 +439,8 @@ async function writeConfirmation(args: {
     ? { cats: null as never }
     : replacing('cats', draftCatEntries, !!args.tx.cats?.length);
   const linkField = replacing('linkedAccountId', draft.linkedAccountId, !!args.tx.linkedAccountId);
-  await args.transform(args.tx, {
+  // confirm logs its own richer 'review' line (with bulk count)
+  await writeTxTransform(args.set, args.tx, {
     catId: draft.catId,
     needsReview: 0,
     ...splitsField,
@@ -399,10 +451,12 @@ async function writeConfirmation(args: {
     ...replacing('recurringId', args.recurringId, !!args.tx.recurringId),
     ...replacing('eventId', args.eventId, !!args.tx.eventId),
     ...(args.note !== undefined ? { notes: args.note } : {}),
-  }, null); // confirm logs its own richer 'review' line (with bulk count)
+  });
   for (const item of args.bulk) {
-    const fields = bulkFieldsFor(item, draft, args.recurringId, args.eventId, args.note);
-    await args.transform(item, { ...fields, ...peerWriteFor(args.bulkPeers?.get(item.id), false) }, null);
+    const fields: TxTransformFields = bulkFieldsFor(item, draft, args.recurringId, args.eventId, args.note);
+    // #814: a decision that names no account ends a similar row's own, as it ends the card's; a split's parts carry theirs
+    const freed = draft.linkedAccountId || draft.splits?.length ? {} : await letCounterGo(args.set, args.spaceId, item, args.rows);
+    await writeTxTransform(args.set, item, { ...freed, ...fields, ...peerWriteFor(args.bulkPeers?.get(item.id), false) });
   }
 }
 
@@ -490,21 +544,37 @@ function ReviewReceiptRow({
 /** #542: the row stands on every card so a photo can always be added; `receipt` is what a tap on it shows (#786) */
 function receiptRowFor(
   state: {
-    attached: ReceiptRow | null | undefined;
+    attached: readonly ReceiptRow[];
     proposal: LinkedReceipt | undefined;
     stage: ReceiptStage;
     auto: ReceiptRow | null;
   },
-  currency: string,
+  currencyOf: (receipt: ReceiptRow) => string | undefined,
+  money: { currency: string; convert: ConvertOnDay },
   lang: ReturnType<typeof useLang>['lang'],
   t: ReturnType<typeof useLang>['t'],
 ): { face: string; receipt?: ReceiptRow; asks: boolean } {
   const { attached, proposal, stage, auto } = state;
-  const name = (r: ReceiptRow) => `${r.merchant ?? partyName(r.source)} · ${fmtCents(r.totalCents, r.currency ?? currency, lang)}`;
+  const name = (r: ReceiptRow) => {
+    const who = receiptName(r, t('receipt.sourcePhoto'));
+    const shownIn = currencyOf(r);
+    return shownIn ? `${who} · ${receiptFigureText(knownTotal(r), r.totalSure, shownIn, lang, t)}` : who;
+  };
+  // #806: several receipts are named by their count and sum; a tap opens the sheet that lists them
+  const many = (rows: readonly ReceiptRow[]) => {
+    const count = t('receipt.markedN', { n: rows.length });
+    const sum = markedSum(rows, money.currency, money.convert);
+    if (sum !== null) return `${count} · ${fmtCents(sum, money.currency, lang)}`;
+    return t(markedGap(rows, money.currency, money.convert) === 'rate' ? 'receipt.markedNoRate' : 'receipt.markedUnknown', { count });
+  };
   const none = { face: t('review.receiptNone'), asks: false };
-  if (stage.kind === 'picked') return { face: name(stage.receipt), receipt: stage.receipt, asks: true };
+  if (stage.kind === 'picked') {
+    const [only] = stage.receipts;
+    return stage.receipts.length > 1 ? { face: many(stage.receipts), asks: true } : { face: name(only), receipt: only, asks: true };
+  }
   if (stage.kind === 'none') return none;
-  if (attached) return { face: name(attached), receipt: attached, asks: false };
+  if (attached.length > 1) return { face: many(attached), asks: false };
+  if (attached.length === 1) return { face: name(attached[0]), receipt: attached[0], asks: false };
   if (proposal) {
     const asked = linkAsEntry(proposal).data;
     return { face: `${name(asked)} · ${t('receipts.proposedBadge')}`, receipt: asked, asks: true };
@@ -526,7 +596,7 @@ function catsForSibling(item: SpaceTx, entries: TxSplitCat[]): TxSplitCat[] | un
 function bulkFieldsFor(item: SpaceTx, draft: ReviewDraft, recurringId: string | undefined, eventId: string | undefined, note?: string) {
   // a sibling's copy must never point at the same existing row (#237)
   const splits = draft.splits?.length
-    ? resolveSplitsFor(item.amountCents, draft.splits).map((s) => ({ ...s, transferPeerId: undefined }))
+    ? partsForSibling(item.amountCents, draft.splits).map((s) => ({ ...s, transferPeerId: undefined }))
     : undefined;
   const catEntries = !splits && draft.cats?.length ? catsForSibling(item, draft.cats) : undefined;
   const linkedId = draft.linkedAccountId;
@@ -620,21 +690,78 @@ function sliceStory(
 function loanOverNote(
   t: TFunc,
   lang: Lang,
-  loan: Parameters<typeof wouldOverpayCents>[0] & { name: string } | undefined,
+  loan: Parameters<typeof wouldOverpayCents>[0] & { name: string; currency: string } | undefined,
   tx: Pick<SpaceTx, 'id' | 'amountCents' | 'date' | 'currency' | 'transferPeerId' | 'loanCounted' | 'linkedAccountId'>,
   draft: ReviewDraft | null,
   rows: readonly SpaceTx[] | undefined,
+  rates: RateBook,
 ): string | undefined {
   if (!loan || !rows || draft?.linkedAccountId !== loan.id || draft.splits?.length || draft.cats?.length) return undefined;
   // #565: a payment munni linked when it landed has moved the loan already — the card says what it did, not what it would do
   if (tx.linkedAccountId === loan.id) {
-    const steps = overpaidByPayment(loan, rows);
+    const steps = overpaidByPayment(loan, rows, rates);
     const beyond = steps.get(tx.id) ?? (tx.transferPeerId ? steps.get(tx.transferPeerId) : undefined) ?? 0;
-    return beyond > 0 ? t('tx.loanOverpaid', { amount: fmtCents(beyond, tx.currency, lang), name: loan.name }) : undefined;
+    return beyond > 0 ? t('tx.loanOverpaid', { amount: fmtCents(beyond, loan.currency, lang), name: loan.name }) : undefined;
   }
-  const over = wouldOverpayCents(loan, tx, rows);
+  const over = wouldOverpayCents(loan, tx, rows, rates);
   if (over <= 0) return undefined;
-  return t('tx.loanWouldOverpay', { amount: fmtCents(over, tx.currency, lang), name: loan.name, owed: fmtCents(loanOwedOf(loan, rows), tx.currency, lang) });
+  return t('tx.loanWouldOverpay', { amount: fmtCents(over, loan.currency, lang), name: loan.name, owed: fmtCents(loanOwedOf(loan, rows, rates), loan.currency, lang) });
+}
+
+/** the amount the person typed on the card for a hand-kept account kept in another currency: the leg the confirm made
+ *  by a rate takes it, or is made with it when no rate was known */
+async function typeLegOnConfirm(set: Repo, tx: SpaceTx, linkedId: string, rates: RateBook, typed: number): Promise<void> {
+  const stored = await set.store.get('transaction', tx.id);
+  if (stored?.deleted !== 0) return;
+  const meta = tx.feedSpaceId ? await set.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
+  const peer = (tx.feedSpaceId ? meta?.transferPeerId : stored.transferPeerId) ?? undefined;
+  const mid = await setTypedLeg(set.store, set, { ...stored, spaceId: tx.spaceId, rates, counterCents: typed }, linkedId, peer);
+  if (mid && mid !== peer) await writeTxTransform(set, tx, { transferPeerId: mid });
+}
+
+// a row picked for the other side, or the bank's own there, states its own amount: nothing is typed for it
+const peerIsOwnRow = (tx: SpaceTx, pickedId: string | null | undefined): boolean =>
+  !!pickedId || (!!tx.transferPeerId && !isOwnMint(tx.transferPeerId, tx.id, tx.linkedAccountId));
+
+/** a hand-kept account on the other side kept in another currency: the card shows the estimate for that side, or says
+ *  the amount is needed, and takes a typed amount along with the confirm */
+function useReviewLegAmount(args: {
+  tx: SpaceTx;
+  account: { id: string; name: string; currency: string; source?: string; type: AccountType } | undefined;
+  filedWhole: boolean;
+  otherPeer: boolean;
+}) {
+  const { t } = useLang();
+  const rates = useRateBook();
+  const [text, setText] = useState<string | null>(null);
+  const { tx, account } = args;
+  useEffect(() => {
+    setText(null);
+  }, [tx.id, account?.id]);
+  const shows = !!account && account.source === 'manual' && account.type !== 'funding' && args.filedWhole && !args.otherPeer && legInOtherCurrency(account, tx.currency);
+  if (!shows) return { rates, typed: undefined, field: null };
+  const suggestion = suggestCounter({ cents: Math.abs(tx.amountCents), currency: tx.currency }, account.currency, tx.date, rates);
+  const typedNow = text === null ? null : fieldCents(text, account.currency);
+  const typed = typedNow !== null && typedNow > 0 ? typedNow : undefined;
+  const field = (
+    <div className="flex flex-col gap-1 px-4 pb-2.5" data-testid="review-leg-amount">
+      {!suggestion && typed === undefined && (
+        <p className="text-[12px] leading-snug text-ink-3" data-testid="review-leg-needed">
+          {t('tx.counterAmountNeeded', { name: account.name })}
+        </p>
+      )}
+      <CounterAmountField
+        testId="review-leg-cents"
+        currency={account.currency}
+        value={text ?? (suggestion ? centsToInput(suggestion.cents, ',', account.currency) : '')}
+        onValue={setText}
+        estimate={text === null && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null}
+        noRate={!suggestion && typed === undefined}
+        invalid={text !== null && text.trim() !== '' && typed === undefined}
+      />
+    </div>
+  );
+  return { rates, typed, field };
 }
 
 /** rows that belong together, ruled off from what stands above them; a group without rows leaves no rule behind */
@@ -740,7 +867,8 @@ function CardCounterRows({
   counterTx?: { face: string; onEdit?: () => void };
 }>) {
   const { t } = useLang();
-  const accounts = useSpaceAccounts();
+  // #815: the person's accounts outside the space can be named too, and say so
+  const linked = useCounterAccounts()?.find((a) => a.id === linkedAccountId);
   return (
     <>
       <button
@@ -751,8 +879,13 @@ function CardCounterRows({
         className={'m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink' + counterRowRing(required) + rowOff(!!onEdit)}
       >
         <Icon name="bank-transfer" size={18} color={required ? 'var(--m-negative)' : 'var(--m-ink-3)'} />
-        <span className={`min-w-0 flex-1 truncate ${counterValueTone(required, linkedAccountId)}`}>
-          {(accounts ?? []).find((a) => a.id === linkedAccountId)?.name ?? t('tx.counterNone')}
+        <span className="min-w-0 flex-1">
+          <span className={`block truncate ${counterValueTone(required, linkedAccountId)}`}>{linked?.name ?? t('tx.counterNone')}</span>
+          {linked?.outside && (
+            <span className="block truncate text-[11px] text-ink-4" data-testid="review-counter-outside">
+              {t('tx.counterOutsideMark')}
+            </span>
+          )}
         </span>
         <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
         {onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
@@ -772,8 +905,8 @@ function CardCounterRows({
         className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink${rowOff(!!counterTx)}`}
       >
         <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
-        <span className={`min-w-0 flex-1 truncate ${counterTx ? '' : 'text-ink-4'}`}>{counterTx?.face ?? t('review.counterTxNone')}</span>
-        <span className="text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
+        <span className={`min-w-0 flex-1 leading-snug break-words ${counterTx ? '' : 'text-ink-4'}`}>{counterTx?.face ?? t('review.counterTxNone')}</span>
+        <span className="shrink-0 text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
         {counterTx?.onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
       </button>
     </>
@@ -818,6 +951,7 @@ export function ReviewPartDeck({
   const { t, lang } = useLang();
   const cats = useCategories();
   const accounts = useSpaceAccounts();
+  const counterAccounts = useCounterAccounts();
   const allTxs = useSpaceTransactions();
   const [expanded, setExpanded] = useState(0);
   const [counterForIdx, setCounterForIdx] = useState<number | null>(null);
@@ -869,6 +1003,8 @@ export function ReviewPartDeck({
   const activeRecFace = recurrings.find((rec) => rec.id === active.recurringId)?.name ?? t('recurring.linkNone');
   // a stamped account owns its parts' story (#565)
   const partCounterAcct = accounts?.find((a) => a.id === active.linkedAccountId);
+  // #815: named only: it gates nothing and has no counter transaction
+  const partOutsideAcct = partCounterAcct ? undefined : counterAccounts?.find((a) => a.outside && a.id === active.linkedAccountId);
   const partGates = partRowGates(active, rowType, partCounterAcct, lockedKind, !canBeRecurringCost(tx.amountCents));
   const partCounterTxFace = partCounterTxFaceOf(active, partCounterAcct, allTxs, tx.currency, lang, t);
   const peeking = parts.map((slice, i) => ({ slice, i })).filter(({ i }) => i !== openIdx);
@@ -920,7 +1056,7 @@ export function ReviewPartDeck({
                 {needsAttention(slice) && (
                   <span
                     data-testid={`deck-attn-${i}`}
-                    className="absolute -top-1 -right-1 flex h-3 w-3 items-center justify-center rounded-full bg-negative text-[8px] font-bold text-white"
+                    className="absolute -top-1 -right-1 flex h-3 w-3 items-center justify-center rounded-full bg-negative text-[8px] font-bold text-on-negative"
                   >
                     !
                   </span>
@@ -946,7 +1082,7 @@ export function ReviewPartDeck({
               {needsAttention(active) && (
                 <span
                   data-testid={`deck-attn-${openIdx}`}
-                  className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-negative text-[9px] font-bold text-white"
+                  className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-negative text-[9px] font-bold text-on-negative"
                 >
                   !
                 </span>
@@ -1003,8 +1139,15 @@ export function ReviewPartDeck({
               className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(partGates.counter)}`}
             >
               <Icon name="bank-transfer" size={18} color="var(--m-ink-3)" />
-              <span className={`min-w-0 flex-1 truncate ${active.linkedAccountId ? '' : 'text-ink-4'}`}>
-                {partCounterAcct?.name ?? t('tx.counterNone')}
+              <span className="min-w-0 flex-1">
+                <span className={`block truncate ${active.linkedAccountId ? '' : 'text-ink-4'}`}>
+                  {(partCounterAcct ?? partOutsideAcct)?.name ?? t('tx.counterNone')}
+                </span>
+                {partOutsideAcct && (
+                  <span className="block truncate text-[11px] text-ink-4" data-testid={`deck-counter-outside-${openIdx}`}>
+                    {t('tx.counterOutsideMark')}
+                  </span>
+                )}
               </span>
               <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
               {partGates.counter && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
@@ -1017,8 +1160,8 @@ export function ReviewPartDeck({
               className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(!!partCounterTxFace)}`}
             >
               <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
-              <span className={`min-w-0 flex-1 truncate ${partCounterTxFace ? '' : 'text-ink-4'}`}>{partCounterTxFace ?? t('review.counterTxNone')}</span>
-              <span className="text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
+              <span className={`min-w-0 flex-1 leading-snug break-words ${partCounterTxFace ? '' : 'text-ink-4'}`}>{partCounterTxFace ?? t('review.counterTxNone')}</span>
+              <span className="shrink-0 text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
               {partCounterTxFace && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
             </button>
             <button
@@ -1291,7 +1434,7 @@ function BulkTxPeek({ tx }: Readonly<{ tx: SpaceTx }>) {
         {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
       </div>
       <p className="text-center text-[12px] text-ink-4">
-        {new Date(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+        {localDate(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
       </p>
       <div className="overflow-hidden rounded-card border border-line bg-surface">
         {factRow(t('screen.categories'), catParts(cat, cats, t).name, cat.icon, catColor)}
@@ -1520,7 +1663,7 @@ function RecurringPickSheet({
               <span className="block truncate text-[14px] text-ink">{rec.name}</span>
               <span className="block text-[11px] text-ink-4">{cadenceLabel(rec, t)}</span>
             </span>
-            <span className="m-num text-[13px] text-ink-2">{fmtCents(rec.amountCents, currency, lang)}</span>
+            <span className="m-num text-[13px] text-ink-2">{fmtCents(rec.amountCents, recurringCurrency(rec, currency), lang)}</span>
             {selectedId === rec.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
           </button>
         ))}
@@ -1572,6 +1715,7 @@ function useSettlementCandidates(): SettlementCandidate[] {
 
 /** read for the whole walk: a card that asked them itself would ask again on every card, and its rows would pop in */
 function useDeckReads() {
+  const { store, spaceId } = useData();
   return {
     allTxs: useSpaceTransactions(),
     // prepared when the row lands (application/reviewSuggestions); the deck waits for the map so nothing pops in later (#565)
@@ -1584,6 +1728,8 @@ function useDeckReads() {
     receiptProposals: useProposedMatches(),
     convertReceipt: useReceiptConverter(),
     settlements: useSettlementCandidates(),
+    // a recurring cost is kept in the space's currency, whatever the card is paid in
+    space: useQuery(store, async () => store.get('space', spaceId), [spaceId]),
   };
 }
 
@@ -1606,8 +1752,8 @@ interface CardWalk {
   skip: (txId: string) => void;
   /** arms the exit flight: it takes off when the next card is up */
   leave: () => void;
-  hold: (tx: SpaceTx) => void;
-  startBulkWalks: (queued: CounterBulk | null, receiptWalk: SpaceTx[]) => void;
+  hold: (tx: SpaceTx | null) => void;
+  startBulkWalks: (queued: CounterBulk | null, receiptWalk: SpaceTx[], linkWalk: SpaceTx[]) => void;
   /** the create-category detour comes back to its card with the editor open (#275) */
   takeReopenCats: (txId: string) => boolean;
 }
@@ -1615,7 +1761,6 @@ interface CardWalk {
 export function ReviewScreen() {
   const { t } = useLang();
   const { store, repo, spaceId } = useData();
-  const transform = useTxTransform();
   const deck = useDeckReads();
   const { allTxs, suggestions } = deck;
   const suggestionsReady = suggestions !== undefined;
@@ -1624,6 +1769,9 @@ export function ReviewScreen() {
   // the bulk siblings' receipts walk after the counter queue (only the siblings it settled), else at once (#495)
   const [receiptBulk, setReceiptBulk] = useState<SpaceTx[] | null>(null);
   const pendingReceiptBulk = useRef<SpaceTx[] | null>(null);
+  // #814: the similar rows to link one by one, after the other two walks
+  const [linkBulk, setLinkBulk] = useState<SpaceTx[] | null>(null);
+  const pendingLinkBulk = useRef<SpaceTx[] | null>(null);
   const counterSettled = useRef(new Set<string>());
   // the deck must not advance behind the counter queue: the just-confirmed card stays frozen until it is done (#268)
   const [heldTx, setHeldTx] = useState<SpaceTx | null>(null);
@@ -1682,22 +1830,33 @@ export function ReviewScreen() {
 
   const resolveCounterBulk = async (item: SpaceTx, peerId: string | null) => {
     if (!counterBulk) return;
-    await transform(
-      item,
-      {
+    // the similar row and the counter row picked for it are written together or not at all
+    await repo.atomic(async (set) => {
+      await writeTxTransform(set, item, {
         ...bulkFieldsFor(item, counterBulk.draft, counterBulk.recurringId, counterBulk.eventId, counterBulk.note),
         ...(peerId ? { transferPeerId: peerId } : {}),
-      },
-      null,
-    );
-    if (peerId) await pairWithExistingRow(store, repo, spaceId, item, peerId, allTxs);
+      });
+      if (peerId) await pairWithExistingRow(set.store, set, spaceId, item, peerId, allTxs);
+    });
     counterSettled.current.add(item.id);
+  };
+
+  // the link walk comes last; with none left the hold is released: the deferred exit flight plays and the deck advances (#268)
+  const endWalks = () => {
+    const links = pendingLinkBulk.current;
+    pendingLinkBulk.current = null;
+    if (links) {
+      setLinkBulk(links);
+      return;
+    }
+    captureLeaving();
+    setHeldTx(null);
   };
 
   const walk: CardWalk = {
     queue,
     skipped,
-    held: !!counterBulk || !!receiptBulk,
+    held: !!counterBulk || !!receiptBulk || !!linkBulk,
     confirming,
     cardRef,
     leavingHtml,
@@ -1710,12 +1869,14 @@ export function ReviewScreen() {
     leave: captureLeaving,
     hold: setHeldTx,
     // the counter queue first: the receipt walk then takes the siblings it settled (#268, #495)
-    startBulkWalks: (queued, receiptWalk) => {
+    startBulkWalks: (queued, receiptWalk, linkWalk) => {
+      pendingLinkBulk.current = linkWalk.length > 0 ? linkWalk : null;
       if (queued) {
         counterSettled.current = new Set();
         pendingReceiptBulk.current = receiptWalk.length > 0 ? receiptWalk : null;
         setCounterBulk(queued);
       } else if (receiptWalk.length > 0) setReceiptBulk(receiptWalk);
+      else endWalks();
     },
     takeReopenCats: (txId) => {
       const back = returnState.current;
@@ -1777,7 +1938,7 @@ export function ReviewScreen() {
           queue={counterBulk.items}
           target={counterBulk.target}
           rows={allTxs ?? []}
-          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId)}
+          onResolve={(item, peerId) => resolveCounterBulk(item as SpaceTx, peerId)}
           onDone={(resolved) => {
             if (resolved > 0) void logActivity(store, repo, spaceId, 'review', `+${resolved}`);
             setCounterBulk(null);
@@ -1788,9 +1949,7 @@ export function ReviewScreen() {
               setReceiptBulk(walkOn);
               return;
             }
-            // release the hold: the deferred exit flight plays now and the deck advances (#268)
-            captureLeaving();
-            setHeldTx(null);
+            endWalks();
           }}
         />
       )}
@@ -1798,13 +1957,25 @@ export function ReviewScreen() {
         <BulkReceiptQueue
           queue={receiptBulk}
           onDone={() => {
-            captureLeaving();
             setReceiptBulk(null);
-            setHeldTx(null);
+            endWalks();
           }}
         />
       )}
     </div>
+    {linkBulk && (
+      <BulkLinkWalk
+        queue={linkBulk}
+        allTxs={allTxs}
+        host={pickerHost}
+        onPicking={setPicking}
+        onDone={() => {
+          setLinkBulk(null);
+          captureLeaving();
+          setHeldTx(null);
+        }}
+      />
+    )}
     </>
   );
 }
@@ -1814,8 +1985,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const { store, repo, spaceId } = useData();
   const { allTxs, suggestions, cats, spaceAccounts, recurrings, events, attachableReceipts, receiptProposals, convertReceipt, settlements } = deck;
   const { queue, skipped, onPicking } = walk;
-  const transform = useTxTransform();
   const recurringOps = useRecurringOps();
+  const confirmFailure = useWriteFailure('review-confirm');
   // #505 (user): a space this identity only reads shows its cards, never confirms them
   const canEdit = useCanEdit();
   const readOnlyRegion = canEdit ? undefined : true;
@@ -1899,7 +2070,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     const own = initDraft(tx, undefined, cats);
     return suggestion?.draft ?? fileRememberedCounter(own, spaceAccounts, cats, tx.amountCents, ownStamp) ?? own;
   }, [tx, suggestion, cats, spaceAccounts, ownStamp]);
-  const receiptEntry = useTxReceiptEntry(tx.id);
+  const receiptEntries = useTxReceiptEntries(tx.id);
   // one attached elsewhere says so under its row and stays pickable: several payments can share one receipt
   const receiptElsewhere = useMemo(() => attachedElsewhere(attachableReceipts?.attachedTo, tx.id), [attachableReceipts, tx.id]);
   const describeReceiptTx = useMemo(() => describeTxFor(allTxs, lang, tx.currency), [allTxs, lang, tx.currency]);
@@ -1920,10 +2091,11 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const [receiptLookOpen, setReceiptLookOpen] = useState(false);
   const [receiptBusy, setReceiptBusy] = useState(false);
   const [receiptStage, setReceiptStage] = useState<ReceiptStage>(AUTO_STAGE);
-  const attachedReceipt = receiptEntry?.data ?? null;
+  const attachedReceipts = useMemo(() => (receiptEntries ?? []).map((one) => one.data), [receiptEntries]);
+  const attachedIds = attachedReceipts.map((receipt) => receipt.id);
   const receiptProposal = useMemo(
-    () => (attachedReceipt ? undefined : (receiptProposals ?? []).find((l) => l.proposedTxId === tx.id)),
-    [attachedReceipt, receiptProposals, tx.id],
+    () => (attachedReceipts.length > 0 ? undefined : (receiptProposals ?? []).find((l) => l.proposedTxId === tx.id)),
+    [attachedReceipts, receiptProposals, tx.id],
   );
   // the suggestions come from the unmatched receipts, never one taken off this transaction (#496)
   const receiptCandidates = useMemo(
@@ -1934,23 +2106,34 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const preparedReceiptId = suggestionFor(suggestions, tx)?.receiptId ?? suggestion?.receiptId;
   const autoReceipt = useMemo(
     () =>
-      !receiptProposal && !attachedReceipt && preparedReceiptId
+      !receiptProposal && attachedReceipts.length === 0 && preparedReceiptId
         ? (receiptCandidates.find((r) => r.id === preparedReceiptId) ?? null)
         : null,
-    [receiptProposal, attachedReceipt, receiptCandidates, preparedReceiptId],
+    [receiptProposal, attachedReceipts, receiptCandidates, preparedReceiptId],
   );
-  const filingReceipt = useMemo(
-    () => cardReceipt(receiptStage, attachedReceipt, receiptProposal, autoReceipt),
-    [receiptStage, attachedReceipt, receiptProposal, autoReceipt],
+  // #806: a set that only together is the payment is marked in the sheet alone: the Confirm takes it once the person did
+  const togetherReceipts = useMemo(
+    () => (!receiptProposal && attachedReceipts.length === 0 && !autoReceipt ? (receiptSetFor(tx, receiptCandidates, AUTO_DAYS) ?? []) : []),
+    [receiptProposal, attachedReceipts, autoReceipt, tx, receiptCandidates],
   );
-  const receiptFiled = useReceiptFiled(tx, spreadDraft, stagedDraft, filingReceipt, cats);
+  const receiptMarks = sheetMarks(receiptStage, attachedReceipts, autoReceipt, togetherReceipts, receiptCandidates);
+  const filingReceipts = useMemo(
+    () => cardReceipts(receiptStage, attachedReceipts, receiptProposal, autoReceipt),
+    [receiptStage, attachedReceipts, receiptProposal, autoReceipt],
+  );
+  const receiptFiled = useReceiptFiled(tx, spreadDraft, stagedDraft, filingReceipts, cats);
   const linesBase = stagedDraft ?? spreadDraft;
+  const receiptOnCard = useCallback(
+    (receiptId: string) => receiptStage.kind === 'auto' && holdsReceipt(attachableReceipts, tx.id, receiptId),
+    [receiptStage.kind, attachableReceipts, tx.id],
+  );
   const lines = useReviewReceiptLines({
     tx,
     base: linesBase,
     staged: stagedDraft,
-    receipt: filingReceipt,
-    entry: receiptEntry,
+    receipts: filingReceipts,
+    entries: receiptEntries ?? [],
+    holds: receiptOnCard,
     autoFiled: receiptFiled,
     settledEntry: linesBase.cats?.find((e) => e.catId === REIMBURSED_ID),
     mayFile: canEdit,
@@ -1960,12 +2143,22 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   });
   const { filed } = lines;
   const draft = stagedDraft ?? filed?.draft ?? spreadDraft;
-  const receiptRow = receiptRowFor({ attached: attachedReceipt, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt }, tx.currency, lang, t);
+  const receiptCurrencyOf = useReceiptCurrencyOf(
+    [...attachedReceipts, ...(receiptStage.kind === 'picked' ? receiptStage.receipts : []), receiptProposal ? { id: receiptProposal.receiptId, currency: receiptProposal.currency } : null, autoReceipt],
+    tx.currency,
+  );
+  const receiptRow = receiptRowFor(
+    { attached: attachedReceipts, proposal: receiptProposal, stage: receiptStage, auto: autoReceipt },
+    receiptCurrencyOf,
+    { currency: tx.currency, convert: convertReceipt },
+    lang,
+    t,
+  );
   const lookAtReceipt = (receipt: ReceiptRow) => {
     setReceiptLook(receipt);
     setReceiptLookOpen(true);
   };
-  /** #542: pictures kept on the card attach at once (Skip must not throw them away), in the attached receipt's place */
+  /** #542: pictures kept on the card attach at once (Skip must not throw them away); #806: beside the receipts it holds */
   const attachReceiptPhoto = async (files: File[]) => {
     setReceiptBusy(true);
     try {
@@ -1975,7 +2168,6 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         setReceiptTwin(kept.twinOf);
         return;
       }
-      if (receiptEntry) await dropAttached(receiptOps, receiptEntry, tx.id);
       setReceiptStage(AUTO_STAGE);
       setReceiptPickOpen(false);
     } finally {
@@ -1983,7 +2175,9 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     }
   };
   const counterAcct = spaceAccounts?.find((a) => a.id === draft.linkedAccountId);
-  const ownCounterAcct = useSpaceAccount(draft.linkedAccountId);
+  const readCounterAcct = useSpaceAccount(draft.linkedAccountId);
+  // #815: a loan outside the space is only named: what it still owes is not this card's to say
+  const ownCounterAcct = readCounterAcct?.outside ? undefined : readCounterAcct;
   // a loan/mortgage counterparty makes it a DEBT payment: the account IS the loan, so the recurring row retires —
   // a payoff transfer is not a recurring cost
   const isLoanCounter = loanCounterOf(counterAcct ?? ownCounterAcct) !== undefined;
@@ -2007,6 +2201,12 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     [tx.transferPeerId, pickedPeer, releaseStored, allTxs, autoPeerId],
   );
   const counterTxRow = counterTxDescriptor(tx, counterAcct, peerFaceRow, counterBankFed, lang, t, () => setCounterTxOpen(true));
+  const legAmount = useReviewLegAmount({
+    tx,
+    account: ownCounterAcct ? counterAcct : undefined,
+    filedWhole: !draft.splits?.length,
+    otherPeer: peerIsOwnRow(tx, pickedPeer?.txId ?? autoPeerId),
+  });
   const activeEvents = useMemo(() => (events ?? []).filter((e) => e.archived !== 1), [events]);
   const pickedEvent = (events ?? []).find((e) => e.id === eventPick);
   // the row's own event stands (archived or not); else the memory's offer, an ACTIVE event of this space only,
@@ -2048,10 +2248,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const manualRec = activeRecs.find((r) => r.id === manualRecId);
 
   // SP5: an incoming amount exactly matching an open split settlement to me is likely that person paying back
-  const settleMatch = useMemo(
-    () => (tx.amountCents > 0 ? settlements.find((c) => c.cents === tx.amountCents) : undefined),
-    [tx, settlements],
-  );
+  const settleMatch = useMemo(() => settlementFor(settlements, tx), [tx, settlements]);
 
   // absolute partitions only fit exact twins (same amount); percentage ones scale to any amount (#211)
   const draftSplits = draft.splits;
@@ -2204,16 +2401,18 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     else setCounterRequired(true);
   };
 
-  const settleReceipt = async () => {
-    const plan = receiptSettlement(receiptStage, attachedReceipt, receiptProposal, autoReceipt);
-    if (plan.kind === 'accept') await receiptOps.acceptMatch(plan.proposal);
-    else if (plan.kind === 'reject') await receiptOps.rejectMatch(plan.proposal);
+  /** #802: what the Confirm settles about the card's receipt is written in the Confirm's own set */
+  const settleReceiptIn = async (set: Repo, notes: ReceiptNote[]) => {
+    const ops = { ...receiptOps, ...receiptLinkOpsIn(set, spaceId, notes) };
+    const plan = receiptSettlement(receiptStage, attachedReceipts, receiptProposal, autoReceipt);
+    const held = receiptEntries ?? [];
+    if (plan.kind === 'accept') await ops.acceptMatch(plan.proposal);
+    else if (plan.kind === 'reject') await ops.rejectMatch(plan.proposal);
     else if (plan.kind === 'pick') {
-      if (plan.reject) await receiptOps.rejectMatch(plan.reject);
-      await applyPick(receiptOps, tx.id, receiptEntry ?? null, plan.receipt);
+      if (plan.reject) await ops.rejectMatch(plan.reject);
+      await ops.holdReceipts(tx.id, held.flatMap((one) => (one.linkId ? [one.linkId] : [])), plan.receipts);
     }
-    await keepFiledPicks(receiptOps, spaceId, tx.id, filed, { receiptId: attachedReceipt?.id, linkId: receiptEntry?.linkId });
-    await lines.settlePhoto();
+    await keepFiledPicks(ops, spaceId, tx.id, filed, held.map((one) => ({ receiptId: one.data.id, linkId: one.linkId })));
   };
 
   // one 'review.confirm' span carries every write, so a slow Confirm shows in GlitchTip's Performance view with its waterfall
@@ -2240,9 +2439,10 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     const note = stagedNoteFor(noteDraft, container, tx.notes);
     const queued = queuedCounterBulk(pickedPeer, bulk, draft, spaceAccounts, recurringId, eventId, note);
     // read now, while the siblings' review flag still stands (#495)
-    const receiptWalk = container ? receiptsToVerify(bulk, attachableReceipts, receiptProposals) : [];
+    const receiptWalk = container ? await walkedReceipts(store, spaceId, bulk, receiptsToVerify(bulk, attachableReceipts, receiptProposals)) : [];
+    const linkWalk = linkWalkFor(container, reimbs.wholeStaged, allTxs, tx, bulk);
     // a coming queue freezes the deck on this card; the exit flight plays when it finishes (#268)
-    if (queued || receiptWalk.length > 0) walk.hold(tx);
+    if (queued || receiptWalk.length > 0 || linkWalk.length > 0) walk.hold(tx);
     else walk.leave();
     walk.confirming.current = true;
     try {
@@ -2250,9 +2450,9 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       // released or orphaned lets its peer leg go first, else a stale peer keeps collapsing the pair in the list
       const { releasePeer, pairNew } = pairReleasePlan(tx, draft, pickedPeer, releaseStored);
       const bulkPeers = bulkCounterPeers({ picked: !!pickedPeer, walletFeed, counterAcct, rows: allTxs, bulk, cardPeerId: autoPeerId });
-      // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
-      await repo.batch(async () => {
-        if (releasePeer) await releasePeerLeg(store, repo, spaceId, tx, allTxs);
+      // the card, its similar rows and every pairing stand or fall together: a failed write leaves them as they were
+      const writeSet = async (set: Repo): Promise<void> => {
+        if (releasePeer) await releasePeerLeg(set.store, set, spaceId, tx, allTxs);
         await writeConfirmation({
           tx,
           draft,
@@ -2260,22 +2460,39 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           eventId,
           note,
           bulk: pickedPeer ? [] : bulk,
-          transform,
+          set,
           pairPeerId: pickedPeer?.txId ?? autoPeerId,
           releasePeer: releasePeer && !pickedPeer,
           bulkPeers,
+          spaceId,
+          rows: allTxs,
         });
-        await pairReviewPicks({ store, repo, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
-        await pairBulkPeers({ store, repo, spaceId }, bulk, bulkPeers, allTxs);
-        await settleReceipt();
-        await reimbs.writeStaged();
+        if (legAmount.typed !== undefined && draft.linkedAccountId) await typeLegOnConfirm(set, tx, draft.linkedAccountId, legAmount.rates, legAmount.typed);
+        await pairReviewPicks({ store: set.store, repo: set, spaceId }, tx, pairNew ?? autoPeerId, partPeers);
+        await pairBulkPeers({ store: set.store, repo: set, spaceId }, bulk, bulkPeers, allTxs);
+        await reimbs.writeStaged(set);
+        await settleReceiptIn(set, receiptNotes);
+      };
+      const receiptNotes: ReceiptNote[] = [];
+      // the confirm's writes are one burst, so the screens refresh once when all has landed (Confirm took 3–4 s)
+      const landed = await repo.batch(async () => {
+        const written = await confirmFailure.run(() => repo.atomic(writeSet));
+        if (!written) return false;
+        // a picture's own work (its files) is no part of the set: it waits for nothing but the store
+        await lines.settlePhoto();
+        return true;
       });
-      walk.startBulkWalks(queued, receiptWalk);
+      if (!landed) {
+        walk.hold(null);
+        return;
+      }
+      walk.startBulkWalks(queued, receiptWalk, linkWalk);
       // other billing cycles of a linked recurring adopt the link in an idle moment, off the tap's path (#554)
       if (recurringId || draft.splits?.some((s) => !!s.recurringId)) runWhenIdle(() => void recurringOps.reconcile().catch(() => undefined));
       // what this card taught reaches the cards still waiting: no stored input shows that the memory moved
       if ((queue?.length ?? 0) > 1) requestReviewSuggestions(spaceId);
       logConfirmActivity({ store, repo, spaceId }, tx, !!pickedPeer, bulk.length);
+      logReceiptNotes(store, repo, spaceId, receiptNotes);
       hapticNotify('SUCCESS');
     } finally {
       walk.confirming.current = false;
@@ -2331,7 +2548,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         >
           <div className="px-4 pt-3 pb-2.5">
             <div className="text-[11px] text-ink-4" data-testid="review-card-meta">
-              {new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(tx.date))}
+              {new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long' }).format(localDate(tx.date))}
               {cardAccount && <span> · {cardAccount.name}</span>}
             </div>
             {/* the title wraps instead of truncating; the amount stays aligned to the first line (#339) */}
@@ -2411,9 +2628,10 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                     linkedAccountId={draft.linkedAccountId}
                     onEdit={counterRowDoors.onEdit}
                     required={counterRequired}
-                    note={loanOverNote(t, lang, counterAcct, tx, draft, loanRows)}
+                    note={loanOverNote(t, lang, counterAcct, tx, draft, loanRows, legAmount.rates)}
                     counterTx={counterTxRow}
                   />
+                  {legAmount.field}
                   <DebtOrRecurringRow
                     enabled={gates.recurring}
                     recMatch={recMatch}
@@ -2510,7 +2728,9 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         </div>
 
         {/* mobile: pinned to the thumb at the bottom; md+: attached to the card */}
-        <div className="mt-auto flex gap-3 pt-4 md:mt-0">
+        <div className="mt-auto pt-4 md:mt-0">
+        <WriteFailedNote show={confirmFailure.failed} testId="review-confirm-failed" className="pb-2" />
+        <div className="flex gap-3">
           <Button
             variant="outline"
             className="w-28"
@@ -2533,6 +2753,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                 : t('review.confirm')}
             </span>
           </Button>
+        </div>
         </div>
       </div>
 
@@ -2665,26 +2886,29 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         testIdPrefix="review-receipt"
         jumpDate={tx.date}
         proposal={receiptProposal}
-        candidates={suggestionsFor(attachedReceipt, receiptCandidates)}
+        candidates={suggestionsFor(receiptMarks.leading, receiptCandidates)}
         all={attachableReceipts?.rows ?? []}
-        selectedId={markedReceiptId(receiptStage, attachedReceipt?.id, autoReceipt?.id)}
-        attachedId={attachedReceipt?.id ?? null}
+        selectedIds={receiptMarks.marked}
+        attachedIds={attachedIds}
+        several
+        together={togetherReceipts}
+        paymentCents={Math.abs(tx.amountCents)}
         noneSelected={receiptStage.kind === 'none'}
         currency={tx.currency}
         attachedTo={receiptElsewhere}
         describeTx={describeReceiptTx}
         onAccept={(link) => { void receiptOps.acceptMatch(link); setReceiptPickOpen(false); }}
         onReject={(link) => { void receiptOps.rejectMatch(link); setReceiptPickOpen(false); }}
-        onPick={(row) => { setReceiptStage(row ? { kind: 'picked', receipt: row } : { kind: 'none' }); setReceiptPickOpen(false); }}
+        onPick={(rows) => { setReceiptStage(stageOf(rows)); setReceiptPickOpen(false); }}
       >
         {receiptTwin && (
           <OfferedTwinNote
             twin={receiptTwin}
             testIdPrefix="review-receipt"
-            attachedId={attachedReceipt?.id}
+            attachedIds={attachedIds}
             offered={attachableReceipts?.rows}
             onUse={() => {
-              setReceiptStage({ kind: 'picked', receipt: receiptTwin });
+              setReceiptStage(stageOf([...filingReceipts.filter((r) => r.id !== receiptTwin.id), receiptTwin]));
               setReceiptPickOpen(false);
             }}
           />
@@ -2733,7 +2957,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         onOpenChange={setRecPickOpen}
         recurrings={activeRecs}
         selectedId={chosenRecurringId(recMatch, linkRecurring, manualRecId) ?? null}
-        currency={tx.currency}
+        currency={deck.space?.currency ?? 'EUR'}
         onPick={(id) => {
           // the auto-match keeps toggle semantics: picking it re-arms the link, "no link" disarms; anything else is a manual pick
           if (id !== null && id === recMatch?.id) {

@@ -5,16 +5,91 @@ using Munni.Api.Data;
 
 namespace Munni.Api.Social;
 
-/// Order matters: external bank access first (most sensitive), then server data, then the Logto identity, the user row last.
-/// Party/Logto failures are logged and never block the deletion; the connector service is optional.
+/// A deletion is stored first (AccountErasure) and its steps run on their own: the person's data (external bank access
+/// first, the user row last), what the control plane holds for them, the Logto identity. A step that fails never stops
+/// the others; AccountErasureService tries it again until every step succeeded. The connector service is optional.
 public sealed class AccountDeletion(
     AppDbContext db,
     ILogtoManagement logto,
     IConfiguration config,
     ILogger<AccountDeletion> logger,
+    TimeProvider time,
     Connectors.ConnectorDisconnector? connectors = null)
 {
-    public async Task DeleteUserAsync(User user, bool deleteIdentity = true)
+    private static readonly TimeSpan LongestWait = TimeSpan.FromHours(6);
+
+    /// <returns>true when every step is done; false when some are left to the background retries</returns>
+    public async Task<bool> DeleteUserAsync(User user, bool deleteIdentity = true)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        var erasure = await db.AccountErasures.FirstOrDefaultAsync(e => e.UserId == user.Id && e.FinishedAt == null);
+        if (erasure is null)
+        {
+            var now = time.GetUtcNow();
+            erasure = new AccountErasure
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                Sub = user.Sub,
+                DeleteIdentity = deleteIdentity,
+                CreatedAt = now,
+                NextAttemptAt = now,
+            };
+            db.AccountErasures.Add(erasure);
+            // the login lets go of the row with the request: a sign-in before the data step is done opens a fresh
+            // account, never the one a later retry still deletes
+            user.Sub = $"deleted:{user.Id:N}";
+            await db.SaveChangesAsync();
+        }
+        return await RunAsync(erasure, CancellationToken.None);
+    }
+
+    public async Task<bool> ContinueAsync(Guid erasureId, CancellationToken ct)
+    {
+        var erasure = await db.AccountErasures.FirstOrDefaultAsync(e => e.Id == erasureId && e.FinishedAt == null, ct);
+        return erasure is not null && await RunAsync(erasure, ct);
+    }
+
+    private async Task<bool> RunAsync(AccountErasure erasure, CancellationToken ct)
+    {
+        if (!erasure.DataDone) erasure.DataDone = await DataStepAsync(erasure.UserId, ct);
+        if (!erasure.ControlPlaneDone) erasure.ControlPlaneDone = connectors is null || await connectors.EraseSubjectAsync(erasure.UserId, ct);
+        if (!erasure.IdentityDone) erasure.IdentityDone = !erasure.DeleteIdentity || await DeleteLogtoUserAsync(logto, config, logger, erasure.Sub);
+
+        var now = time.GetUtcNow();
+        if (erasure.Done)
+        {
+            erasure.FinishedAt = now;
+        }
+        else
+        {
+            erasure.Attempts++;
+            var wait = TimeSpan.FromMinutes(Math.Pow(2, Math.Min(erasure.Attempts, 10)));
+            erasure.NextAttemptAt = now + (wait < LongestWait ? wait : LongestWait);
+        }
+        if (db.Entry(erasure).State == EntityState.Detached) db.AccountErasures.Update(erasure);
+        await db.SaveChangesAsync(ct);
+        return erasure.Done;
+    }
+
+    private async Task<bool> DataStepAsync(Guid userId, CancellationToken ct)
+    {
+        try
+        {
+            var user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId, ct);
+            if (user is not null) await DeleteDataAsync(user);
+            return true;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            // what was not saved is dropped; what was saved stays done, and the next run finds only the rest
+            logger.LogError(ex, "account deletion: the data step failed and is tried again later");
+            db.ChangeTracker.Clear();
+            return false;
+        }
+    }
+
+    private async Task DeleteDataAsync(User user)
     {
         // a scheduled fetch can never resurrect the rows mid-delete
         if (connectors is not null) await connectors.DisconnectAllAsync(user.Id);
@@ -35,10 +110,6 @@ public sealed class AccountDeletion(
 
         // the person leaves each split but stays in its arithmetic
         await LeaveSplitsAsync(db, user.Id);
-
-        // optional: without the M2M credential the server data still disappears. Go-offline conversions (deleteIdentity=false)
-        // keep the identity in every environment: the login survives, a later online sign-in provisions a fresh account
-        if (deleteIdentity) await DeleteLogtoUserAsync(logto, config, logger, user.Sub);
 
         // the user row last: a retry after any partial failure can re-enter
         db.Users.Remove(user);
@@ -164,14 +235,16 @@ public sealed class AccountDeletion(
 
     /// Logto's user id IS the OIDC sub; one minting path (ILogtoManagement) shared with the admin portal's invitations.
     /// Config: Logto:M2mAppId + Logto:M2mAppSecret; the endpoint derives from Auth:Authority.
-    internal static async Task DeleteLogtoUserAsync(ILogtoManagement logto, IConfiguration config, ILogger logger, string sub)
+    /// Go-offline conversions keep the identity in every environment: the login survives, a later online sign-in
+    /// provisions a fresh account. False only when Logto was asked and did not delete: that is tried again.
+    internal static async Task<bool> DeleteLogtoUserAsync(ILogtoManagement logto, IConfiguration config, ILogger logger, string sub)
     {
         // staging shares the Logto instance with production: deleting the identity there would lock the person out of production too
         if (!config.GetValue("Logto:DeleteIdentityOnAccountDeletion", true))
         {
             if (logger.IsEnabled(LogLevel.Information))
                 logger.LogInformation("account deletion: identity deletion disabled in this environment — {Sub} kept at Logto", sub);
-            return;
+            return true;
         }
         try
         {
@@ -180,18 +253,19 @@ public sealed class AccountDeletion(
             {
                 if (logger.IsEnabled(LogLevel.Information))
                     logger.LogInformation("account deletion: Logto M2M not configured — identity {Sub} left for manual cleanup", sub);
-                return;
+                return true;
             }
 
             using var deleteRequest = session.Request(HttpMethod.Delete, $"/api/users/{Uri.EscapeDataString(sub)}");
             using var deleteResponse = await session.Http.SendAsync(deleteRequest);
-            if (!deleteResponse.IsSuccessStatusCode && deleteResponse.StatusCode != HttpStatusCode.NotFound)
-                logger.LogWarning("account deletion: Logto delete for {Sub} answered {Status}", sub, deleteResponse.StatusCode);
+            if (deleteResponse.IsSuccessStatusCode || deleteResponse.StatusCode == HttpStatusCode.NotFound) return true;
+            logger.LogWarning("account deletion: Logto delete for {Sub} answered {Status}", sub, deleteResponse.StatusCode);
         }
         catch (Exception ex)
         {
-            // never blocks the deletion: the server data is gone either way, the identity is cleaned up by hand
+            // never blocks the other steps: this one is tried again by the background retries
             logger.LogWarning(ex, "account deletion: Logto delete failed for {Sub}", sub);
         }
+        return false;
     }
 }

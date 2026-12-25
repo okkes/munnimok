@@ -54,7 +54,7 @@ interface LiveSub {
 export class SqlStorageBackend implements StorageBackend {
   private readonly subs = new Set<LiveSub>();
   private inTransaction = false;
-  /** what the open transaction wrote (and anyone meanwhile — BEGIN is connection-wide): announced after the commit */
+  /** what the open transaction wrote: announced after the commit */
   private txDeps = new Set<string>();
   private readonly recorders = new Set<Set<string>>();
   private burstDepth = 0;
@@ -168,7 +168,11 @@ export class SqlStorageBackend implements StorageBackend {
     return rows.map((row) => row.spaceId as string);
   }
 
-  async put(entity: EntityName, row: Record<string, unknown> & { id: string }) {
+  put(entity: EntityName, row: Record<string, unknown> & { id: string }) {
+    return this.turn(() => this.putNow(entity, row));
+  }
+
+  private async putNow(entity: EntityName, row: Record<string, unknown> & { id: string }) {
     await this.sql.run(`INSERT OR REPLACE INTO ${entityTable(entity)} (id, spaceId, json) VALUES (?, ?, ?)`, [
       row.id,
       (row.spaceId as string) ?? null,
@@ -186,7 +190,11 @@ export class SqlStorageBackend implements StorageBackend {
     return rows;
   }
 
-  async putMany(entity: EntityName, rows: (Record<string, unknown> & { id: string })[]) {
+  putMany(entity: EntityName, rows: (Record<string, unknown> & { id: string })[]) {
+    return this.turn(() => this.putManyNow(entity, rows));
+  }
+
+  private async putManyNow(entity: EntityName, rows: (Record<string, unknown> & { id: string })[]) {
     if (rows.length === 0) return;
     const sql = `INSERT OR REPLACE INTO ${entityTable(entity)} (id, spaceId, json) VALUES (?, ?, ?)`;
     const batch = new WriteBatch(this.sql);
@@ -195,17 +203,29 @@ export class SqlStorageBackend implements StorageBackend {
     this.emit(entityDep(entity));
   }
 
-  async deleteBySpace(entity: Exclude<EntityName, 'space'>, spaceId: string) {
+  deleteBySpace(entity: Exclude<EntityName, 'space'>, spaceId: string) {
+    return this.turn(() => this.deleteBySpaceNow(entity, spaceId));
+  }
+
+  private async deleteBySpaceNow(entity: Exclude<EntityName, 'space'>, spaceId: string) {
     await this.sql.run(`DELETE FROM ${entityTable(entity)} WHERE spaceId = ?`, [spaceId]);
     this.emit(entityDep(entity));
   }
 
-  async deleteRow(entity: EntityName, id: string) {
+  deleteRow(entity: EntityName, id: string) {
+    return this.turn(() => this.deleteRowNow(entity, id));
+  }
+
+  private async deleteRowNow(entity: EntityName, id: string) {
     await this.sql.run(`DELETE FROM ${entityTable(entity)} WHERE id = ?`, [id]);
     this.emit(entityDep(entity));
   }
 
-  async outboxAdd(op: OutboxRow) {
+  outboxAdd(op: OutboxRow) {
+    return this.turn(() => this.outboxAddNow(op));
+  }
+
+  private async outboxAddNow(op: OutboxRow) {
     // INSERT (not REPLACE): op ids are unique, a duplicate is a bug
     await this.sql.run('INSERT INTO outbox (opId, spaceId, hlc, json) VALUES (?, ?, ?, ?)', [
       op.opId,
@@ -232,13 +252,21 @@ export class SqlStorageBackend implements StorageBackend {
     return rows.sort((a, b) => compareHlc(a.hlc, b.hlc));
   }
 
-  async outboxDelete(opIds: string[]) {
+  outboxDelete(opIds: string[]) {
+    return this.turn(() => this.outboxDeleteNow(opIds));
+  }
+
+  private async outboxDeleteNow(opIds: string[]) {
     if (opIds.length === 0) return;
     await this.sql.run(`DELETE FROM outbox WHERE opId IN (${opIds.map(() => '?').join(',')})`, opIds);
     this.emit(OUTBOX_DEP);
   }
 
-  async outboxDeleteBySpace(spaceId: string) {
+  outboxDeleteBySpace(spaceId: string) {
+    return this.turn(() => this.outboxDeleteBySpaceNow(spaceId));
+  }
+
+  private async outboxDeleteBySpaceNow(spaceId: string) {
     await this.sql.run('DELETE FROM outbox WHERE spaceId = ?', [spaceId]);
     this.emit(OUTBOX_DEP);
   }
@@ -249,12 +277,20 @@ export class SqlStorageBackend implements StorageBackend {
     return values.length > 0 ? { key, value: values.at(-1) } : undefined;
   }
 
-  async metaPut(key: string, value: unknown) {
+  metaPut(key: string, value: unknown) {
+    return this.turn(() => this.metaPutNow(key, value));
+  }
+
+  private async metaPutNow(key: string, value: unknown) {
     await this.sql.run('INSERT OR REPLACE INTO meta (key, json) VALUES (?, ?)', [key, JSON.stringify(value ?? null)]);
     this.emit(metaDep(key));
   }
 
-  async metaDelete(key: string) {
+  metaDelete(key: string) {
+    return this.turn(() => this.metaDeleteNow(key));
+  }
+
+  private async metaDeleteNow(key: string) {
     await this.sql.run('DELETE FROM meta WHERE key = ?', [key]);
     this.emit(metaDep(key));
   }
@@ -269,12 +305,20 @@ export class SqlStorageBackend implements StorageBackend {
     return (await this.documents<ConnectorConnRow>('connector_conn', ' AND id = ?', [id])).at(-1);
   }
 
-  async connectorConnPut(row: ConnectorConnRow) {
+  connectorConnPut(row: ConnectorConnRow) {
+    return this.turn(() => this.connectorConnPutNow(row));
+  }
+
+  private async connectorConnPutNow(row: ConnectorConnRow) {
     await this.sql.run('INSERT OR REPLACE INTO connector_conn (id, json) VALUES (?, ?)', [row.id, JSON.stringify(row)]);
     this.emit(CONN_DEP);
   }
 
-  async connectorConnDelete(id: string) {
+  connectorConnDelete(id: string) {
+    return this.turn(() => this.connectorConnDeleteNow(id));
+  }
+
+  private async connectorConnDeleteNow(id: string) {
     await this.sql.run('DELETE FROM connector_conn WHERE id = ?', [id]);
     this.emit(CONN_DEP);
   }
@@ -284,24 +328,74 @@ export class SqlStorageBackend implements StorageBackend {
     return lastOf(await this.documents<QuoteCacheRow>('quote_cache'), (row) => row.key);
   }
 
-  async quoteCachePutAll(rows: QuoteCacheRow[]) {
+  quoteCachePutAll(rows: QuoteCacheRow[]) {
+    return this.turn(() => this.quoteCachePutAllNow(rows));
+  }
+
+  private async quoteCachePutAllNow(rows: QuoteCacheRow[]) {
     for (const row of rows) {
       await this.sql.run('INSERT OR REPLACE INTO quote_cache (key, json) VALUES (?, ?)', [row.key, JSON.stringify(row)]);
     }
     this.emit(QUOTE_DEP);
   }
 
-  // SQL BEGIN is connection-wide: concurrent un-awaited Repo writes raced into a nested BEGIN on SQLCipher,
-  // so transactions queue (Dexie schedules its own)
-  private txQueue: Promise<void> = Promise.resolve();
+  // SQL BEGIN is connection-wide: a statement sent while one is open stands inside it and is undone with it, and a
+  // second BEGIN nests. So every write takes its turn in one line, a transaction as a whole (Dexie schedules its own)
+  private line: Promise<void> = Promise.resolve();
 
-  async transact(_tables: TableScope[], fn: () => Promise<void>) {
+  private turn<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.line.then(fn, fn);
+    // keep the line alive when a turn rejects
+    this.line = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  /** what a transaction's own work writes through: straight to the connection, the turn is already its own */
+  private readonly inside: StorageBackend = {
+    get: (entity, id) => this.get(entity, id),
+    bySpace: (entity, spaceId) => this.bySpace(entity, spaceId),
+    allRows: (entity) => this.allRows(entity),
+    countBySpace: (entity, spaceId) => this.countBySpace(entity, spaceId),
+    spaceIdsOf: (entity) => this.spaceIdsOf(entity),
+    idsOf: (entity) => this.idsOf(entity),
+    put: (entity, row) => this.putNow(entity, row),
+    getMany: (entity, ids) => this.getMany(entity, ids),
+    putMany: (entity, rows) => this.putManyNow(entity, rows),
+    deleteBySpace: (entity, spaceId) => this.deleteBySpaceNow(entity, spaceId),
+    deleteRow: (entity, id) => this.deleteRowNow(entity, id),
+    outboxAdd: (op) => this.outboxAddNow(op),
+    outboxAll: () => this.outboxAll(),
+    outboxSpaceIds: () => this.outboxSpaceIds(),
+    outboxBySpace: (spaceId) => this.outboxBySpace(spaceId),
+    outboxDelete: (opIds) => this.outboxDeleteNow(opIds),
+    outboxDeleteBySpace: (spaceId) => this.outboxDeleteBySpaceNow(spaceId),
+    metaGet: (key) => this.metaGet(key),
+    metaPut: (key, value) => this.metaPutNow(key, value),
+    metaDelete: (key) => this.metaDeleteNow(key),
+    metaKeys: () => this.metaKeys(),
+    connectorConnAll: () => this.connectorConnAll(),
+    connectorConnGet: (id) => this.connectorConnGet(id),
+    connectorConnPut: (row) => this.connectorConnPutNow(row),
+    connectorConnDelete: (id) => this.connectorConnDeleteNow(id),
+    quoteCacheAll: () => this.quoteCacheAll(),
+    quoteCachePutAll: (rows) => this.quoteCachePutAllNow(rows),
+    transact: (_tables, fn) => fn(this.inside),
+    emptySynced: (drops) => this.emptySyncedNow(drops),
+    burst: (fn) => this.burst(fn),
+    subscribe: (query, onNext, onError) => this.subscribe(query, onNext, onError),
+    close: () => this.close(),
+  };
+
+  transact(_tables: TableScope[], fn: (tx: StorageBackend) => Promise<void>) {
     // the table list is a Dexie requirement the SQL engine doesn't share
-    const run = async () => {
+    return this.turn(async () => {
       this.inTransaction = true;
       let committed = false;
       try {
-        await this.sql.transaction(fn);
+        await this.sql.transaction(() => fn(this.inside));
         committed = true;
       } finally {
         this.inTransaction = false;
@@ -310,31 +404,26 @@ export class SqlStorageBackend implements StorageBackend {
         // a rollback took every write of the window with it
         if (committed && written.size > 0) this.announce(written);
       }
-    };
-    const next = this.txQueue.then(run, run);
-    // keep the chain alive when a transaction rejects
-    this.txQueue = next.then(
-      () => undefined,
-      () => undefined,
-    );
-    return next;
+    });
   }
 
-  async emptySynced(drops: (key: string) => boolean) {
-    await this.transact([], async () => {
-      for (const entity of ENTITIES) {
-        await this.sql.run(`DELETE FROM ${entityTable(entity)}`);
-        this.emit(entityDep(entity));
-      }
-      await this.sql.run('DELETE FROM outbox');
-      this.emit(OUTBOX_DEP);
-      await this.sql.run('DELETE FROM quote_cache');
-      this.emit(QUOTE_DEP);
-      for (const key of (await this.metaKeys()).filter(drops)) {
-        await this.sql.run('DELETE FROM meta WHERE key = ?', [key]);
-        this.emit(metaDep(key));
-      }
-    });
+  emptySynced(drops: (key: string) => boolean) {
+    return this.transact([], () => this.emptySyncedNow(drops));
+  }
+
+  private async emptySyncedNow(drops: (key: string) => boolean) {
+    for (const entity of ENTITIES) {
+      await this.sql.run(`DELETE FROM ${entityTable(entity)}`);
+      this.emit(entityDep(entity));
+    }
+    await this.sql.run('DELETE FROM outbox');
+    this.emit(OUTBOX_DEP);
+    await this.sql.run('DELETE FROM quote_cache');
+    this.emit(QUOTE_DEP);
+    for (const key of (await this.metaKeys()).filter(drops)) {
+      await this.sql.run('DELETE FROM meta WHERE key = ?', [key]);
+      this.emit(metaDep(key));
+    }
   }
 
   // one column of a table, paged like every read: a hundred thousand ids are more than one message from native code. A

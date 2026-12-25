@@ -20,9 +20,19 @@ public static class ApiProtocol
     // one it went into, and an account takes its rows from one primary connection
     // v10: a receipt keeps the reader's answer per line, one for every space, asked a receipt at a time
     // v11 (#752): the app names its protocol on every request and the sync routes check it
-    public const int Version = 11;
-    /// <summary>oldest client protocol this server still speaks — v11: a v10
-    /// client names no protocol, and syncs when its own question to /health
-    /// got no answer: an outdated one then skips rows of kinds it does not know</summary>
-    public const int MinClient = 11;
+    // v12 (#795): a disconnected shop connection stays as an ended record with its receipts
+    // v13 (#793): a hand-kept account's balance is its opening plus its own rows, never a stored total
+    // v14 (#799): an amount is kept in the minor units of its own currency, a row in one without two decimals says so
+    // v15 (#797): a person's share of the sync server answers "later" (429) or "never as it is" (413) in one shape
+    // v16 (#797): a receipt's total or a line's price may be missing, and a figure that was worked out says so
+    // v17 (#804): a reimbursement between two currencies holds an amount for each of its two payments
+    // v18 (#804): a recurring cost, an event's estimate and a shared payment's receipts name their own currency, and
+    // a payment's row on an account kept in another currency is in that account's
+    // v19 (#820): the entry the app makes on a hand-kept account for a payment has an id of the payment and the account.
+    // (#804) an account names one currency for good, and a payment its bank states none for is kept in its account's
+    public const int Version = 19;
+    /// <summary>oldest client protocol this server still speaks — v19: a v18
+    /// client makes a counter entry under the payment's id alone, where two
+    /// spaces that name accounts of their own overwrite each other</summary>
+    public const int MinClient = 19;
 }

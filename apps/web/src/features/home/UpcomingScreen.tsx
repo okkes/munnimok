@@ -1,4 +1,5 @@
 import { useNavigate } from '@tanstack/react-router';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { useSpaceAccounts } from '@/application/transactions';
@@ -14,6 +15,7 @@ import {
 } from '@/domain/upcoming';
 import { dueInWords } from './upcomingWords';
 import { RecurringVisual } from '@/features/recurring/RecurringVisual';
+import { recurringCurrency } from '@/domain/recurring';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
@@ -50,7 +52,7 @@ export function UpcomingScreen() {
   const loans = upcomingLoanPayments(accounts ?? [], today, horizon);
 
   const fmtShort = (iso: string) =>
-    new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+    localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   const dueLabel = (iso: string) => `${fmtShort(iso)} · ${dueInWords(daysUntil(iso, today), t)}`;
 
   return (
@@ -85,7 +87,7 @@ export function UpcomingScreen() {
                     <span className="block text-[11px] text-ink-4">{dueLabel(nextDue)}</span>
                   </span>
                   {/* unsigned: one sign story for both kinds (#334) */}
-                  <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingRecAmountCents(rec), currency)}</span>
+                  <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingRecAmountCents(rec), recurringCurrency(rec, currency))}</span>
                 </button>
               ))}
             </div>
@@ -108,7 +110,7 @@ export function UpcomingScreen() {
                     <span className="block truncate text-[13px] font-medium text-ink">{loan.name}</span>
                     <span className="block text-[11px] text-ink-4">{dueLabel(nextDue)}</span>
                   </span>
-                  <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingLoanAmountCents(loan), currency)}</span>
+                  <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingLoanAmountCents(loan), loan.currency || currency)}</span>
                 </button>
               ))}
             </div>

@@ -10,6 +10,7 @@ import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
 import { saveEvent } from '@/application/eventStore';
+import { localToday } from '@/application/recurring';
 
 /** a day of the current month, clamped so it exists in every month — inside the demo space's monthly period */
 const thisMonth = (day: number): string => {
@@ -651,5 +652,80 @@ describe('Planning (demo identity)', () => {
     expect(screen.getByTestId('settings-recurring-row')).toBeTruthy();
     fireEvent.click(screen.getByTestId('settings-planning-row'));
     await screen.findByTestId('screen-planning');
+  }, 20_000);
+});
+
+describe('Planning with an account in another currency (#804)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  const dollars = (repo: Repo) => repo.upsert('account', DEMO_SPACE_ID, 'usd_plan', { name: 'Dollars', type: 'checking', currency: 'USD', balanceCents: 125_00, source: 'manual' });
+
+  it('with a rate the dollar account counts and the plan’s figures and the pool’s total read ≈', async () => {
+    await seedDemo(async (repo) => {
+      await dollars(repo);
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'usd_rent', { accountId: 'usd_plan', date: localToday(), amountCents: -25_00, currency: 'USD', merchant: 'Landlord', catId: 'housingRent', needsReview: 0 });
+      await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
+    });
+    await startEmptyPlan();
+    await waitFor(() => expect(screen.getByTestId('plan-toallocate').textContent).toMatch(/^≈ €[1-9]/));
+    // the Unplanned row of a payment in dollars reads its spending in euro, marked
+    expect(screen.getByTestId('plan-unplanned-housing').textContent).toMatch(/≈ €20\.00/);
+    expect(screen.getByTestId('plan-pool-line').textContent).toMatch(/≈ €[1-9]/);
+    expect(screen.queryByTestId('plan-not-counted')).toBeNull();
+    fireEvent.click(screen.getByTestId('plan-menu'));
+    fireEvent.click(await screen.findByTestId('plan-menu-pool'));
+    await waitFor(() => expect(screen.getByTestId('plan-pool-total').textContent).toMatch(/^≈ €[1-9]/));
+    expect(screen.queryByTestId('plan-pool-not-counted')).toBeNull();
+  }, 20_000);
+
+  it('a converted balance does not mark what was spent in the space’s own currency', async () => {
+    await seedDemo(async (repo) => {
+      await dollars(repo);
+      await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
+    });
+    await startEmptyPlan();
+    await waitFor(() => expect(screen.getByTestId('plan-pool-line').textContent).toMatch(/balances ≈ €[1-9]/));
+    expect(screen.getByTestId('plan-pool-line').textContent).toMatch(/plus €[1-9]/);
+  }, 20_000);
+
+  it('without a rate the dollar account is left out and the plan says one amount is not counted', async () => {
+    await seedDemo(dollars);
+    await startEmptyPlan();
+    await waitFor(() => expect(screen.getByTestId('plan-not-counted').textContent).toMatch(/1 amount without an exchange rate/));
+    expect(screen.getByTestId('plan-toallocate').textContent).not.toMatch(/≈/);
+    fireEvent.click(screen.getByTestId('plan-menu'));
+    fireEvent.click(await screen.findByTestId('plan-menu-pool'));
+    await waitFor(() => expect(screen.getByTestId('plan-pool-not-counted').textContent).toMatch(/1 amount/));
+    expect(screen.getByTestId('plan-pool-total').textContent).not.toMatch(/≈/);
+  }, 20_000);
+
+  it('Home’s plan block marks what is left to give when the pool holds a converted account', async () => {
+    await seedDemo(async (repo) => {
+      await dollars(repo);
+      await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
+    });
+    await startEmptyPlan();
+    fireEvent.click(screen.getByTestId('tab-home'));
+    await waitFor(() => expect(screen.getByTestId('home-planning-left').textContent).toMatch(/^≈ €[1-9]/), { timeout: 5000 });
+    expect(screen.queryByTestId('home-planning-not-counted')).toBeNull();
+  }, 20_000);
+
+  it('Home’s plan block says one amount is not counted while the dollar account has no rate', async () => {
+    await seedDemo(dollars);
+    await startEmptyPlan();
+    fireEvent.click(screen.getByTestId('tab-home'));
+    await waitFor(() => expect(screen.getByTestId('home-planning-not-counted').textContent).toMatch(/1 amount/), { timeout: 5000 });
+    expect(screen.getByTestId('home-planning-left').textContent).not.toMatch(/≈/);
+  }, 20_000);
+
+  it('a pool all in euro shows no mark and no note', async () => {
+    await startEmptyPlan();
+    await waitFor(() => expect(screen.getByTestId('plan-toallocate').textContent).toMatch(/€[1-9]/));
+    expect(screen.getByTestId('plan-toallocate').textContent).not.toMatch(/≈/);
+    expect(screen.queryByTestId('plan-not-counted')).toBeNull();
   }, 20_000);
 });

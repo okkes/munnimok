@@ -1,16 +1,17 @@
 import type { StorageBackend } from '@/db/backend';
 import { visibleAccounts } from '@/db/joined';
 import type { SpaceAccount, SpaceTx } from '@/db/joined';
-import type { EventFileRow, ReceiptLinkRow, ReceiptRow, TxSplit } from '@/db/types';
+import type { EventFileRow, ReceiptItem, ReceiptLinkRow, ReceiptRow, TxSplit } from '@/db/types';
 import { buildCatalog, isOtherSub, visibleCategoryRows } from '@/domain/catalog';
 import type { Catalog } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
 import { REIMBURSED_ID } from '@/domain/categories';
+import { knownTotal, receiptCurrency } from '@/domain/storeReceipts';
 import { isPictureData, maskedCard } from '@/domain/eventCard';
-import type { CardCategory, CardPart, CardReceipt, CardReimbursement, EventTxCard } from '@/domain/eventCard';
+import type { CardCategory, CardPart, CardReceipt, CardReceiptItem, CardReimbursement, EventTxCard } from '@/domain/eventCard';
 import type { CardPicture, Unit } from '@/domain/eventClaims';
 import { eventFileId } from '@/domain/eventIds';
-import { creditRemainingCents, givenCents, partNetCents, remainingCents, totalReimbursedCents } from '@/domain/reimbursement';
+import { creditRemainingCents, currencyIndex, givenCents, linkCreditCents, linkExpenseCents, openCentsOf, partNetCents, reimbursedCentsOf } from '@/domain/reimbursement';
 import { partyName } from '@/features/connectors/logos';
 import { CATALOG_BASELINE } from '@/generated/catalogBaseline';
 import { cleanBankText, humanizeBankKeys } from '@/lib/text';
@@ -30,6 +31,8 @@ export interface CardSource {
   accounts: ReadonlyMap<string, SpaceAccount>;
   catalog: Catalog;
   links: ReceiptLinkRow[];
+  /** where a receipt names no currency and is on no payment (see `receiptCurrency`) */
+  spaceCurrency: string | undefined;
 }
 
 export async function cardSource(store: StorageBackend, spaceId: string, txs: readonly SpaceTx[]): Promise<CardSource> {
@@ -47,6 +50,7 @@ export async function cardSource(store: StorageBackend, spaceId: string, txs: re
     accounts: new Map(accounts.map((account) => [account.id, account])),
     catalog: buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, (doc?.value as CatalogDoc | undefined) ?? CATALOG_BASELINE),
     links: links.filter((link) => link.deleted === 0),
+    spaceCurrency: spaces.find((space) => space.id === spaceId && space.deleted === 0)?.currency,
   };
 }
 
@@ -97,8 +101,9 @@ function partsOf(source: CardSource, tx: SpaceTx, unit: Unit, eventId: string): 
 class Lines {
   readonly byTx = new Map<string, { other: SpaceTx; cents: number }>();
   constructor(private readonly stamps: Stamps) {}
-  add(other: SpaceTx | undefined, cents: number): void {
-    if (!other) return;
+  /** a link whose amounts are still to confirm (null) is no line: the card states no figure nobody gave */
+  add(other: SpaceTx | undefined, cents: number | null): void {
+    if (!other || cents === null) return;
     this.stamps.add(other);
     this.byTx.set(other.id, { other, cents: (this.byTx.get(other.id)?.cents ?? 0) + cents });
   }
@@ -107,14 +112,23 @@ class Lines {
 /** an expense: the payments that paid it (or this part of it) back */
 function paidBack(source: CardSource, tx: SpaceTx, part: TxSplit | undefined, lines: Lines): boolean {
   const byId = new Map(source.txs.map((row) => [row.id, row]));
-  for (const link of tx.reimbursements ?? []) if (!part || link.partId === part.id) lines.add(byId.get(link.txId), link.amountCents);
-  return totalReimbursedCents(tx) > 0 && remainingCents(tx) === 0;
+  for (const link of tx.reimbursements ?? []) {
+    if (part && link.partId !== part.id) continue;
+    const credit = byId.get(link.txId);
+    lines.add(credit, linkExpenseCents(link, { expenseCurrency: tx.currency, creditCurrency: link.creditCurrency ?? credit?.currency }));
+  }
+  const currencyOf = currencyIndex(source.txs);
+  return reimbursedCentsOf(tx, currencyOf) > 0 && openCentsOf(tx, currencyOf) === 0;
 }
 
 /** money that came in: the expenses it (or this part of it) paid back */
 function payingBack(source: CardSource, tx: SpaceTx, part: TxSplit | undefined, lines: Lines): boolean {
   for (const expense of source.txs) {
-    for (const link of expense.reimbursements ?? []) if (link.txId === tx.id && (!part || link.creditPartId === part.id)) lines.add(expense, -link.amountCents);
+    for (const link of expense.reimbursements ?? []) {
+      if (link.txId !== tx.id || (part && link.creditPartId !== part.id)) continue;
+      const gave = linkCreditCents(link, { expenseCurrency: expense.currency, creditCurrency: tx.currency });
+      lines.add(expense, gave === null ? null : -gave);
+    }
   }
   const given = givenCents(source.txs, tx.id);
   return given > 0 && creditRemainingCents(tx, given) === 0;
@@ -126,7 +140,8 @@ function reimbursementsOf(source: CardSource, tx: SpaceTx, part: TxSplit | undef
   const settled = tx.amountCents < 0 ? paidBack(source, tx, part, lines) : payingBack(source, tx, part, lines);
   if (lines.byTx.size === 0) return undefined;
   return [...lines.byTx.values()]
-    .map(({ other, cents }) => ({ label: cleanBankText(other.merchant), cents, date: other.date, ...(settled ? { settled } : {}) }))
+    // every line is in this payment's own money: the side of each link that belongs to it
+    .map(({ other, cents }) => ({ label: cleanBankText(other.merchant), cents, currency: tx.currency, date: other.date, ...(settled ? { settled } : {}) }))
     .sort((a, b) => b.date.localeCompare(a.date) || a.label.localeCompare(b.label) || a.cents - b.cents);
 }
 
@@ -162,6 +177,19 @@ async function picturesOf(store: StorageBackend, receipt: ReceiptRow, pictures: 
   return fileIds;
 }
 
+// #797: a figure not known stays out of the card (never a 0), and one worked out keeps its mark
+const cardItem = (item: ReceiptItem): CardReceiptItem => ({
+  name: item.name,
+  ...(item.qty === undefined ? {} : { qty: item.qty }),
+  ...(item.unit ? { unit: item.unit } : {}),
+  ...(item.totalCents === null ? {} : { cents: item.totalCents, ...(item.sure ? { sure: item.sure } : {}) }),
+});
+
+function cardTotal(receipt: ReceiptRow): Pick<CardReceipt, 'totalCents' | 'totalSure'> {
+  const cents = knownTotal(receipt);
+  return cents === null ? {} : { totalCents: cents, ...(receipt.totalSure ? { totalSure: receipt.totalSure } : {}) };
+}
+
 async function receiptsOf(store: StorageBackend, source: CardSource, tx: SpaceTx, pictures: Pictures, stamps: Stamps, out: CardPicture[]): Promise<CardReceipt[] | undefined> {
   const links = source.links.filter((link) => linksTo(link, tx.id));
   if (links.length === 0) return undefined;
@@ -173,11 +201,12 @@ async function receiptsOf(store: StorageBackend, source: CardSource, tx: SpaceTx
   for (const receipt of rows) {
     stamps.add(receipt);
     const fileIds = await picturesOf(store, receipt, pictures, out);
-    const items = (receipt.items ?? []).map((item) => ({ name: item.name, ...(item.qty === undefined ? {} : { qty: item.qty }), ...(item.unit ? { unit: item.unit } : {}), cents: item.totalCents }));
+    const items = (receipt.items ?? []).map(cardItem);
     receipts.push({
       ...(receipt.source === 'photo' ? {} : { merchant: receipt.merchant ?? partyName(receipt.source) }),
       date: receipt.date,
-      totalCents: receipt.totalCents,
+      ...cardTotal(receipt),
+      currency: receiptCurrency(receipt, tx.currency, source.spaceCurrency ?? tx.currency),
       ...(items.length > 0 ? { items } : {}),
       ...(fileIds.length > 0 ? { fileIds } : {}),
     });

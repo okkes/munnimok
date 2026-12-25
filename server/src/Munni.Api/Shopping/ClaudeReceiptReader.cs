@@ -4,20 +4,26 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Anthropic;
 using Anthropic.Models.Beta.Messages;
+using Munni.Currency;
 
 namespace Munni.Api.Shopping;
 
 // nothing here decides about money: the API checks every figure afterwards (ReceiptReadCheck) (#567)
 public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeReceiptReader> log, ReaderUsage tally) : IReceiptReader
 {
-    public const string Model = "claude-opus-5-5";
+    public const string Model = "claude-opus-5-6";
     private const string FallbackBeta = "server-side-fallback-2026-07-01";
     private const int MaxTokens = 16000;
     private const string NotShown = "unknown";
     private const string BagFlag = "carrier_bag";
+    private const string MinorUnits = "Money in minor units of the receipt's currency: 1234 yen is 1234, 12.50 euro is 1250, 1.250 Kuwaiti dinar is 1250.";
 
     /// <summary>The models whose declined requests the API can hand to another model inside the same call.</summary>
-    private static readonly string[] FallbackModels = ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"];
+    private static readonly string[] FallbackModels =
+        ["claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5"];
+
+    // declined, cut off before the JSON closed, or not held to the schema (it may still read as valid): no answer to give
+    private static readonly string[] NoAnswerStops = ["refusal", "max_tokens", "schema_enforcement_failed"];
 
     // a change to these rules bumps "rules" in reader-categories.json: answers given under the old rules are asked again
     private const string SharedRules =
@@ -43,11 +49,11 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
 
         Copy what the receipt says. Do not compute, round or correct anything; the caller checks the sums.
 
-        - Money is in cents, as whole numbers: 12.50 is 1250.
+        - Money is in minor units of the receipt's currency, as whole numbers. A currency without decimals counts whole units: 1234 yen is 1234. A currency with two decimals counts hundredths: 12.50 euro is 1250. A currency with three decimals counts thousandths: 1.250 Kuwaiti dinar is 1250.
         - lines: every line of the purchase, in the order printed. Leave out subtotals, VAT summaries, payment, change and loyalty-point lines. A line's number is its place in your lines array, counted from 0.
         - kind: "item" for a product, a carrier bag included; "discount" for a discount, bonus or coupon line, with total_cents the amount it takes off as a positive number; "deposit" for a deposit such as statiegeld; "fee" for a service or delivery charge and for a tip.
         - quantity, quantity_unit and unit_cents when the receipt shows them: 2 x 1.99 gives quantity 2, quantity_unit "count" and unit_cents 199; 0.456 kg at 2.99 per kg gives quantity 0.456, quantity_unit "kg" and unit_cents 299. Use "g", "l" or "ml" only where the receipt states the quantity in that unit. A line without a quantity has null in all three.
-        - total_cents: what the line adds to the receipt.
+        - total_cents: what the line adds to the receipt. A figure you cannot read with certainty is null, never a guess: a line whose price cannot be read keeps its name with total_cents null, and the same holds for unit_cents and for the receipt's total_cents.
         - result, category and discount_of: for every line, by the rules above.
         - merchant: the shop's name as a person would say it. date: the day of the purchase as yyyy-mm-dd. currency: the ISO code when the receipt shows a currency (the euro sign is EUR). total_cents: the total that was paid.
         - time: the time of the purchase as hh:mm. receipt_number: the receipt's, ticket's or transaction's own number as printed (not a phone, VAT, store or loyalty-card number).
@@ -172,8 +178,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         var answeredBy = response.Model.Raw();
         tally.Add(route, answeredBy, usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens);
 
-        // declined, or cut off before the JSON closed: no answer to give
-        if (response.StopReason == "refusal" || response.StopReason == "max_tokens") return (null, answeredBy);
+        if (response.StopReason?.Raw() is { } stop && NoAnswerStops.Contains(stop)) return (null, answeredBy);
         var json = new StringBuilder();
         foreach (var block in response.Content)
         {
@@ -192,12 +197,12 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         text.Append("Date: ").Append(receipt.Date ?? NotShown);
         if (receipt.Time is { } time) text.Append(' ').Append(time);
         text.Append("   Currency: ").Append(receipt.Currency ?? NotShown)
-            .Append("   Total paid: ").Append(Amount(receipt.TotalCents))
+            .Append("   Total paid: ").Append(receipt.TotalCents is null ? NotShown : Amount(receipt.TotalCents, receipt.Currency))
             .Append("   Lines add up: ").Append(receipt.LinesAddUp ? "yes" : "no").Append('\n');
         text.Append("Lines (line | kind | name | quantity | unit price | line total | discount on the line):\n");
         foreach (var line in receipt.Lines)
         {
-            string[] columns = [line.Line.ToString(CultureInfo.InvariantCulture), line.Kind, line.Name, QuantityText(line), Amount(line.UnitCents), Amount(line.TotalCents), Amount(line.DiscountCents)];
+            string[] columns = [line.Line.ToString(CultureInfo.InvariantCulture), line.Kind, line.Name, QuantityText(line), Amount(line.UnitCents, receipt.Currency), Amount(line.TotalCents, receipt.Currency), Amount(line.DiscountCents, receipt.Currency)];
             text.Append(string.Join(" | ", columns).TrimEnd()).Append('\n');
         }
         if (receipt.Answered.Count > 0)
@@ -214,7 +219,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         return line.Unit is { } unit ? $"{count} {unit}" : count;
     }
 
-    private static string Amount(int? cents) => cents is { } value ? (value / 100m).ToString("0.00", CultureInfo.InvariantCulture) : string.Empty;
+    private static string Amount(int? minor, string? currency) =>
+        minor is { } value ? CurrencyMinorUnits.ToMajor(value, currency).ToString("F" + CurrencyMinorUnits.Of(currency), CultureInfo.InvariantCulture) : string.Empty;
 
     /// <summary>What every answered line carries: the category an enum of the list's keys, so the model cannot name
     /// another; line numbers stay plain integers, as a schema of its own per receipt would be compiled anew each time.</summary>
@@ -251,7 +257,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
             "time": { "type": ["string", "null"] },
             "receipt_number": { "type": ["string", "null"] },
             "currency": { "type": ["string", "null"] },
-            "total_cents": { "type": ["integer", "null"] },
+            "total_cents": { "type": ["integer", "null"], "description": "{{MinorUnits}}" },
             "lines": {
               "type": "array",
               "items": {
@@ -262,8 +268,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
                   "name": { "type": "string" },
                   "quantity": { "type": ["number", "null"] },
                   "quantity_unit": { "anyOf": [{ "type": "string", "enum": ["count", "kg", "g", "l", "ml"] }, { "type": "null" }] },
-                  "unit_cents": { "type": ["integer", "null"] },
-                  "total_cents": { "type": "integer" },
+                  "unit_cents": { "type": ["integer", "null"], "description": "{{MinorUnits}}" },
+                  "total_cents": { "type": ["integer", "null"], "description": "{{MinorUnits}}" },
                   "kind": { "type": "string", "enum": ["item", "discount", "deposit", "fee"] },
                   {{AnswerFields(catalog)}}
                 }

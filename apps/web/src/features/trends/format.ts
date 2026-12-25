@@ -1,22 +1,23 @@
 import { LOCALES } from '@/i18n';
 import type { Lang } from '@/i18n';
-import { localDate } from '@/domain/trends';
+import { majorValue, namedCurrency } from '@/domain/currency';
+import { localDate } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
 
 /** the money locales (lib/money's choice: en-IE spells the euro the Irish way) */
 const MONEY_LOCALE: Record<Lang, string> = { en: 'en-IE', nl: 'nl-NL', tr: 'tr-TR' };
 
-/** "€808", "€1.9K", "€12K": whole euros under a thousand, one decimal up to ten thousand,
+/** "€808", "€1.9K", "€12K": whole units under a thousand, one decimal up to ten thousand,
  *  none beyond; ICU places the symbol */
 export function compactMoney(cents: number, currency: string, lang: Lang): string {
-  const euros = cents / 100;
-  const abs = Math.abs(euros);
-  const noCurrency = !currency || currency === 'XXX'; // #254: a wallet without a bound currency
+  const major = majorValue(cents, currency);
+  const abs = Math.abs(major);
+  const noCurrency = !namedCurrency(currency);
   return new Intl.NumberFormat(MONEY_LOCALE[lang], {
     ...(noCurrency ? {} : { style: 'currency', currency, currencyDisplay: 'narrowSymbol' }),
     notation: 'compact',
     maximumFractionDigits: abs >= 10_000 || abs < 1_000 ? 0 : 1,
-  }).format(euros);
+  }).format(major);
 }
 
 export const fmtDay = (iso: string, lang: Lang): string =>

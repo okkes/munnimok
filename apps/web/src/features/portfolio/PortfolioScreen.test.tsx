@@ -13,13 +13,14 @@ vi.mock('./portfolioGate', async (original) => {
 });
 
 const DEGIRO_TX = [
-  'Datum,Tijd,Product,ISIN,Beurs,Uitvoeringsplaats,Aantal,Koers,,Lokale waarde,,Waarde,,Wisselkoers,Transactiekosten en/of,,Totaal,Order ID',
-  '02-06-2026,09:15,ASML HOLDING,NL0010273215,EAM,,2,640,,-1280,,-1280.00,,,-2.00,,-1282.00,ord-1',
+  'Datum,Tijd,Product,ISIN,Beurs,Uitvoeringsplaats,Aantal,Koers,,Lokale waarde,,Waarde,,Wisselkoers,Transactiekosten en/of,,Totaal,,Order ID',
+  '02-06-2026,09:15,ASML HOLDING,NL0010273215,EAM,,2,640,EUR,-1280,EUR,-1280.00,EUR,,-2.00,EUR,-1282.00,EUR,ord-1',
 ].join('\n');
 
-async function createManualHolding(name: string, price: string) {
+async function createManualHolding(name: string, price: string, currency = 'EUR') {
   fireEvent.click(await screen.findByTestId('pf-add'));
   await screen.findByTestId('pf-name');
+  await waitFor(() => expect(screen.getByTestId('pf-manual-price').getAttribute('aria-label')).toBe(`Price per unit (manual) (${currency})`));
   fireEvent.change(screen.getByTestId('pf-name'), { target: { value: name } });
   fireEvent.change(screen.getByTestId('pf-manual-price'), { target: { value: price } });
   fireEvent.click(screen.getByTestId('pf-save'));
@@ -79,7 +80,132 @@ describe('Portfolio (demo identity)', () => {
     renderApp('/portfolio');
     const total = await screen.findByTestId('pf-total', {}, { timeout: 5000 });
     expect(total.textContent).toMatch(/€150[.,]00/);
+    // every holding in the space's currency: nothing converted, nothing marked, nothing left out
+    expect(total.textContent).not.toContain('≈');
+    expect(screen.queryByTestId('pf-not-counted')).toBeNull();
   }, 15_000);
+
+  it('a space kept in dollars shows its holdings in dollars and stores that on a new holding', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await db.spaces.update('demo_space', { currency: 'USD' });
+    cleanup();
+
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const row = await createManualHolding('Garage fund', '50', 'USD');
+    fireEvent.click(row);
+    await screen.findByTestId('pfdetail-hero');
+    fireEvent.click(screen.getByTestId('pfdetail-addlot'));
+    await screen.findByTestId('pf-lot-qty');
+    fireEvent.change(screen.getByTestId('pf-lot-qty'), { target: { value: '3' } });
+    fireEvent.change(screen.getByTestId('pf-lot-price'), { target: { value: '40' } });
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    await waitFor(() => expect(screen.getByTestId('pfdetail-value').textContent).toMatch(/\$150[.,]00/), { timeout: 5000 });
+    expect(screen.getByTestId('pfdetail-value').textContent).not.toContain('€');
+    expect((await db.holdings.toArray()).map((h) => h.currency)).toEqual(['USD']);
+
+    cleanup();
+    renderApp('/portfolio');
+    const total = await screen.findByTestId('pf-total', {}, { timeout: 5000 });
+    expect(total.textContent).toMatch(/\$150[.,]00/);
+    db.close();
+  }, 20_000);
+
+  it('a bought lot costs its quantity times its price worked on the typed digits: yen, euro and dinar', async () => {
+    const { MunniDB } = await import('@/db/schema');
+    // 1,005 × 100 minor units is 100.5 on paper but 100.4999… as a float: it rounds to 101
+    for (const [currency, price] of [['JPY', '100'], ['EUR', '1'], ['KWD', '0,1']]) {
+      cleanup();
+      indexedDB.deleteDatabase('munni_demo');
+      renderApp('/portfolio');
+      await screen.findByTestId('pf-empty');
+      const db = new MunniDB('munni_demo');
+      await db.spaces.update('demo_space', { currency });
+      cleanup();
+      renderApp('/portfolio');
+      await screen.findByTestId('pf-empty');
+      fireEvent.click(await createManualHolding('Garage fund', price, currency));
+      await screen.findByTestId('pfdetail-hero');
+      fireEvent.click(screen.getByTestId('pfdetail-addlot'));
+      await screen.findByTestId('pf-lot-qty');
+      expect(screen.getByTestId('pf-lot-price').getAttribute('aria-label')).toBe(`Price per unit (${currency})`);
+      fireEvent.change(screen.getByTestId('pf-lot-qty'), { target: { value: '1,005' } });
+      fireEvent.change(screen.getByTestId('pf-lot-price'), { target: { value: price } });
+      fireEvent.click(screen.getByTestId('pf-lot-save'));
+      await waitFor(async () => {
+        const lots = await db.lots.toArray();
+        expect(lots.map((lot) => [lot.priceCents, lot.totalCents]), currency).toEqual([[100, -101]]);
+      }, { timeout: 5000 });
+      db.close();
+    }
+  }, 40_000);
+
+  it('a holding\'s lots are shown in the holding\'s own currency: yen, dinar and euro side by side', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const { MunniDB } = await import('@/db/schema');
+    const { DexieBackend } = await import('@/db/backend');
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('pf-cur'), { trackOutbox: false });
+    for (const currency of ['JPY', 'KWD', 'EUR']) {
+      await repo.upsert('holding', 'demo_space', `h-${currency}`, { name: `Fund ${currency}`, assetClass: 'etf', currency, priceSource: 'manual' });
+      await repo.upsert('lot', 'demo_space', `lot-${currency}`, { holdingId: `h-${currency}`, kind: 'buy', date: '2026-06-02', quantity: 2, totalCents: -1234 });
+    }
+    db.close();
+
+    const lotText = async (currency: string) => {
+      cleanup();
+      renderApp(`/portfolio/h-${currency}`);
+      return (await screen.findByTestId(`pf-lot-lot-${currency}`, {}, { timeout: 5000 })).textContent;
+    };
+    expect(await lotText('JPY')).toContain('¥1,234');
+    expect(await lotText('KWD')).toMatch(/KWD\s1\.234/);
+    expect(await lotText('EUR')).toContain('€12.34');
+  }, 20_000);
+
+  it('a dollar holding in a euro space: its row and gain in dollars, the total in euro with ≈, or left out and said without a rate', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const { MunniDB } = await import('@/db/schema');
+    const { DexieBackend } = await import('@/db/backend');
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('pf-fx'), { trackOutbox: false });
+    // $50 × 3 = $150.00 over a $120.00 cost; €10 × 10 = €100.00 over €50.00
+    await repo.upsert('holding', 'demo_space', 'h-usd', { name: 'Dollar fund', assetClass: 'stock', currency: 'USD', priceSource: 'manual', manualPriceCents: 5_000 });
+    await repo.upsert('lot', 'demo_space', 'lot-usd', { holdingId: 'h-usd', kind: 'buy', date: '2026-06-02', quantity: 3, totalCents: -12_000 });
+    await repo.upsert('holding', 'demo_space', 'h-eur', { name: 'Euro fund', assetClass: 'etf', currency: 'EUR', priceSource: 'manual', manualPriceCents: 1_000 });
+    await repo.upsert('lot', 'demo_space', 'lot-eur', { holdingId: 'h-eur', kind: 'buy', date: '2026-06-02', quantity: 10, totalCents: -5_000 });
+
+    // no rate: the dollar holding keeps its own figure and stays out of the euro total, which says so
+    cleanup();
+    renderApp('/portfolio');
+    await waitFor(() => expect(screen.getByTestId('pf-value-h-usd').textContent).toBe('$150.00'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('pf-total').textContent).toBe('€100.00'));
+    expect(screen.getByTestId('pf-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+    expect(screen.getByTestId('pf-value-h-eur').textContent).toBe('€100.00');
+
+    // a rate the person typed: the total converts and says it is an estimate
+    await db.meta.put({ key: 'fxManualRates', value: { 'USD>EUR': 0.5 } });
+    cleanup();
+    renderApp('/portfolio');
+    await waitFor(() => expect(screen.getByTestId('pf-total').textContent).toBe('≈ €175.00'), { timeout: 5000 });
+    expect(screen.getByTestId('pf-gain').textContent).toContain('≈ +€65.00');
+    expect(screen.queryByTestId('pf-not-counted')).toBeNull();
+    expect(screen.getByTestId('pf-value-h-usd').textContent).toBe('$150.00');
+
+    cleanup();
+    renderApp('/portfolio/h-usd');
+    await waitFor(() => expect(screen.getByTestId('pfdetail-value').textContent).toBe('$150.00'), { timeout: 5000 });
+    expect(screen.getByTestId('pfdetail-gain').textContent).toBe('+$30.00');
+    db.close();
+  }, 20_000);
 
   it('the DEGIRO transactions export imports idempotently', async () => {
     renderApp('/portfolio');
@@ -95,6 +221,55 @@ describe('Portfolio (demo identity)', () => {
     // second import: nothing new (deterministic ids)
     fireEvent.change(screen.getByTestId('pf-import-file'), { target: { files: [file] } });
     await waitFor(() => expect(screen.getByTestId('pf-import-result').textContent).toMatch(/0 .* 0|0 pos|0 holdings/i));
+  }, 15_000);
+
+  it('an import keeps each holding in the currency the file booked its cost in, and leaves out what it cannot place', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const header = DEGIRO_TX.split('\n')[0];
+    const first = [
+      header,
+      '02-06-2026,09:15,WORLD FUND,XX0000000001,EAM,XAMS,4,25.50,EUR,-102.00,EUR,-102.00,EUR,,-1.00,EUR,-103.00,EUR,ord-a',
+      // booked from a dollar account, its cost charged in euro: the cost has no place in a dollar holding
+      '03-06-2026,15:40,EXAMPLE TECH INC,XX0000000002,NDQ,XNAS,10,150.00,USD,-1500.00,USD,-1500.00,USD,,-2.50,EUR,-1502.50,USD,ord-b',
+      '04-06-2026,02:10,SAMPLE MOTORS,XX0000000003,TYO,XTKS,100,2500,JPY,-250000,JPY,-250000,JPY,,-500,JPY,-250500,JPY,ord-c',
+      '05-06-2026,10:00,BROKEN ROW CO,XX0000000004,EAM,XAMS,1,10.00,E?R,-10.00,,-10.00,,,,,-10.00,,ord-d',
+    ].join('\n');
+    fireEvent.change(screen.getByTestId('pf-import-file'), { target: { files: [new File([first], 'Transactions.csv', { type: 'text/csv' })] } });
+    await waitFor(() => expect(screen.getByTestId('pf-import-skipped').textContent).toBe('2 entries left out: the file gives no currency for them, or another than their holding’s.'), { timeout: 5000 });
+
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    const holdings = async () => Object.fromEntries((await db.holdings.toArray()).map((h) => [h.id, h.currency]));
+    const lots = async () => Object.fromEntries((await db.lots.toArray()).map((l) => [l.id, l.totalCents]));
+    expect(await holdings()).toEqual({ 'hold:XX0000000001': 'EUR', 'hold:XX0000000002': 'USD', 'hold:XX0000000003': 'JPY' });
+    expect(await lots()).toEqual({ 'deg:ord-a': -10_200, 'deg:ord-a:fee': -100, 'deg:ord-b': -150_000, 'deg:ord-c': -250_000, 'deg:ord-c:fee': -500 });
+
+    // a holding already kept is not rewritten: a later file booking it in another currency adds nothing to it
+    const later = [header, '10-06-2026,09:00,SAMPLE MOTORS,XX0000000003,TYO,XTKS,10,2600,JPY,-26000,JPY,-160.00,EUR,163.0,,,-160.00,EUR,ord-e'].join('\n');
+    fireEvent.change(screen.getByTestId('pf-import-file'), { target: { files: [new File([later], 'Transactions.csv', { type: 'text/csv' })] } });
+    await waitFor(() => expect(screen.getByTestId('pf-import-skipped').textContent).toBe('1 entry left out: the file gives no currency for it, or another than its holding’s.'), { timeout: 5000 });
+    expect((await holdings())['hold:XX0000000003']).toBe('JPY');
+    expect(Object.keys(await lots())).not.toContain('deg:ord-e');
+    db.close();
+  }, 20_000);
+
+  it('a portfolio export makes its positions in the currency its value column names, and none when it names none', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const unnamed = ['Product,Symbool/ISIN,Aantal,Slotkoers,Lokale waarde,Waarde', 'EXAMPLE TECH INC,XX0000000002,3,650,1950,1950.00'].join('\n');
+    fireEvent.change(screen.getByTestId('pf-import-file'), { target: { files: [new File([unnamed], 'Portfolio.csv', { type: 'text/csv' })] } });
+    await waitFor(() => expect(screen.getByTestId('pf-import-skipped').textContent).toMatch(/^1 entry left out/), { timeout: 5000 });
+    expect(screen.queryByTestId('pf-holding-hold:XX0000000002')).toBeNull();
+
+    const named = ['Product,Symbool/ISIN,Aantal,Slotkoers,Lokale waarde,Waarde in USD', 'EXAMPLE TECH INC,XX0000000002,3,650,1950,1950.00'].join('\n');
+    fireEvent.change(screen.getByTestId('pf-import-file'), { target: { files: [new File([named], 'Portfolio.csv', { type: 'text/csv' })] } });
+    await waitFor(() => expect(screen.getByTestId('pf-import-result').textContent).toBe('Imported 1 holdings and 1 lots.'), { timeout: 5000 });
+    expect(screen.queryByTestId('pf-import-skipped')).toBeNull();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    expect((await db.holdings.toArray()).map((h) => [h.id, h.currency])).toEqual([['hold:XX0000000002', 'USD']]);
+    db.close();
   }, 15_000);
 
   it('an account reads Coming soon: no way to add or import, and a holding address leads back to it', async () => {

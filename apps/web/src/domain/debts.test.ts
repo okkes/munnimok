@@ -1,3 +1,4 @@
+import type { RateBook } from './fx';
 import { describe, expect, it } from 'vitest';
 import type { AccountRow } from '@/db/types';
 import { encodeHlc } from '@/sync/hlc';
@@ -15,8 +16,8 @@ import {
   nextDebtPaymentDate,
   overpayingSteps,
   paymentsPerYear,
-  projectPayoff,
 } from './debts';
+import { projectPayoff } from './debtPlan';
 
 const account = (partial: Partial<AccountRow>): AccountRow =>
   ({
@@ -32,10 +33,14 @@ const account = (partial: Partial<AccountRow>): AccountRow =>
     ...partial,
   }) as AccountRow;
 
+const NO_BOOK: RateBook = { between: () => null };
+
 describe('loan math (v2: the account IS the debt)', () => {
   it('remaining is the balance magnitude; an overpaid card owes nothing', () => {
     expect(loanRemainingCents(account({ balanceCents: -35_000 }))).toBe(35_000);
     expect(loanRemainingCents(account({ balanceCents: 12_000 }))).toBe(0);
+    // a bank that states no balance: nothing known to be owed, never NaN
+    expect(loanRemainingCents(account({ balanceCents: undefined }))).toBe(0);
     expect(loanProgress(account({ originalCents: 100_000 }), 35_000)).toBeCloseTo(0.65);
   });
 
@@ -196,13 +201,43 @@ describe('loan math (v2: the account IS the debt)', () => {
     expect(estimatePaymentPlan([])).toBeNull();
   });
 
+  it('loans in several currencies are each summed in their own; the total converts at the latest rate or leaves a loan out', () => {
+    const loans = [
+      account({ id: 'eur', balanceCents: -100_000, paymentCents: 10_000 }),
+      account({ id: 'usd', currency: 'USD', balanceCents: -50_000, paymentCents: 5_000 }),
+      account({ id: 'jpy', currency: 'JPY', balanceCents: -1_000_000, paymentCents: 50_000 }),
+      account({ id: 'kwd', currency: 'KWD', balanceCents: -100_000, paymentCents: 10_000 }),
+    ];
+    const book: RateBook = {
+      between(from, to, on) {
+        const rates: Record<string, number> = { 'USD>EUR': 0.8, 'JPY>EUR': 0.0061 };
+        return on === 'latest' && rates[`${from}>${to}`] ? { rate: rates[`${from}>${to}`], on: '2026-12-23', source: 'ECB' } : null;
+      },
+    };
+    const overview = debtsOverview(loans, 'EUR', book);
+    expect(overview.byCurrency).toEqual([
+      { currency: 'EUR', owedCents: 100_000, monthlyCents: 10_000 },
+      { currency: 'JPY', owedCents: 1_000_000, monthlyCents: 50_000 },
+      { currency: 'KWD', owedCents: 100_000, monthlyCents: 10_000 },
+      { currency: 'USD', owedCents: 50_000, monthlyCents: 5_000 },
+    ]);
+    // 1,000 euro + 400 euro for 500 dollars + 6,100 euro for a million yen; the dinar loan has no rate
+    expect(overview.owed).toEqual({ cents: 750_000, estimated: true, missing: [{ cents: 100_000, currency: 'KWD' }] });
+    expect(overview.monthly.cents).toBe(10_000 + 4_000 + 30_500);
+    const noRates = debtsOverview(loans, 'EUR', NO_BOOK);
+    expect(noRates.owed).toEqual({ cents: 100_000, estimated: false, missing: expect.arrayContaining([{ cents: 50_000, currency: 'USD' }]) });
+    expect(noRates.owed.missing).toHaveLength(3);
+  });
+
   it('overview sums owed + cadence-normalized monthly payments of active tracked loans', () => {
     const overview = debtsOverview([
       account({ balanceCents: -5000, paymentCents: 100 }),
       account({ balanceCents: -7000, paymentCents: 200, archived: 1 }),
       account({ type: 'credit', balanceCents: -9000 }),
-    ]);
-    expect(overview).toEqual({ totalOwedCents: 5000, totalMonthlyCents: 100 });
+    ], 'EUR', NO_BOOK);
+    expect(overview.byCurrency).toEqual([{ currency: 'EUR', owedCents: 5000, monthlyCents: 100 }]);
+    expect(overview.owed).toEqual({ cents: 5000, estimated: false, missing: [] });
+    expect(overview.monthly).toEqual({ cents: 100, estimated: false, missing: [] });
     expect(monthlyPaymentCents(account({ paymentCents: 10_000, paymentEvery: 'week' }))).toBe(43_333);
     expect(monthlyPaymentCents(account({ paymentCents: 120_000, paymentEvery: 'year' }))).toBe(10_000);
     expect(monthlyPaymentCents(account({}))).toBe(0);

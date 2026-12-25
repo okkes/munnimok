@@ -1,4 +1,6 @@
 import { useMemo } from 'react';
+import { majorValue } from '@/domain/currency';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import type { PlanningModel } from '@/application/planning';
 import { MultiLine } from '@/ui/charts/MultiLine';
@@ -19,7 +21,7 @@ export function InsightsSheet({
     return plans.map((plan) => {
       const views = model.viewsOf(plan);
       return {
-        label: new Date(plan.periodStart!).toLocaleDateString(LOCALES[lang], { month: 'short' }),
+        label: localDate(plan.periodStart!).toLocaleDateString(LOCALES[lang], { month: 'short' }),
         setAside: views.reduce((sum, v) => sum + v.fundedCents, 0),
         spent: views.reduce((sum, v) => sum + v.realizedCents, 0),
       };
@@ -39,8 +41,8 @@ export function InsightsSheet({
             <MultiLine
               testId="plan-insights-chart"
               series={[
-                { values: points.map((p) => p.setAside / 100), color: 'var(--m-accent)' },
-                { values: points.map((p) => p.spent / 100), color: 'var(--m-ink-3)', dashed: true },
+                { values: points.map((p) => majorValue(p.setAside, currency)), color: 'var(--m-accent)' },
+                { values: points.map((p) => majorValue(p.spent, currency)), color: 'var(--m-ink-3)', dashed: true },
               ]}
               labels={points.map((p) => p.label)}
               height={150}

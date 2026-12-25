@@ -86,6 +86,44 @@ describe('#334: upcoming see-all = recurring + loans together', () => {
     expect(screen.queryByTestId('screen-recurring')).toBeNull();
   }, 30_000);
 
+  it('a recurring cost in dollars is shown in dollars on Home’s blocks and on the landing', async () => {
+    const first = renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-up'), { trackOutbox: false });
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'recusd', { name: 'Streambox', kind: 'subscription', amountCents: 999, currency: 'USD', every: 'month', dueDay: day, active: 1 });
+    db.close();
+    first.unmount();
+
+    renderApp('/home');
+    const row = await screen.findByTestId('home-upcoming-recusd', {}, { timeout: 10_000 });
+    expect(row.textContent).toContain('$9.99');
+    cleanup();
+    renderApp('/upcoming');
+    await waitFor(() => expect(screen.getByTestId('upcoming-rec-recusd').textContent).toContain('$9.99'), { timeout: 10_000 });
+  }, 30_000);
+
+  it('a loan paid in dollars shows its payment in dollars on Home’s Coming up and on the landing', async () => {
+    const first = renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd-loan'), { trackOutbox: false });
+    await repo.upsert('account', DEMO_SPACE_ID, 'loanusd', {
+      name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -500_000, trackAsDebt: 1, paymentCents: 12_500, paymentEvery: 'month', paymentDay: day,
+    });
+    db.close();
+    first.unmount();
+
+    renderApp('/home');
+    const row = await screen.findByTestId('home-upcoming-debt-loanusd', {}, { timeout: 10_000 });
+    expect(row.textContent).toContain('$125.00');
+    cleanup();
+    renderApp('/upcoming');
+    await waitFor(() => expect(screen.getByTestId('upcoming-loan-loanusd').textContent).toContain('$125.00'), { timeout: 10_000 });
+  }, 30_000);
+
   it('rows navigate to their own details: recurring detail and debt detail', async () => {
     const first = renderApp('/upcoming');
     await screen.findByTestId('screen-upcoming');

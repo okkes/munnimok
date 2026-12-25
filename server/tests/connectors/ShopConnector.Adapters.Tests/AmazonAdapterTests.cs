@@ -5,7 +5,6 @@ using Connector.Kit.Manifests;
 using Connector.Kit.Normalization;
 using Connector.Kit.Security;
 using ShopConnector.Adapters.Amazon;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Support;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
@@ -110,43 +109,47 @@ public sealed class AmazonAdapterTests
     [InlineData("€ 12,50", 1_250)]
     [InlineData("€ 1.234,56", 123_456)]
     [InlineData("EUR 1.234,56", 123_456)]
-    [InlineData("€1,234.56", 123_456)]
     [InlineData("€ 0,00", 0)]
     [InlineData("-€ 9,99", -999)]
     [InlineData("€ -9,99", -999)]
-    // whole euros with grouping: the kit's parser alone reads this as a thousandth
+    // whole euros with grouping: a Dutch page's dot groups thousands
     [InlineData("€ 1.234", 123_400)]
-    [InlineData("€ 1,234", 123_400)]
     public void Dutch_amounts_are_read_as_major_units_in_euros(string rendered, long expectedMinorUnits)
     {
-        var money = AmazonMoney.Parse(rendered, MoneyUnit.MajorString, "EUR", "total", Options);
+        var money = AmazonMoney.Find(rendered, MoneyUnit.MajorString, "EUR", "total", Options);
 
-        Assert.Equal(expectedMinorUnits, money.Value);
-        Assert.Equal("EUR", money.Currency);
+        Assert.Equal(expectedMinorUnits, money?.Value);
+        Assert.Equal("EUR", money?.Currency);
     }
 
+    // the page's language states the format: a lone separator before three digits is grouping, and what the format
+    // does not allow is refused rather than guessed
     [Fact]
-    public void The_grouping_guard_is_the_one_thing_the_kit_cannot_decide_alone()
+    public void The_pages_language_decides_which_mark_is_the_decimal_point()
     {
-        Assert.Equal(123_456, MoneyParser.ToMinor("1.234,56", MoneyUnit.MajorString));
-        Assert.Equal(123_456, MoneyParser.ToMinor("1,234.56", MoneyUnit.MajorString));
+        var english = new AmazonOptions { LanguageOverride = "en_GB" };
 
-        // one separator is read as a decimal point and the string is ambiguous, so the adapter resolves the shape first
-        Assert.Equal(123, MoneyParser.ToMinor("1.234", MoneyUnit.MajorString));
-        Assert.Equal(123_400, AmazonMoney.Parse("€ 1.234", MoneyUnit.MajorString, "EUR", "total", Options).Value);
+        Assert.Equal(MoneyFormat.DecimalComma, Options.AmountFormat);
+        Assert.Equal(123_400, AmazonMoney.Find("€ 1.234", MoneyUnit.MajorString, "EUR", "total", Options)?.Value);
+        Assert.Equal(123_400, AmazonMoney.Find("€ 1,234", MoneyUnit.MajorString, "EUR", "total", english)?.Value);
+        Assert.Equal(1250, AmazonMoney.Find("€ 12.50", MoneyUnit.MajorString, "EUR", "total", english)?.Value);
+        Assert.Equal(123_456, AmazonMoney.Find("€1,234.56", MoneyUnit.MajorString, "EUR", "total", english)?.Value);
+        Assert.Throws<ConnectorException>(() => AmazonMoney.Find("€1,234.56", MoneyUnit.MajorString, "EUR", "total", Options));
+
+        Assert.Throws<ConnectorException>(() => AmazonMoney.Find("€ 1,234", MoneyUnit.MajorString, "EUR", "total", Options));
+        Assert.Throws<ConnectorException>(() => AmazonMoney.Find("€ 12.50", MoneyUnit.MajorString, "EUR", "total", Options));
     }
 
     [Fact]
     public void The_declared_unit_governs_and_is_never_inferred_from_the_value()
     {
         // nothing in "1234" says which unit: the field declares it, the parser never guesses
-        Assert.Equal(123_400, AmazonMoney.Parse("€ 1234", MoneyUnit.MajorString, "EUR", "t", Options).Value);
-        Assert.Equal(1_234, AmazonMoney.Parse("€ 1234", MoneyUnit.Minor, "EUR", "t", Options).Value);
+        Assert.Equal(123_400, AmazonMoney.Find("€ 1234", MoneyUnit.MajorString, "EUR", "t", Options)?.Value);
+        Assert.Equal(1_234, AmazonMoney.Find("€ 1234", MoneyUnit.Minor, "EUR", "t", Options)?.Value);
 
         Assert.Equal(MoneyUnit.MajorString, Options.OrderTotalUnit);
         Assert.Equal(MoneyUnit.MajorString, Options.ItemAmountUnit);
         Assert.Equal(MoneyUnit.MajorString, Options.InvoiceTotalUnit);
-        Assert.Equal(MoneyUnit.MajorString, Options.DiscountAmountUnit);
         Assert.Equal("EUR", Options.Currency);
     }
 
@@ -158,7 +161,7 @@ public sealed class AmazonAdapterTests
     {
         // currency is declared, never inferred from a symbol: "$" is several currencies
         var error = Assert.Throws<ConnectorException>(
-            () => AmazonMoney.Parse(rendered, MoneyUnit.MajorString, "EUR", "order total", Options));
+            () => AmazonMoney.Find(rendered, MoneyUnit.MajorString, "EUR", "order total", Options));
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
         Assert.Contains("another currency", error.Detail, StringComparison.Ordinal);
@@ -175,6 +178,23 @@ public sealed class AmazonAdapterTests
         var discount = AmazonMoney.Row("Actie-korting: -€ 9,99", MoneyUnit.MajorString, "EUR", "t", Options);
         Assert.Equal(-999, discount.Amount?.Value);
         Assert.Equal("Actie-korting", discount.Label);
+    }
+
+    // a dash standing apart between label and amount separates them; only a minus touching the amount makes a credit
+    [Theory]
+    [InlineData("Verzendkosten - EUR 4,99", 499)]
+    [InlineData("Verzendkosten – € 4,99", 499)]
+    [InlineData("Verzendkosten -EUR 4,99", -499)]
+    [InlineData("Verzendkosten EUR -4,99", -499)]
+    [InlineData("Verzendkosten (€ 4,99)", -499)]
+    public void A_dash_between_label_and_amount_is_a_separator_and_not_a_minus(string row, long expected)
+    {
+        var (label, amount) = AmazonMoney.Row(row, MoneyUnit.MajorString, "EUR", "t", Options);
+
+        Assert.Equal(expected, amount?.Value);
+        Assert.Equal("Verzendkosten", label.TrimEnd('–', ' ', '('));
+        Assert.Equal(-499, AmazonMoney.Find("-€ 4,99", MoneyUnit.MajorString, "EUR", "t", Options)?.Value);
+        Assert.Equal(499, AmazonMoney.Find("tot - € 4,99", MoneyUnit.MajorString, "EUR", "t", Options)?.Value);
     }
 
     [Fact]
@@ -297,7 +317,7 @@ public sealed class AmazonAdapterTests
 
         var receipt = Assert.Single(result.Receipts);
 
-        Assert.Equal(2_598, receipt.Total.Value);
+        Assert.Equal(2_598, receipt.Total?.Value);
 
         Assert.Empty(receipt.Items);
 
@@ -376,18 +396,35 @@ public sealed class AmazonAdapterTests
         Assert.Equal(all.Count - 1, AmazonOrderParser.ParseList(HtmlParser.Parse(page), Options, RetailZones.Dutch).Count);
     }
 
-    [Fact]
-    public void A_total_that_is_stated_and_unreadable_still_stops_everything()
+    /// one card whose total cannot be read is carried like a card that states none: the order's invoice is asked for the figure
+    [Theory]
+    [InlineData("twenty-five ninety-eight")]
+    [InlineData("$&nbsp;25,98")]
+    public void A_card_total_that_cannot_be_read_is_carried_like_a_missing_one(string rendered)
     {
         var page = AmazonFixture.Page("orders-2026-p1").Html
-            .Replace("&euro;&nbsp;25,98", "twenty-five ninety-eight", StringComparison.Ordinal)
-            .Replace("€&nbsp;25,98", "twenty-five ninety-eight", StringComparison.Ordinal);
+            .Replace("€&nbsp;25,98", rendered, StringComparison.Ordinal);
+
+        var rows = AmazonOrderParser.ParseList(HtmlParser.Parse(page), Options, RetailZones.Dutch);
+
+        Assert.Equal(2, rows.Count);
+        Assert.Null(rows[0].Total);
+        Assert.Equal(4_498, rows[1].Total?.Value);
+    }
+
+    [Fact]
+    public void Cards_that_state_totals_with_none_of_them_readable_are_a_changed_list()
+    {
+        var page = AmazonFixture.Page("orders-2026-p1").Html
+            .Replace("€&nbsp;25,98", "twenty-five ninety-eight", StringComparison.Ordinal)
+            .Replace("€&nbsp;44,98", "forty-four ninety-eight", StringComparison.Ordinal);
 
         var error = Assert.Throws<ConnectorException>(
             () => AmazonOrderParser.ParseList(HtmlParser.Parse(page), Options, RetailZones.Dutch));
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
         Assert.Contains("no readable total", error.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("twenty-five", error.Detail, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -412,7 +449,7 @@ public sealed class AmazonAdapterTests
         Assert.Equal(1_299, item.UnitPrice?.Value);
 
         Assert.Equal(2m, item.Quantity);
-        Assert.Equal(2_598, item.Total.Value);
+        Assert.Equal(2_598, item.Total?.Value);
 
         Assert.Equal("card", invoice.Payment.Method);
         Assert.Equal("4242", invoice.Payment.CardLast4);
@@ -446,6 +483,65 @@ public sealed class AmazonAdapterTests
 
         Assert.Equal(2_299, invoice.Items[0].UnitPrice?.Value);
         Assert.Equal(2_199, invoice.Items[1].UnitPrice?.Value);
+    }
+
+    /// Amazon states a price per piece: a line total multiplied from it is ours, and one piece at its price is the shop's own
+    [Fact]
+    public void A_line_total_multiplied_from_the_price_per_piece_is_marked_as_worked_out()
+    {
+        var two = Assert.Single(AmazonOrderParser.ParseInvoice(Dom("invoice-402"), Options).Items);
+
+        Assert.Equal(2m, two.Quantity);
+        Assert.True(two.TotalIsDerived);
+
+        Assert.All(
+            AmazonOrderParser.ParseInvoice(Dom("invoice-two-items"), Options).Items,
+            item => Assert.False(item.TotalIsDerived));
+    }
+
+    [Fact]
+    public void An_item_whose_price_cannot_be_read_is_kept_without_one()
+    {
+        var page = AmazonFixture.Page("invoice-two-items").Html
+            .Replace("€22,99", "$22,99", StringComparison.Ordinal);
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        Assert.Equal(["Testartikel een", "Testartikel twee"], invoice.Items.Select(i => i.Name));
+
+        Assert.Null(invoice.Items[0].UnitPrice);
+        Assert.Null(invoice.Items[0].Total);
+        Assert.False(invoice.Items[0].TotalIsDerived);
+
+        Assert.Equal(2_199, invoice.Items[1].Total?.Value);
+        Assert.Equal(4_498, invoice.StatedTotal?.Value);
+    }
+
+    [Fact]
+    public void Items_with_no_readable_price_among_them_are_a_changed_invoice()
+    {
+        var page = AmazonFixture.Page("invoice-two-items").Html
+            .Replace("€22,99", "$22,99", StringComparison.Ordinal)
+            .Replace("€21,99", "$21,99", StringComparison.Ordinal);
+
+        var error = Assert.Throws<ConnectorException>(
+            () => AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("no readable price", error.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("22,99", error.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_totals_row_that_cannot_be_read_leaves_the_invoice_without_that_figure()
+    {
+        var page = AmazonFixture.Page("invoice-two-items").Html
+            .Replace("€&nbsp;44,98", "$&nbsp;44,98", StringComparison.Ordinal);
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        Assert.Null(invoice.StatedTotal);
+        Assert.Equal(2, invoice.Items.Count);
     }
 
     // the recordings were scrubbed to one /dp/ id for every article, so two different products share it here: nothing in
@@ -507,6 +603,62 @@ public sealed class AmazonAdapterTests
 
         var invoice = AmazonOrderParser.ParseInvoice(Dom("invoice-402"), Options);
         Assert.DoesNotContain(invoice.Items, item => item.Name.Contains("Porto", StringComparison.Ordinal));
+    }
+
+    // postage is a charge beside the products, never one of them; with it the lines meet what was charged
+    [Fact]
+    public void Postage_is_a_fee_line_and_the_lines_meet_the_charged_total()
+    {
+        var invoice = AmazonOrderParser.ParseInvoice(Dom("invoice-402-postage"), Options);
+
+        var postage = Assert.Single(invoice.Items, item => item.Kind == ReceiptLineKind.Fee);
+        Assert.Equal(new Money(399, "EUR"), postage.Total);
+        Assert.Equal(new Money(2_997, "EUR"), invoice.StatedTotal);
+        Assert.Equal(2_997, invoice.Items.Sum(item => item.Total?.Value + (item.Discount?.Amount.Value ?? 0)));
+    }
+
+    // made-up variation of the recorded postage invoice: no recording shows a promotion row
+    [Fact]
+    public void A_promotion_is_a_discount_line_of_its_own_and_never_a_product_at_zero()
+    {
+        var page = AmazonFixture.Page("invoice-402-postage").Html
+            .Replace("Porto- en verpakkingskosten:", "Actiekorting:", StringComparison.Ordinal)
+            .Replace("€&nbsp;3,99", "-€&nbsp;3,99", StringComparison.Ordinal);
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        var promotion = Assert.Single(invoice.Items, item => item.Name == "Actiekorting");
+        Assert.Equal(ReceiptLineKind.Discount, promotion.Kind);
+        Assert.Equal(new Money(-399, "EUR"), promotion.Total);
+        Assert.Null(promotion.Discount);
+        Assert.DoesNotContain(invoice.Items, item => item.Total is { Value: 0 });
+    }
+
+    [Fact]
+    public void A_postage_row_whose_amount_cannot_be_read_stays_as_a_fee_line_without_a_price()
+    {
+        var page = AmazonFixture.Page("invoice-402-postage").Html
+            .Replace("€&nbsp;3,99", "$&nbsp;3,99", StringComparison.Ordinal);
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        var postage = Assert.Single(invoice.Items, item => item.Kind == ReceiptLineKind.Fee);
+        Assert.Equal("Porto- en verpakkingskosten", postage.Name);
+        Assert.Null(postage.Total);
+        Assert.Equal(new Money(2_997, "EUR"), invoice.StatedTotal);
+    }
+
+    // Totaal is what the order came to, Eindtotaal what was charged: with the second unreadable the first is no stand-in
+    [Fact]
+    public void A_charged_total_that_cannot_be_read_is_missing_rather_than_the_order_total()
+    {
+        var html = AmazonFixture.Page("invoice-402-postage").Html;
+        var charged = html.IndexOf("€&nbsp;29,97", html.IndexOf("Eindtotaal", StringComparison.Ordinal), StringComparison.Ordinal);
+        var page = string.Concat(html.AsSpan(0, charged), "$", html.AsSpan(charged + 1));
+
+        var invoice = AmazonOrderParser.ParseInvoice(HtmlParser.Parse(page), Options);
+
+        Assert.Null(invoice.StatedTotal);
     }
 
     /// "Totaal" is what the order came to, "Eindtotaal" what was charged: they diverge when a gift card pays part
@@ -571,22 +723,22 @@ public sealed class AmazonAdapterTests
         var first = result.Receipts[0];
         Assert.Equal(OrderOne, first.ExternalId);
         Assert.Equal(new DateTimeOffset(2026, 6, 21, 0, 0, 0, TimeSpan.FromHours(2)), first.PurchasedAt);
-        Assert.Equal(2_598, first.Total.Value);
-        Assert.Equal("EUR", first.Total.Currency);
+        Assert.Equal(2_598, first.Total?.Value);
+        Assert.Equal("EUR", first.Total?.Currency);
         Assert.Equal("amazon-nl", first.Merchant.Id);
         Assert.Equal("card", first.Payment?.Method);
         Assert.Equal("4242", first.Payment?.CardLast4);
 
         var only = Assert.Single(first.Items);
         Assert.Equal(2m, only.Quantity);
-        Assert.Equal(2_598, only.Total.Value);
+        Assert.Equal(2_598, only.Total?.Value);
 
         // every fixture pairs a card with the invoice of that order, so reconciliation is a real check
         Assert.True(first.Reconciled, "the invoice lines must sum to the total the list card stated");
         Assert.All(result.Receipts, receipt => Assert.True(receipt.Reconciled));
 
         Assert.Equal(2, result.Receipts[1].Items.Count);
-        Assert.Equal(4_498, result.Receipts[1].Total.Value);
+        Assert.Equal(4_498, result.Receipts[1].Total?.Value);
 
         DateOnly[] days = [new(2026, 6, 21), new(2026, 6, 2), new(2026, 3, 6)];
         Assert.Equal(days, result.Receipts.Select(r => DateOnly.FromDateTime(r.PurchasedAt.Date)));
@@ -601,6 +753,109 @@ public sealed class AmazonAdapterTests
         ];
 
         Assert.Equal(expected, pages.Opened);
+    }
+
+    /// neither the card nor the invoice states a readable total: the order is kept, its total worked out from its lines
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_order_whose_total_is_stated_nowhere_is_kept_with_a_total_worked_out_from_its_lines(bool items)
+    {
+        const string invoice = Print + "402-1234567-1234567";
+        var pages = new StubAmazonPages
+        {
+            [Year2026Page1] = "orders-missing-total",
+            [invoice] = "invoice-402",
+        };
+        pages.Edit(invoice, html => html.Replace("€&nbsp;25,98", "$&nbsp;25,98", StringComparison.Ordinal));
+
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31), items: items),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+
+        Assert.Equal(2_598, receipt.Total?.Value);
+        Assert.True(receipt.TotalIsDerived);
+        Assert.Null(receipt.Reconciled);
+        Assert.Equal(items ? 1 : 0, receipt.Items.Count);
+
+        Assert.Contains(ctx.Notes, n => n.Contains("states no readable total", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_order_with_no_readable_figure_at_all_is_still_a_receipt()
+    {
+        const string invoice = Print + "402-1234567-1234567";
+        var pages = new StubAmazonPages
+        {
+            [Year2026Page1] = "orders-missing-total",
+            [invoice] = "invoice-402",
+        };
+        pages.Edit(invoice, html => html
+            .Replace("€&nbsp;25,98", "$&nbsp;25,98", StringComparison.Ordinal)
+            .Replace("€12,99", "$12,99", StringComparison.Ordinal));
+
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31)),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+
+        Assert.Null(receipt.Total);
+        Assert.False(receipt.TotalIsDerived);
+        Assert.Equal("Testartikel een", Assert.Single(receipt.Items).Name);
+    }
+
+    /// two orders in a row with a total stated nowhere, before any order gave one, is the pages' shape moving:
+    /// the run ends there instead of importing a history of estimates
+    [Fact]
+    public async Task Orders_that_state_no_total_anywhere_from_the_first_one_on_end_the_run_as_a_changed_page()
+    {
+        var blind = Options with
+        {
+            OrderTotalLabels = ["Nergens"],
+            OrderTotalSelectors = [".nergens"],
+            InvoiceTotalRowSelectors = [".nergens"],
+        };
+
+        var pages = OrderPages();
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(() => Adapter(blind).FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31)),
+            pages, wall: null, redirects: null, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("states no total", error.Detail, StringComparison.Ordinal);
+
+        // the third order's invoice is never asked for
+        Assert.DoesNotContain(Invoice404, pages.Opened);
+    }
+
+    /// one such order after others gave their totals is an odd order, not a changed page
+    [Fact]
+    public async Task One_order_without_a_stated_total_among_orders_that_state_theirs_is_kept()
+    {
+        var pages = OrderPages();
+        pages.Edit(Year2026Page1, html => html.Replace("€&nbsp;44,98", "forty-four ninety-eight", StringComparison.Ordinal));
+        pages.Edit(Invoice403, html => html.Replace("€&nbsp;44,98", "$&nbsp;44,98", StringComparison.Ordinal));
+
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31)),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        Assert.Equal(3, result.Receipts.Count);
+
+        var odd = Assert.Single(result.Receipts, r => r.TotalIsDerived);
+        Assert.Equal(OrderTwo, odd.ExternalId);
+        Assert.Equal(4_498, odd.Total?.Value);
     }
 
     // raw is empty on this provider: a scraped page is not a payload (see AmazonInvoiceDocumentTests)
@@ -637,11 +892,61 @@ public sealed class AmazonAdapterTests
             result.Receipts, r => string.Equals(r.ExternalId, OrderTwo, StringComparison.Ordinal));
 
         Assert.False(shortened.Reconciled);
-        Assert.Equal(4_498, shortened.Total.Value);                         // the list card's figure is kept
-        Assert.NotEqual(4_498, shortened.Items.Sum(item => item.Total.Value));
+        Assert.Equal(4_498, shortened.Total?.Value);                         // the list card's figure is kept
+        Assert.NotEqual(4_498, shortened.Items.Sum(item => item.Total?.Value));
 
         // still emitted: dropping hides a purchase, trusting it hands over a total that disagrees with its lines
         Assert.Equal(3, result.Receipts.Count);
+    }
+
+    [Fact]
+    public async Task A_year_cut_short_by_the_page_budget_is_reported_incomplete()
+    {
+        var pages = OrderPages();
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter(new AmazonOptions { MaxPagesPerYear = 1 }).FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31), items: false),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        Assert.DoesNotContain(Year2026Page2, pages.Opened);
+        Assert.NotEmpty(result.Receipts);
+        Assert.False(result.Complete);
+    }
+
+    [Fact]
+    public async Task A_window_reaching_past_the_year_budget_is_reported_incomplete()
+    {
+        var pages = OrderPages();
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter(new AmazonOptions { MaxYears = 1 }).FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2025, 1, 1), Requests.Day(2026, 12, 31), items: false),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        Assert.Equal(3, result.Receipts.Count);
+        Assert.False(result.Complete);
+    }
+
+    [Fact]
+    public async Task A_card_left_out_for_its_date_leaves_the_pass_incomplete()
+    {
+        var pages = OrderPages();
+        pages.Edit(Year2026Page1, html =>
+        {
+            const string label = ">Bestelling geplaatst<";
+            var first = html.IndexOf(label, StringComparison.Ordinal);
+            return html[..first] + ">Digitale bestelling<" + html[(first + label.Length)..];
+        });
+
+        using var ctx = new FakeJobContext { Material = Material() };
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(Requests.Day(2026, 1, 1), Requests.Day(2026, 12, 31), items: false),
+            pages, wall: null, redirects: null, CancellationToken.None);
+
+        Assert.Equal(2, result.Receipts.Count);
+        Assert.False(result.Complete);
     }
 
     [Fact]

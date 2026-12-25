@@ -1,16 +1,18 @@
+import { localDate } from '@/domain/periods';
 import { SelectAllRow } from '@/ui/SelectAllRow';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { useLgViewport } from '@/lib/viewport';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransaction, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import { RecurringFormSheet, formFromTx } from '@/features/recurring/RecurringFormSheet';
 import { EventFormSheet } from '@/features/events/EventsScreen';
 import { EventPickList } from '@/features/events/EventPickList';
 import { useRecurringOps, useRecurrings } from '@/application/recurring';
-import { canBeRecurringCost } from '@/domain/recurring';
+import { canBeRecurringCost, recurringCurrency } from '@/domain/recurring';
 import { useEvents, useEventsHolding } from '@/application/events';
 import { setUnitEvent } from '@/application/eventAttach';
 import { wholeUnit } from '@/domain/eventClaims';
@@ -24,7 +26,7 @@ import { cameBackInFull, countPreAnchorTx, overpaidByPayment } from '@/applicati
 import { MoneyMovement } from './MoneyMovement';
 import { isLiability } from '@/features/accounts/accountTypes';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
-import { fmtCents } from '@/lib/money';
+import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { cleanBankText, humanizeBankKeys, orDefaultLabel, txTitle } from '@/lib/text';
 import { SearchableTitle } from './TitleSearch';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -32,14 +34,13 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet, hasOpenSheet } from '@/ui/Sheet';
-import { givenCents, partNetCents, reimbursedInCats, rowNetCents, totalReimbursedCents } from '@/domain/reimbursement';
+import { catsAroundSettled, currencyIndex, givenCents, linkCreditCents, netCentsOf, partNetCents, reimbursedCentsOf, reimbursedInCats, rowNetCents, totalReimbursedCents } from '@/domain/reimbursement';
 import { EXPECTED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType, stampMovementSub } from '@/domain/categories';
 import { cashWalletId, defaultFamilyFor } from '@/domain/defaultAccounts';
 import { isEventMoney } from '@/domain/events';
 import { primaryCatId } from '@/domain/splits';
-import { scaleCatsTo, scaleSplitsTo } from '@/domain/txSlices';
 import { ReviewPartDeck, partRecurringPrefill } from '@/features/review/ReviewScreen';
-import { mirrorTxId, normalizeIban } from '@/domain/feedIds';
+import { isMintedLeg, isOwnMint, normalizeIban } from '@/domain/feedIds';
 import { ReceiptSection } from '@/features/shopping/ReceiptSection';
 import { BulkReceiptQueue } from '@/features/shopping/BulkReceiptQueue';
 import { receiptsToVerify } from '@/features/shopping/receiptWalk';
@@ -47,6 +48,7 @@ import { useAttachableReceipts } from '@/application/connections';
 import { useProposedMatches } from '@/application/receiptLinks';
 import { EntryLinkSection } from './EntryLinkSection';
 import { ReimburseSection } from './ReimburseSection';
+import { linkWalkOfferedFor, offerLinkWalk, startLinkWalk, subscribeLinkWalkOffer } from './linkWalk';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useCanEdit } from '@/app/useCanEdit';
 import { SplitEditorSheet } from './SplitEditorSheet';
@@ -56,18 +58,45 @@ import { BulkCounterQueue, CounterMatchSheet, CounterpartySheet } from './TxKind
 import { TxFormSheet } from './TxFormSheet';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { kindOf } from '@/domain/txKind';
-import { mintMirrorForExistingLink, removeMirrorForDeletedSource } from '@/application/mirrorMint';
-import { pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
-import { asSpaceAccount, writeTxTransform } from '@/db/joined';
+import { legInOtherCurrency, mintMirrorForExistingLink, removeMirrorForDeletedSource, setTypedLeg } from '@/application/mirrorMint';
+import { useRateBook } from '@/application/fxBook';
+import { suggestCounter } from '@/domain/counterAmount';
+import type { RateBook } from '@/domain/fx';
+import { CounterAmountField } from '@/ui/CounterAmountField';
+import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
+import { asSpaceAccount, writeTxTransform, type SpaceAccount, type TxTransformFields } from '@/db/joined';
+import { useAccountUnread, useCounterAccounts } from '@/application/accounts';
+import type { Repo } from '@/db/repo';
 import { accountStamp, counterTypesFor, movementCatFor } from '@/domain/txType';
-import { merchantKey } from '@/domain/merchantKey';
+import {
+  catBulkTargets,
+  catsBulkTargets,
+  isMultiPartRow,
+  linkWalkTargets,
+  similarTo,
+  splitBulkTargets,
+  titleBulkTargets,
+  writeCatsBulk,
+  writeSplitBulk,
+} from './similarRows';
 import { resolveTxDetailBlocks } from './TxDetailCustomizeScreen';
 import type { TxDetailBlockId } from './TxDetailCustomizeScreen';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import type { SpaceTx } from '@/application/transactions';
-import type { AccountRow, EventRow, RecurringRow, TxSplit, TxSplitCat } from '@/db/types';
+import type { AccountRow, EventRow, RecurringRow, ReimbursementFx, TxSplit, TxSplitCat } from '@/db/types';
 
 const DATE_FMT: Record<string, string> = { en: 'en-GB', nl: 'nl-NL', tr: 'tr-TR' };
+// one formatter per language: building it on every render of this large screen was measurable
+const DAY_FORMATS = new Map<string, Intl.DateTimeFormat>();
+const dayFormat = (lang: string): Intl.DateTimeFormat => {
+  let format = DAY_FORMATS.get(lang);
+  if (!format) {
+    format = new Intl.DateTimeFormat(DATE_FMT[lang], { weekday: 'long', day: 'numeric', month: 'long' });
+    DAY_FORMATS.set(lang, format);
+  }
+  return format;
+};
 
 // the name the SPACE gave the account, and under it its number: masked card, IBAN, or the bank's own name
 // when that is a number and the space renamed it
@@ -240,18 +269,15 @@ function DetailFacts({
   );
 }
 
-const similarTo = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, differs: (item: SpaceTx) => boolean): SpaceTx[] =>
-  (allTxs ?? []).filter((item) => item.id !== tx.id && merchantKey(item.merchant) === merchantKey(tx.merchant) && differs(item));
-
 // a pre-anchor payment on a manual loan never counted in may be counted by hand once; `<=` mirrors countsTowardLoan
 // only a REAL other leg (bank twin, picked row) disqualifies: the row's own gated mint moved nothing for pre-anchor dates
 const offersLoanCount = (
-  tx: Pick<SpaceTx, 'id' | 'transferPeerId' | 'loanCounted' | 'date'>,
+  tx: Pick<SpaceTx, 'id' | 'transferPeerId' | 'linkedAccountId' | 'loanCounted' | 'date'>,
   linked: Pick<AccountRow, 'source' | 'type' | 'balanceAsOf'>,
 ): boolean =>
   linked.source === 'manual' &&
   isLiability(linked.type) &&
-  (!tx.transferPeerId || tx.transferPeerId === mirrorTxId(tx.id)) &&
+  (!tx.transferPeerId || isOwnMint(tx.transferPeerId, tx.id, tx.linkedAccountId)) &&
   tx.loanCounted !== 1 &&
   !!linked.balanceAsOf &&
   tx.date <= linked.balanceAsOf;
@@ -264,39 +290,52 @@ const loanCountOffer = (
   peer: SpaceTx | undefined,
 ): { source: SpaceTx; loan: AccountRow } | null => {
   if (linkedAccount && offersLoanCount(tx, linkedAccount)) return { source: tx, loan: linkedAccount };
-  if (account && peer && tx.id === mirrorTxId(peer.id) && offersLoanCount(peer, account)) return { source: peer, loan: account };
+  if (account && peer && tx.transferPeerId === peer.id && isMintedLeg(tx) && offersLoanCount(peer, account)) return { source: peer, loan: account };
   return null;
 };
 
-// deleting takes the mint along: the manual counter's mirror is tombstoned and its balance comes back;
-// bank-linked balances stay the bank's
+// a second tap while the first still runs would move the same balance twice: one run per row at a time
+const rowsBusy = new Set<string>();
+async function oncePerRow(key: string, run: () => Promise<void>): Promise<void> {
+  if (rowsBusy.has(key)) return;
+  rowsBusy.add(key);
+  try {
+    await run();
+  } finally {
+    rowsBusy.delete(key);
+  }
+}
+
+// deleting takes the mint along: the manual counter's mirror is tombstoned, and a hand-kept account reads both rows gone
 async function deleteManualTxRow(
   store: ReturnType<typeof useData>['store'],
   repo: ReturnType<typeof useData>['repo'],
   spaceId: string,
   tx: SpaceTx,
-  account: AccountRow | undefined,
 ): Promise<void> {
+  // a row already gone is told in the history once
+  if ((await store.get('transaction', tx.id))?.deleted !== 0) return;
   await removeMirrorForDeletedSource(store, repo, tx, tx.linkedAccountId).catch(() => undefined);
-  if (account && account.source !== 'connector') {
-    const fresh = await store.get('account', account.id);
-    if (fresh?.deleted === 0) {
-      await repo.upsert('account', tx.spaceId, fresh.id, { balanceCents: fresh.balanceCents - tx.amountCents });
-    }
-  }
   await repo.remove('transaction', tx.spaceId, tx.id);
   // #617: what it reimbursed, or was reimbursed by, stops reading as settled now — not at the next start
   await settleSpaceReimbursements(store, repo, spaceId).catch(() => undefined);
   void logActivity(store, repo, spaceId, 'txDelete', txTitle(tx));
 }
 
-// heals a pre-engine link's missing leg; an already-minted but unpaired leg gets its reciprocal back too (#237)
+// heals a pre-engine link's missing leg; an already-minted but unpaired leg gets its reciprocal back too (#237).
+// `typed` is the amount the person gave the other side when that account is kept in another currency
 async function healMissingMirror(
   store: ReturnType<typeof useData>['store'],
   repo: ReturnType<typeof useData>['repo'],
   tx: SpaceTx,
+  rates: RateBook,
+  typed: number | undefined,
 ): Promise<void> {
-  const mid = await mintMirrorForExistingLink(store, repo, tx, tx.linkedAccountId, tx.transferPeerId);
+  const source = { ...tx, rates };
+  const mid =
+    typed === undefined
+      ? await mintMirrorForExistingLink(store, repo, source, tx.linkedAccountId, tx.transferPeerId)
+      : await setTypedLeg(store, repo, { ...source, counterCents: typed }, tx.linkedAccountId, tx.transferPeerId);
   if (!mid) return;
   await writeTxTransform(repo, tx, { transferPeerId: mid });
   const mirror = await store.get('transaction', mid);
@@ -310,11 +349,12 @@ async function healMissingMirror(
 function transferPairState(
   tx: Pick<SpaceTx, 'txType' | 'linkedAccountId'>,
   effectivePeerId: string | undefined,
-  linkedAccount: { source: string } | undefined,
+  linkedAccount: { source: string; outside?: true } | undefined,
 ): 'peered' | 'awaiting' | 'offerCreate' | null {
   if (effectivePeerId) return 'peered';
   if (kindOf(tx.txType) !== 'transfer' || !tx.linkedAccountId) return null;
-  if (!linkedAccount) return null;
+  // #815: an account outside the space is only named: no row of it is made here, and none is waited for
+  if (!linkedAccount || linkedAccount.outside) return null;
   // manual counter: the other side can be created right here; a feed
   // counter's real row arrives with the bank — the matcher claims it
   return linkedAccount.source === 'manual' ? 'offerCreate' : 'awaiting';
@@ -344,12 +384,12 @@ function TransferPeerRow({
         </span>
         <span className="block truncate text-[14px] text-ink">{txTitle(peer)}</span>
         <span className="block truncate text-[11px] text-ink-4">
-          {peer.date}
+          {localDate(peer.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' })}
           {accountName ? ` · ${accountName}` : ''}
         </span>
       </span>
       <span className="m-num shrink-0 text-[14px] font-semibold text-ink">
-        {fmtCents(peer.amountCents, peer.currency, lang, { sign: true })}
+        {markEstimated(fmtCents(peer.amountCents, peer.currency, lang, { sign: true }), !!peer.fx)}
       </span>
     </>
   ) : (
@@ -388,6 +428,17 @@ function TransferPeerRow({
   );
 }
 
+/** a figure a rate worked out names that rate: nobody takes it for what was booked */
+function EstimateLine({ t, lang, fx }: Readonly<{ t: TFunc; lang: ReturnType<typeof useLang>['lang']; fx: ReimbursementFx }>) {
+  const day = localDate(fx.on).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  const source = fx.source === 'manual' ? t('reimb.sourceManual') : fx.source;
+  return (
+    <div className="mt-0.5 text-[12px] text-ink-4" data-testid="tx-detail-estimate">
+      {t('tx.estimateAt', { rate: fx.rate, source, day })}
+    </div>
+  );
+}
+
 /** desktop panes get a CLOSE (leave the detail); mobile keeps history-back */
 function DetailBackButton({ panes, onClose, t }: Readonly<{ panes: boolean; onClose: () => void; t: TFunc }>) {
   if (panes) {
@@ -410,7 +461,10 @@ function DetailBulkBar({
   onChange,
   onApply,
   onDismiss,
+  kind,
 }: Readonly<{
+  /** #814: 'link' offers to walk the rows one by one in the link screen, where the others apply at once */
+  kind?: 'link';
   targets: SpaceTx[];
   selected: ReadonlySet<string>;
   onChange: (next: ReadonlySet<string>) => void;
@@ -425,9 +479,11 @@ function DetailBulkBar({
     else next.add(id);
     onChange(next);
   };
+  const offerText = t(kind === 'link' ? 'tx.linkWalkOffer' : 'tx.bulkOffer', { n: selected.size });
+  const applyText = t(kind === 'link' ? 'tx.linkWalkStart' : 'tx.bulkApply');
 
   return (
-    <div className="border-t border-line-2 bg-accent-soft/30" data-testid="tx-detail-bulk-offer">
+    <div className="border-t border-line-2 bg-accent-soft/30" data-testid="tx-detail-bulk-offer" data-kind={kind}>
       <div className="flex items-center gap-3 px-4 py-2.5">
         <button
           data-testid="tx-detail-bulk-expand"
@@ -435,15 +491,15 @@ function DetailBulkBar({
           className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
         >
           <Icon name="content-copy" size={16} color="var(--m-accent-deep)" />
-          <span className="min-w-0 flex-1 text-[13px] text-ink-2">{t('tx.bulkOffer', { n: selected.size })}</span>
+          <span className="min-w-0 flex-1 text-[13px] text-ink-2">{offerText}</span>
         </button>
         <button
           data-testid="tx-detail-bulk-apply"
           onClick={onApply}
           disabled={selected.size === 0}
-          className="m-tap border-none bg-transparent text-[13px] font-semibold text-accent-deep disabled:opacity-40"
+          className="m-tap shrink-0 border-none bg-transparent text-[13px] font-semibold text-accent-deep disabled:opacity-40"
         >
-          {t('tx.bulkApply')}
+          {applyText}
         </button>
         <button
           data-testid="tx-detail-bulk-dismiss"
@@ -455,7 +511,7 @@ function DetailBulkBar({
         </button>
       </div>
 
-      <Sheet open={open} onOpenChange={setOpen} title={t('tx.bulkOffer', { n: selected.size })} height={760} dragHandle>
+      <Sheet open={open} onOpenChange={setOpen} title={offerText} height={760} dragHandle>
         <SelectAllRow
           total={targets.length}
           selected={targets.filter((item) => selected.has(item.id)).length}
@@ -495,7 +551,7 @@ function DetailBulkBar({
           disabled={selected.size === 0}
           className="m-tap mt-3 w-full rounded-card border-none bg-accent py-3 text-[14px] font-semibold text-white disabled:opacity-40"
         >
-          {t('tx.bulkApply')}
+          {applyText}
         </button>
       </Sheet>
     </div>
@@ -670,27 +726,6 @@ function EventHeldNotes({ heldIn, events }: Readonly<{ heldIn: ReadonlyMap<strin
 }
 
 /** a split container is never a bulk-recategorize target: its parts own their categories (#143) */
-const isMultiPartRow = (item: Pick<SpaceTx, 'splits'>): boolean =>
-  (item.splits ?? []).filter((s) => s.catId !== REIMBURSED_ID).length > 1;
-const catBulkTargets = (
-  allTxs: SpaceTx[] | undefined,
-  tx: SpaceTx,
-  offer: { catId: string } | null,
-): SpaceTx[] =>
-  // a sibling with its own category spread made a deliberate decision: single-category bulk never overwrites it (#211)
-  (offer ? similarTo(allTxs, tx, (item) => !isMultiPartRow(item) && !item.cats?.length && item.catId !== offer.catId) : []);
-// a fresh split copies onto same-merchant splitless siblings; exact euros reach only the same amount,
-// a percentage split scales to any (#141)
-const splitBulkTargets = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, source: readonly TxSplit[]): SpaceTx[] => {
-  const pctSplit = source.some((s) => s.pct != null);
-  const totalCents = source.reduce((sum, s) => sum + Math.abs(s.amountCents), 0);
-  return similarTo(
-    allTxs,
-    tx,
-    (item) => (item.splits ?? []).length === 0 && !item.cats?.length && (pctSplit || Math.abs(item.amountCents) === totalCents),
-  );
-};
-
 // one category on a whole row rewrites its partition: a spread clears (settled: re-forms around the pick),
 // legacy splits clear (#211)
 function singleCatPartitionFields(
@@ -701,9 +736,8 @@ function singleCatPartitionFields(
 ): Partial<{ cats: never; splits: never }> {
   if (multiPart) return {};
   if (settledCents > 0) {
-    const rest = Math.max(0, Math.abs(tx.amountCents) - settledCents);
     return {
-      cats: [...(rest > 0 ? [{ catId, amountCents: rest }] : []), { catId: REIMBURSED_ID, amountCents: settledCents }] as never,
+      cats: catsAroundSettled(tx.amountCents, settledCents, catId) as never,
       ...(tx.splits?.length ? { splits: null as never } : {}),
     };
   }
@@ -721,7 +755,6 @@ interface RowEntryDeps {
   store: ReturnType<typeof useData>['store'];
   repo: ReturnType<typeof useData>['repo'];
   spaceId: string;
-  transform: ReturnType<typeof useTxTransform>;
   allTxs: SpaceTx[] | undefined;
   reimbNow: number;
   bulkArmedReimbRef: { current: number };
@@ -753,22 +786,24 @@ async function writeRowSingleEntry(deps: RowEntryDeps, entry: CatsApplyEntry): P
   // a re-link away from a peered leg, or a re-pick onto a new peer, releases the old pair first:
   // a stale peer keeps collapsing the pair in the list
   const unpeer = (linkChanged || !!foreignPeer) && !!tx.transferPeerId;
-  if (unpeer) void releasePeerLeg(deps.store, deps.repo, deps.spaceId, tx, deps.allTxs);
   let peerField: { transferPeerId?: string | null } = {};
   if (foreignPeer) peerField = { transferPeerId: foreignPeer };
   else if (unpeer) peerField = { transferPeerId: null };
-  await deps.transform(
-    tx,
-    {
-      catId: entry.catId,
-      needsReview: 0,
-      ...deps.singleCatFields(entry.catId),
-      ...(linkChanged ? { linkedAccountId: (entry.linkedAccountId ?? null) as never } : {}),
-      ...(peerField as Record<string, never>),
-    },
-    'txCategory',
-  );
-  if (foreignPeer) await pairWithExistingRow(deps.store, deps.repo, deps.spaceId, tx, foreignPeer, deps.allTxs);
+  const fields: TxTransformFields = {
+    catId: entry.catId,
+    needsReview: 0,
+    ...deps.singleCatFields(entry.catId),
+    ...(linkChanged ? { linkedAccountId: (entry.linkedAccountId ?? null) as never } : {}),
+    ...(peerField as Record<string, never>),
+  };
+  // the old pair let go, the row and the row it now pairs with: one set, so neither side ever names a peer that does not
+  // name it back
+  await deps.repo.atomic(async (set) => {
+    if (unpeer) await releasePeerLeg(set.store, set, deps.spaceId, tx, deps.allTxs);
+    await writeTxTransform(set, tx, fields);
+    if (foreignPeer) await pairWithExistingRow(set.store, set, deps.spaceId, tx, foreignPeer, deps.allTxs);
+  });
+  void logActivity(deps.store, deps.repo, deps.spaceId, 'txCategory', txTitle(tx));
   // reaches EVERYTHING of this merchant, reviewed included; never the settlement category nor the Uncategorized placeholder
   const similar =
     entry.catId === REIMBURSED_ID || entry.catId === UNCATEGORIZED_ID
@@ -822,54 +857,6 @@ function applyRowCats(
   deps.armCatsBulk(entries);
 }
 
-const catsBulkTargets = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, entries: readonly TxSplitCat[]): SpaceTx[] => {
-  const pctSpread = entries.every((e) => e.pct != null);
-  const totalCents = entries.reduce((sum, e) => sum + e.amountCents, 0);
-  return similarTo(
-    allTxs,
-    tx,
-    (item) => (item.splits ?? []).length === 0 && !item.cats?.length && (pctSpread || Math.abs(item.amountCents) === totalCents),
-  );
-};
-
-async function writeCatsBulk(
-  transform: ReturnType<typeof useTxTransform>,
-  entries: readonly TxSplitCat[],
-  picked: readonly SpaceTx[],
-): Promise<number> {
-  let n = 0;
-  for (const item of picked) {
-    const scaled = scaleCatsTo(entries as NonNullable<TxSplit['cats']>, Math.abs(item.amountCents));
-    if (!scaled || scaled.length < 2) continue;
-    const primary = scaled.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), scaled[0]);
-    await transform(item, { cats: scaled, catId: primary.catId, needsReview: 0 }, null);
-    n++;
-  }
-  return n;
-}
-
-/** scaleSplitsTo drops per-transaction stories */
-async function writeSplitBulk(
-  transform: ReturnType<typeof useTxTransform>,
-  mintId: () => string,
-  source: readonly TxSplit[],
-  picked: readonly SpaceTx[],
-): Promise<number> {
-  let n = 0;
-  for (const item of picked) {
-    const scaled = scaleSplitsTo(source, Math.abs(item.amountCents), mintId);
-    if (scaled.length < 2) continue;
-    // one history line for the whole batch (caller logs); the explicit cats null version-stamps the container (#211)
-    await transform(item, { splits: scaled, catId: primaryCatId(scaled) ?? item.catId, cats: null as never, needsReview: 0 }, null);
-    n++;
-  }
-  return n;
-}
-const titleBulkTargets = (
-  allTxs: SpaceTx[] | undefined,
-  tx: SpaceTx,
-  bulk: { title: string } | null,
-): SpaceTx[] => (bulk ? similarTo(allTxs, tx, (item) => txTitle(item) !== bulk.title) : []);
 const normalizedCounterIban = (tx: SpaceTx | undefined): string | undefined =>
   tx?.counterIban ? normalizeIban(tx.counterIban) : undefined;
 const givenOutFor = (tx: SpaceTx | undefined, allTxs: readonly SpaceTx[] | undefined): number =>
@@ -1001,9 +988,8 @@ function writeUnsplit(
   // #260: un-splitting is a deliberate category decision — reviewed
   if (settledCents > 0) {
     // the parts' settled bookkeeping folds back into the row's own cats (#228)
-    const rest = Math.max(0, Math.abs(tx.amountCents) - settledCents);
     void transform(tx, {
-      cats: [...(rest > 0 ? [{ catId: cat, amountCents: rest }] : []), { catId: REIMBURSED_ID, amountCents: settledCents }],
+      cats: catsAroundSettled(tx.amountCents, settledCents, cat),
       splits: null as never,
       catId: cat,
       needsReview: 0,
@@ -1174,6 +1160,7 @@ function PartDetailBody({
   const transform = useTxTransform();
   const navigate = useNavigate();
   const accounts = useSpaceAccounts();
+  const counterAccounts = useCounterAccounts();
   const [eventOpen, setEventOpen] = useState(false);
   const [recOpen, setRecOpen] = useState(false);
   const [recCreating, setRecCreating] = useState(false);
@@ -1183,19 +1170,20 @@ function PartDetailBody({
   const [spreadOpen, setSpreadOpen] = useState(false);
   const [counterOpen, setCounterOpen] = useState(false);
   const [partMatchOpen, setPartMatchOpen] = useState(false);
+  const partPairFailure = useWriteFailure('tx-pair');
   const { store, repo, spaceId } = useData();
 
   const sign = tx.amountCents < 0 ? -1 : 1;
   const partDirection: 'debit' | 'credit' = tx.amountCents < 0 ? 'debit' : 'credit';
   const partEvent = activeEvents.find((e) => e.id === part.eventId);
-  const fmtDay = new Intl.DateTimeFormat(DATE_FMT[lang], { weekday: 'long', day: 'numeric', month: 'long' });
+  const fmtDay = dayFormat(lang);
   // #197: a CREDIT container's part also FUNDS links that live on the expense rows
   const allTxs = useSpaceTransactions();
   const partLinks = (tx.reimbursements ?? []).filter((r) => r.partId === part.id);
   const givenLinks = (allTxs ?? []).flatMap((row) =>
     (row.reimbursements ?? [])
       .filter((r) => r.txId === tx.id && r.creditPartId === part.id)
-      .map((r) => ({ rowId: row.id, amountCents: r.amountCents })),
+      .map((r) => ({ rowId: row.id, amountCents: linkCreditCents(r, { expenseCurrency: row.currency, creditCurrency: tx.currency }) ?? 0 })),
   );
   const rowTitleOf = (id: string) => {
     const row = allTxs?.find((item) => item.id === id);
@@ -1203,37 +1191,48 @@ function PartDetailBody({
   };
   const rowDayOf = (id: string) => {
     const row = allTxs?.find((item) => item.id === id);
-    return row ? new Date(row.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' }) : '';
+    return row ? localDate(row.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' }) : '';
   };
 
   // no restriction on a split beyond the amounts; a deliberate edit here IS the review (#260)
-  const patchPart = (patch: Partial<TxSplit>): void => {
+  const partFields = (patch: Partial<TxSplit>): TxTransformFields => {
     const nextSplits = (tx.splits ?? []).map((s) => (s.id === part.id ? { ...s, ...patch } : s));
     const nonReimb = nextSplits.filter((s) => s.catId !== REIMBURSED_ID);
-    void transform(tx, { splits: nextSplits, catId: primaryCatId(nonReimb) ?? tx.catId, needsReview: 0 }, 'txCategory');
+    return { splits: nextSplits, catId: primaryCatId(nonReimb) ?? tx.catId, needsReview: 0 };
   };
+  const patchPart = (patch: Partial<TxSplit>): void => void transform(tx, partFields(patch), 'txCategory');
 
   // pick refiles the category by the account's kind (bijection re-pick rule); settled `reimbursed` bookkeeping survives (#228)
-  const partCounter = accounts?.find((a) => a.id === part.linkedAccountId);
+  const partCounter = counterAccounts?.find((a) => a.id === part.linkedAccountId);
   const partPeer = resolvePairPeer(tx.id, part.transferPeerId, allTxs);
   const partPeerFaceRow = partPeer ? pairPeerFace(partPeer, t) : undefined;
   const partPeerAccountName = partPeer ? accounts?.find((a) => a.id === partPeer.row.accountId)?.name : undefined;
   const partRealCats = (part.cats ?? []).filter((c) => c.catId !== REIMBURSED_ID);
   const partSettledCats = (part.cats ?? []).filter((c) => c.catId === REIMBURSED_ID);
   const partSigned = sign * Math.abs(part.amountCents);
-  const pairPartPick = (pickedTxId: string): void => {
-    void pairWithExistingRow(store, repo, spaceId, { id: tx.id, accountId: tx.accountId, amountCents: partSigned }, pickedTxId, allTxs);
-  };
+  // the part and the row picked for it name each other in one set, or neither does
+  const patchPartPaired = (patch: Partial<TxSplit>, pickedTxId: string): void =>
+    void partPairFailure
+      .run(() =>
+        repo.atomic(async (set) => {
+          await writeTxTransform(set, tx, partFields(patch));
+          await pairWithExistingRow(set.store, set, spaceId, { id: tx.id, accountId: tx.accountId, amountCents: partSigned }, pickedTxId, allTxs);
+        }),
+      )
+      .then((landed) => {
+        if (landed) void logActivity(store, repo, spaceId, 'txCategory', txTitle(tx));
+      });
   const applyPartCounter = (picked: { id: string; type: AccountRow['type'] }, peer?: { txId: string }): void => {
     const derived = movementCatFor(picked.type, partSigned);
-    patchPart({
+    const patch: Partial<TxSplit> = {
       catId: derived,
       txType: specialCatType(derived),
       linkedAccountId: picked.id,
       transferPeerId: peer?.txId,
       cats: catsAroundSingle(part, derived),
-    });
-    if (peer) pairPartPick(peer.txId);
+    };
+    if (peer) patchPartPaired(patch, peer.txId);
+    else patchPart(patch);
   };
   const removePartCounter = (): void =>
     patchPart({
@@ -1251,7 +1250,7 @@ function PartDetailBody({
           {fmtCents(sign * partNetCents(part), tx.currency, lang, { sign: true })}
         </div>
         <div className="mt-1 text-sm text-ink-3">
-          {fmtDay.format(new Date(tx.date))}
+          {fmtDay.format(localDate(tx.date))}
           {tx.time ? ` · ${tx.time}` : ''}
         </div>
         <div className="mt-1 text-[12px] text-ink-4">{txTitle(tx)}</div>
@@ -1272,14 +1271,19 @@ function PartDetailBody({
           className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-4 py-3 text-left text-[15px] text-ink"
         >
           <Icon name="bank-transfer" size={20} color="var(--m-ink-3)" />
-          <span className={`min-w-0 flex-1 truncate ${partCounter ? '' : 'text-ink-4'}`}>
-            {partCounter?.name ?? t('tx.counterNone')}
+          <span className="min-w-0 flex-1">
+            <span className={`block truncate ${partCounter ? '' : 'text-ink-4'}`}>{partCounter?.name ?? t('tx.counterNone')}</span>
+            {partCounter?.outside && (
+              <span className="block truncate text-[11px] text-ink-4" data-testid="tx-part-counter-outside">
+                {t('tx.counterOutsideMark')}
+              </span>
+            )}
           </span>
           <span className="text-xs text-ink-4">{t('tx.counterAccount')}</span>
           {!ownStamp && <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />}
         </button>
         {/* a PAIRED row's tap travels to the other side, the pencil re-opens the match sheet; unpaired, the tap opens it (#255) */}
-        {partCounter && !ownStamp && (
+        {partCounter && !partCounter.outside && !ownStamp && (
           <>
             <div className="mx-4 h-px bg-line-2" />
             <div className="flex w-full items-center gap-3 px-4 py-3 text-[15px] text-ink">
@@ -1322,6 +1326,7 @@ function PartDetailBody({
           </>
         )}
       </div>
+      <WriteFailedNote show={partPairFailure.failed} testId="tx-part-pair-failed" className="mt-2" />
 
       {/* opens the whole-transaction category editor scoped to this part; the counter lives in the property row (#228) */}
       <div className="mt-3 overflow-hidden rounded-card border border-line bg-surface" data-testid="tx-part-category">
@@ -1414,41 +1419,43 @@ function PartDetailBody({
           {t('reimb.link')}
         </button>
       </div>
-      <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="tx-part-reimbs">
-        {/* links only: the netted headline and the facts card's original amount carry the money story (#231) */}
-        {/* reimbursement rows go STRAIGHT to the linked transaction, parts too (#237) */}
-        {partLinks.map((linkRow) => (
-          <button
-            key={`${linkRow.txId}-${linkRow.partId}`}
-            data-testid={`tx-part-reimb-${linkRow.txId}`}
-            onClick={() => open(linkRow.txId)}
-            className="m-tap flex w-full items-center gap-3 border-x-0 border-t-0 border-b border-line-2 bg-transparent px-4 py-2.5 text-left text-[13px] last:border-0"
-          >
-            <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-ink">{rowTitleOf(linkRow.txId)}</span>
-              <span className="block text-[11px] text-ink-4">{rowDayOf(linkRow.txId)}</span>
-            </span>
-            <span className="m-num text-ink-2">{fmtCents(linkRow.amountCents, tx.currency, lang)}</span>
-          </button>
-        ))}
-        {givenLinks.map((given) => (
-          <button
-            key={`out-${given.rowId}`}
-            data-testid={`tx-part-given-${given.rowId}`}
-            onClick={() => open(given.rowId)}
-            className="m-tap flex w-full items-center gap-3 border-x-0 border-t-0 border-b border-line-2 bg-transparent px-4 py-2.5 text-left text-[13px] last:border-0"
-          >
-            <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-ink">{rowTitleOf(given.rowId)}</span>
-              <span className="block text-[11px] text-ink-4">{rowDayOf(given.rowId)}</span>
-            </span>
-            <span className="m-num text-ink-2">{fmtCents(-given.amountCents, tx.currency, lang, { sign: true })}</span>
-          </button>
-        ))}
-        {partLinks.length === 0 && givenLinks.length === 0 && <div className="px-4 py-3" />}
-      </div>
+      {/* nothing to list: the heading's link action stands alone, no empty card under it */}
+      {(partLinks.length > 0 || givenLinks.length > 0) && (
+        <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="tx-part-reimbs">
+          {/* links only: the netted headline and the facts card's original amount carry the money story (#231) */}
+          {/* reimbursement rows go STRAIGHT to the linked transaction, parts too (#237) */}
+          {partLinks.map((linkRow) => (
+            <button
+              key={`${linkRow.txId}-${linkRow.partId}`}
+              data-testid={`tx-part-reimb-${linkRow.txId}`}
+              onClick={() => open(linkRow.txId)}
+              className="m-tap flex w-full items-center gap-3 border-x-0 border-t-0 border-b border-line-2 bg-transparent px-4 py-2.5 text-left text-[13px] last:border-0"
+            >
+              <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-ink">{rowTitleOf(linkRow.txId)}</span>
+                <span className="block text-[11px] text-ink-4">{rowDayOf(linkRow.txId)}</span>
+              </span>
+              <span className="m-num text-ink-2">{fmtCents(linkRow.amountCents, tx.currency, lang)}</span>
+            </button>
+          ))}
+          {givenLinks.map((given) => (
+            <button
+              key={`out-${given.rowId}`}
+              data-testid={`tx-part-given-${given.rowId}`}
+              onClick={() => open(given.rowId)}
+              className="m-tap flex w-full items-center gap-3 border-x-0 border-t-0 border-b border-line-2 bg-transparent px-4 py-2.5 text-left text-[13px] last:border-0"
+            >
+              <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-ink">{rowTitleOf(given.rowId)}</span>
+                <span className="block text-[11px] text-ink-4">{rowDayOf(given.rowId)}</span>
+              </span>
+              <span className="m-num text-ink-2">{fmtCents(-given.amountCents, tx.currency, lang, { sign: true })}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* a receipt is linked to the payment, never to a part: every part shows the one receipt, its lines file no part */}
       <ReceiptSection tx={tx} />
@@ -1502,10 +1509,7 @@ function PartDetailBody({
           anchor={{ id: tx.id, amountCents: partSigned, date: tx.date }}
           rows={allTxs ?? []}
           onWait={part.transferPeerId ? () => patchPart({ transferPeerId: undefined }) : undefined}
-          onPick={(pickedTxId) => {
-            patchPart({ transferPeerId: pickedTxId });
-            pairPartPick(pickedTxId);
-          }}
+          onPick={(pickedTxId) => patchPartPaired({ transferPeerId: pickedTxId }, pickedTxId)}
         />
       )}
       <CatsSheet
@@ -1630,6 +1634,7 @@ function DetailAccountBlock({
   tx,
   account,
   linkedAccount,
+  linkedUnread,
   spaceAccounts,
   pairState,
   peer,
@@ -1645,7 +1650,9 @@ function DetailAccountBlock({
 }: Readonly<{
   tx: SpaceTx;
   account: AccountRow | undefined;
-  linkedAccount: AccountRow | undefined;
+  linkedAccount: SpaceAccount | undefined;
+  /** #815: the payment names an account this device does not hold */
+  linkedUnread: boolean;
   /** #505: the space is read-only to this identity — the block's own writes stay hidden */
   readOnly?: boolean;
   /** the accounts as the space names them: the counterparty row speaks that name (#239) */
@@ -1667,17 +1674,21 @@ function DetailAccountBlock({
 }>) {
   const { t, lang } = useLang();
   const { store, repo } = useData();
-  const counterRow = !!linkedAccount || !!onEditCounter;
-  const loanCount = readOnly ? null : loanCountOffer(tx, account, linkedAccount, peer);
+  const counterRow = !!linkedAccount || linkedUnread || !!onEditCounter;
+  const noCounterKey = linkedUnread ? 'tx.counterOutsideUnknown' : 'tx.counterNone';
+  // #815: nothing is booked on an account outside the space, so what a loan there counts or still owes is not said here
+  const booked = linkedAccount?.outside ? undefined : linkedAccount;
+  const loanCount = readOnly ? null : loanCountOffer(tx, account, booked, peer);
   // #693: this payment took its loan past zero — said on the payment and on the loan's own leg of it
-  const loanSide = [linkedAccount, account].find((candidate) => candidate?.type === 'loan' || candidate?.type === 'mortgage');
+  const loanSide = [booked, account].find((candidate) => candidate?.type === 'loan' || candidate?.type === 'mortgage');
   // every row of the loan, as its page reads them: one borrowed before the space's start is still owed
   const ledger = useSpaceHistoryTransactions(!!loanSide);
+  const rates = useRateBook();
   const overpaid = useMemo(() => {
     if (!loanSide || !ledger) return 0;
-    const by = overpaidByPayment(loanSide, ledger);
+    const by = overpaidByPayment(loanSide, ledger, rates);
     return by.get(tx.id) ?? (tx.transferPeerId ? by.get(tx.transferPeerId) : undefined) ?? 0;
-  }, [loanSide, ledger, tx.id, tx.transferPeerId]);
+  }, [loanSide, ledger, tx.id, tx.transferPeerId, rates]);
   // one-shot with a busy latch: the liveQuery re-emit that hides the offer trails the write; a double-tap applied the delta twice
   const countIn = () => {
     if (!loanCount) return;
@@ -1687,7 +1698,9 @@ function DetailAccountBlock({
     ).finally(() => setLoanCountBusy(false));
   };
   // #775: somebody else may have paid the loan for the person, so the leg can be put back, and an older one taken off
-  const paidBack = accountStamp(linkedAccount?.type) === 'debtPayment' && cameBackInFull(tx);
+  const paidBack = accountStamp(booked?.type) === 'debtPayment' && cameBackInFull(tx);
+  const createLeg = (typed: number | undefined) =>
+    void oncePerRow(`mirror:${tx.id}`, () => healMissingMirror(store, repo, tx, rates, typed)).catch(() => undefined);
   // #696: with an account on the other side this is a movement, and it is drawn as one
   const movement = account && linkedAccount ? { own: account, other: linkedAccount } : null;
   return (
@@ -1750,17 +1763,22 @@ function DetailAccountBlock({
                 className="m-tap block w-full border-none bg-transparent p-0 text-left"
               >
                 <span className={`block truncate ${linkedAccount ? '' : 'text-ink-4'}`} data-testid="tx-detail-linked-account">
-                  {linkedAccount ? counterAccountFace(linkedAccount, spaceAccounts).name : t('tx.counterNone')}
+                  {linkedAccount ? counterAccountFace(linkedAccount, spaceAccounts).name : t(noCounterKey)}
                 </span>
+                {linkedAccount?.outside && (
+                  <Pill testId="tx-detail-linked-outside" className="mt-0.5">
+                    {t('tx.counterOutsideMark')}
+                  </Pill>
+                )}
                 {/* a renamed card read as its masked number here while the sheet called it by its name */}
                 {linkedAccount && counterAccountFace(linkedAccount, spaceAccounts).number && (
                   <span className="block truncate font-mono text-[11px] text-ink-4" data-testid="tx-detail-linked-number">
                     {counterAccountFace(linkedAccount, spaceAccounts).number}
                   </span>
                 )}
-                {linkedAccount && ['loan', 'mortgage'].includes(linkedAccount.type) && (
+                {booked && ['loan', 'mortgage'].includes(booked.type) && (
                   <span className="block truncate text-[11px] text-accent-deep" data-testid="tx-detail-pays-debt">
-                    {t('tx.paysDebt', { name: linkedAccount.name })}
+                    {t('tx.paysDebt', { name: booked.name })}
                   </span>
                 )}
               </button>
@@ -1784,7 +1802,7 @@ function DetailAccountBlock({
       {overpaid > 0 && loanSide && (
         <p className="flex items-start gap-2 border-t border-line-2 bg-warning-soft px-4 py-2.5 text-[12px] leading-snug text-ink-2" data-testid="tx-detail-loan-overpaid">
           <Icon name="alert-outline" size={16} color="var(--m-warning)" />
-          <span>{t('tx.loanOverpaid', { amount: fmtCents(overpaid, tx.currency, lang), name: loanSide.name })}</span>
+          <span>{t('tx.loanOverpaid', { amount: fmtCents(overpaid, loanSide.currency, lang), name: loanSide.name })}</span>
         </p>
       )}
       {pairState === 'peered' && (
@@ -1821,13 +1839,17 @@ function DetailAccountBlock({
       )}
       {pairState === 'offerCreate' && !readOnly && (
         <div className="px-4 pb-3">
-          <button
-            data-testid="tx-detail-create-counter"
-            onClick={() => void healMissingMirror(store, repo, tx).catch(() => undefined)}
-            className="m-tap block w-full border-none bg-transparent p-0 text-left text-[13px] font-medium text-accent-deep"
-          >
-            {t('tx.createCounterpart', { name: linkedAccount?.name ?? '' })}
-          </button>
+          {linkedAccount && legInOtherCurrency(linkedAccount, tx.currency) ? (
+            <LegAmountOffer tx={tx} account={linkedAccount} rates={rates} onCreate={createLeg} />
+          ) : (
+            <button
+              data-testid="tx-detail-create-counter"
+              onClick={() => createLeg(undefined)}
+              className="m-tap block w-full border-none bg-transparent p-0 text-left text-[13px] font-medium text-accent-deep"
+            >
+              {t('tx.createCounterpart', { name: linkedAccount?.name ?? '' })}
+            </button>
+          )}
           {onPickCounterpart && (
             <button
               data-testid="tx-detail-pick-counter"
@@ -1841,6 +1863,48 @@ function DetailAccountBlock({
       )}
     </div>
     </>
+  );
+}
+
+/** the other side of a payment onto a hand-kept account kept in another currency: its leg waits for the amount on that
+ *  account, estimated at the payment's date or typed; with no rate it says the amount is needed */
+function LegAmountOffer({
+  tx,
+  account,
+  rates,
+  onCreate,
+}: Readonly<{ tx: SpaceTx; account: SpaceAccount; rates: RateBook; onCreate: (typed: number | undefined) => void }>) {
+  const { t } = useLang();
+  const [text, setText] = useState<string | null>(null);
+  const suggestion = suggestCounter({ cents: Math.abs(tx.amountCents), currency: tx.currency }, account.currency, tx.date, rates);
+  const typed = text === null ? null : fieldCents(text, account.currency);
+  const typedOk = typed !== null && typed > 0;
+  const shown = text ?? (suggestion ? centsToInput(suggestion.cents, ',', account.currency) : '');
+  return (
+    <div className="flex flex-col gap-2" data-testid="tx-detail-leg-amount">
+      {!suggestion && !typedOk && (
+        <p className="text-[12px] leading-snug text-ink-3" data-testid="tx-detail-leg-needed">
+          {t('tx.counterAmountNeeded', { name: account.name })}
+        </p>
+      )}
+      <CounterAmountField
+        testId="tx-detail-leg-cents"
+        currency={account.currency}
+        value={shown}
+        onValue={setText}
+        estimate={text === null && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null}
+        noRate={!suggestion && !typedOk}
+        invalid={text !== null && text.trim() !== '' && !typedOk}
+      />
+      <button
+        data-testid="tx-detail-create-counter"
+        disabled={!typedOk && (text !== null || !suggestion)}
+        onClick={() => onCreate(typedOk ? typed : undefined)}
+        className="m-tap block w-full border-none bg-transparent p-0 text-left text-[13px] font-medium text-accent-deep disabled:opacity-50"
+      >
+        {t('tx.createCounterpart', { name: account.name })}
+      </button>
+    </div>
   );
 }
 
@@ -1897,6 +1961,14 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   // a settlement AFTER arming rewrites the category attribution, so the stale offer must retire
   const bulkArmedReimbRef = useRef(0);
   const [bulkSelected, setBulkSelected] = useState<ReadonlySet<string>>(new Set());
+  const walkOfferFor = useSyncExternalStore(subscribeLinkWalkOffer, linkWalkOfferedFor);
+  const [linkUnticked, setLinkUnticked] = useState<ReadonlySet<string>>(new Set());
+  // like every offer it belongs to the payment it was made on: another payment's page retires it
+  useEffect(() => {
+    const offered = linkWalkOfferedFor();
+    if (offered && offered !== txId) offerLinkWalk(null);
+    setLinkUnticked(new Set());
+  }, [txId]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   // #674: an offer belongs to the transaction it was made on; beside the list this screen stays mounted while another
   // row opens, and the offer stood on the next one
@@ -1927,6 +1999,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   // #545: the names this space gave its accounts, never the global ones
   const account = useSpaceAccount(tx?.accountId);
   const linkedAccount = useSpaceAccount(tx?.linkedAccountId);
+  const linkedUnread = useAccountUnread(tx?.linkedAccountId);
   const spaceAccounts = useSpaceAccounts();
   // read-time join: once an account with this IBAN exists locally, the counterparty upgrades from plain text to a live door
   const counterIban = normalizedCounterIban(tx);
@@ -1993,23 +2066,24 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   }, [tx, allTxs, reversePeer, repo]);
 
   // a settlement after the bulk offer armed makes its premise stale: retire it
-  const reimbNow = tx ? totalReimbursedCents(tx) + givenOut : 0;
+  const currencyOf = useMemo(() => currencyIndex(allTxs ?? []), [allTxs]);
+  const reimbNow = tx ? reimbursedCentsOf(tx, currencyOf) + givenOut : 0;
   useEffect(() => {
     if (bulkOffer && reimbNow !== bulkArmedReimbRef.current) setBulkOffer(null);
   }, [reimbNow, bulkOffer]);
 
   // display-currency lens: the headline converts at THIS day's fixing
-  const { fmt, ensureDates, fmtSensitive } = useDisplayMoney();
-  const txDate = tx?.date;
-  useEffect(() => {
-    if (txDate) ensureDates([txDate]);
-  }, [txDate, ensureDates]);
+  const { fmt, fmtSensitive } = useDisplayMoney();
+  const pairFailure = useWriteFailure('tx-pair');
+  const categoryFailure = useWriteFailure('tx-category');
 
   if (!tx)
     return <div className="h-full" data-testid="screen-tx-detail" />;
 
-  const netCents = rowNetCents(tx, givenOut);
+  const netCents = tx.amountCents > 0 ? rowNetCents(tx, givenOut) : netCentsOf(tx, currencyOf);
   const headlineAmount = fmt(netCents, tx.currency, { sign: true, date: tx.date });
+  // read before the row's own mark goes on: only the lens' conversion puts the recorded figure one line below
+  const lensConverted = headlineAmount.startsWith('≈');
 
   const cat = cats.byId(tx.catId);
   const parent = cat.parentId ? cats.byId(cat.parentId) : undefined;
@@ -2017,11 +2091,22 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const ownStamp = accountStamp(account?.type);
   const pairState = transferPairState(tx, effectivePeerId, linkedAccount);
   // the peer is fetched from the STORE when the live snapshot hasn't emitted it (CI-only flake)
+  // letting a pair go is one set: neither row is left naming a peer that no longer names it back
+  const letPairGo = (release: (set: Repo) => Promise<void>): Promise<void> =>
+    pairFailure
+      .run(() =>
+        repo.atomic(async (set) => {
+          await release(set);
+          await writeTxTransform(set, tx, { transferPeerId: null as never });
+        }),
+      )
+      .then((landed) => {
+        if (landed) void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
+      });
   // unpairing releases both legs; a reverse-only pair releases from this side by clearing the pointing side (#237)
   const releasePair = () => {
     if (tx.transferPeerId) {
-      void releasePeerLeg(store, repo, spaceId, tx, allTxs);
-      void transform(tx, { transferPeerId: null as never }, 'txLink');
+      void letPairGo((set) => releasePeerLeg(set.store, set, spaceId, tx, allTxs));
       return;
     }
     if (!reversePeer) return;
@@ -2038,25 +2123,26 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const unpair = () => {
     // the deterministic id decides, not the async account row: a tap racing the query must not route the wallet wrongly
     if (tx.linkedAccountId === cashWalletId(tx.spaceId)) setUnpairConfirm('default');
-    else if (tx.transferPeerId === mirrorTxId(tx.id)) setUnpairConfirm('mint');
+    else if (isOwnMint(tx.transferPeerId, tx.id, tx.linkedAccountId)) setUnpairConfirm('mint');
     else releasePair();
   };
   // the question decides the GENERATED row's fate; the source keeps its counterparty either way (#237)
   // Keep: the leg becomes an ordinary row, its balance effect stays; Remove: it tombstones and its balance refunds
-  const keepGeneratedLeg = async () => {
-    const mirror = await store.get('transaction', tx.transferPeerId!);
-    if (mirror?.deleted === 0) {
-      await writeTxTransform(repo, mirror, { linkedAccountId: null as never, transferPeerId: null as never });
-    }
-    await transform(tx, { transferPeerId: null as never }, 'txLink');
-  };
-  const removeGeneratedLeg = async () => {
-    await removeMirrorForDeletedSource(store, repo, tx, tx.linkedAccountId);
-    await transform(tx, { transferPeerId: null as never }, 'txLink');
-  };
+  const keepGeneratedLeg = () =>
+    letPairGo(async (set) => {
+      const mirror = await set.store.get('transaction', tx.transferPeerId!);
+      if (mirror?.deleted === 0) {
+        await writeTxTransform(set, mirror, { linkedAccountId: null as never, transferPeerId: null as never });
+      }
+    });
+  const removeGeneratedLeg = () => letPairGo((set) => removeMirrorForDeletedSource(set.store, set, tx, tx.linkedAccountId));
   const pairWithPicked = async (pickedTxId: string) => {
-    await transform(tx, { transferPeerId: pickedTxId }, 'txLink');
-    await pairWithExistingRow(store, repo, spaceId, tx, pickedTxId, allTxs);
+    // the row and the row picked name each other in one set, or neither does
+    await repo.atomic(async (set) => {
+      await writeTxTransform(set, tx, { transferPeerId: pickedTxId });
+      await pairWithExistingRow(set.store, set, spaceId, tx, pickedTxId, allTxs);
+    });
+    void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
     // a standing bulk offer upgrades: the anchor now points at a SPECIFIC row,
     // so applying must queue per-sibling counter picks (#268)
     setBulkOffer((offer) =>
@@ -2134,12 +2220,14 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const singleCatFields = (catId: string) => singleCatPartitionFields(tx, multiPart, settledPartitionCents, catId);
 
   const applySingleEntry = (entry: CatsApplyEntry) =>
-    void writeRowSingleEntry(
-      {
-        tx, cats, store, repo, spaceId, transform, allTxs, reimbNow, bulkArmedReimbRef, singleCatFields,
-        setSplitBulk, setCatsBulk, setBulkOffer, setBulkSelected,
-      },
-      entry,
+    void categoryFailure.run(() =>
+      writeRowSingleEntry(
+        {
+          tx, cats, store, repo, spaceId, allTxs, reimbNow, bulkArmedReimbRef, singleCatFields,
+          setSplitBulk, setCatsBulk, setBulkOffer, setBulkSelected,
+        },
+        entry,
+      ),
     );
 
   // the account's KIND names the category (bijection re-pick rule: doors overwrite deliberately);
@@ -2198,12 +2286,23 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     const next = title && title !== cleanBankText(tx.merchant) ? title : '';
     void transform(tx, { titleOverride: next });
     // #674: a row that reads the new title already has nothing to take over
-    const similar = similarTo(allTxs, tx, (item) => txTitle(item) !== next);
+    const similar = similarTo(allTxs, tx, (item) => txTitle(item) !== next, true);
     setTitleBulk(next && similar.length > 0 ? { title: next } : null);
     setTitleSelected(new Set(similar.map((item) => item.id)));
   };
 
   const titleTargets = titleBulkTargets(allTxs, tx, titleBulk);
+
+  // #814: after money that came in was linked, the rows that match it are offered for a walk through the link screen
+  const linkTargets = walkOfferFor === tx.id ? linkWalkTargets(allTxs, tx) : [];
+  const linkSelected = new Set(linkTargets.filter((item) => !linkUnticked.has(item.id)).map((item) => item.id));
+  const beginLinkWalk = () => {
+    const ids = linkTargets.filter((item) => linkSelected.has(item.id)).map((item) => item.id);
+    offerLinkWalk(null);
+    if (ids.length === 0) return;
+    startLinkWalk(ids);
+    void navigate({ to: '/transactions/$txId/link-reimb', params: { txId: ids[0] }, search: { walk: '1' } });
+  };
 
   const applyTitleBulk = async () => {
     if (!titleBulk) return;
@@ -2227,16 +2326,13 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
       return;
     }
     // one history line for the whole bulk; a plain account link rides along, each sibling links and waits (#268)
+    const offered = bulkOffer;
     for (const item of picked) {
-      await transform(
-        item,
-        {
-          catId: bulkOffer.catId,
-          needsReview: 0,
-          ...(bulkOffer.link ? { linkedAccountId: bulkOffer.link.accountId } : {}),
-        },
-        null,
-      );
+      // #814: a decision without an account takes the row's own along, pair and all, as it did on this payment
+      await repo.atomic(async (set) => {
+        const counter = offered.link ? { linkedAccountId: offered.link.accountId } : await letCounterGo(set, spaceId, item, allTxs);
+        await writeTxTransform(set, item, { catId: offered.catId, needsReview: 0, ...counter });
+      });
     }
     if (picked.length) void logActivity(store, repo, spaceId, 'txCategory', `${txTitle(tx)} +${picked.length}`);
     setBulkOffer(null);
@@ -2245,18 +2341,18 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
 
   const resolveCounterBulk = async (item: SpaceTx, peerId: string | null) => {
     if (!counterBulk) return;
-    if (item.transferPeerId) void releasePeerLeg(store, repo, spaceId, item, allTxs);
-    await transform(
-      item,
-      {
-        catId: counterBulk.catId,
-        needsReview: 0,
-        linkedAccountId: counterBulk.accountId as never,
-        ...(peerId ? { transferPeerId: peerId } : {}),
-      },
-      null,
-    );
-    if (peerId) await pairWithExistingRow(store, repo, spaceId, item, peerId, allTxs);
+    const fields: TxTransformFields = {
+      catId: counterBulk.catId,
+      needsReview: 0,
+      linkedAccountId: counterBulk.accountId as never,
+      ...(peerId ? { transferPeerId: peerId } : {}),
+    };
+    // the sibling, the pair it lets go and the row it now pairs with: one set
+    await repo.atomic(async (set) => {
+      if (item.transferPeerId) await releasePeerLeg(set.store, set, spaceId, item, allTxs);
+      await writeTxTransform(set, item, fields);
+      if (peerId) await pairWithExistingRow(set.store, set, spaceId, item, peerId, allTxs);
+    });
     counterSettled.current.add(item.id);
   };
   const saveNotes = (notes: string) => {
@@ -2266,11 +2362,11 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   };
 
   const deleteManualTx = async () => {
-    await deleteManualTxRow(store, repo, spaceId, tx, account);
+    await oncePerRow(`delete:${tx.id}`, () => deleteManualTxRow(store, repo, spaceId, tx));
     void navigate({ to: backTo });
   };
 
-  const fmtDay = new Intl.DateTimeFormat(DATE_FMT[lang], { weekday: 'long', day: 'numeric', month: 'long' });
+  const fmtDay = dayFormat(lang);
 
   const partView = findPartView(parts, partParam);
   const partDefault = derivedPartLabel(tx, parts, partView, t);
@@ -2320,18 +2416,19 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         <div className="flex flex-col items-center py-6 text-center">
           {/* both directions show the net truth: expenses minus what came back, credits minus what they refunded elsewhere */}
           <div className="m-num text-4xl text-ink" data-testid="tx-detail-amount">
-            {headlineAmount}
+            {markEstimated(headlineAmount, !!tx.fx)}
           </div>
           <div className="mt-1 text-sm text-ink-3">
-            {fmtDay.format(new Date(tx.date))}
+            {fmtDay.format(localDate(tx.date))}
             {tx.time ? ` · ${tx.time}` : ''}
           </div>
           {/* the recorded truth stays one line below the converted headline: a detail screen must never hide it */}
-          {headlineAmount.startsWith('≈') && (
+          {lensConverted && (
             <div className="m-num mt-0.5 text-[13px] text-ink-4" data-testid="tx-detail-recorded-amount">
-              {fmtCents(netCents, tx.currency, lang, { sign: true })}
+              {markEstimated(fmtCents(netCents, tx.currency, lang, { sign: true }), !!tx.fx)}
             </div>
           )}
+          {tx.fx && <EstimateLine t={t} lang={lang} fx={tx.fx} />}
           {tx.pending === 1 && (
             <div className="mt-2" data-testid="tx-detail-pending">
               <Pill tone="warning">{t('tx.pendingBadge')}</Pill>
@@ -2355,6 +2452,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           tx={tx}
           account={account}
           linkedAccount={linkedAccount}
+          linkedUnread={linkedUnread}
           spaceAccounts={spaceAccounts}
           pairState={pairState}
           peer={resolvedPeer ? pairPeerFace(resolvedPeer, t) : undefined}
@@ -2375,9 +2473,10 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               : () => setCounterPickOpen(true)
           }
           onPickCounterpart={canEdit ? () => setMatchOpen(true) : undefined}
-          onDropLeg={canEdit && tx.transferPeerId === mirrorTxId(tx.id) ? () => void removeGeneratedLeg() : undefined}
+          onDropLeg={canEdit && isOwnMint(tx.transferPeerId, tx.id, tx.linkedAccountId) ? () => void removeGeneratedLeg() : undefined}
           readOnly={!canEdit}
         />
+        <WriteFailedNote show={pairFailure.failed} testId="tx-detail-pair-failed" className="mt-2" />
 
         {!partView && <EntryLinkSection tx={tx} account={account} readOnly={!canEdit} />}
 
@@ -2410,6 +2509,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             onEdit={categoryLocked || !canEdit ? undefined : openCategoriesEditor}
             onOpenPart={(id) => open(tx.id, id)}
           />
+          <WriteFailedNote show={categoryFailure.failed} testId="tx-detail-category-failed" className="px-4 pb-3" />
           {bulkOffer && (
             <DetailBulkBar
               targets={bulkTargets}
@@ -2435,6 +2535,16 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               onChange={setCatsSelected}
               onApply={() => void applyCatsBulk()}
               onDismiss={() => setCatsBulk(null)}
+            />
+          )}
+          {!bulkOffer && !splitBulk && !catsBulk && canEdit && linkTargets.length > 0 && (
+            <DetailBulkBar
+              kind="link"
+              targets={linkTargets}
+              selected={linkSelected}
+              onChange={(next) => setLinkUnticked(new Set(linkTargets.filter((item) => !next.has(item.id)).map((item) => item.id)))}
+              onApply={beginLinkWalk}
+              onDismiss={() => offerLinkWalk(null)}
             />
           )}
         </div>
@@ -2546,7 +2656,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           target={{ id: linkedAccount.id, name: counterAccountFace(linkedAccount, spaceAccounts).name }}
           anchor={{ id: tx.id, amountCents: tx.amountCents, date: tx.date, accountId: tx.accountId }}
           rows={allTxs ?? []}
-          onPick={(pickedTxId) => void pairWithPicked(pickedTxId)}
+          onPick={(pickedTxId) => void pairFailure.run(() => pairWithPicked(pickedTxId))}
         />
       )}
       {counterBulk && (
@@ -2554,7 +2664,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           queue={counterBulk.items}
           target={{ id: counterBulk.accountId, name: linkedAccount?.id === counterBulk.accountId ? linkedAccount.name : '' }}
           rows={allTxs ?? []}
-          onResolve={(item, peerId) => void resolveCounterBulk(item as SpaceTx, peerId)}
+          onResolve={(item, peerId) => resolveCounterBulk(item as SpaceTx, peerId)}
           onDone={(resolved) => {
             if (resolved > 0) void logActivity(store, repo, spaceId, 'txCategory', `${txTitle(tx)} +${resolved}`);
             setCounterBulk(null);
@@ -2774,7 +2884,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               >
                 <RecurringVisual rec={r} size={18} active={false} />
                 <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                <span className="m-num text-[12px] text-ink-4">{fmtCents(r.amountCents, tx.currency, lang)}</span>
+                <span className="m-num text-[12px] text-ink-4">{fmtCents(r.amountCents, recurringCurrency(r, space?.currency ?? 'EUR'), lang)}</span>
                 {tx.recurringId === r.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
               </button>
             ))}

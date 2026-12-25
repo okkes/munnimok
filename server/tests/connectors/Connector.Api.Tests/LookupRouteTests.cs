@@ -1,7 +1,10 @@
 using System.Net;
 using BankConnector.Adapters.MockBank;
 using Connector.Api.Tests.Infrastructure;
+using Connector.Kit.Adapters;
 using Connector.Kit.Hosting.Endpoints;
+using Connector.Kit.Hosting.Providers;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Connector.Api.Tests;
 
@@ -43,6 +46,35 @@ public sealed class LookupRouteTests(ShopApiFactory factory) : IClassFixture<Sho
 
         using var unsupported = await http.GetAsync($"/v1/{MockBankSimpleAdapter.ProviderId}/options/institution");
         await ErrorEnvelope.AssertAsync(unsupported, HttpStatusCode.BadRequest, "unsupported_resource");
+    }
+
+    [Fact]
+    public async Task What_the_logo_route_remembers_has_a_ceiling_and_a_name_no_party_would_use_is_not_looked_up()
+    {
+        var registry = factory.Services.GetRequiredService<IProviderRegistry>();
+        var clients = factory.Services.GetRequiredService<IHttpClientFactory>();
+        // room for four answers of "no logo"
+        using var lookups = new LookupService(registry, clients, logoCacheBytes: 2048);
+
+        for (var i = 0; i < 40; i++)
+            Assert.Null(await lookups.LogoAsync(Provider, "institution", $"nobody-{i}", CancellationToken.None));
+        Assert.InRange(lookups.RememberedLogos, 1, 4);
+
+        var remembered = lookups.RememberedLogos;
+        var tooLong = new string('x', LookupService.LongestName + 1);
+        Assert.Null(await lookups.LogoAsync(Provider, "institution", tooLong, CancellationToken.None));
+        Assert.Null(await lookups.LogoAsync(Provider, tooLong, MockBankConsentAdapter.Institution, CancellationToken.None));
+        Assert.True(lookups.RememberedLogos <= remembered);
+
+        using var http = factory.CreateAuthorizedClient();
+        using var refused = await http.GetAsync($"/v1/{Provider}/options/institution/{LookupToken.Encode(tooLong)}/logo");
+        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
+        // the real one still comes, and comes again from what is remembered
+        for (var i = 0; i < 2; i++)
+        {
+            using var logo = await http.GetAsync($"/v1/{Provider}/options/institution/{LookupToken.Encode(MockBankConsentAdapter.Institution)}/logo");
+            Assert.Equal(HttpStatusCode.OK, logo.StatusCode);
+        }
     }
 
     [Fact]

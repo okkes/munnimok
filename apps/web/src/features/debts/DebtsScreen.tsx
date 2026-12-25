@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { attachScrollMemory } from '@/lib/scrollMemory';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
@@ -6,19 +7,23 @@ import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
-import { useLoanStatuses } from '@/application/debts';
+import { loanPaymentsIn, loanPaymentsOf, useLoanStatuses } from '@/application/debts';
 import type { LoanStatus } from '@/application/debts';
 import { loanOverpaidOf } from '@/application/loanBalance';
+import { useRateBook } from '@/application/fxBook';
 import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
-import { hasNoFixedPayment, monthlyPaymentCents, paymentsPerYear, projectPayoff } from '@/domain/debts';
-import { monthAfter, simulateBaseline, toPlanDebts } from '@/domain/debtPlan';
+import { debtsOverview, hasNoFixedPayment } from '@/domain/debts';
+import { loanPayoff, monthAfter, planDebtsIn, simulateBaseline } from '@/domain/debtPlan';
 import { detectRecurring } from '@/domain/detectRecurring';
 import type { RecurringSuggestion } from '@/domain/detectRecurring';
 import { looksLikeDebtCreditor } from '@/domain/detectDebts';
+import { sumIn } from '@/domain/fx';
 import type { AccountRow } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
+import { fmtCents } from '@/lib/money';
 import { AddAccountChooser } from '@/features/accounts/AddAccountChooser';
 import { typeDef } from '@/features/accounts/accountTypes';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -51,12 +56,18 @@ function UnassignedPaymentsCard({
 }: Readonly<{ bare: SpaceTx[]; loans: readonly AccountRow[]; currency: string }>) {
   const { t } = useLang();
   const { fmt } = useDisplayMoney();
+  const rates = useRateBook();
   const transform = useTxTransform();
   const [open, setOpen] = useState(false);
   const [assignTx, setAssignTx] = useState<SpaceTx | null>(null);
   const targets = loans.filter((a) => a.archived !== 1);
   if (bare.length === 0) return null;
-  const total = bare.reduce((sum, tx) => sum + Math.abs(tx.amountCents), 0);
+  // each payment counts at its own day's rate; one without a rate is left out, and the card says so
+  const total = sumIn(
+    bare.map((tx) => ({ money: { cents: Math.abs(tx.amountCents), currency: tx.currency }, on: tx.date })),
+    currency,
+    rates,
+  );
   return (
     <>
       <button
@@ -68,9 +79,10 @@ function UnassignedPaymentsCard({
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline justify-between gap-2">
             <span className="truncate text-[15px] font-semibold text-ink">{t('debts.unassigned')}</span>
-            <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{fmt(total, currency)}</span>
+            <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{markEstimated(fmt(total.cents, currency), total.estimated)}</span>
           </span>
           <span className="block text-[11px] text-ink-4">{t('debts.unassignedSub', { n: bare.length })}</span>
+          <NotCountedNote count={total.missing.length} testId="debts-unassigned-not-counted" />
         </span>
       </button>
       <Sheet open={open} onOpenChange={setOpen} title={t('debts.unassigned')} size="tall">
@@ -148,6 +160,7 @@ export function DebtsScreen() {
     setPrefill({
       name: s.name,
       paymentCents: s.amountCents,
+      currency: s.currency,
       paymentEvery: s.every,
       paymentDay: s.every !== 'week' ? s.dueDay : undefined,
       merchantKey: s.merchantKey,
@@ -160,6 +173,7 @@ export function DebtsScreen() {
     if (account && loanMatchCandidates(account, historyTxs ?? []).length > 0) setMatchFor(id);
   };
 
+  // the totals are in the space's currency; a loan's own figures are in the currency the loan is kept in
   const { fmt, fmtSensitive } = useDisplayMoney();
   const money = (cents: number) => fmt(cents, currency);
   // #530: what is owed — and a loan's size — hides with the sensitive figures; the payments stay
@@ -170,40 +184,34 @@ export function DebtsScreen() {
   const thisYear = Number(today.slice(0, 4));
   const paidOff = (statuses ?? []).filter((s) => s.account.archived === 1 && (s.paidOffYear ?? thisYear) === thisYear);
   const [showPaidOff, setShowPaidOff] = useState(false);
-  const totalOwed = active.reduce((sum, s) => sum + s.remainingCents, 0);
   // cadence-normalized (arc 3): a weekly €100 reads as ~€433 here
-  const totalMonthly = active.reduce((sum, s) => sum + monthlyPaymentCents(s.account), 0);
+  const rates = useRateBook();
+  const totals = debtsOverview(active.map((s) => s.account), currency, rates);
   // planner teaser: where the minimums alone land; one cheap walk, reads as a tool's promise rather than another loan's figure
   const planPreview = useMemo(() => {
-    const debts = toPlanDebts(statuses ?? []);
+    const { debts } = planDebtsIn(statuses ?? [], currency, rates);
     if (debts.length === 0) return '';
     const base = simulateBaseline(debts);
     if (base.months === null) return t('debtplan.previewNever');
-    const date = new Date(`${monthAfter(today, base.months)}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' });
+    const date = localDate(`${monthAfter(today, base.months)}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' });
     return t('debtplan.previewFree', { date });
-  }, [statuses, today, t, lang]);
+  }, [statuses, today, t, lang, currency, rates]);
 
   const overpaidById = useMemo(
-    () => new Map((statuses ?? []).map((status) => [status.account.id, loanOverpaidOf(status.account, historyTxs ?? [])])),
-    [statuses, historyTxs],
+    () => new Map((statuses ?? []).map((status) => [status.account.id, loanOverpaidOf(status.account, historyTxs ?? [], rates)])),
+    [statuses, historyTxs, rates],
   );
 
   const renderCard = (status: LoanStatus) => {
     const { account, remainingCents, progress } = status;
     const overpaidCents = overpaidById.get(account.id) ?? 0;
-    const projection = projectPayoff(
-      remainingCents,
-      account.paymentCents,
-      account.interestPctYear,
-      today,
-      paymentsPerYear(account.paymentEvery, account.paymentEveryN),
-    );
+    const { projection } = loanPayoff(account, remainingCents, loanPaymentsIn(account, loanPaymentsOf(account, historyTxs ?? []), rates), today);
     const freeLabel = projection
-      ? new Date(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' })
+      ? localDate(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' })
       : null;
     const subParts = [
-      account.originalCents ? t('budgets.of', { amount: owed(account.originalCents) }) : null,
-      account.paymentCents ? t(paymentLabelKey(account.paymentEvery), { amount: money(account.paymentCents) }) : null,
+      account.originalCents ? t('budgets.of', { amount: fmtSensitive(account.originalCents, account.currency) }) : null,
+      account.paymentCents ? t(paymentLabelKey(account.paymentEvery), { amount: fmt(account.paymentCents, account.currency) }) : null,
       hasNoFixedPayment(account) ? t('debts.noFixedPayment') : null,
       freeLabel ? t('debts.freeBy', { date: freeLabel }) : null,
     ].filter(Boolean);
@@ -220,13 +228,13 @@ export function DebtsScreen() {
             <span className="flex items-baseline justify-between gap-2">
               <span className="truncate text-[15px] font-semibold text-ink">{account.name}</span>
               <span className="m-num shrink-0 text-[14px] font-semibold text-ink" data-testid={`debt-remaining-${account.id}`}>
-                {owed(remainingCents)}
+                {fmtSensitive(remainingCents, account.currency)}
               </span>
             </span>
             {subParts.length > 0 && <span className="block text-[11px] text-ink-4">{subParts.join(' · ')}</span>}
             {overpaidCents > 0 && (
               <span className="block text-[11px] font-medium text-warning" data-testid={`debt-overpaid-${account.id}`}>
-                {t('debts.overpaidTitle', { amount: owed(overpaidCents) })}
+                {t('debts.overpaidTitle', { amount: fmtSensitive(overpaidCents, account.currency) })}
               </span>
             )}
           </span>
@@ -282,7 +290,7 @@ export function DebtsScreen() {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14px] font-semibold text-ink">{s.name}</span>
                     <span className="block text-[11px] text-ink-3">
-                      {t(paymentLabelKey(s.every), { amount: money(s.amountCents) })} ·{' '}
+                      {t(paymentLabelKey(s.every), { amount: fmt(s.amountCents, s.currency) })} ·{' '}
                       {t('recurring.confidence', { n: s.confidence })}
                     </span>
                   </span>
@@ -310,13 +318,25 @@ export function DebtsScreen() {
             <div>
               <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t('debts.totalOwed')}</div>
               <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink" data-testid="debts-total-owed">
-                {owed(totalOwed)}
+                {markEstimated(owed(totals.owed.cents), totals.owed.estimated)}
               </div>
             </div>
             <div>
               <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t('debts.totalMonthly')}</div>
-              <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{money(totalMonthly)}</div>
+              <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{markEstimated(money(totals.monthly.cents), totals.monthly.estimated)}</div>
             </div>
+            {/* loans in several currencies: each one's own sums beside the totals they were converted into */}
+            {totals.byCurrency.length > 1 && (
+              <ul className="col-span-2 flex flex-col gap-0.5 text-[12px] text-ink-3" data-testid="debts-by-currency">
+                {totals.byCurrency.map((group) => (
+                  <li key={group.currency} className="flex justify-between gap-3 font-mono" data-testid={`debts-by-currency-${group.currency}`}>
+                    <span>{fmtSensitive(group.owedCents, group.currency, { asRecorded: true })}</span>
+                    <span>{fmtCents(group.monthlyCents, group.currency, lang)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <NotCountedNote count={totals.owed.missing.length} testId="debts-not-counted" className="col-span-2" />
           </div>
         )}
         {/* #413: the planner is a tool, not another loan: accent tint, Tool badge, no progress bar, teaser from the minimums */}

@@ -2,9 +2,10 @@ import { useMemo } from 'react';
 import { useLang } from '@/i18n';
 import type { TxView } from '@/db/types';
 import type { Period } from '@/domain/periods';
-import { scopedBreakdown } from '@/domain/trends';
-import type { InSpaceCurrency } from '@/domain/trends';
+import { estimatedCats, scopedBreakdown } from '@/domain/trends';
+import type { EstimateLens } from '@/domain/trends';
 import { catName, useCategories } from '@/features/categories/useCategories';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import { Icon } from '@/ui/Icon';
 
 const TOP = 6;
@@ -15,7 +16,7 @@ export function BreakdownView({
   txs,
   ids,
   fmt,
-  inSpace,
+  lens,
   onPickSub,
 }: Readonly<{
   graphId: string;
@@ -23,15 +24,18 @@ export function BreakdownView({
   txs: readonly TxView[];
   ids: ReadonlySet<string> | null;
   fmt: (cents: number) => string;
-  inSpace: InSpaceCurrency;
+  lens: EstimateLens;
   onPickSub: (catId: string) => void;
 }>) {
   const { t } = useLang();
   const cats = useCategories();
-  const groups = useMemo(() => scopedBreakdown(txs, period, ids, inSpace), [txs, period, ids, inSpace]);
+  const groups = useMemo(() => scopedBreakdown(txs, period, ids, lens.inSpace), [txs, period, ids, lens]);
+  // a category says "≈" only when a converted payment went into it
+  const converted = useMemo(() => estimatedCats(txs, period, ids, lens), [txs, period, ids, lens]);
   const total = groups.reduce((sum, group) => sum + group.cents, 0);
   const rows = groups.slice(0, TOP);
   const rest = groups.slice(TOP).reduce((sum, group) => sum + group.cents, 0);
+  const restConverted = groups.slice(TOP).some((group) => converted.has(group.catId));
   const top = rows[0]?.cents ?? 1;
   const share = (cents: number) => `${Math.round((cents / Math.max(total, 1)) * 100)}%`;
 
@@ -60,7 +64,7 @@ export function BreakdownView({
               <span className="flex items-baseline justify-between gap-2 text-[12px]">
                 <span className="truncate text-ink">{catName(cat, t)}</span>
                 <span className="m-num shrink-0 text-ink-3">
-                  {fmt(cents)} · {share(cents)}
+                  {markEstimated(fmt(cents), converted.has(catId))} · {share(cents)}
                 </span>
               </span>
               <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-track">
@@ -75,7 +79,7 @@ export function BreakdownView({
           <Icon name="dots-horizontal" size={18} color="var(--m-ink-4)" />
           <span className="flex-1">{t('trends.other')}</span>
           <span className="m-num">
-            {fmt(rest)} · {share(rest)}
+            {markEstimated(fmt(rest), restConverted)} · {share(rest)}
           </span>
         </div>
       )}

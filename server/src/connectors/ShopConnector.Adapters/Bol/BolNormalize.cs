@@ -1,4 +1,5 @@
 using Connector.Kit.Normalization;
+using ShopConnector.Adapters.Support;
 
 namespace ShopConnector.Adapters.Bol;
 
@@ -6,10 +7,10 @@ namespace ShopConnector.Adapters.Bol;
 internal static class BolNormalize
 {
     // a line total from the unit price: the provider's quantity multiplies, and none means a single unit
-    public static Money Extended(Money unit, decimal? quantity)
+    public static Money? Extended(Money unit, decimal? quantity)
     {
         var count = quantity is > 0 ? decimal.Round(quantity.Value, 3, MidpointRounding.AwayFromZero) : 1m;
-        return unit with { Value = (long)decimal.Round(unit.Value * count, 0, MidpointRounding.AwayFromZero) };
+        return LineTotal.Times(unit, count);
     }
 
     // never invented: unrecognised text is other, no text stays null (a weaker bank match, not a guess); "achteraf betalen"
@@ -33,13 +34,6 @@ internal static class BolNormalize
             return "giftcard";
         }
 
-        return raw.Contains("creditcard", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("credit card", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("visa", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("mastercard", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("maestro", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("pin", StringComparison.OrdinalIgnoreCase)
-            ? "card"
-            : "other";
+        return PaymentWords.MethodOrOther(raw);
     }
 }

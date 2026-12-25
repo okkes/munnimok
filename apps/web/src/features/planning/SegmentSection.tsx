@@ -5,6 +5,7 @@ import type { PlanSegmentKind } from '@/db/types';
 import type { PlanningModel } from '@/application/planning';
 import type { SubjectView } from '@/domain/planning';
 import { shortfallCents, slackCents } from '@/domain/planning';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import { Collapse } from '@/ui/Collapse';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
@@ -23,17 +24,21 @@ export const SETTLED_KEY: Partial<Record<PlanSegmentKind, TranslationKey>> = {
 
 export function statusLine(view: SubjectView, t: TFunc, fmt: MoneyFmt, currency: string): string {
   const key = STATUS_KEY[view.status];
-  if (view.status === 'underfunded') return t(key, { amount: fmt(shortfallCents(view), currency) });
-  if (view.status === 'overspent') return t(key, { amount: fmt(view.realizedCents - view.fundedCents, currency) });
-  if (view.status === 'overTarget') return t(key, { amount: fmt(view.realizedCents - (view.targetCents ?? 0), currency) });
+  if (view.status === 'underfunded') return t(key, { amount: markEstimated(fmt(shortfallCents(view), currency), view.targetEstimated === true) });
+  // a figure worked out from an estimate is one itself
+  const spentEstimated = view.realizedEstimated === true;
+  if (view.status === 'overspent') return t(key, { amount: markEstimated(fmt(view.realizedCents - view.fundedCents, currency), spentEstimated) });
+  if (view.status === 'overTarget') {
+    return t(key, { amount: markEstimated(fmt(view.realizedCents - (view.targetCents ?? 0), currency), spentEstimated || view.targetEstimated === true) });
+  }
   return t(key);
 }
 
 /** #691: what is spent and what the funding still holds, in words — once something was spent and the funding covers it */
 export function spentLine(view: SubjectView, t: TFunc, fmt: MoneyFmt, currency: string): string {
-  const spent = t('plan.spentShort', { amount: fmt(view.realizedCents, currency) });
+  const spent = t('plan.spentShort', { amount: markEstimated(fmt(view.realizedCents, currency), view.realizedEstimated === true) });
   const covered = view.realizedCents > 0 && view.fundedCents >= view.realizedCents;
-  return covered ? `${spent} · ${t('plan.leftShort', { amount: fmt(slackCents(view), currency) })}` : spent;
+  return covered ? `${spent} · ${t('plan.leftShort', { amount: markEstimated(fmt(slackCents(view), currency), view.realizedEstimated === true) })}` : spent;
 }
 
 export function SubjectRow({
@@ -83,7 +88,7 @@ export function SubjectRow({
         {/* the two halves wrap under each other where the row is too narrow for both */}
         <span className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 text-[11px] text-ink-4">
           <span className="m-num" data-testid={`plan-subject-funded-${subject.id}`}>
-            {t('plan.fundedOf', { funded: fmt(view.fundedCents, currency), target: view.targetCents === null ? '—' : fmt(view.targetCents, currency) })}
+            {t('plan.fundedOf', { funded: fmt(view.fundedCents, currency), target: view.targetCents === null ? '—' : markEstimated(fmt(view.targetCents, currency), view.targetEstimated === true) })}
           </span>
           <span className="m-num" data-testid={`plan-spentline-${subject.id}`}>
             {spentLine(view, t, fmt, currency)}
@@ -94,6 +99,11 @@ export function SubjectRow({
         {view.settledAhead && (
           <span className="mt-1 block text-[11px] text-ink-4" data-testid={`plan-subject-settled-${subject.id}`}>
             {t(SETTLED_KEY[subject.segment] ?? 'plan.settled.events')}
+          </span>
+        )}
+        {view.noRate && (
+          <span className="mt-1 block text-[11px] text-ink-4" data-testid={`plan-subject-norate-${subject.id}`}>
+            {t('plan.subject.noRateShort', { amount: fmt(view.noRate.cents, view.noRate.currency) })}
           </span>
         )}
         {view.orphaned && (
@@ -156,6 +166,7 @@ export function SegmentSection({
   const funded = views.reduce((sum, v) => sum + v.fundedCents, 0);
   const spent = views.reduce((sum, v) => sum + v.realizedCents, 0);
   const need = views.reduce((sum, v) => sum + shortfallCents(v), 0);
+  const needEstimated = views.some((v) => v.targetEstimated === true && shortfallCents(v) > 0);
   const attention = views.filter((v) => v.status === 'overspent' || v.status === 'underfunded').length;
   return (
     <section data-testid={`plan-segment-${kind}`} className="mt-5" data-folded={folded}>
@@ -181,7 +192,7 @@ export function SegmentSection({
               onClick={onFill}
               className="m-tap border-none bg-transparent text-[11px] font-semibold normal-case text-accent-deep"
             >
-              {t('plan.fundSegment', { amount: fmt(need, currency) })}
+              {t('plan.fundSegment', { amount: markEstimated(fmt(need, currency), needEstimated) })}
             </button>
           )}
           {editable && (

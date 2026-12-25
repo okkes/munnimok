@@ -43,28 +43,53 @@ export function balanceOpenRow(amountCents: number, splits: TxSplit[], forcedInd
 export const splitsArePct = (splits: readonly TxSplit[] | undefined): boolean =>
   !!splits && splits.length > 0 && splits.every((s) => s.pct !== undefined);
 
-/** remainder cents go to the largest slices so the partition stays exact */
+/** floor + largest remainder: partitions `weights` onto `targetCents` summing exactly, like the pct editor */
+export function largestRemainder(weights: readonly number[], weightTotal: number, targetCents: number): number[] {
+  const floors = weights.map((w) => Math.floor((w * targetCents) / weightTotal));
+  let rest = targetCents - floors.reduce((a, b) => a + b, 0);
+  // whole-number remainders: a fraction compared as a float lets rounding noise break a tie against the earlier part
+  const order = weights.map((w, i) => ({ left: (w * targetCents) % weightTotal, i })).sort((a, b) => b.left - a.left || a.i - b.i);
+  for (const { i } of order) {
+    if (rest <= 0) break;
+    floors[i] += 1;
+    rest -= 1;
+  }
+  return floors;
+}
+
 export function resolveSplitsFor(amountCents: number, splits: readonly TxSplit[]): TxSplit[] {
   if (!splitsArePct(splits)) return [...splits];
-  const abs = Math.abs(amountCents);
-  const out = splits.map((s) => ({ ...s, amountCents: Math.floor((abs * s.pct!) / 100) }));
-  let leftover = abs - out.reduce((sum, s) => sum + s.amountCents, 0);
-  const bySize = [...out].sort((a, b) => b.pct! - a.pct!);
-  for (const slice of bySize) {
-    if (leftover <= 0) break;
-    slice.amountCents += 1;
-    leftover -= 1;
-  }
-  return out;
+  // in whole hundredths of a percent: as a fraction 1.13 % of 100.00 came to 1.12
+  const cents = largestRemainder(splits.map((s) => Math.round(s.pct! * 100)), 10_000, Math.abs(amountCents));
+  return splits.map((s, i) => ({ ...s, amountCents: cents[i] }));
 }
 
 export function validatePctSplits(splits: readonly TxSplit[]): SplitError | null {
   if (splits.length < 2) return 'tooFew';
   if (splits.some((s) => (s.pct ?? 0) <= 0)) return 'emptyAmount';
   if (new Set(splits.map((s) => s.catId)).size !== splits.length) return 'duplicateCategory';
-  if (splits.reduce((sum, s) => sum + (s.pct ?? 0), 0) !== 100) return 'notBalanced';
+  if (pctRemainder(splits) !== 0) return 'notBalanced';
   return null;
 }
 
-export const pctRemainder = (splits: readonly TxSplit[]): number =>
-  100 - splits.reduce((sum, s) => sum + (s.pct ?? 0), 0);
+/** what is left of 100 %, counted in whole hundredths: as floats 5.1 + 64.1 + 30.8 is not 100 */
+export const pctLeft = (pcts: readonly number[]): number =>
+  (10_000 - pcts.reduce((sum, pct) => sum + Math.round(pct * 100), 0)) / 100;
+
+export const pctRemainder = (splits: readonly TxSplit[]): number => pctLeft(splits.map((s) => s.pct ?? 0));
+
+type RowLink = { linkedAccountId?: string | null; transferPeerId?: string | null };
+
+/** a split container owns no counterparty of its own, its parts do: a write that lands parts gives up the row's link
+ *  and peer in the same write, so the mirror plans retire the row's own leg. Nothing is carried onto a part by guess */
+export function containerLinkFields<F extends RowLink & { splits?: readonly TxSplit[] | null }>(fields: F, stored: RowLink): F {
+  if (!fields.splits?.length) return fields;
+  const out: RowLink = { ...fields };
+  if (stored.linkedAccountId || fields.linkedAccountId) out.linkedAccountId = null;
+  if (stored.transferPeerId || fields.transferPeerId) out.transferPeerId = null;
+  return out as F;
+}
+
+/** a stored container that still carries a row-level link or peer */
+export const containerHoldsLink = (row: RowLink & { splits?: readonly TxSplit[] | null }): boolean =>
+  !!row.splits?.length && (!!row.linkedAccountId || !!row.transferPeerId);

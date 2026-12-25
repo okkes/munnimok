@@ -16,6 +16,13 @@ export const ACCOUNT_TYPES: { type: AccountType; labelKey: TranslationKey; group
 export const typeDef = (type: AccountType) => ACCOUNT_TYPES.find((d) => d.type === type) ?? ACCOUNT_TYPES[0];
 export const isLiability = (type: AccountType) => !!typeDef(type).liability;
 
+/** the balance a form states: the −/+ switch says which side of zero, and so does a minus typed in the field, so
+ *  "-250" on an overdrawn current account is never stored as money in the bank */
+export const statedBalance = (cents: number, negative: boolean): number => {
+  const amount = Math.abs(cents);
+  return amount !== 0 && (negative || cents < 0) ? -amount : amount;
+};
+
 /** #550: one segment per type in ACCOUNT_TYPES order, empty ones left out */
 export function groupByAccountType<T extends { type: AccountType }>(items: readonly T[]): { type: AccountType; items: T[] }[] {
   return ACCOUNT_TYPES.map((def) => ({ type: def.type, items: items.filter((item) => typeDef(item.type).type === def.type) })).filter(

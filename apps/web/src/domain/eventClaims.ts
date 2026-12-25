@@ -5,8 +5,10 @@ import type { SyncEnvelope } from '@/sync/merge';
 import { REIMBURSED_ID } from './categories';
 import { cardFileIds, maskAccountNumbers, sameCard } from './eventCard';
 import type { EventTxCard } from './eventCard';
-import { eventTxId, unitKey } from './eventIds';
+import { eventTxId, unitKey, unitKeyCents } from './eventIds';
 import type { EventTotals } from './events';
+import { convert } from './fx';
+import type { SpaceLens } from './spaceLens';
 
 export { maskAccountNumbers } from './eventCard';
 
@@ -16,8 +18,9 @@ export { maskAccountNumbers } from './eventCard';
 
 /** what can be attached to an event: an unsplit payment, or one part of a split payment */
 export interface Unit {
-  /** absolute cents "#" index among the payment's units of that amount */
+  /** see `unitKey`: the amount in hundredths of the major unit "#" index among the payment's units of that key amount */
   key: string;
+  /** minor units of the payment's currency */
   absCents: number;
   /** the event the space stored on the unit */
   eventId?: string;
@@ -25,7 +28,9 @@ export interface Unit {
   partIndex?: number;
 }
 
-type UnitSource = Pick<TransactionRow, 'amountCents' | 'eventId' | 'splits'>;
+// the currency decides the keys of a currency without two decimals, so a source always says it: left out, a yen or
+// dinar payment's units get keys no claim of theirs has
+type UnitSource = Pick<TransactionRow, 'amountCents' | 'eventId' | 'splits'> & { currency: string | undefined };
 
 // the parts a person picks: a settled slice is never attached on its own
 const pickableParts = (tx: Pick<TransactionRow, 'splits'>): { part: TxSplit; index: number }[] =>
@@ -37,15 +42,17 @@ export function unitsOf(tx: UnitSource): Unit[] {
   if (parts.length <= 1) {
     const absCents = Math.abs(tx.amountCents);
     const eventId = parts.length === 1 ? (parts[0].part.eventId ?? tx.eventId) : tx.eventId;
-    return [{ key: unitKey(absCents, 0), absCents, ...(eventId ? { eventId } : {}) }];
+    return [{ key: unitKey(unitKeyCents(absCents, tx.currency), 0), absCents, ...(eventId ? { eventId } : {}) }];
   }
+  // counted by the key's own amount: two parts a third decimal apart would otherwise share a key
   const seen = new Map<number, number>();
   return parts.map(({ part, index }) => {
     const absCents = Math.abs(part.amountCents);
-    const n = seen.get(absCents) ?? 0;
-    seen.set(absCents, n + 1);
+    const keyCents = unitKeyCents(absCents, tx.currency);
+    const n = seen.get(keyCents) ?? 0;
+    seen.set(keyCents, n + 1);
     const eventId = part.eventId ?? tx.eventId;
-    return { key: unitKey(absCents, n), absCents, partIndex: index, ...(eventId ? { eventId } : {}) };
+    return { key: unitKey(keyCents, n), absCents, partIndex: index, ...(eventId ? { eventId } : {}) };
   });
 }
 
@@ -94,7 +101,7 @@ export const withUnitEvent = (tx: UnitSource, key: string, eventId: string | nul
 /** the stored fields that take every unit of a payment out of one event; null when none is in it */
 export function withoutEvent(row: Pick<TransactionRow, 'eventId' | 'splits'>, eventId: string): UnitFields | null {
   // the units are picked by their event, not their key: an overlay that knows no amount names them alike
-  const source = { amountCents: 0, ...row };
+  const source = { amountCents: 0, currency: undefined, ...row };
   const changes = new Map(unitsOf(source).filter((unit) => unit.eventId === eventId).map((unit) => [unit.key, null]));
   return changes.size === 0 ? null : withUnitEvents(source, changes);
 }
@@ -147,6 +154,7 @@ export interface ClaimFacts {
   title: string;
   date: string;
   amountCents: number;
+  /** the payment's own: every amount of the claim is in its minor units, while the key keeps hundredths */
   currency: string;
   txType: string;
   spentCents: number;
@@ -427,8 +435,16 @@ export function unitRefsIn(txs: readonly (UnitSource & { id: string; deleted: 0 
 /** a payment another space holds in the event and this one does not */
 export interface OtherPayment {
   claim: EventTxRow;
-  /** in the viewing space's currency, so in the totals */
+  /** in the viewing space's currency, or converted at its own day's rate, so in the totals */
   counted: boolean;
+}
+
+/** a claim's spending and money in, in the viewer's currency at the claim's own day; null where no rate is known */
+function claimIn(claim: EventTxRow, lens: SpaceLens): { spent: number; received: number; estimated: boolean } | null {
+  const spent = convert({ cents: claim.spentCents, currency: claim.currency }, lens.currency, claim.date, lens.book);
+  const received = convert({ cents: claim.receivedCents, currency: claim.currency }, lens.currency, claim.date, lens.book);
+  if (spent.kind === 'noRate' || received.kind === 'noRate') return null;
+  return { spent: spent.cents, received: received.cents, estimated: spent.kind === 'estimated' || received.kind === 'estimated' };
 }
 
 export interface EventWhole {
@@ -436,37 +452,46 @@ export interface EventWhole {
   totals: EventTotals;
   /** newest first */
   others: OtherPayment[];
-  /** other spaces' payments in another currency: listed, not counted */
+  /** other spaces' payments in another currency with no rate known: listed, not counted */
   uncounted: number;
+  /** some other space's payment counts through a rate */
+  estimated: boolean;
   /** what each other space adds to the spending, for the breakdown */
   fromSpaces: { spaceId: string; spentCents: number }[];
 }
 
 /** what a shared event comes to from one space: its own totals plus every other space's payments this space does not
  *  hold itself (this space's row is the one shown); an unshared event is its own totals */
-export function wholeEvent(own: EventTotals, ownUnits: ReadonlySet<string>, claims: readonly EventTxRow[] | undefined, viewSpaceId: string, currency: string): EventWhole {
+export function wholeEvent(own: EventTotals, ownUnits: ReadonlySet<string>, claims: readonly EventTxRow[] | undefined, viewSpaceId: string, lens: SpaceLens): EventWhole {
   const others: OtherPayment[] = [];
+  const worth = new Map<string, NonNullable<ReturnType<typeof claimIn>>>();
   for (const groups of acceptedByTx((claims ?? []).filter((claim) => claim.deleted === 0)).values()) {
     for (const group of groups) {
       const shown = group.claims.find((claim) => claim.claimSpaceId !== viewSpaceId);
       if (!shown || ownUnits.has(unitRef(shown.txId, group.key))) continue;
-      others.push({ claim: shown, counted: shown.currency === currency });
+      const seen = claimIn(shown, lens);
+      if (seen) worth.set(shown.id, seen);
+      others.push({ claim: shown, counted: !!seen });
     }
   }
   others.sort((a, b) => b.claim.date.localeCompare(a.claim.date) || a.claim.id.localeCompare(b.claim.id));
   let spentCents = own.spentCents;
   let receivedCents = own.receivedCents;
+  let estimated = false;
   const fromSpaces = new Map<string, number>();
-  for (const { claim, counted } of others) {
-    if (!counted) continue;
-    spentCents += claim.spentCents;
-    receivedCents += claim.receivedCents;
-    if (claim.txType === 'expense') fromSpaces.set(claim.claimSpaceId, (fromSpaces.get(claim.claimSpaceId) ?? 0) + claim.spentCents);
+  for (const { claim } of others) {
+    const seen = worth.get(claim.id);
+    if (!seen) continue;
+    spentCents += seen.spent;
+    receivedCents += seen.received;
+    estimated ||= seen.estimated;
+    if (claim.txType === 'expense') fromSpaces.set(claim.claimSpaceId, (fromSpaces.get(claim.claimSpaceId) ?? 0) + seen.spent);
   }
   return {
     totals: { spentCents, receivedCents, netCents: spentCents - receivedCents },
     others,
     uncounted: others.filter((other) => !other.counted).length,
+    estimated,
     fromSpaces: [...fromSpaces.entries()].map(([spaceId, spent]) => ({ spaceId, spentCents: spent })).sort((a, b) => b.spentCents - a.spentCents),
   };
 }

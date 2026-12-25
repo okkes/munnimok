@@ -2,15 +2,14 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { historyTransactions, isShownRow } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
-import type { AccountRow, ReceiptLinkRow, TransactionRow, TxMetaRow } from '@/db/types';
-import { opinionBeforeFill } from '@/domain/autoFill';
-import { mirrorTxId } from '@/domain/feedIds';
+import type { AccountRow, ReceiptLinkRow, TransactionRow } from '@/db/types';
 import { reconcilePlan } from '@/domain/reconcile';
 import type { ReconcileMatch, ReconcilePlan } from '@/domain/reconcile';
 import { isIngCardRow } from '@/domain/rowMatch';
 import { logActivity } from './activity';
 import { isLinkedTo, linkedTxIds } from './receiptLinks';
-import { carry, storyIn } from './rowCarry';
+import { carry, personsKeys, storyIn } from './rowCarry';
+import type { HeldRow } from './rowCarry';
 
 // the connection is the truth: matched imports hand their edits to the truth row (unless opted out),
 // then every judged import inside the coverage is deleted; pre-coverage history survives
@@ -20,15 +19,7 @@ async function rowsOf(store: StorageBackend, accountIds: readonly string[]): Pro
   return (await store.allRows('transaction')).filter((t) => isShownRow(t) && ids.has(t.accountId));
 }
 
-type Worked = Pick<TxMetaRow, 'catId' | 'cats' | 'linkedAccountId' | 'recurringId' | 'eventId' | 'autoFill' | 'notes' | 'titleOverride' | 'splits' | 'reimbursements' | 'splitRef' | 'transferPeerId'>;
-
-/** a person's work, not munni's: what a fill wrote while it still stands, and the counter leg a link minted, are neither */
-function holdsWork(story: Worked, rowId: string): boolean {
-  const own = opinionBeforeFill(story);
-  if (own.catId || own.cats || own.linkedAccountId || own.recurringId || own.eventId) return true;
-  const paired = !!story.transferPeerId && story.transferPeerId !== mirrorTxId(rowId);
-  return paired || !!(story.notes || story.titleOverride || story.splits?.length || story.reimbursements?.length || story.splitRef);
-}
+const holdsWork = (story: HeldRow, rowId: string): boolean => personsKeys(story, rowId).size > 0;
 
 async function refundedIds(store: StorageBackend, ids: ReadonlySet<string>): Promise<string[]> {
   const named: string[] = [];
@@ -165,10 +156,23 @@ export interface ReconcileResult {
 const writableSpaceIds = async (store: StorageBackend, repo: Repo): Promise<string[]> =>
   (await store.allRows('space')).filter((s) => s.deleted === 0 && repo.canWrite(s.id)).map((s) => s.id);
 
+/** the reconcile's every write as one set: it lands whole, or a stop part-way leaves the rows as they were */
 export async function applyReconcile(
   store: StorageBackend,
   repo: Repo,
   activeSpaceId: string,
+  plan: ReconcilePlan,
+  ignoredImportedIds: ReadonlySet<string>,
+  onProgress?: (done: number, total: number) => void,
+): Promise<ReconcileResult> {
+  const result = await repo.atomic((tx) => reconcileWithin(tx.store, tx, plan, ignoredImportedIds, onProgress));
+  void logActivity(store, repo, activeSpaceId, 'reconcile', `${result.migrated}/${result.removed}`);
+  return result;
+}
+
+async function reconcileWithin(
+  store: StorageBackend,
+  repo: Repo,
   plan: ReconcilePlan,
   ignoredImportedIds: ReadonlySet<string>,
   onProgress?: (done: number, total: number) => void,
@@ -202,7 +206,5 @@ export async function applyReconcile(
     await repo.remove('transaction', row.spaceId, row.id);
     step();
   }
-
-  void logActivity(store, repo, activeSpaceId, 'reconcile', `${migrated}/${toDelete.length}`);
   return { migrated, removed: toDelete.length, guarded: plan.guarded.length + worked.size };
 }

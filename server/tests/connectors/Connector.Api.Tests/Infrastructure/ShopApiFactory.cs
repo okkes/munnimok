@@ -27,6 +27,9 @@ public sealed class ShopApiFactory : WebApplicationFactory<Program>
         Set("Connector__Database__ConnectionString", $"Data Source={Path.Combine(_root, "connector.db")}");
         Set("Connector__Auth__SharedSecret", SharedSecret);
 
+        // a host registers the stand-ins only where it is asked to, and they are what these tests drive
+        Set("Connectors__StandIns", "true");
+
         // the captcha provider parks on a challenge; a wider wait only makes the 202 deterministic on a loaded CI agent
         Set("Connector__Timeouts__LoginWaitSeconds", "15");
 

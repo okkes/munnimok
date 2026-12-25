@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -98,6 +99,11 @@ test('shared stack in LAN mode: the family Caddy takes 443 and fronts every envi
     assert.equal(proxyOf(caddy, `https://glitchtip-lcl.${d}`), 'glitchtip:8000');
     assert.equal(proxyOf(caddy, `https://vault-lcl.${d}`), 'vaultwarden:80');
     assert.match(caddy, /header \/root\.crt Content-Type application\/x-x509-ca-cert/, 'the root certificate downloads as a certificate');
+    const caSite = caddy.slice(caddy.indexOf(`http://ca.${d} {`));
+    assert.match(caSite, /^\thandle \/root\.crt \{\n\t\tfile_server\n\t\}$/m, 'the certificate is the one file the site hands out');
+    assert.match(caSite, /^\thandle \{\n\t\trespond 404\n\t\}$/m, 'every other path is refused: the authority\'s keys lie in the same folder');
+    assert.ok(!caSite.includes('browse'), 'the folder is never listed');
+    assert.equal(caSite.match(/file_server/g)?.length, 1, 'no second file server beside the certificate\'s');
   } finally {
     fx.lanOff();
   }
@@ -209,6 +215,22 @@ test('environment stack on nas: env-suffixed services with plain in-stack aliase
   assert.match(staging.env, /^TAG=dev$/m);
 });
 
+test('environment stack: the api and the web app carry a check of their own, which is what a deploy waits on before it counts as applied — the api\'s asks the database, with room for its migrations', () => {
+  const { compose, dir } = render('munni-nas-staging', {});
+  const api = block(compose, 'api-staging');
+  assert.match(api, /healthcheck:\n      test: \["CMD-SHELL", "wget -qO- http:\/\/127\.0\.0\.1:8080\/health\/ready >\/dev\/null \|\| exit 1"\]/);
+  assert.match(api, /start_period: 120s/, 'a long migration is not a failed try');
+  assert.match(block(compose, 'web-staging'), /healthcheck:\n      test: \["CMD-SHELL", "wget -q --spider http:\/\/127\.0\.0\.1\/ \|\| exit 1"\]/);
+  assert.match(block(compose, 'postgres-staging'), /healthcheck:/);
+  // update.sh finds the services to wait on by reading this very file
+  const update = readFileSync(new URL('../../deploy/update.sh', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const program = /checked_services\(\) \{\n {2}awk '([^']+)' "\$COMPOSE_FILE"\n\}/.exec(update)?.[1] ?? assert.fail('update.sh no longer lists the checked services this way');
+  const waitedOn = execFileSync('awk', [program, join(dir, 'docker-compose.munni-nas-staging.yml')], { encoding: 'utf8' }).trim().split('\n');
+  for (const svc of ['postgres-staging', 'web-staging', 'api-staging']) assert.ok(waitedOn.includes(svc), `${svc} is waited on`);
+  assert.ok(waitedOn.every((svc) => servicesOf(compose).includes(svc)), 'only services, never a network or a volume');
+  assert.ok(!waitedOn.includes('logto-staging'), 'Logto has no check of its own: its first start seeds for minutes');
+});
+
 test('the cockpit\'s health page (#571): the api it signs in through, and only that one, is told every service of every environment and of the shared stack', () => {
   const watchOf = (compose, svc) => {
     const line = envOf(block(compose, svc)).Control__Watch;
@@ -280,6 +302,27 @@ test('the api and the control plane believe a forwarded address only from the en
   } finally {
     fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true } });
     fx.writeEnv('lcl', { env: 'dev', slot: 1, channel: 'dev' });
+  }
+});
+
+test('the registry login uses the owner of the platform\'s registry, in the shared stack and in each environment', () => {
+  const cfg = loadPlatform('nas');
+  savePlatform({ ...cfg, registry: 'ghcr.io/another-owner' });
+  try {
+    assert.match(render('munni-nas-shared').env, /^GHCR_USER=another-owner$/m);
+    assert.match(render('munni-nas-staging').env, /^GHCR_USER=another-owner$/m);
+  } finally {
+    savePlatform(cfg);
+  }
+});
+
+test('the connector service reports the build number its image was made with, not the channel it was pulled from', () => {
+  fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true, connectors: true } });
+  try {
+    const nas = render('munni-nas-staging').compose;
+    assert.equal(envOf(block(nas, 'connector-staging')).BUILD_NUMBER, undefined);
+  } finally {
+    fx.writeEnv('nas', { env: 'staging', slot: 1, channel: 'dev', features: { android: true } });
   }
 });
 

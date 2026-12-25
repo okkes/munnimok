@@ -7,8 +7,13 @@ import { nextPayday } from '@/domain/cashflow';
 import type { Period } from '@/domain/periods';
 import {
   balanceProjection,
+  projectionNotCounted,
   cashflowSeries,
+  balancesEstimated,
+  balancesLeftOut,
+  cashAccounts,
   dailyBalanceSeries,
+  incomeSpikeFloor,
   incomeSpikes,
   median,
   minIso,
@@ -16,12 +21,14 @@ import {
   periodLabel,
   recurringsOnAccounts,
 } from '@/domain/trends';
-import type { BalanceRange, InSpaceCurrency } from '@/domain/trends';
+import type { BalanceRange, InSpaceAt } from '@/domain/trends';
 import { AreaLine } from '@/ui/charts/AreaLine';
 import type { AreaScrub } from '@/ui/charts/AreaLine';
 import { MultiLine } from '@/ui/charts/MultiLine';
 import { Icon } from '@/ui/Icon';
 import { SlideSwitch } from '@/ui/SlideSwitch';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
+import type { SpaceLens } from '@/domain/spaceLens';
 import { accountsText } from './AccountTicks';
 import { fmtDay, truncateLabel } from './format';
 import { GraphEditorSheet } from './GraphEditorSheet';
@@ -48,7 +55,11 @@ interface CardShared {
   recurrings: readonly RecurringRow[];
   today: string;
   fmt: (cents: number, opts?: { sign?: boolean }) => string;
-  inSpace: InSpaceCurrency;
+  inSpace: InSpaceAt;
+  /** what `inSpace` converts with: it also says whether a balance went through a rate */
+  lens: SpaceLens;
+  /** the space's, the one `inSpace` counts in */
+  currency: string;
 }
 
 /** the built-in card reads checking, savings and cash; a custom one (#531)
@@ -64,8 +75,10 @@ function CashflowCard({
   accounts,
   recurrings: allRecurrings,
   today,
-  fmt,
+  fmt: fmtFlow,
   inSpace,
+  lens,
+  currency,
 }: Readonly<CardShared & { graphId: string; accountIds: string[] | null; header: ReactNode }>) {
   const { t, lang } = useLang();
   const [mode, setMode] = useState<Mode>('balance');
@@ -75,6 +88,9 @@ function CashflowCard({
   const [rangeIndex, setRangeIndex] = useState(window.length - 1);
   const from = window[0].start;
   const to = minIso(current.end, today);
+  // a figure of the line holds the card's balances: one of them converted makes it an estimate, whatever the payments say
+  const heldEstimated = useMemo(() => balancesEstimated(cashAccounts(accounts, accountIds), lens), [accounts, accountIds, lens]);
+  const fmt = (cents: number) => markEstimated(fmtFlow(cents), heldEstimated);
   // the built-in keeps its testids (tour, tests); a custom card suffixes its id
   const tid = (base: string) => (accountIds ? `${base}-${graphId}` : base);
 
@@ -85,17 +101,23 @@ function CashflowCard({
   }, [allTxs, accountIds]);
   const recurrings = useMemo(() => (accountIds ? recurringsOnAccounts(allRecurrings, allTxs, accountIds) : allRecurrings), [allRecurrings, allTxs, accountIds]);
   const daily = useMemo(() => dailyBalanceSeries(accounts, txs, from, to, accountIds, inSpace), [accounts, txs, from, to, accountIds, inSpace]);
-  const spikes = useMemo(() => incomeSpikes(txs, from, to, undefined, inSpace), [txs, from, to, inSpace]);
+  const spikes = useMemo(() => incomeSpikes(txs, from, to, incomeSpikeFloor(currency), inSpace), [txs, from, to, currency, inSpace]);
   const projection = useMemo(() => {
     const last = daily.at(-1);
     if (!last) return [];
-    // the pay day reads a row's whole amount only, so restating that is enough for it
-    const rows = txs.map((tx) => {
-      const cents = inSpace(tx.amountCents, tx.currency);
-      return cents === tx.amountCents ? tx : { ...tx, amountCents: cents };
+    // the pay day reads a row's whole amount only, so restating that is enough for it; a row without a rate tells nothing
+    const rows = txs.flatMap((tx) => {
+      const cents = inSpace(tx.amountCents, tx.currency, tx.date);
+      if (cents === null) return [];
+      return [cents === tx.amountCents ? tx : { ...tx, amountCents: cents }];
     });
-    return balanceProjection(last.cents, to, current.end, recurrings, nextPayday(rows, today));
+    return balanceProjection(last.cents, to, current.end, recurrings, nextPayday(rows, today), inSpace);
   }, [daily, to, current.end, recurrings, txs, today, inSpace]);
+  // the line adds the card's account balances and, ahead, its recurring costs: the note counts what either left out
+  const lineLeftOut = useMemo(
+    () => projectionNotCounted(recurrings, to, current.end, inSpace) + balancesLeftOut(cashAccounts(accounts, accountIds), inSpace).length,
+    [recurrings, to, current.end, inSpace, accounts, accountIds],
+  );
   const ranges = useMemo(() => periodBalanceRange(daily, window), [daily, window]);
   const net = useMemo(() => cashflowSeries(txs, [current], inSpace)[0]?.netCents ?? 0, [txs, current, inSpace]);
   const labelOf = (period: Period) => periodLabel(period, periodType, periodDay, LOCALES[lang]);
@@ -149,11 +171,12 @@ function CashflowCard({
             sliderLabel={t('trends.scrubSlider')}
           />
           <div className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-ink-4">
-            <span data-testid={tid('trends-flow-net')}>{t('trends.netThisPeriod', { amount: fmt(net, { sign: true }) })}</span>
+            <span data-testid={tid('trends-flow-net')}>{t('trends.netThisPeriod', { amount: fmtFlow(net, { sign: true }) })}</span>
             <span className="m-num text-right font-semibold text-ink" data-testid={tid('trends-flow-scrub')}>
               {nowText}
             </span>
           </div>
+          <NotCountedNote count={lineLeftOut} testId={tid('trends-flow-not-counted')} className="mt-1" />
         </div>
       )}
 
@@ -201,7 +224,7 @@ export function CashflowTab({ space, ...shared }: Readonly<CardShared & { space:
   const { t } = useLang();
   const [editor, setEditor] = useState<{ open: boolean; graph: CashflowGraph | null }>({ open: false, graph: null });
   const canEdit = useCanEdit(); // #505: the graphs are the space's
-  const ops = useCashflowGraphOps(space);
+  const ops = useCashflowGraphOps();
   return (
     <>
       <CashflowCard

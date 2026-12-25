@@ -837,7 +837,7 @@ public sealed class IngAdapterTests
         var oldest = result.Transactions.Min(t => t.BookedAt);
 
         Assert.Contains($"until={oldest:yyyy-MM-dd}", note, StringComparison.Ordinal);
-        Assert.Contains(Iban, note, StringComparison.Ordinal);
+        Assert.Contains($"the current account ending in {Iban[^4..]}", note, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1169,7 +1169,10 @@ public sealed class IngAdapterTests
             ctx, new ResourceRequest { ResourceId = BankResources.Transactions },
             new ScriptedPortal(), CancellationToken.None);
 
-        Assert.Contains(ctx.Notes, note => note.Contains("reservation", StringComparison.OrdinalIgnoreCase));
+        var said = Assert.Single(ctx.Notes, note => note.Contains("reservation", StringComparison.OrdinalIgnoreCase));
+        // a note is logged and kept on the job: the account is named by its kind and its last four, never in full
+        Assert.Contains($"on the current account ending in {Iban[^4..]};", said, StringComparison.Ordinal);
+        Assert.DoesNotContain(ctx.Notes, note => note.Contains(Iban, StringComparison.Ordinal));
     }
 
     /// a 401 is a dead session on either route and must not become a fallback: half the accounts with no error

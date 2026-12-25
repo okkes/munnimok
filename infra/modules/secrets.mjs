@@ -119,7 +119,8 @@ export function existingEnvVariables(env) {
 }
 
 export function setEnvSecret(env, name, value) {
-  gh(['secret', 'set', name, '--env', env, '--body', value]);
+  // gh reads the value from stdin when --body is absent: it stays off the process list
+  gh(['secret', 'set', name, '--env', env], value);
 }
 
 export function setEnvVariable(env, name, value) {

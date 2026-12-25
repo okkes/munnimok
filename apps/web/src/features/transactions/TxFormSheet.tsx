@@ -8,11 +8,14 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isMovementCat, specialCatType, stampMovementSub } from '@/domain/categories';
 import { canCountInBalance } from '@/domain/entryMatch';
-import { scaleCatsTo } from '@/domain/txSlices';
+import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
+import { writeTxTransform, type SpaceAccount } from '@/db/joined';
+import { useCounterAccounts } from '@/application/accounts';
 import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { useLang } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
+import { totalReimbursedCents } from '@/domain/reimbursement';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
@@ -24,23 +27,30 @@ import { setSpaceAddAccountIntent } from '@/features/spaces/spaceAccountsHandoff
 import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
-import { fmtCents, parseCents } from '@/lib/money';
+import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
+import { legInOtherCurrency, mintOn, planMirrorChange } from '@/application/mirrorMint';
+import type { MirrorSource } from '@/application/mirrorMint';
+import type { RateBook } from '@/domain/fx';
+import { useRateBook } from '@/application/fxBook';
+import { suggestCounter } from '@/domain/counterAmount';
+import type { CounterSuggestion } from '@/domain/counterAmount';
+import { CounterAmountField } from '@/ui/CounterAmountField';
 import { loanOwedOf, wouldOverpayCents } from '@/application/loanBalance';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Chip } from '@/ui/primitives';
-import { focusEntryMode, nextAmountEntry } from '@/lib/amountRegister';
-import type { AmountEntryMode } from '@/lib/amountRegister';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { AccountRow, RecurringRow, TransactionRow, TxSplitCat, TxType } from '@/db/types';
 import { RecurringVisual } from '@/features/recurring/RecurringVisual';
 import { typeDef } from '@/features/accounts/accountTypes';
+import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Sheet } from '@/ui/Sheet';
-import { CatsSheet } from './PartCatsSheet';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
+import { CatsSheet, settledEntriesOf } from './PartCatsSheet';
 import { ReimburseLinkPicker, StagedLinkRows, linkEntriesFor } from './ReimburseLinkScreen';
 import type { PickedLink } from './ReimburseLinkScreen';
 import { useReimburseLinks } from './useReimburseLinks';
@@ -62,35 +72,22 @@ const formFingerprint = (state: Record<string, unknown>): string =>
     state.adjustment, state.linkedAccountId, state.recurringId, state.cats, state.notes, state.eventId,
   ]);
 
-type BalanceAccount = { id: string; source: string; balanceCents: number };
+/** an edited row's own amount is taken back out: it is replaced, so the balance it changes is the one without it */
+const balanceWithout = (account: { id: string; balanceCents?: number | null } | undefined, tx: TransactionRow | undefined): number =>
+  (account?.balanceCents ?? 0) - (tx && tx.accountId === account?.id ? tx.amountCents : 0);
 
-// manual accounts keep a live balance: every manual write adjusts the touched accounts; bank balances stay the bank's
-function manualBalanceDeltas(
-  accounts: readonly BalanceAccount[] | undefined,
-  tx: TransactionRow | undefined,
-  targetId: string,
-  signed: number,
-): Array<{ account: BalanceAccount; delta: number }> {
-  const deltas = new Map<string, number>();
-  if (tx) deltas.set(tx.accountId, -tx.amountCents);
-  deltas.set(targetId, (deltas.get(targetId) ?? 0) + signed);
-
-  const out: Array<{ account: BalanceAccount; delta: number }> = [];
-  for (const [id, delta] of deltas) {
-    const account = accounts?.find((a) => a.id === id);
-    if (account?.source === 'manual' && delta !== 0) out.push({ account, delta });
+/** also with the same counterparty: a new amount, day or account of the payment is taken over by its own leg */
+async function followCounterLeg(
+  data: { store: StorageBackend; repo: Repo; spaceId: string },
+  row: Omit<MirrorSource, 'spaceId'>,
+  links: { prev: string | undefined; next: string | undefined; peerId: string | undefined },
+): Promise<void> {
+  if (!links.prev && !links.next) return;
+  const plan = await planMirrorChange(data.store, { ...row, spaceId: data.spaceId }, links.prev, links.next, links.peerId, undefined);
+  if (Object.hasOwn(plan.sourceFields, 'transferPeerId')) {
+    await data.repo.upsert('transaction', data.spaceId, row.id, { transferPeerId: (plan.sourceFields.transferPeerId ?? null) as never });
   }
-  return out;
-}
-
-function applyManualBalanceDeltas(
-  repo: { upsert: (entity: 'account', spaceId: string, id: string, fields: { balanceCents: number }) => Promise<unknown> },
-  spaceId: string,
-  entries: ReturnType<typeof manualBalanceDeltas>,
-): void {
-  for (const { account, delta } of entries) {
-    void repo.upsert('account', spaceId, account.id, { balanceCents: account.balanceCents + delta }).catch(() => undefined);
-  }
+  await plan.execute(data.repo);
 }
 
 function CounterAdjustRows({
@@ -172,7 +169,7 @@ function initialFormState(tx: TransactionRow | undefined, prefill?: TxFormSheetP
     };
   }
   return {
-    amount: (Math.abs(tx.amountCents) / 100).toFixed(2).replace('.', ','),
+    amount: centsToInput(Math.abs(tx.amountCents), ',', tx.currency),
     isExpense: tx.amountCents < 0,
     merchant: tx.merchant,
     date: tx.date,
@@ -237,6 +234,12 @@ function counterCat(linked: Pick<AccountRow, 'type'> | undefined, isExpense: boo
   return movementCatFor(linked.type, isExpense ? -1 : 1);
 }
 
+// #815: the other side may be an account of the person that this space does not show: named, with nothing booked on it
+function counterSides(all: readonly SpaceAccount[] | undefined, linkedAccountId: string | null) {
+  const linked = all?.find((a) => a.id === linkedAccountId);
+  return { linkedAccount: linked, bookedCounter: linked?.outside ? undefined : linked };
+}
+
 const movementCounterMissing = (adjustment: boolean, catId: string | null, linkedAccountId: string | null): boolean =>
   !adjustment && !!catId && isMovementCat(catId) && specialCatType(catId) !== 'debtPayment' && !linkedAccountId;
 
@@ -247,6 +250,21 @@ const fieldBlocker = (field: string, current: string, text: string): string | un
   current === field ? text : undefined;
 
 const amountMissing = (cents: number | null, zeroCounts: boolean): boolean => cents === null || (cents === 0 && !zeroCounts);
+
+/** links already on an entry: corrected below what came back, or turned into money in, the money that paid it back
+ *  would stay used up and count nowhere */
+function linkedBlockFor(
+  t: TFunc,
+  lang: Lang,
+  entry: { linkedCents: number; linkedCurrency: string; isExpense: boolean; cents: number | null; currency: string },
+): string | undefined {
+  if (entry.linkedCents <= 0) return undefined;
+  // what was paid back is in the entry's own currency: no rate is at hand to weigh it against another
+  if (entry.linkedCurrency !== entry.currency) return t('txform.linkedCurrency', { currency: entry.linkedCurrency });
+  if (!entry.isExpense) return t('txform.linkedFlip');
+  if (entry.cents === null || entry.linkedCents <= entry.cents) return undefined;
+  return t('txform.linkedOver', { amount: fmtCents(entry.linkedCents, entry.currency, lang) });
+}
 
 /** #619: a correction that names the balance to land on — the one amount that may be 0 */
 const landsOnBalance = (adjustment: boolean, adjustTarget: boolean): boolean => adjustment && adjustTarget;
@@ -282,6 +300,8 @@ function manualTxFields(args: {
   catId: string;
   txType: TxType;
   stagedCats: TxSplitCat[] | null;
+  /** the entry as it is stored at the save: what was paid back is read there, never from the form's older copy */
+  stored?: Pick<TransactionRow, 'cats'>;
   linkedAccountId: string | null;
   recurringId: string | null;
   /** #348: absent on the edit sheet, which leaves them to the detail's own rows */
@@ -289,8 +309,9 @@ function manualTxFields(args: {
 }): Partial<Omit<TransactionRow, 'id' | 'spaceId'>> {
   // an uncategorized transfer-family row files under the family's sign-picked sub, not the hidden placeholder
   const familySub = args.catId === UNCATEGORIZED_ID && !args.stagedCats?.length ? autoSubFor(args.txType, args.signed) : undefined;
-  // #211: a staged spread is rescaled if the amount moved after spreading: the partition must sum to the gross
-  const cats = args.stagedCats?.length ? rescaledCats(args.stagedCats, Math.abs(args.signed)) : undefined;
+  // #211: a staged spread is shared out again if the amount moved after spreading: the partition must sum to the gross
+  const spread = [...(args.stagedCats ?? []).filter((c) => c.catId !== REIMBURSED_ID), ...settledEntriesOf(args.stored?.cats)];
+  const cats = catsAtAmount(spread, familySub ?? args.catId, Math.abs(args.signed));
   return {
     accountId: args.accountId,
     date: args.date,
@@ -301,11 +322,23 @@ function manualTxFields(args: {
     // the row's own stored flag marks a manual correction; the view derives the adjustment type from it (#133)
     adjustment: (args.txType === 'adjustment' ? 1 : 0) as 0 | 1,
     needsReview: 0 as const,
-    ...(cats || args.tx?.cats?.length ? { cats: cats ?? (null as never) } : {}),
+    ...(cats || args.tx?.cats?.length || args.stored?.cats?.length ? { cats: cats ?? (null as never) } : {}),
     ...(args.linkedAccountId || args.tx?.linkedAccountId ? { linkedAccountId: args.linkedAccountId ?? (null as never) } : {}),
     ...(args.recurringId || args.tx?.recurringId ? { recurringId: args.recurringId ?? (null as never) } : {}),
     ...storyFields(args.tx, args.story),
   };
+}
+
+/** The staged spread as the save will keep it: shared out over the amount as it reads now, each part keeping the percent
+ *  it was typed as. Opened after the amount or its currency changed, the sheet showed figures of before. */
+function spreadAtAmount(staged: TxSplitCat[] | null, catId: string, absCents: number): TxSplitCat[] | null {
+  if (!staged || absCents <= 0) return staged;
+  const shared = catsAtAmount(staged, catId, absCents);
+  if (!shared) return staged;
+  return shared.map((entry) => {
+    const pct = staged.find((before) => before.catId === entry.catId)?.pct;
+    return pct === undefined ? entry : { ...entry, pct };
+  });
 }
 
 function storyFields(
@@ -318,13 +351,6 @@ function storyFields(
     ...(notes || tx?.notes ? { notes: notes || (null as never) } : {}),
     ...(story.eventId || tx?.eventId ? { eventId: story.eventId ?? (null as never) } : {}),
   };
-}
-
-function rescaledCats(entries: TxSplitCat[], targetAbs: number): TxSplitCat[] | undefined {
-  const sum = entries.reduce((total, e) => total + e.amountCents, 0);
-  if (sum === targetAbs) return entries;
-  const scaled = scaleCatsTo(entries, targetAbs);
-  return scaled?.length ? scaled : undefined;
 }
 
 const optionRow = (selected: boolean, onClick: () => void, content: React.ReactNode, testId: string) => (
@@ -470,8 +496,8 @@ function AccountFieldRow({ account, onOpen, bad = false }: Readonly<{ account: A
 }
 
 function signedManualCents(adjustment: boolean, adjustTarget: boolean, cents: number, adjustBase: number, isExpense: boolean): number {
-  if (adjustment && adjustTarget) return Math.abs(cents) - adjustBase;
-  return isExpense ? -Math.abs(cents) : Math.abs(cents);
+  const typed = isExpense ? -Math.abs(cents) : Math.abs(cents);
+  return adjustment && adjustTarget ? typed - adjustBase : typed;
 }
 
 function adjustDeltaFor(adjustment: boolean, adjustTarget: boolean, cents: number | null, adjustBase: number, isExpense: boolean): number | null {
@@ -490,6 +516,7 @@ function manualBlockerFor(args: {
   startGateBlocking: string | undefined;
   futureOnBank: boolean;
   stagedOver?: string;
+  linkedBlock?: string;
   t: ReturnType<typeof useLang>['t'];
 }): [string, string] {
   const { t } = args;
@@ -497,6 +524,7 @@ function manualBlockerFor(args: {
   if (!args.merchant.trim()) return ['merchant', t('form.needName')];
   if (args.amountMissing) return ['amount', t('form.needAmount')];
   if (args.adjustNoop) return ['amount', t('txform.adjustNoop')];
+  if (args.linkedBlock) return ['amount', args.linkedBlock];
   if (!args.effectiveAccount) return ['account', t('form.needAccount')];
   if (args.futureOnBank) return ['date', t('txform.futureDate')];
   if (args.counterMissing) return ['counter', t('review.counterRequired')];
@@ -743,11 +771,17 @@ function useStagedReimbursements(args: {
   const [asked, setAsked] = useState(false);
   const active = args.extended && !args.adjustment;
   const allTxs = useSpaceTransactions(active);
-  const { linkMany } = useReimburseLinks(allTxs);
+  const { linkManyIn } = useReimburseLinks(allTxs);
   useEffect(() => {
     setStaged([]);
     setAsked(false);
   }, [args.resetKey]);
+  // a pick is sized in the currency it was made in: another currency lets the picks go, as a flipped sign does
+  const [pickedIn, setPickedIn] = useState(args.typed.currency);
+  if (pickedIn !== args.typed.currency) {
+    setPickedIn(args.typed.currency);
+    setStaged([]);
+  }
   const held = active ? staged : [];
   const cents = held.reduce((sum, link) => sum + link.cents, 0);
   const anchor = reimbAnchorFor(active, args.spaceId, args.typed, t('txform.addTitle'));
@@ -769,9 +803,9 @@ function useStagedReimbursements(args: {
     onSign: (expense: boolean) => {
       if (expense !== args.typed.isExpense) setStaged([]);
     },
-    write: (saved: SpaceTx) => {
-      if (held.length === 0) return;
-      linkMany(linkEntriesFor(saved, undefined, held));
+    /** inside the row's own set: a link never stands without its row, nor a row saved without the links it was given */
+    write: async (set: Repo, saved: SpaceTx) => {
+      if (held.length > 0) await linkManyIn(set, linkEntriesFor(saved, undefined, held));
     },
   };
 }
@@ -787,19 +821,83 @@ function loanOverNoteFor(
     isExpense: boolean;
     cents: number | null;
     date: string;
+    /** the payment's own currency: what it pays is converted into the loan's at its date */
+    currency: string;
     loan: (Parameters<typeof wouldOverpayCents>[0] & { name: string; currency: string }) | undefined;
     rows: readonly SpaceTx[] | undefined;
+    rates: RateBook;
   },
 ): string | undefined {
-  const { loan, cents, rows } = entry;
+  const { loan, cents, rows, rates } = entry;
   if (entry.editing || entry.adjustment || !entry.isExpense || !loan || !cents || !rows) return undefined;
-  const over = wouldOverpayCents(loan, { amountCents: -cents, date: entry.date }, rows);
+  const over = wouldOverpayCents(loan, { amountCents: -cents, date: entry.date, currency: entry.currency }, rows, rates);
   if (over <= 0) return undefined;
   return t('tx.loanWouldOverpay', {
     amount: fmtCents(over, loan.currency, lang),
     name: loan.name,
-    owed: fmtCents(loanOwedOf(loan, rows), loan.currency, lang),
+    owed: fmtCents(loanOwedOf(loan, rows, rates), loan.currency, lang),
   });
+}
+
+/** what the other side's field shows until the person types: the figure typed before, else the estimate */
+function legShownText(typedBefore: number | undefined, suggestion: CounterSuggestion | null, currency: string): string {
+  if (typedBefore !== undefined) return centsToInput(typedBefore, ',', currency);
+  return suggestion ? centsToInput(suggestion.cents, ',', currency) : '';
+}
+
+/** a hand-kept account on the other side kept in another currency: its leg is sized in that currency, by the estimate
+ *  at the payment's date or by what the person types here; with neither there is no leg until the amount is known */
+function useLegCounter(args: {
+  open: boolean;
+  tx: TransactionRow | undefined;
+  account: SpaceAccount | undefined;
+  adjustment: boolean;
+  cents: number | null;
+  currency: string;
+  date: string;
+}) {
+  const { t } = useLang();
+  const { store } = useData();
+  const rates = useRateBook();
+  const [text, setText] = useState<string | null>(null);
+  const { account } = args;
+  const legAccount = !args.adjustment && account?.source === 'manual' && account.type !== 'funding' && legInOtherCurrency(account, args.currency) ? account : undefined;
+  const txId = args.tx?.id;
+  const legOn = legAccount?.id;
+  const leg = useQuery(store, async () => (txId && legOn ? ((await mintOn(store, txId, { id: legOn })) ?? undefined) : undefined), [txId, legOn]);
+  useEffect(() => {
+    setText(null);
+  }, [args.open, txId, legAccount?.id]);
+  if (!legAccount) return { rates, counterCents: undefined, invalid: false, field: null };
+  const ownLeg = leg?.deleted === 0 && leg.accountId === legAccount.id && leg.currency === legAccount.currency ? leg : undefined;
+  const typedBefore = ownLeg && !ownLeg.fx ? Math.abs(ownLeg.amountCents) : undefined;
+  const suggestion = args.cents ? suggestCounter({ cents: args.cents, currency: args.currency }, legAccount.currency, args.date, rates) : null;
+  const typedNow = text === null ? null : fieldCents(text, legAccount.currency);
+  const invalid = text !== null && text.trim() !== '' && (typedNow === null || typedNow <= 0);
+  const counterCents = typedNow !== null && typedNow > 0 ? typedNow : typedBefore;
+  // a figure typed for the other side stays when the payment's amount changes: it is shown to be checked
+  const recheck = text === null && typedBefore !== undefined && !!args.tx && args.cents !== null && args.cents !== Math.abs(args.tx.amountCents);
+  const estimate = text === null && typedBefore === undefined && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null;
+  const field = (
+    <div className="flex flex-col gap-1 px-1" data-testid="txform-counter-amount">
+      <span className="text-[12px] font-medium text-ink-3">{t('txform.counterSide', { name: legAccount.name })}</span>
+      <CounterAmountField
+        testId="txform-counter-cents"
+        currency={legAccount.currency}
+        value={text ?? legShownText(typedBefore, suggestion, legAccount.currency)}
+        onValue={setText}
+        estimate={estimate}
+        noRate={!suggestion && counterCents === undefined}
+        invalid={invalid}
+      />
+      {recheck && (
+        <p className="text-[11px] leading-snug text-warning" data-testid="txform-counter-recheck">
+          {t('txform.counterRecheck', { name: legAccount.name })}
+        </p>
+      )}
+    </div>
+  );
+  return { rates, counterCents, invalid, field };
 }
 
 function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLinkReimb }: TxFormHost) {
@@ -813,7 +911,6 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const [eventId, setEventId] = useState<string | null>(null);
   const [eventOpen, setEventOpen] = useState(false);
   const [amount, setAmount] = useState('');
-  const [amountEntryMode, setAmountEntryMode] = useState<AmountEntryMode>('register');
   const [isExpense, setIsExpense] = useState(true);
   const [merchant, setMerchant] = useState('');
   const [date, setDate] = useState(localToday());
@@ -842,8 +939,10 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const baselineRef = useRef('');
   // the host stays up until the saved row's page is there: a second tap must not write the row again
   const saving = useRef(false);
+  const saveFailure = useWriteFailure('tx-save');
 
   const allAccounts = useSpaceAccounts();
+  const counterAccounts = useCounterAccounts();
   const accounts = useMemo(() => allAccounts?.filter((a) => !a.archived), [allAccounts]);
   // manual rows before the space's history start would vanish behind the display gate (arc 5)
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
@@ -890,8 +989,10 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const effectiveAccount = accountId ?? soleAccountId(writable.filter((a) => a.source === 'manual'));
   const selectedAccount = writable.find((a) => a.id === effectiveAccount);
   const { onBank, futureOnBank, canCount } = bankEntryFacts(selectedAccount, date);
-  const cents = parseCents(amount);
-  const linkedAccount = (accounts ?? []).find((a) => a.id === linkedAccountId);
+  // the entry's own currency until the accounts are read, so an edited amount is never shown in a currency it then leaves
+  const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? tx?.currency ?? 'EUR';
+  const cents = fieldCents(amount, formCurrency);
+  const { linkedAccount, bookedCounter } = counterSides(counterAccounts, linkedAccountId);
   // the counterparty's row may load after the seed: the category is derived, never stored ahead of it
   const followed = catFromCounter ? counterCat(linkedAccount, isExpense) : null;
   const catId = followed ?? pickedCatId;
@@ -901,16 +1002,18 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const ownStamp = accountStamp(selectedAccount?.type);
   const effectiveType = formEffectiveType(adjustment, ownStamp, catId, linkedAccount, isExpense);
   const startGateBlocking = blockingStartDate(space, date);
-  const adjustBase = selectedAccount?.balanceCents ?? 0;
+  const adjustBase = balanceWithout(selectedAccount, tx);
   const adjustDelta = adjustDeltaFor(adjustment, adjustTarget, cents, adjustBase, isExpense);
   const adjustNoop = adjustTarget && adjustDelta === 0;
   const counterMissing = movementCounterMissing(adjustment, catId, linkedAccountId);
   // #693: what the loan still owes reads its own rows too; only a new payment asks
-  const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (linkedAccount?.type === 'loan' || linkedAccount?.type === 'mortgage'));
-  const loanOverNote = loanOverNoteFor(t, lang, { editing: !!tx, adjustment, isExpense, cents, date, loan: linkedAccount, rows: loanRows });
+  const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (bookedCounter?.type === 'loan' || bookedCounter?.type === 'mortgage'));
+  const legCounter = useLegCounter({ open, tx, account: bookedCounter, adjustment, cents, currency: formCurrency, date });
+  const loanOverNote = loanOverNoteFor(t, lang, {
+    editing: !!tx, adjustment, isExpense, cents, date, currency: formCurrency, loan: bookedCounter, rows: loanRows, rates: legCounter.rates,
+  });
   const zeroCounts = landsOnBalance(adjustment, adjustTarget);
   const noAmount = amountMissing(cents, zeroCounts);
-  const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? 'EUR';
   const reimb = useStagedReimbursements({
     extended,
     adjustment,
@@ -920,13 +1023,23 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     typed: { accountId: effectiveAccount, date, cents, isExpense, currency: formCurrency, merchant, catId, cats: stagedCats },
     onOpen: onLinkReimb,
   });
+  const linkedBlock = linkedBlockFor(t, lang, {
+    linkedCents: totalReimbursedCents(tx ?? {}),
+    linkedCurrency: tx?.currency ?? formCurrency,
+    isExpense,
+    cents,
+    currency: formCurrency,
+  });
   const valid =
     isValidManualTx({ merchant, cents, zeroCounts, account: effectiveAccount, date, counterMissing, beforeStart: !!startGateBlocking, futureOnBank }) &&
     !adjustNoop &&
-    !reimb.over;
+    !reimb.over &&
+    !linkedBlock &&
+    !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({
     attempted, valid, merchant, amountMissing: noAmount, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
     stagedOver: reimb.over,
+    linkedBlock,
   });
 
   const save = (bank?: { link?: BankRowRef; apart?: string }) => {
@@ -936,12 +1049,11 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const rowId = tx?.id ?? repo.newId();
     // Q8: a stamped row naming a counterparty is a movement: the category is forced from the special account's own side
     const forcedCat = ownStamp && (linkedAccountId || catId === UNCATEGORIZED_ID) ? stampMovementSub(ownStamp, signed) : undefined;
-    applyManualBalanceDeltas(repo, spaceId, manualBalanceDeltas(accounts, tx, effectiveAccount, signed));
     const prevLinked = tx?.linkedAccountId ?? undefined;
     const nextLinked = (adjustment ? null : linkedAccountId) ?? undefined; // mirrors manualTxFields' write
-    void logActivity(store, repo, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
     // the form writes the raw row, not through writeTxTransform, so the mirror-mint lifecycle must ride here too
-    void (async () => {
+    const landed = saveFailure.run(async () => {
+      const stored = tx && !adjustment ? await store.get('transaction', rowId) : undefined;
       const fields = manualTxFields({
         tx,
         accountId: effectiveAccount,
@@ -953,40 +1065,42 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         catId: adjustment ? 'balanceAdjustment' : (forcedCat ?? catId),
         txType: effectiveType,
         stagedCats: adjustment ? null : stagedCats,
+        stored,
         linkedAccountId: adjustment ? null : linkedAccountId,
         recurringId: adjustment || !isExpense ? null : recurringId,
         ...(extended ? { story: { notes, eventId: adjustment ? null : eventId } } : {}),
       });
-      await repo.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
-      await linkSavedEntry(store, repo, spaceId, rowId, bank?.link);
-      reimb.write({ ...fields, id: rowId, spaceId, deleted: 0, needsReview: 0 } as unknown as SpaceTx);
-      if (prevLinked !== nextLinked) {
-        const { planMirrorChange } = await import('@/application/mirrorMint');
-        const plan = await planMirrorChange(
-          store,
-          {
-            id: rowId,
-            accountId: effectiveAccount,
-            amountCents: signed,
-            date,
-            currency: formCurrency,
-            merchant: merchant.trim(),
-            ...(tx?.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
-          },
-          prevLinked,
-          nextLinked,
-          tx?.transferPeerId,
-          undefined,
-        );
-        if (Object.hasOwn(plan.sourceFields, 'transferPeerId')) {
-          await repo.upsert('transaction', spaceId, rowId, { transferPeerId: (plan.sourceFields.transferPeerId ?? null) as never });
-        }
-        await plan.execute(repo);
-      }
-    })().catch(() => {
-      saving.current = false;
+      // the parts of an entry taken apart add up to it: a corrected amount is shared out over them as they stood
+      const resized = resizeSplits(tx?.splits, Math.abs(signed));
+      const legSource = {
+        id: rowId,
+        accountId: effectiveAccount,
+        amountCents: signed,
+        date,
+        currency: formCurrency,
+        merchant: merchant.trim(),
+        ...(tx?.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
+        rates: legCounter.rates,
+        ...(legCounter.counterCents === undefined ? {} : { counterCents: legCounter.counterCents }),
+      };
+      // the entry, its parts, its counter leg, its paid-back links, its bank row and its history line stand or fall
+      // together: a leg is never left without its payment, nor a payment without its leg, nor an unsaved entry told
+      await repo.atomic(async (set) => {
+        await set.upsert('transaction', spaceId, rowId, { ...fields, ...entryFieldsFor(onBank, tx, canCount && countIn, bank?.apart) });
+        if (resized) await writeTxTransform(set, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
+        // the leg first: a link to the bank's row then retires the entry's leg and mints the bank row's, never both
+        await followCounterLeg({ store: set.store, repo: set, spaceId }, legSource, { prev: prevLinked, next: nextLinked, peerId: tx?.transferPeerId });
+        // before the bank link, so the links move onto the bank's row with the rest of the entry's story
+        await reimb.write(set, { ...fields, id: rowId, spaceId, deleted: 0, needsReview: 0 } as unknown as SpaceTx);
+        await linkSavedEntry(set.store, set, spaceId, rowId, bank?.link);
+        await logActivity(set.store, set, spaceId, tx ? 'txEdit' : 'txAdd', merchant.trim());
+      });
     });
-    onSaved(rowId);
+    // the host leaves only once the set stands: a save that failed keeps the form as typed, its Add free again
+    void landed.then((saved) => {
+      if (saved) onSaved(rowId);
+      else saving.current = false;
+    });
   };
 
   // #179: until the seed effect stamps a baseline the form is not dirty: a ref set in an effect
@@ -1032,6 +1146,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const saveButton = (
     <>
       <FormBlockerNote show={blockerField === 'form'} text={blockerText} testId="txform-save-blocker" />
+      <WriteFailedNote show={saveFailure.failed} testId="txform-save-failed" className="pb-2" />
       <Button data-testid="txform-save" className="w-full" onClick={() => trySave()}>
         {tx ? t('action.save') : t('action.add')}
       </Button>
@@ -1058,9 +1173,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     </div>
   ) : (
         <>
-          <div className="flex gap-2">
+          <div className="flex items-start gap-2">
             {/* #327: halves own their corners so the inset focus ring follows the group's rounding */}
-            <div className="flex overflow-hidden rounded-input border border-line">
+            <div className="flex h-12 overflow-hidden rounded-input border border-line">
               <button
                 data-testid="txform-expense"
                 onClick={() => flipSign(true)}
@@ -1076,19 +1191,18 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
                 +
               </button>
             </div>
-            <input
-              data-testid="txform-amount"
+            <AmountInput
+              key={`${open}:${tx?.id ?? ''}`}
+              testId="txform-amount"
+              entry="register"
+              label={t('txform.amount')}
+              currency={formCurrency}
               value={amount}
-              onFocus={() => setAmountEntryMode(focusEntryMode(amount))}
-              onChange={(e) => {
-                const next = nextAmountEntry(amountEntryMode, amount, e.target.value);
-                setAmountEntryMode(next.mode);
-                setAmount(next.text);
-              }}
-              inputMode="decimal"
-              placeholder={`${t('txform.amount')} (EUR)`}
-              aria-invalid={attempted && noAmount}
-              className={`h-12 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && noAmount)}`}
+              onValue={setAmount}
+              placeholder={t('txform.amount')}
+              invalid={attempted && noAmount}
+              wrapClassName="min-w-0 flex-1"
+              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && noAmount)}`}
             />
           </div>
           <FormBlockerNote show={blockerField === 'amount'} text={blockerText} testId="txform-save-blocker" />
@@ -1162,11 +1276,16 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
               setAdjustTarget(false);
             }}
           />
+          {legCounter.field}
 
           <AdjustmentPanel
             show={adjustment && !!selectedAccount}
             adjustTarget={adjustTarget}
-            onMode={setAdjustTarget}
+            onMode={(target) => {
+              setAdjustTarget(target);
+              // the switch signs the balance to land on: it starts on the side the account is on
+              if (target) flipSign(adjustBase < 0);
+            }}
             adjustDelta={adjustDelta}
             adjustBase={adjustBase}
             currency={formCurrency}
@@ -1245,7 +1364,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
           id: tx?.id ?? 'new',
           label: merchant.trim() || undefined,
           catId,
-          cats: stagedCats ?? undefined,
+          cats: spreadAtAmount(stagedCats, catId, Math.abs(cents ?? 0)) ?? undefined,
           amountCents: Math.abs(cents ?? 0),
           linkedAccountId: linkedAccountId ?? undefined,
         }}
@@ -1421,7 +1540,7 @@ export function TxCreateScreen() {
     // #348: the picker is a history entry of its own: the form stays as typed beneath, and Back returns with nothing saved
     onLinkReimb: () => void navigate({ to: '/transactions/new', search: { ...search, link: '1' } }),
   });
-  const { guardedBack, sheet: discardSheet } = useDiscardGuard(form.dirty, () => window.history.back());
+  const { guardedBack, sheet: discardSheet } = useDiscardGuard(form.dirty);
   const linking = search.link === '1' && !!form.reimbAnchor;
   const router = useRouter();
   return (

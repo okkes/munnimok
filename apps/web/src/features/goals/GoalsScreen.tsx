@@ -1,3 +1,4 @@
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { ScrollRow } from '@/ui/ScrollRow';
 import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
@@ -9,6 +10,7 @@ import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
+import { useRateBook } from '@/application/fxBook';
 import { useGoalOps, useGoals } from '@/application/goals';
 import { parseLocalDate } from '@/application/planningModel';
 import { useSpaceAccounts } from '@/application/transactions';
@@ -16,7 +18,8 @@ import { localToday } from '@/application/recurring';
 import { goalOverview, goalProgress, monthsLeft, paceCentsPerPeriod, periodUnitKey, poolAccounts } from '@/domain/goals';
 import type { GoalRow, SpaceRow } from '@/db/types';
 import type { SpaceAccount } from '@/db/joined';
-import { parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { HelpButton } from '@/features/help/HelpButton';
 import { IntroCard } from '@/features/help/IntroCard';
@@ -49,6 +52,10 @@ export const GOAL_PICTURES = [
 export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow | 'new' | null; onClose: () => void }>) {
   const { t } = useLang();
   const ops = useGoalOps();
+  const { store, spaceId } = useData();
+  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
+  // a goal's target is kept in its space's currency
+  const currency = space?.currency ?? 'EUR';
   const editing = initial !== 'new' && initial !== null ? initial : null;
   const [name, setName] = useState('');
   const [icon, setIcon] = useState<string>(GOAL_ICONS[0]);
@@ -59,17 +66,18 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const [confirmDelete, setConfirmDelete] = useState(false);
   // #195: tappable — an invalid tap names the blocker
   const [attempted, setAttempted] = useState(false);
+  const once = useSingleFlight();
 
   useEffect(() => {
     setName(editing?.name ?? '');
     setIcon(editing?.icon ?? GOAL_ICONS[0]);
     setIconQuery('');
     setPicture(editing?.picture ?? null);
-    setTarget(editing?.targetCents ? (editing.targetCents / 100).toFixed(2) : '');
+    setTarget(editing?.targetCents ? centsToInput(editing.targetCents, '.', currency) : '');
     setTargetDate(editing?.targetDate ?? '');
     setConfirmDelete(false);
     setAttempted(false);
-  }, [initial, editing]);
+  }, [initial, editing, currency]);
 
   const uploadRef = useRef<HTMLInputElement>(null);
   const webcamDoor = useWebcamDoor();
@@ -82,12 +90,12 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => uploadRef.current?.click(), name.trim());
 
-  const targetCents = parseCents(target);
+  const targetCents = parseCents(target, currency);
   const nameMissing = name.trim().length === 0;
   const amountMissing = targetCents === null || targetCents <= 0;
   const valid = !nameMissing && !amountMissing;
 
-  const save = async () => {
+  const save = () => once(async () => {
     if (!valid || targetCents === null) return;
     await ops.save(editing?.id ?? null, {
       name: name.trim(),
@@ -100,7 +108,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
       archived: editing?.archived ?? 0,
     });
     onClose();
-  };
+  });
 
   const removeGoal = async () => {
     if (!editing) return;
@@ -115,7 +123,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const dirty =
     initial !== null &&
     (name !== (editing?.name ?? '') ||
-      target !== (editing?.targetCents ? (editing.targetCents / 100).toFixed(2) : '') ||
+      target !== (editing?.targetCents ? centsToInput(editing.targetCents, '.', currency) : '') ||
       targetDate !== (editing?.targetDate ?? ''));
 
   return (
@@ -187,7 +195,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
           data-testid="goalform-target"
           value={target}
           onValue={setTarget}
-          placeholder="0.00"
+          placeholder={amountPlaceholder(currency, '.')}
           aria-invalid={attempted && amountMissing}
           className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && amountMissing)}`}
         />
@@ -320,7 +328,8 @@ export function GoalsScreen() {
   const money = (cents: number) => fmt(cents, currency);
   // #530: the savings, what each goal holds and what is still to go hide with the sensitive figures; targets and paces stay
   const balance = (cents: number) => fmtSensitive(cents, currency);
-  const overview = goalOverview(goals ?? [], accounts ?? [], space);
+  const book = useRateBook();
+  const overview = goalOverview(goals ?? [], accounts ?? [], { currency, book }, space);
   const negative = overview.unallocatedCents < 0;
   const today = localToday();
   // #368: which savings accounts feed the goals — the row is read FRESH
@@ -370,11 +379,13 @@ export function GoalsScreen() {
                 <div key={key} data-testid={`goals-overview-${key.slice('goals.'.length)}`}>
                   <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t(key)}</div>
                   <div className="mt-0.5 font-mono text-[15px] font-semibold" style={{ color }}>
-                    {balance(cents)}
+                    {/* what is allocated is the space's own money; the pool's figures hold the converted balances */}
+                    {markEstimated(balance(cents), overview.estimated && key !== 'goals.allocated')}
                   </div>
                 </div>
               ))}
             </div>
+            <NotCountedNote count={overview.missing.length} testId="goals-not-counted" className="mt-2" />
             {negative && (
               <p className="mt-3 flex items-center gap-1.5 text-[12px] text-negative" data-testid="goals-negative-note">
                 <Icon name="alert-circle-outline" size={14} />

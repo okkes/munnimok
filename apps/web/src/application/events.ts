@@ -10,7 +10,11 @@ import { logActivity, logRowActivity } from './activity';
 import { followEvents } from './eventFollow';
 import { dropUnlinkedScopes, eventLinks, eventsOfSpace, removeEventFromSpace, saveEvent, shareEvent, unlinkEventsOfSpace } from './eventStore';
 import type { EventFields } from './eventStore';
-import type { EventRow, EventSpaceRow, EventTxRow, TransactionRow } from '@/db/types';
+import { readSpaceNames, spaceNameIn } from './spaceNames';
+import type { EventSpaceName, SpaceName } from './spaceNames';
+import type { EventRow, EventTxRow, TransactionRow } from '@/db/types';
+
+export type { EventSpaceName } from './spaceNames';
 
 export function useEvents(): EventRow[] | undefined {
   const { store, spaceId } = useData();
@@ -27,21 +31,6 @@ export function useEvents(): EventRow[] | undefined {
   );
 }
 
-export interface EventSpaceName {
-  spaceId: string;
-  /** the space's own name where this device holds it, else the name the link was written with */
-  name?: string;
-}
-
-async function spaceNamesOf(store: StorageBackend, links: readonly EventSpaceRow[]): Promise<EventSpaceName[]> {
-  const out: EventSpaceName[] = [];
-  for (const link of links) {
-    const held = await store.get('space', link.linkedSpaceId);
-    out.push({ spaceId: link.linkedSpaceId, name: held?.deleted === 0 ? held.name : link.spaceName });
-  }
-  return out;
-}
-
 const byName = (a: EventSpaceName, b: EventSpaceName): number => (a.name ?? '').localeCompare(b.name ?? '');
 
 /** the spaces an event is in, the one it is looked at from first */
@@ -50,11 +39,19 @@ export function useEventSpaces(eventId: string): EventSpaceName[] | undefined {
   return useQuery(
     store,
     async () => {
-      const names = await spaceNamesOf(store, await eventLinks(store, eventId));
+      const names = await readSpaceNames(store, await eventLinks(store, eventId));
       return [...names.filter((n) => n.spaceId === spaceId), ...names.filter((n) => n.spaceId !== spaceId).sort(byName)];
     },
     [eventId, spaceId],
   );
+}
+
+/** the name of one of an event's spaces, by space id: loading until the event's spaces are read, unless an earlier read
+ *  this session named it */
+export function useEventSpaceName(eventId: string): (spaceId: string) => SpaceName {
+  const { store } = useData();
+  const read = useEventSpaces(eventId);
+  return (spaceId) => spaceNameIn(store, read, spaceId);
 }
 
 /** per event of this space, the other spaces it is in */
@@ -66,7 +63,7 @@ export function useEventsElsewhere(): ReadonlyMap<string, EventSpaceName[]> | un
       const out = new Map<string, EventSpaceName[]>();
       for (const event of await eventsOfSpace(store, spaceId)) {
         const others = (await eventLinks(store, event.id)).filter((link) => link.linkedSpaceId !== spaceId);
-        if (others.length > 0) out.set(event.id, (await spaceNamesOf(store, others)).sort(byName));
+        if (others.length > 0) out.set(event.id, (await readSpaceNames(store, others)).sort(byName));
       }
       return out;
     },
@@ -107,7 +104,9 @@ export function useEventsHolding(tx: TransactionRow | undefined): ReadonlyMap<st
   const elsewhere = useEventsElsewhere();
   return useMemo(() => {
     const out = new Map<string, string | undefined>();
-    if (tx?.deleted !== 0 || !shared) return out;
+    // the names are read apart from the claims: no holder is listed before both are in, or a space with a name would
+    // be called "another space" first
+    if (tx?.deleted !== 0 || !shared || !elsewhere) return out;
     for (const [eventId, claims] of shared) {
       const units = unitsOf(tx).filter((unit) => unit.eventId !== eventId);
       const holder = units.map((unit) => heldElsewhere(claims, spaceId, tx.id, unit, Math.abs(tx.amountCents))).find((claim) => !!claim);

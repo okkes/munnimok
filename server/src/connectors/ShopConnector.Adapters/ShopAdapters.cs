@@ -13,9 +13,14 @@ namespace ShopConnector.Adapters;
 /// providers are code, not rows: the registry is built at startup from this and refuses to boot on a bad manifest
 public static class ShopAdapters
 {
-    /// the mocks register in every environment on purpose: only they can be exercised end to end without an account
+    /// with the stand-ins: only they can be exercised end to end without an account
     public static IReadOnlyList<IProviderAdapter> All(ShopAdapterOptions? options = null, TimeProvider? time = null) =>
         [.. Real(options, time), .. MockStoreAdapters.All(options?.Mock, time)];
+
+    /// what a host registers: the stand-ins accept any sign-in and hand out made-up records, so they are added only where
+    /// the environment's settings ask for them
+    public static IReadOnlyList<IProviderAdapter> Hosted(bool standIns, ShopAdapterOptions? options = null, TimeProvider? time = null) =>
+        standIns ? All(options, time) : Real(options, time);
 
     public static IReadOnlyList<IProviderAdapter> Real(
         ShopAdapterOptions? options = null, TimeProvider? time = null)

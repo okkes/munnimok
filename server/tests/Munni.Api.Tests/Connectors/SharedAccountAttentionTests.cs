@@ -67,8 +67,8 @@ public class SharedAccountAttentionTests(ConnectorApiFactory factory) : IClassFi
         await ingest.IngestAsync(fetch, "transaction", [Payment($"acc_{sub}", reference)], CancellationToken.None);
     }
 
-    private void SessionEnds(string sub) =>
-        factory.Write(db => db.ConnectorSessions.Single(s => s.Id == $"ses-{sub}").State = "needs_reauth");
+    private void SessionEnds(string sub, string state = "needs_reauth") =>
+        factory.Write(db => db.ConnectorSessions.Single(s => s.Id == $"ses-{sub}").State = state);
 
     private static async Task SpaceAsync(HttpClient owner, string spaceId)
     {
@@ -118,6 +118,16 @@ public class SharedAccountAttentionTests(ConnectorApiFactory factory) : IClassFi
         // the holder's own head says the same; a space that is no feed carries no word at all
         Assert.Single((await FeedHeadAsync(home.Holder, home.FeedId)).Attention!);
         Assert.Null((await FeedHeadAsync(home.Reader, home.SpaceId)).Attention);
+    }
+
+    [Fact]
+    public async Task A_connection_the_bank_blocked_fetches_nothing_so_the_reader_is_told()
+    {
+        var home = await HouseholdAsync("blocked", "NL00TEST0000001007");
+
+        SessionEnds("attention-holder-blocked", "blocked");
+
+        Assert.Equal(home.AccountId, Assert.Single((await FeedHeadAsync(home.Reader, home.FeedId)).Attention!).AccountId);
     }
 
     [Fact]

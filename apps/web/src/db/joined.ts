@@ -1,8 +1,13 @@
 import { countsInBalance } from '@/domain/entryMatch';
-import { txMetaId } from '@/domain/feedIds';
+import { isOwnMint, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { isIncomeBuiltin, isIncomeFamily } from '@/domain/categories';
 import { accountStamp } from '@/domain/txType';
 import { deriveTxType } from '@/domain/txDerive';
+import { containerLinkFields } from '@/domain/splits';
+import { inAccountCurrency, shownBalanceCents } from '@/domain/manualBalance';
+// here with this file and never asked for inside a write: a browser ends a storage transaction while a file is fetched.
+// The two files name each other, and only inside functions
+import { legRates, planMirrorChange } from '@/application/mirrorMint';
 import type { StorageBackend } from './backend';
 import type { Repo } from './repo';
 import type { AccountLinkRow, AccountRow, AccountType, TransactionRow, TxMetaRow, TxSplitCat, TxType, TxView } from './types';
@@ -173,7 +178,8 @@ export const isShownRow = (row: Pick<TransactionRow, 'deleted' | 'replacedBy'>):
 /** per merged account, the account its rows read as in one space */
 export type AccountFolds = ReadonlyMap<string, string>;
 
-const FOLD_DEPTH = 8;
+/** merges on end a reader follows: A folded into B, B into C */
+export const FOLD_DEPTH = 8;
 
 /** a merged account reads as the furthest account its merges lead to that the space shows; one whose staying account
  *  the space does not show stays itself there */
@@ -214,33 +220,66 @@ const asFolded = <T extends Pick<TransactionRow, 'accountId'>>(row: T, folds: Ac
   return target ? { ...row, accountId: target } : row;
 };
 
+export interface SpaceRows {
+  own: TransactionRow[];
+  /** per link that shows an account, the rows it reads: its own account's and those folded into it */
+  linked: { link: AccountLinkRow; rows: TransactionRow[] }[];
+}
+
+/** a record another source's record replaced is hidden only where that record is read too: a space that does not show
+ *  the account a merge folded into keeps its own record of the payment */
+async function replacedInSight(store: StorageBackend, spaceId: string, links: readonly AccountLinkRow[], folds: AccountFolds, read: readonly TransactionRow[]): Promise<Set<string>> {
+  const replaced = read.filter((row) => !!row.replacedBy);
+  if (replaced.length === 0) return new Set();
+  const known = new Map(read.map((row) => [row.id, row]));
+  const elsewhere = [...new Set(replaced.map((row) => row.replacedBy!))].filter((id) => !known.has(id));
+  for (const row of elsewhere.length > 0 ? await store.getMany('transaction', elsewhere) : []) known.set(row.id, row);
+  const readHere = (row: TransactionRow | undefined): boolean =>
+    !!row && (row.spaceId === spaceId || links.some((link) => link.feedSpaceId === row.spaceId && readsThrough(row, link, folds)));
+  return new Set(replaced.filter((row) => readHere(known.get(row.replacedBy!))).map((row) => row.id));
+}
+
+/** the live rows a space reads, a replaced one left out where its replacement is read as well; funding accounts'
+ *  rows never enter a list, yet a record they replaced stays replaced */
+async function spaceRows(store: StorageBackend, spaceId: string, links: readonly AccountLinkRow[], folds: AccountFolds, funding: ReadonlySet<string>): Promise<SpaceRows> {
+  const own = (await store.bySpace('transaction', spaceId)).filter((row) => row.deleted === 0);
+  const feeds = new Map<string, TransactionRow[]>();
+  for (const feed of new Set(links.map((link) => link.feedSpaceId))) feeds.set(feed, (await store.bySpace('transaction', feed)).filter((row) => row.deleted === 0));
+  const linked = links.map((link) => ({ link, rows: (feeds.get(link.feedSpaceId) ?? []).filter((row) => readsThrough(row, link, folds)) }));
+  const hidden = await replacedInSight(store, spaceId, links, folds, [...own, ...linked.flatMap(({ rows }) => rows)]);
+  const shown = (row: TransactionRow): boolean => !hidden.has(row.id);
+  return {
+    own: own.filter(shown),
+    linked: linked.filter(({ link }) => !funding.has(link.accountId)).map(({ link, rows }) => ({ link, rows: rows.filter(shown) })),
+  };
+}
+
+/** the rows a space reads as its lists do, every date gate and funding account still in: for a reader that pairs or
+ *  counts the stored rows itself, so it meets the same records the person sees */
+export async function spaceReadRows(store: StorageBackend, spaceId: string): Promise<SpaceRows & { folds: AccountFolds }> {
+  const links = await spaceAccountLinks(store, spaceId);
+  const folds = await accountFolds(store, links);
+  return { ...(await spaceRows(store, spaceId, links, folds, new Set())), folds };
+}
+
 export async function visibleTransactions(store: StorageBackend, spaceId: string): Promise<SpaceTx[]> {
-  const [own, links, metas, space] = await Promise.all([
-    store.bySpace('transaction', spaceId),
-    spaceAccountLinks(store, spaceId),
-    store.bySpace('txMeta', spaceId),
-    store.get('space', spaceId),
-  ]);
+  const [links, metas, space] = await Promise.all([spaceAccountLinks(store, spaceId), store.bySpace('txMeta', spaceId), store.get('space', spaceId)]);
   // the space's own rows respect the history start too: stored in full, filtered at display like attached feed rows
   const startGate = space?.historyStartDate;
   const facts = await accountFacts(store, spaceId, links);
   const folds = await accountFolds(store, links);
   const { funding } = facts;
+  const { own, linked } = await spaceRows(store, spaceId, links, folds, funding);
   // #152: funding accounts complete the counterparty picture; their transactions never enter the space's lists
-  const ownRows = own.filter(
-    (t) => isShownRow(t) && !funding.has(t.accountId) && (!startGate || t.date >= startGate),
-  );
+  const ownRows = own.filter((t) => !funding.has(t.accountId) && (!startGate || t.date >= startGate));
   const metaByTx = new Map(metas.filter((m) => m.deleted === 0).map((m) => [m.txId, m]));
 
   const out: SpaceTx[] = ownRows.map((t) => deriveViewTypes({ ...t }, facts));
-  for (const link of links) {
-    if (funding.has(link.accountId)) continue;
+  for (const { link, rows } of linked) {
     // #259: a link without its own gate (the server's connect-time mirror op carries none) falls back to the space start date,
     // so the setting governs on every device
     const gate = link.historyFrom ?? startGate;
-    const feedTxs = (await store.bySpace('transaction', link.feedSpaceId)).filter(
-      (t) => isShownRow(t) && readsThrough(t, link, folds) && (!gate || t.date >= gate),
-    );
+    const feedTxs = rows.filter((t) => !gate || t.date >= gate);
     for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(asFolded(raw, folds), metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
   }
   return foldEntries(out);
@@ -249,32 +288,43 @@ export async function visibleTransactions(store: StorageBackend, spaceId: string
 // date gates lifted: recurring detection needs pre-start charges (yearly subscriptions) that the display gate hides
 // deletion and attachment rules still apply; the extra rows are pattern evidence, never in the space's lists
 export async function historyTransactions(store: StorageBackend, spaceId: string): Promise<SpaceTx[]> {
-  const [own, links, metas] = await Promise.all([
-    store.bySpace('transaction', spaceId),
-    spaceAccountLinks(store, spaceId),
-    store.bySpace('txMeta', spaceId),
-  ]);
+  const [links, metas] = await Promise.all([spaceAccountLinks(store, spaceId), store.bySpace('txMeta', spaceId)]);
   const facts = await accountFacts(store, spaceId, links);
   const folds = await accountFolds(store, links);
   const { funding } = facts;
+  const { own, linked } = await spaceRows(store, spaceId, links, folds, funding);
   const metaByTx = new Map(metas.filter((m) => m.deleted === 0).map((m) => [m.txId, m]));
-  const out: SpaceTx[] = own
-    .filter((t) => isShownRow(t) && !funding.has(t.accountId))
-    .map((t) => deriveViewTypes({ ...t }, facts));
-  for (const link of links) {
-    if (funding.has(link.accountId)) continue;
-    const feedTxs = (await store.bySpace('transaction', link.feedSpaceId)).filter((t) => isShownRow(t) && readsThrough(t, link, folds));
-    for (const raw of feedTxs) out.push(deriveViewTypes(joinTx(asFolded(raw, folds), metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
+  const out: SpaceTx[] = own.filter((t) => !funding.has(t.accountId)).map((t) => deriveViewTypes({ ...t }, facts));
+  for (const { link, rows } of linked) {
+    for (const raw of rows) out.push(deriveViewTypes(joinTx(asFolded(raw, folds), metaByTx.get(raw.id), spaceId, link.feedSpaceId), facts));
   }
   return foldEntries(out);
 }
 
 export interface SpaceAccount extends AccountRow {
   link?: AccountLinkRow;
+  /** #815: the space neither owns nor attached it: a movement may name it as its other side, and nothing is booked on
+   *  it from that space */
+  outside?: true;
   /** #547: what this space's own entries add on top of the bank's balance; absent when none count */
   entriesCents?: number;
   /** #547: the balance as the bank (or the statement) gives it, when entries count on top of it */
   bankBalanceCents?: number;
+}
+
+/** the rows a hand-kept account's balance reads: an account of this space keeps them here, one attached from elsewhere
+ *  (a bank account taken over by hand) may hold them in any space */
+async function manualRowsFor(store: StorageBackend, spaceId: string, accounts: readonly AccountRow[], spaceRows: () => Promise<TransactionRow[]>): Promise<TransactionRow[]> {
+  const manual = accounts.filter((a) => a.source === 'manual');
+  if (manual.length === 0) return [];
+  return manual.some((a) => a.spaceId !== spaceId) ? store.allRows('transaction') : spaceRows();
+}
+
+/** a hand-kept account as it stands: its opening plus its own rows, never the stored total */
+export async function withManualBalance<A extends AccountRow>(store: StorageBackend, account: A): Promise<A> {
+  if (account.source !== 'manual') return account;
+  const rows = await manualRowsFor(store, account.spaceId, [account], () => store.bySpace('transaction', account.spaceId));
+  return { ...account, balanceCents: shownBalanceCents(account, rows) };
 }
 
 // #547: entries change the balance only inside this space: bank number + counting entries, in the join, never stored
@@ -282,7 +332,7 @@ async function withEntries(store: StorageBackend, account: SpaceAccount, entries
   if (account.source === 'manual') return account;
   let cents = 0;
   for (const entry of entries) {
-    if (entry.accountId !== account.id) continue;
+    if (entry.accountId !== account.id || !inAccountCurrency(account, entry)) continue;
     const linked = entry.bankTxId ? await store.get('transaction', entry.bankTxId) : undefined;
     // a link to a row that is gone is no link
     if (countsInBalance(entry, account, linked?.deleted === 0 ? linked : null)) cents += entry.amountCents;
@@ -302,9 +352,12 @@ export async function visibleAccounts(store: StorageBackend, spaceId: string): P
       out.push({ ...account, name: link.displayName || account.name, type: linkEffectiveType(link, account), link });
     }
   }
-  const entries = (await store.bySpace('transaction', spaceId)).filter((row) => row.deleted === 0 && row.inBalance === 1 && !!row.enteredAt);
-  if (entries.length === 0) return out;
-  return Promise.all(out.map((account) => withEntries(store, account, entries)));
+  const spaceRows = await store.bySpace('transaction', spaceId);
+  const manualRows = await manualRowsFor(store, spaceId, out, async () => spaceRows);
+  const shown = manualRows.length === 0 ? out : out.map((account) => ({ ...account, balanceCents: shownBalanceCents(account, manualRows) }));
+  const entries = spaceRows.filter((row) => row.deleted === 0 && row.inBalance === 1 && !!row.enteredAt);
+  if (entries.length === 0) return shown;
+  return Promise.all(shown.map((account) => withEntries(store, account, entries)));
 }
 
 /** #545: visibleAccounts' name and type for an attached account; a row the space does not attach keeps its own */
@@ -313,9 +366,11 @@ export async function asSpaceAccount(
   spaceId: string,
   account: AccountRow | undefined,
 ): Promise<SpaceAccount | undefined> {
-  if (!account || account.spaceId === spaceId) return account;
+  if (!account) return account;
+  const shown = await withManualBalance(store, account);
+  if (account.spaceId === spaceId) return shown;
   const link = (await spaceAccountLinks(store, spaceId)).find((l) => l.accountId === account.id);
-  return link ? { ...account, name: link.displayName || account.name, type: linkEffectiveType(link, account), link } : account;
+  return link ? { ...shown, name: link.displayName || account.name, type: linkEffectiveType(link, account), link } : { ...shown, outside: true };
 }
 
 export type TxTransformFields = Partial<
@@ -351,46 +406,46 @@ const mergedField = <K extends 'linkedAccountId' | 'transferPeerId' | 'loanCount
   key: K,
 ): TransactionRow[K] => (feed ? (meta?.[key] as TransactionRow[K]) : raw[key]);
 
+async function storedRowLink(repo: Repo, tx: TransformTx): Promise<Pick<TransactionRow, 'linkedAccountId' | 'transferPeerId'>> {
+  const raw = await repo.store.get('transaction', tx.id);
+  if (!raw) return {};
+  const feed = !!tx.feedSpaceId;
+  const meta = feed ? await repo.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
+  return { linkedAccountId: mergedField(feed, raw, meta, 'linkedAccountId'), transferPeerId: mergedField(feed, raw, meta, 'transferPeerId') };
+}
+
 // planned off fresh merged state: the caller's snapshot may hold a stale transferPeerId or miss a just-written loanCounted
-// a loanCounted in the SAME write gates this link's mint (match sheet's count-it-in chip): fields overlay the stored value
+// a loanCounted in the SAME write gates this link's mint (match sheet's count-it-in chip): fields overlay the stored value.
+// Only the account on the other side moves a leg: a reimbursement never changes a balance, so it leaves the leg alone
 async function planLinkChange(
   repo: Repo,
   tx: TransformTx,
   fields: TxTransformFields,
 ): Promise<{ sourceFields: object; execute: (repo: Repo) => Promise<void> } | null> {
-  const { loanLetsGo, planMirrorChange } = await import('@/application/mirrorMint');
-  const { mirrorTxId } = await import('@/domain/feedIds');
   const raw = await repo.store.get('transaction', tx.id);
   if (!raw) return null;
   const feed = !!tx.feedSpaceId;
   const meta = feed ? await repo.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
-  const stored = { linked: mergedField(feed, raw, meta, 'linkedAccountId') ?? undefined, paidBack: mergedField(feed, raw, meta, 'reimbursements') ?? undefined };
-  const next = {
-    linked: Object.hasOwn(fields, 'linkedAccountId') ? (fields.linkedAccountId ?? undefined) : stored.linked,
-    paidBack: Object.hasOwn(fields, 'reimbursements') ? (fields.reimbursements ?? undefined) : stored.paidBack,
-  };
-  const letsGo = (side: typeof stored) => loanLetsGo(repo.store, side.linked, { amountCents: raw.amountCents, reimbursements: side.paidBack });
+  const from = mergedField(feed, raw, meta, 'linkedAccountId') ?? undefined;
   const peerId = mergedField(feed, raw, meta, 'transferPeerId') ?? undefined;
-  const [wasGone, goes] = [await letsGo(stored), await letsGo(next)];
-  const moved = stored.linked !== next.linked || wasGone !== goes;
-  if (!moved && !Object.hasOwn(fields, 'linkedAccountId')) return null;
-  // a leg the person asked for on a paid-back payment is still munni's own: whatever moves next retires it
-  const from = wasGone && peerId !== mirrorTxId(tx.id) ? undefined : stored.linked;
   const loanCounted = Object.hasOwn(fields, 'loanCounted') ? fields.loanCounted : mergedField(feed, raw, meta, 'loanCounted');
+  const rates = await legRates(repo.store);
   return planMirrorChange(
     repo.store,
     {
       id: tx.id,
+      spaceId: tx.spaceId,
       accountId: raw.accountId,
       amountCents: raw.amountCents,
       date: raw.date,
       time: raw.time,
       currency: raw.currency,
       merchant: raw.merchant,
+      rates,
       ...(loanCounted === 1 ? { loanCounted: 1 as const } : {}),
     },
     from,
-    moved && goes ? undefined : next.linked,
+    fields.linkedAccountId ?? undefined,
     peerId,
     Object.hasOwn(fields, 'transferPeerId') ? (fields.transferPeerId ?? null) : undefined,
   ).catch(() => null);
@@ -403,40 +458,46 @@ async function planPartLinkChanges(
   tx: TransformTx,
   fields: TxTransformFields,
 ): Promise<{ splits: TxTransformFields['splits']; plans: Array<{ execute: (repo: Repo) => Promise<void> }> } | null> {
-  const nextParts = fields.splits;
-  if (!nextParts) return null; // clearing splits: row-level linking owns any cleanup
+  // clearing the parts retires their legs here; one retired before (a carry put back) is found gone and left alone
+  const clearing = fields.splits === null;
+  const nextParts = clearing ? [] : fields.splits;
+  if (!nextParts) return null;
   const raw = await repo.store.get('transaction', tx.id);
   if (!raw) return null;
   const feed = !!tx.feedSpaceId;
   const meta = feed ? await repo.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
   const prevParts = (feed ? meta?.splits : raw.splits) ?? [];
   const prevById = new Map(prevParts.filter((p) => p.id).map((p) => [p.id!, p]));
-  const { planMirrorChange } = await import('@/application/mirrorMint');
-  const { partMirrorSourceId, mirrorTxId } = await import('@/domain/feedIds');
   const sign = raw.amountCents < 0 ? -1 : 1;
   const plans: Array<{ execute: (repo: Repo) => Promise<void> }> = [];
   const adjusted = [...nextParts];
+  const rates = await legRates(repo.store);
 
   const planFor: PartPlanner = async (partId, magnitude, prevLinked, nextLinked, currentPeer, incomingPeer) =>
     planMirrorChange(
       repo.store,
       {
         id: partMirrorSourceId(tx.id, partId),
+        spaceId: tx.spaceId,
         accountId: raw.accountId,
         amountCents: sign * Math.abs(magnitude),
         date: raw.date,
         time: raw.time,
         currency: raw.currency,
         merchant: raw.merchant,
+        rates,
       },
       prevLinked,
       nextLinked,
       currentPeer,
       incomingPeer,
     ).catch(() => null);
-  const ownPartMid = (partId: string) => mirrorTxId(partMirrorSourceId(tx.id, partId));
+  // munni's own entry for the part, on the account it named before or the one it names now
+  const ownsPeer: OwnsPartPeer = (part, prev) =>
+    [prev?.linkedAccountId, part.linkedAccountId].some((accountId) => isOwnMint(part.transferPeerId, partMirrorSourceId(tx.id, part.id!), accountId));
 
-  await diffPartPlans(nextParts, prevById, planFor, ownPartMid, adjusted, plans);
+  await diffPartPlans(nextParts, prevById, planFor, ownsPeer, adjusted, plans);
+  if (clearing) return plans.length ? { splits: fields.splits, plans } : null;
   return plans.length || adjusted.some((p, i) => p !== nextParts[i]) ? { splits: adjusted, plans } : null;
 }
 
@@ -450,6 +511,7 @@ type PartPlanner = (
 ) => Promise<{ sourceFields: { transferPeerId?: string | null }; execute: (repo: Repo) => Promise<void> } | null>;
 
 type PartRow = NonNullable<TxTransformFields['splits']>[number];
+type OwnsPartPeer = (part: PartRow, prev: PartRow | undefined) => boolean;
 type MirrorExec = { execute: (repo: Repo) => Promise<void> };
 
 // a part arriving with a FOREIGN transferPeerId (the fold's relocated pick-existing link, #228) is a picked real row:
@@ -458,7 +520,7 @@ async function planOnePartDiff(
   part: PartRow,
   prev: PartRow | undefined,
   planFor: PartPlanner,
-  ownPartMid: (partId: string) => string,
+  ownsPeer: OwnsPartPeer,
 ): Promise<{ adjusted: PartRow; plans: MirrorExec[] }> {
   const plans: MirrorExec[] = [];
   let out = part;
@@ -466,7 +528,7 @@ async function planOnePartDiff(
   const magnitudeMoved = !!prev && !!part.linkedAccountId && prev.amountCents !== part.amountCents;
   if (linkMoved || magnitudeMoved) {
     const incoming =
-      linkMoved && part.transferPeerId && part.transferPeerId !== ownPartMid(part.id!) ? part.transferPeerId : undefined;
+      linkMoved && part.transferPeerId && !ownsPeer(part, prev) ? part.transferPeerId : undefined;
     const plan = await planFor(part.id!, part.amountCents, prev?.linkedAccountId, part.linkedAccountId, prev?.transferPeerId, incoming);
     if (plan) {
       if (!incoming && Object.hasOwn(plan.sourceFields, 'transferPeerId')) {
@@ -482,7 +544,7 @@ async function diffPartPlans(
   nextParts: NonNullable<TxTransformFields['splits']>,
   prevById: Map<string, PartRow>,
   planFor: PartPlanner,
-  ownPartMid: (partId: string) => string,
+  ownsPeer: OwnsPartPeer,
   adjusted: NonNullable<TxTransformFields['splits']>,
   plans: MirrorExec[],
 ): Promise<void> {
@@ -490,7 +552,7 @@ async function diffPartPlans(
     if (!part.id) continue;
     const prev = prevById.get(part.id);
     prevById.delete(part.id);
-    const diff = await planOnePartDiff(part, prev, planFor, ownPartMid);
+    const diff = await planOnePartDiff(part, prev, planFor, ownsPeer);
     adjusted[index] = diff.adjusted;
     plans.push(...diff.plans);
   }
@@ -505,29 +567,32 @@ async function diffPartPlans(
 
 // single write path for transformation edits: feed rows get their overlay (deterministic id), own rows write in place
 // mirror minting lives here: every linkedAccountId writer mints or retires the manual counter leg once, per row and per part
-export async function writeTxTransform(repo: Repo, tx: TransformTx, fields: TxTransformFields): Promise<void> {
-  const plan =
-    Object.hasOwn(fields, 'linkedAccountId') || Object.hasOwn(fields, 'reimbursements') ? await planLinkChange(repo, tx, fields) : null;
+export async function writeTxTransform(repo: Repo, tx: TransformTx, given: TxTransformFields): Promise<void> {
+  // judged off the stored row: the caller's snapshot may miss a link another device wrote
+  const fields = given.splits?.length ? containerLinkFields(given, await storedRowLink(repo, tx)) : given;
+  const plan = Object.hasOwn(fields, 'linkedAccountId') ? await planLinkChange(repo, tx, fields) : null;
   const partPlan = Object.hasOwn(fields, 'splits') ? await planPartLinkChanges(repo, tx, fields) : null;
   // a pick-existing peer in `fields` outranks the plan's own idea
   let write: TxTransformFields =
     plan && !Object.hasOwn(fields, 'transferPeerId') ? { ...fields, ...(plan.sourceFields as TxTransformFields) } : fields;
   if (partPlan) write = { ...write, splits: partPlan.splits };
 
-  if (!tx.feedSpaceId) {
-    await repo.upsert('transaction', tx.spaceId, tx.id, write);
-  } else {
-    const metaId = txMetaId(tx.spaceId, tx.id);
-    // only a first write brings the caller's review flag along: a row read before a review would put it back in review
-    const live = (await repo.store.get('txMeta', metaId))?.deleted === 0;
-    await repo.upsert('txMeta', tx.spaceId, metaId, {
-      txId: tx.id,
-      ...(live ? {} : { needsReview: tx.needsReview }),
-      ...write,
-    });
-  }
-
-  if (plan) await plan.execute(repo).catch(() => undefined);
-  for (const p of partPlan?.plans ?? []) await p.execute(repo).catch(() => undefined);
+  // the link and the leg it mints stand or fall together: a payment never names a leg that is not there
+  await repo.together(async (set) => {
+    if (!tx.feedSpaceId) {
+      await set.upsert('transaction', tx.spaceId, tx.id, write);
+    } else {
+      const metaId = txMetaId(tx.spaceId, tx.id);
+      // only a first write brings the caller's review flag along: a row read before a review would put it back in review
+      const live = (await set.store.get('txMeta', metaId))?.deleted === 0;
+      await set.upsert('txMeta', tx.spaceId, metaId, {
+        txId: tx.id,
+        ...(live ? {} : { needsReview: tx.needsReview }),
+        ...write,
+      });
+    }
+    if (plan) await plan.execute(set);
+    for (const p of partPlan?.plans ?? []) await p.execute(set);
+  });
 }
 

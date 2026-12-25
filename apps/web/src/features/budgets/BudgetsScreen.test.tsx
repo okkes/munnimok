@@ -50,6 +50,27 @@ describe('Budgets (demo identity)', () => {
     expect(card.textContent).toMatch(/left|over/);
   }, 15_000);
 
+  it('a payment in dollars counts converted and marks the card ≈; one with no rate is left out and the card says so', async () => {
+    const first = renderApp('/budgets');
+    await screen.findByTestId('screen-budgets');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const { localToday } = await import('@/application/recurring');
+    const today = localToday();
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx'), { trackOutbox: false });
+    await repo.upsert('budget', DEMO_SPACE_ID, 'b-fx', { name: 'Trip food', amountCents: 50_000, every: 'month', anchor: today, catIds: ['groceries'], active: 1 });
+    for (const [id, currency] of [['t-usd', 'USD'], ['t-chf', 'CHF']] as const) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, id, { accountId: 'demo_main', date: today, amountCents: -2500, currency, merchant: 'Corner shop', catId: 'groceries', needsReview: 0 });
+    }
+    await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [today]: { USD: '1.25' } }, asked: {} } });
+    db.close();
+    first.unmount();
+
+    renderApp('/budgets');
+    await waitFor(() => expect(screen.getByTestId('budget-left-b-fx').textContent).toMatch(/^≈ €[1-9]/), { timeout: 8000 });
+    expect(screen.getByTestId('budget-not-counted-b-fx').textContent).toBe('1 amount without an exchange rate is not counted');
+  }, 20_000);
+
   it('a category claimed by one budget is disabled with a badge in the next', async () => {
     renderApp('/budgets');
     await screen.findByTestId('screen-budgets');

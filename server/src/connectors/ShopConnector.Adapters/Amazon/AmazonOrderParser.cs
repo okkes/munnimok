@@ -6,8 +6,8 @@ using ShopConnector.Adapters.Support;
 
 namespace ShopConnector.Adapters.Amazon;
 
-// Total is null when the card states none (a fact about that order, the invoice states one).
-// a stated but unreadable total is a shape change
+// Total is null when the card states none or one that cannot be read: a fact about that order, whose invoice is then asked.
+// only a page of cards that state totals with none readable is a shape change
 internal sealed record AmazonOrderSummary(
     string Id,
     DateTimeOffset PurchasedAt,
@@ -67,10 +67,6 @@ internal static partial class AmazonOrderParser
     // the page's word and the normalised record's method name coincide
     private const string Ideal = "ideal";
 
-    /// <summary>The card schemes an instrument's name may carry; every one of them is <c>card</c>.</summary>
-    private static readonly string[] CardSchemes =
-        ["mastercard", "visa", "maestro", "american express", "amex", "card"];
-
     /// <param name="skipped">ids of cards with no readable date (prod 2026-10-05): left out, not a shape change</param>
     public static IReadOnlyList<AmazonOrderSummary> ParseList(
         HtmlNode dom, AmazonOptions options, TimeZoneInfo zone, ICollection<string>? skipped = null)
@@ -80,6 +76,7 @@ internal static partial class AmazonOrderParser
 
         var cards = HtmlQuery.All(dom, options.OrderCardSelectors);
         var rows = new List<AmazonOrderSummary>(cards.Count);
+        var stated = new List<(string Id, string Text, bool Readable)>();
 
         foreach (var card in cards)
         {
@@ -96,16 +93,14 @@ internal static partial class AmazonOrderParser
                 continue;
             }
 
-            // absent and unreadable differ: no total on the card is null (the invoice has one).
-            // a total that is there but unreadable is a shape change
+            // no total on the card and one that cannot be read both leave it to the invoice;
+            // only cards that state totals with none of them readable are a shape change
             var totalText = Labelled(card, options.OrderTotalLabels, options)
                             ?? HtmlQuery.TextOf(card, options.OrderTotalSelectors);
 
-            Money? total = totalText is null
-                ? null
-                : AmazonMoney.Find(totalText, options.OrderTotalUnit, options.Currency, "order total", options)
-                  ?? throw ConnectorException.ProviderChanged(
-                      $"{AmazonAdapter.ProviderId}: order '{id}' states no readable total (read '{totalText}')");
+            var total = AmazonMoney.IfReadable(
+                totalText, options.OrderTotalUnit, options.Currency, "order total", options);
+            if (totalText is not null) stated.Add((id, totalText, total is not null));
 
             rows.Add(new AmazonOrderSummary(
                 id,
@@ -113,6 +108,13 @@ internal static partial class AmazonOrderParser
                 total,
                 InvoiceUrl(id, options),
                 DocumentsUrl(card, options)));
+        }
+
+        if (ChangedDocument.NoneReadable(stated, card => card.Readable))
+        {
+            throw ConnectorException.ProviderChanged(
+                $"{AmazonAdapter.ProviderId}: {stated.Count} orders state a total and none is readable, the first on " +
+                $"order '{stated[0].Id}' (read a text shaped '{TextShape.Of(stated[0].Text)}'); no readable total on this page");
         }
 
         return rows;
@@ -286,88 +288,120 @@ internal static partial class AmazonOrderParser
                 $"and totals [{string.Join(", ", options.InvoiceTotalRowSelectors)}]");
         }
 
-        // shipping is a real charge; tax is not added when prices include BTW (the row decomposes the total, adding double-counts).
-        // a tax-exclusive invoice is UNCONFIRMED, hence the switch
-        foreach (var kind in new[] { AmazonTotalKind.Shipping, AmazonTotalKind.Tax })
-        {
-            if (kind == AmazonTotalKind.Tax && options.TaxIsIncludedInItemPrices) continue;
-
-            foreach (var row in totals.Where(r => r.Kind == kind && r.Amount.Value != 0))
-            {
-                items.Add(new ReceiptItem { Name = row.Label, Total = row.Amount });
-            }
-        }
-
-        // a promotion is a discount, not a negative product (the normalised record's construct).
-        // its name is the provider's own label, a connector invents no user-facing prose
-        foreach (var row in totals.Where(r =>
-                     r.Kind is AmazonTotalKind.Promotion or AmazonTotalKind.GiftCard && r.Amount.Value != 0))
-        {
-            items.Add(new ReceiptItem
-            {
-                Name = row.Label,
-                Total = Money.Zero(row.Amount.Currency),
-                Discount = new ReceiptDiscount { Amount = row.Amount.Abs().Negated(), Label = row.Label },
-            });
-        }
+        items.AddRange(Charges(totals, options));
+        items.AddRange(MoneyOff(totals));
 
         return new AmazonInvoice
         {
             Items = items,
             Payment = Payment(dom, options),
-
-            // charged, falling back to what the order came to; equal on card-only orders,
-            // so the wrong preference hides until a voucher is used
-            StatedTotal = (totals.FirstOrDefault(r => r.Kind == AmazonTotalKind.FinalTotal)
-                           ?? totals.FirstOrDefault(r => r.Kind == AmazonTotalKind.GrandTotal))?.Amount,
+            StatedTotal = StatedTotal(totals),
         };
     }
 
-    private static IEnumerable<ReceiptItem> Products(HtmlNode dom, AmazonOptions options)
+    // shipping is a real charge; tax is not added when prices include BTW (the row decomposes the total, adding double-counts).
+    // a tax-exclusive invoice is UNCONFIRMED, hence the switch
+    private static IEnumerable<ReceiptItem> Charges(List<TotalRow> totals, AmazonOptions options)
     {
+        foreach (var kind in new[] { AmazonTotalKind.Shipping, AmazonTotalKind.Tax })
+        {
+            if (kind == AmazonTotalKind.Tax && options.TaxIsIncludedInItemPrices) continue;
+
+            var lineKind = kind == AmazonTotalKind.Shipping ? ReceiptLineKind.Fee : ReceiptLineKind.Product;
+
+            // a charge whose amount cannot be read stays a line for its name, its price missing
+            foreach (var row in totals.Where(r => r.Kind == kind && r.Amount is not { Value: 0 }))
+            {
+                yield return new ReceiptItem { Name = row.Label, Kind = lineKind, Total = row.Amount };
+            }
+        }
+    }
+
+    // its name is the provider's own label, a connector invents no user-facing prose
+    private static IEnumerable<ReceiptItem> MoneyOff(List<TotalRow> totals) =>
+        totals
+            .Where(r => r.Kind is AmazonTotalKind.Promotion or AmazonTotalKind.GiftCard && r.Amount is not { Value: 0 })
+            .Select(row => new ReceiptItem
+            {
+                Name = row.Label,
+                Kind = ReceiptLineKind.Discount,
+                Total = row.Amount is { } off ? DiscountSign.Negative(off) : null,
+            });
+
+    // charged, falling back to what the order came to only where no charged row is stated at all: the two diverge once a
+    // voucher pays part, so an unreadable charged figure is missing, never the other one
+    private static Money? StatedTotal(List<TotalRow> totals)
+    {
+        var charged = totals.FirstOrDefault(r => r.Kind == AmazonTotalKind.FinalTotal)
+                      ?? totals.FirstOrDefault(r => r.Kind == AmazonTotalKind.GrandTotal);
+        return charged?.Amount;
+    }
+
+    private static List<ReceiptItem> Products(HtmlNode dom, AmazonOptions options)
+    {
+        var items = new List<ReceiptItem>();
+        string? unread = null;
+
         foreach (var row in HtmlQuery.All(dom, options.InvoiceItemRowSelectors))
         {
             var priceNode = HtmlQuery.First(row, options.InvoiceItemPriceSelectors);
             if (priceNode is null) continue;
 
-            var unitPrice = AmazonMoney.Find(
-                priceNode.Text(), options.ItemAmountUnit, options.Currency, "item price", options);
+            var priceText = priceNode.Text();
 
             // A row with no amount is a header or a spacer, not a purchase.
-            if (unitPrice is not { } price) continue;
+            if (!AmazonMoney.States(priceText)) continue;
+
+            var price = AmazonMoney.IfReadable(
+                priceText, options.ItemAmountUnit, options.Currency, "item price", options);
+            if (price is null) unread ??= priceText;
 
             var nameNode = FirstOtherThan(row, options.InvoiceItemNameSelectors, priceNode);
             var cell = HtmlText.Normalize(nameNode?.Text());
             if (cell.Length == 0) continue;
 
-            // quantity: stated, then the name prefix, then one; the live badge is absent for quantity one,
-            // so "found nothing" genuinely means one
-            var quantity = Quantity(row, options) ?? 1m;
-            var name = cell;
-
-            if (QuantityPrefix.Match(cell) is { Success: true } prefix
-                && decimal.TryParse(prefix.Groups[1].Value.Replace(',', '.'), NumberStyles.Number,
-                    CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
-            {
-                quantity = parsed;
-                name = prefix.Groups[2].Value.Trim();
-            }
+            var (quantity, name) = QuantityAndName(row, cell, options);
 
             var stated = FirstOtherThan(row, options.InvoiceItemTotalSelectors, priceNode) is { } totalNode
-                ? AmazonMoney.Find(totalNode.Text(), options.ItemAmountUnit, options.Currency, "item total", options)
+                ? AmazonMoney.IfReadable(totalNode.Text(), options.ItemAmountUnit, options.Currency, "item total", options)
                 : null;
 
-            yield return new ReceiptItem
+            // a stated line total beats a computed one; Amazon normally states only the price per piece,
+            // which for one piece is the line's own figure
+            var multiplied = stated is null && price is not null && quantity != 1m;
+
+            items.Add(new ReceiptItem
             {
                 Name = Truncate(name, options),
                 Quantity = quantity,
                 UnitPrice = price,
-                // a stated line total beats a computed one; Amazon normally states only the unit price
-                Total = stated ?? new Money(
-                    checked((long)decimal.Round(price.Value * quantity, 0, MidpointRounding.AwayFromZero)),
-                    price.Currency),
-            };
+                Total = stated ?? LineTotal.Times(price, quantity),
+                TotalIsDerived = multiplied,
+            });
         }
+
+        if (ChangedDocument.NoneReadable(items, item => item.Total is not null))
+        {
+            throw ConnectorException.ProviderChanged(
+                $"{AmazonAdapter.ProviderId}: the print invoice lists {items.Count} items with no readable price among them " +
+                $"(the first read a text shaped '{TextShape.Of(unread ?? string.Empty)}')");
+        }
+
+        return items;
+    }
+
+    // a count leading the name wins over the badge; the live badge is absent for quantity one,
+    // so "found nothing" genuinely means one
+    private static (decimal Quantity, string Name) QuantityAndName(HtmlNode row, string cell, AmazonOptions options)
+    {
+        if (QuantityPrefix.Match(cell) is { Success: true } prefix
+            && decimal.TryParse(prefix.Groups[1].Value.Replace(',', '.'), NumberStyles.Number,
+                CultureInfo.InvariantCulture, out var parsed) && parsed > 0)
+        {
+            return (parsed, prefix.Groups[2].Value.Trim());
+        }
+
+        return (Quantity(row, options) ?? 1m, cell);
     }
 
     // null, not one, when nothing is found; absence means one only because Amazon omits the badge on single items
@@ -382,7 +416,8 @@ internal static partial class AmazonOrderParser
             : null;
     }
 
-    private sealed record TotalRow(AmazonTotalKind Kind, string Label, Money Amount);
+    // Amount is null where the row states an amount that cannot be read
+    private sealed record TotalRow(AmazonTotalKind Kind, string Label, Money? Amount);
 
     private static List<TotalRow> Totals(HtmlNode dom, AmazonOptions options)
     {
@@ -394,26 +429,27 @@ internal static partial class AmazonOrderParser
             var labelNode = HtmlQuery.TextOf(node, options.InvoiceTotalLabelSelectors);
             var valueNode = HtmlQuery.TextOf(node, options.InvoiceTotalValueSelectors);
 
-            string label;
-            Money? amount;
-
             if (labelNode is not null && valueNode is not null)
             {
                 // trimmed of its colon: a charge that becomes a receipt line is shown to somebody
-                label = HtmlText.Normalize(labelNode).TrimEnd(':').Trim();
-                amount = AmazonMoney.Find(
-                    valueNode, options.InvoiceTotalUnit, options.Currency, "invoice total", options);
-            }
-            else
-            {
-                // a layout with both in one element (the old table-shaped invoice)
-                (label, amount) = AmazonMoney.Row(
-                    node.Text(), options.InvoiceTotalUnit, options.Currency, "invoice total", options);
+                var label = HtmlText.Normalize(labelNode).TrimEnd(':').Trim();
+
+                // a value that states an amount and cannot be read keeps its row, the figure missing; one stating none is
+                // a heading
+                if (label.Length == 0 || !AmazonMoney.States(valueNode)) continue;
+
+                rows.Add(new TotalRow(Categorize(label, options), label, AmazonMoney.IfReadable(
+                    valueNode, options.InvoiceTotalUnit, options.Currency, "invoice total", options)));
+                continue;
             }
 
-            if (amount is not { } value || label.Length == 0) continue;
+            // a layout with both in one element (the old table-shaped invoice): without a readable amount the label
+            // cannot be told from the rest of the text, so the row is passed over
+            var (joined, amount) = AmazonMoney.RowIfReadable(
+                node.Text(), options.InvoiceTotalUnit, options.Currency, "invoice total", options);
+            if (amount is not { } value || joined.Length == 0) continue;
 
-            rows.Add(new TotalRow(Categorize(label, options), label, value));
+            rows.Add(new TotalRow(Categorize(joined, options), joined, value));
         }
 
         return rows;
@@ -452,7 +488,7 @@ internal static partial class AmazonOrderParser
             && LeadingFour.Match(HtmlText.Normalize(stated)) is { Success: true } four)
         {
             return ReceiptFactory.Payment(
-                method: Method(HtmlQuery.TextOf(node, options.PaymentNameSelectors)),
+                method: PaymentWords.Method(HtmlQuery.TextOf(node, options.PaymentNameSelectors)),
                 cardLast4: JsonAccess.Tail(four.Groups[1].Value));
         }
 
@@ -479,17 +515,6 @@ internal static partial class AmazonOrderParser
         // unknown rather than guessed: receipts are matched to transactions partly on the tail,
         // and the consumer must know the match is weaker
         return ReceiptFactory.Payment();
-    }
-
-    // card covers every scheme (the record's vocabulary; the tail is what is matched on).
-    // unrecognised is null, never an invented method
-    private static string? Method(string? name)
-    {
-        if (name is null) return null;
-
-        if (name.Contains(Ideal, StringComparison.OrdinalIgnoreCase)) return Ideal;
-
-        return Any(name, CardSchemes) ? "card" : null;
     }
 
     private static HtmlNode? FirstOtherThan(HtmlNode row, IReadOnlyList<string> selectors, HtmlNode exclude) =>

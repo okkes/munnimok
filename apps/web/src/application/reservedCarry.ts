@@ -1,14 +1,13 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { isShownRow, spaceAccountLinks, visibleTransactions } from '@/db/joined';
+import { spaceAccountLinks, spaceReadRows, visibleTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { TransactionRow, TxMetaRow } from '@/db/types';
-import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { TWIN_DAYS_AFTER, TWIN_DAYS_BEFORE, pairReservedWithBooked } from '@/domain/reservedTwin';
 import { cursorKey } from '@/sync/drain';
 import { decodeHlc } from '@/sync/hlc';
 import { DELETED_FIELD } from '@/sync/merge';
-import { carry, repointEntries, repointReceiptLinks, retireLegs } from './rowCarry';
+import { carry, personsKeys, repointEntries, repointReceiptLinks, retireLegs } from './rowCarry';
 
 // #533: what a person set on a reserved charge follows to its booked twin (domain/reservedTwin pairs them)
 // the twin keeps waiting in the review (the booked amount may differ); rows that pointed at the hold point at the twin
@@ -21,17 +20,7 @@ export const GIVE_UP_MS = TWIN_DAYS_AFTER * DAY_MS;
 const REACH_MS = (TWIN_DAYS_BEFORE + TWIN_DAYS_AFTER) * DAY_MS;
 const FINGERPRINT_KEY = 'reservedCarryFingerprint';
 
-const holdsOpinion = (meta: TxMetaRow): boolean =>
-  (!!meta.catId && meta.catId !== UNCATEGORIZED_ID) ||
-  !!meta.cats?.length ||
-  !!meta.splits?.length ||
-  !!meta.notes ||
-  !!meta.titleOverride ||
-  !!meta.eventId ||
-  !!meta.recurringId ||
-  !!meta.linkedAccountId ||
-  !!meta.reimbursements?.length ||
-  !!meta.transferPeerId;
+const holdsOpinion = (meta: TxMetaRow): boolean => personsKeys(meta, meta.txId).size > 0;
 
 export const tombstoneMs = (row: TransactionRow): number => {
   const stamp = row.fieldVersions[DELETED_FIELD];
@@ -47,9 +36,14 @@ async function feedRows(store: StorageBackend, spaceId: string): Promise<{ gone:
   const booked = new Map<string, TransactionRow[]>();
   for (const link of await spaceAccountLinks(store, spaceId)) {
     for (const row of await store.bySpace('transaction', link.feedSpaceId)) {
-      if (row.accountId !== link.accountId) continue;
-      if (row.pending === 1 && row.deleted === 1) gone.set(row.id, { raw: row });
-      else if (row.pending !== 1 && isShownRow(row)) booked.set(row.accountId, [...(booked.get(row.accountId) ?? []), row]);
+      if (row.accountId === link.accountId && row.pending === 1 && row.deleted === 1) gone.set(row.id, { raw: row });
+    }
+  }
+  if (gone.size === 0) return { gone, booked };
+  // a booking is a twin where the lists show it: one another source replaced still is, in a space that keeps it
+  for (const { link, rows } of (await spaceReadRows(store, spaceId)).linked) {
+    for (const row of rows) {
+      if (row.accountId === link.accountId && row.pending !== 1) booked.set(row.accountId, [...(booked.get(row.accountId) ?? []), row]);
     }
   }
   return { gone, booked };

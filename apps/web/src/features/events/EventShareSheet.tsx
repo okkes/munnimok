@@ -11,6 +11,8 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { SpacePicture } from '@/features/spaces/SpacePicture';
+import { SpaceNameText } from '@/features/spaces/SpaceNameText';
+import { nameState } from '@/application/spaceNames';
 
 /** the share step is a history entry of its own: back closes it like its own dismissal */
 export function useShareDoor(): { open: boolean; openShare: () => void } {
@@ -45,7 +47,7 @@ export function EventSpacesBlock({ event, canEditEvent }: Readonly<{ event: Even
                 space.spaceId === here ? 'bg-accent-soft text-accent-deep' : 'bg-bg-2 text-ink-2'
               }`}
             >
-              {space.name ?? t('events.share.anotherSpace')}
+              <SpaceNameText name={nameState(space.name)} />
             </span>
           ))}
         </div>
@@ -94,7 +96,7 @@ export function EventShareSheet({ event }: Readonly<{ event: EventRow }>) {
   };
 
   return (
-    <Sheet
+    <Sheet historyEntry={false}
       open={open}
       onOpenChange={(next) => {
         if (!next) close();

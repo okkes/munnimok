@@ -8,6 +8,7 @@ using Munni.Api.Accounts;
 using Munni.Api.Data;
 using Munni.Api.Social;
 using Munni.Api.Sync;
+using Munni.Currency;
 
 namespace Munni.Api.Connectors;
 
@@ -74,6 +75,8 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     private const string NoteField = "note";
     private const string BalanceField = "balanceCents";
     private const string BalanceAsOfField = "balanceAsOf";
+    private const string MinorUnitsField = "minorUnits";
+    private static readonly string[] LoanAmounts = ["original_amount", "monthly_amount"];
 
     private const int EntityIdMaximumLength = 128;
 
@@ -163,7 +166,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         // #630: the files before the receipts that name them — a pull cut between the two never holds a receipt that
         // points at nothing; counted by receipt: an invoice is part of the receipt it came with
         await ApplyAsync(feed, files, touched);
-        var accepted = await ApplyAsync(feed, ops, touched);
+        var accepted = await ApplyAsync(feed, await ChangedAsync(feed, ops, ReceiptFieldsKeptApart, ct), touched);
         await ApplyAsync(feed, await LaterInvoicesAsync(feed, ops, ct), touched);
         // what the product memory may learn from: lines as this fetch wrote them, and where it ran
         await Shopping.ReceiptProvenances.NoteAsync(db, feed.Id, ops, ranOn, ct);
@@ -189,29 +192,31 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     {
         var externalId = receipt.Text(ExternalIdField);
         var purchasedAt = receipt["purchased_at"]?.GetValue<DateTimeOffset>();
+        if (externalId is null || purchasedAt is null) return null;
+        // a receipt without a total still proves a purchase: kept with the total missing, never a zero
         var total = Money(receipt["total"]);
-        if (externalId is null || purchasedAt is null || total is null) return null;
+        var currency = total?.Currency ?? receipt.Text(CurrencyField);
 
         var entityId = Fit($"{ImportIds.FetchedReceiptPrefix}{provider}:{connectionId}:", externalId);
         var fields = new Dictionary<string, JsonElement>
         {
             [SourceField] = Json(provider),
             ["date"] = Json(purchasedAt.Value.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
-            ["totalCents"] = Json(total.Value.Value),
-            [CurrencyField] = Json(total.Value.Currency),
-            ["storeRef"] = Json($"{provider}:{externalId}"),
-            ["instanceId"] = Json(connectionId),
+            [TotalCentsField] = total is { } stated ? Json(stated.Value) : Missing,
         };
+        if (currency is not null) fields[CurrencyField] = Json(currency);
+        fields["storeRef"] = Json($"{provider}:{externalId}");
+        fields["instanceId"] = Json(connectionId);
+        if (total is not null && Derived(receipt)) fields[TotalSureField] = Json(Estimated);
         if (receipt["merchant"] is JsonObject merchant && merchant.Text(NameField) is { } merchantName)
         {
             fields["merchant"] = Json(merchantName);
         }
-        if (receipt["items"] is JsonArray lines && lines.Count > 0)
-        {
-            fields["items"] = Json(lines.OfType<JsonObject>().Select(ReceiptLine).Where(l => l is not null).ToList());
-        }
+        var items = receipt["items"] is JsonArray lines ? lines.OfType<JsonObject>().Select(ReceiptLine).OfType<JsonObject>().ToList() : [];
+        if (items.Count > 0) fields["items"] = Json(items);
         if (receipt["payment"] is JsonObject payment) fields["payment"] = Json(ReceiptPayment(payment));
-        if (receipt["reconciled"]?.GetValue<bool>() == false) fields["reconciled"] = Json(false);
+        if (receipt["reconciled"]?.GetValue<bool>() == false && Checked(total, receipt, items)) fields["reconciled"] = Json(false);
+        MarkMinorUnits(fields, currency);
 
         var documents = Documents(feedId, entityId, receipt["documents"] as JsonArray, files);
         if (documents.Count > 0) fields[ReceiptFileSplit.DocumentsField] = Json(documents);
@@ -251,19 +256,20 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         };
     }
 
-    /// <summary>A line as the app draws it; a kind other than a product rides along so a breakdown can say what a line was.</summary>
-    private static object? ReceiptLine(JsonObject line)
+    /// <summary>A line as the app draws it; a kind other than a product rides along so a breakdown can say what a line was.
+    /// A line whose price is missing is kept for its name, its total an explicit null.</summary>
+    private static JsonObject? ReceiptLine(JsonObject line)
     {
         var name = line.Text(NameField);
+        if (name is null) return null;
         var total = Money(line["total"]);
-        if (name is null || total is null) return null;
         var discount = line["discount"] as JsonObject;
-        return new
+        var drawn = JsonSerializer.SerializeToNode(new
         {
             name,
             qty = line["quantity"]?.GetValue<decimal>(),
             unitCents = Money(line["unit_price"])?.Value,
-            totalCents = total.Value.Value,
+            totalCents = total?.Value,
             // what came off this very line: without it the lines add up to more than the receipt charged
             discountCents = Money(discount?["amount"])?.Value,
             discountLabel = discount?.Text("label"),
@@ -271,8 +277,18 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             // a null is left out: a line that names neither is written, and hashed, exactly as before
             productId = Shopping.ProductCategoryCache.ProductIdOf(line.Text("product_id")),
             unit = Shopping.ReceiptReadCheck.UnitOf(line.Text("quantity_unit")),
-        };
+            sure = total is not null && Derived(line) ? Estimated : null,
+        }, JsonWeb)!.AsObject();
+        if (total is null) drawn[TotalCentsField] = null;
+        return drawn;
     }
+
+    private static bool Derived(JsonObject record) => record["total_is_derived"]?.GetValue<bool>() == true;
+
+    // the lines-add-up verdict holds only for a stated total and lines that all have a price: a staged result from an
+    // older control plane also says false for a total it summed itself
+    private static bool Checked((long Value, string Currency)? total, JsonObject receipt, List<JsonObject> items) =>
+        total is not null && !Derived(receipt) && items.TrueForAll(item => item[TotalCentsField] is not null);
 
     private static object ReceiptPayment(JsonObject payment) => new
     {
@@ -331,6 +347,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             ? await EnsureIbanFeedAsync(user, accountRef, verified, ct)
             : await EnsurePersonalFeedAsync(user, accountRef, ct);
         var accountEntityId = await AccountEntityIdAsync(feed.Id, accountRef, isIban);
+        var currency = await AccountCurrencyAsync(provider, feed.Id, accountEntityId, account, ct);
 
         var reference = new ConnectorAccountRef
         {
@@ -342,7 +359,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             AccountRef = accountRef,
             FeedSpaceId = feed.Id,
             AccountEntityId = accountEntityId,
-            Currency = account.Text(CurrencyField) ?? "EUR",
+            Currency = currency,
             SeenAt = now,
             Identity = identity,
         };
@@ -357,7 +374,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             foreach (var (name, value) in AccountSourceView.Fields(recorded.Sources)) fields[name] = value;
             // minute-grained seed per party: a balance refresh re-emits, a same-minute retry is a no-op
             var op = Op(feed.Id, AccountEntity, accountEntityId, fields, $"conn:{accountEntityId}:{provider}:{now:yyyy-MM-ddTHH:mm}");
-            accepted = await ApplyAsync(feed, [op], touched);
+            accepted = await ApplyAsync(feed, await NamedCurrencyOpAsync(reference, ct) is { } named ? [op, named] : [op], touched);
         }
         else if (await AccountSourceView.WriteAsync(db, feed.Id, accountEntityId, recorded.Sources, ct))
         {
@@ -405,13 +422,40 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         return earlier.AccountRef;
     }
 
+    // an account has one currency for good: the one its bank states for it, else the one its bank states its balance in,
+    // else the one the person names in the app. Once it names one, a provider that states another does not move it, and
+    // its figures in that other currency are then no balance of the account (MoneyIn leaves them out)
+    private async Task<string> AccountCurrencyAsync(string provider, string feedSpaceId, string accountEntityId, JsonObject account, CancellationToken ct)
+    {
+        var stated = account.Text(CurrencyField) ?? "EUR";
+        var existing = await db.EntityRows
+            .Where(r => r.SpaceId == feedSpaceId && r.Entity == AccountEntity && r.EntityId == accountEntityId)
+            .Select(r => r.DataJson)
+            .FirstOrDefaultAsync(ct);
+        var kept = existing is null ? null : JsonNode.Parse(existing)?.AsObject().Text(CurrencyField);
+        if (CurrencyCodes.Named(kept).Length == 0)
+        {
+            if (CurrencyCodes.Named(stated).Length > 0) return stated;
+            // only a currency the balance itself states: one this server would fill in for a figure that states none is no word of the bank
+            var balanceIn = (account["balance"] as JsonObject)?[AmountField] is JsonObject figure ? figure.Text(CurrencyField) : null;
+            return CurrencyCodes.Named(balanceIn).Length > 0 ? balanceIn! : kept ?? stated;
+        }
+        if (CurrencyCodes.Named(stated).Length == 0 || string.Equals(kept, stated, StringComparison.OrdinalIgnoreCase)) return kept!;
+        if (logger.IsEnabled(LogLevel.Warning))
+        {
+            logger.LogWarning(
+                "connector ingest {Provider}: an account kept in {KeptCurrency} was stated in {StatedCurrency}; it keeps its currency and the stated balance is left out",
+                provider, kept, stated);
+        }
+        return kept!;
+    }
+
     private async Task<Dictionary<string, JsonElement>> AccountFieldsAsync(ConnectorAccountRef reference, JsonObject account, CancellationToken ct)
     {
         var isIban = !reference.AccountRef.StartsWith("CONN:", StringComparison.Ordinal);
         var fields = new Dictionary<string, JsonElement>
         {
             [SourceField] = Json(Source),
-            [CurrencyField] = Json(reference.Currency),
             ["lastSyncedAt"] = Json(reference.SeenAt.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)),
         };
         // provider and connectionId say who fetches it: only the primary writes this op, and the source view names it
@@ -419,6 +463,9 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             .Where(r => r.SpaceId == reference.FeedSpaceId && r.Entity == AccountEntity && r.EntityId == reference.AccountEntityId)
             .Select(r => r.DataJson)
             .FirstOrDefaultAsync(ct);
+        // the currency only seeds the row: written again on every fetch it would outrank the one a person named for an
+        // account whose bank states none, on a phone that had no connection yet
+        if (existing is null) fields[CurrencyField] = Json(reference.Currency);
         fields[ProviderField] = Json(reference.Provider);
         if (reference.ConnectionId is { } connectionId) fields["connectionId"] = Json(connectionId);
         if (isIban) fields["iban"] = Json(reference.AccountRef);
@@ -426,14 +473,38 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         if (account.Text("institution") is { Length: > 0 } institution) fields["bankId"] = Json(institution);
 
         AddIdentity(fields, reference, account, seedAsIban: existing is null ? isIban : null);
-        if (account["loan"] is JsonObject loan) BankLoanTerms.Apply(fields, existing is null ? [] : JsonNode.Parse(existing)!.AsObject(), loan);
-        if (account["balance"] is JsonObject balance && Money(balance[AmountField]) is { } money)
+        MarkMinorUnits(fields, reference.Currency);
+        if (account["loan"] is JsonObject loan)
         {
-            fields[BalanceField] = Json(money.Value);
+            BankLoanTerms.Apply(fields, existing is null ? [] : JsonNode.Parse(existing)!.AsObject(), LoanIn(loan, reference.Currency));
+        }
+        if (account["balance"] is JsonObject balance && MoneyIn(balance[AmountField], reference.Currency) is { } money)
+        {
+            fields[BalanceField] = Json(money);
             var asOf = balance["as_of"]?.GetValue<DateTimeOffset>() ?? reference.SeenAt;
             fields[BalanceAsOfField] = Json(asOf.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
         }
         return fields;
+    }
+
+    // an account that named no currency and whose bank now states one takes it right behind the value it had, so the
+    // currency a person named meanwhile is the later word and stays
+    private async Task<SyncOpDto?> NamedCurrencyOpAsync(ConnectorAccountRef reference, CancellationToken ct)
+    {
+        if (CurrencyCodes.Named(reference.Currency).Length == 0) return null;
+        var existing = await db.EntityRows
+            .Where(r => r.SpaceId == reference.FeedSpaceId && r.Entity == AccountEntity && r.EntityId == reference.AccountEntityId)
+            .Select(r => new { r.DataJson, r.FieldVersionsJson })
+            .FirstOrDefaultAsync(ct);
+        if (existing is null || CurrencyCodes.Named(JsonNode.Parse(existing.DataJson)?.AsObject().Text(CurrencyField)).Length > 0) return null;
+        var stamp = JsonNode.Parse(existing.FieldVersionsJson)?.AsObject().Text(CurrencyField) is { Length: > 0 } kept ? kept : ServerHlc.Floor;
+        return new SyncOpDto(
+            ImportIds.OpId($"account-currency:{reference.FeedSpaceId}:{reference.AccountEntityId}:{stamp}:{reference.Currency}"),
+            reference.FeedSpaceId,
+            AccountEntity,
+            reference.AccountEntityId,
+            new Dictionary<string, JsonElement> { [CurrencyField] = Json(reference.Currency) },
+            ReceiptFeeds.Behind(stamp));
     }
 
     // name and type only seed the row (seedAsIban says there is no row yet): re-asserting them every fetch clobbered renames
@@ -489,7 +560,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         foreach (var (feedId, ops) in batch.ByFeed)
         {
             var feed = await db.Spaces.FindAsync([feedId], ct) ?? throw new InvalidOperationException($"feed {feedId} missing");
-            await ApplyAsync(feed, ops, touched);
+            await ApplyAsync(feed, await ChangedAsync(feed, ops, TransactionFieldsKeptApart, ct), touched);
             added += ops.Select(op => op.EntityId).Distinct(StringComparer.Ordinal).Count(id => !held.Contains((feedId, id)));
         }
         var standing = new HashSet<string>(StringComparer.Ordinal);
@@ -639,12 +710,15 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             var key = DerivedRowReconciler.Key(bookedAt, amount.Value.Value, amount.Value.Currency, merchantFace);
             entityId = await reconciler.ResolveAsync(account, entityId, externalId, key, ct).ConfigureAwait(false);
         }
+        // a figure that names no currency, on an account that names one, is in the account's: the row says so itself
+        var own = CurrencyCodes.Named(amount.Value.Currency).Length == 0 && CurrencyCodes.Named(account.Currency).Length > 0;
+        var (cents, currency) = own ? (In(amount.Value, account.Currency) ?? amount.Value.Value, account.Currency) : amount.Value;
         var fields = new Dictionary<string, JsonElement>
         {
             ["accountId"] = Json(account.AccountEntityId),
             ["date"] = Json(bookedAt),
-            ["amountCents"] = Json(amount.Value.Value),
-            [CurrencyField] = Json(amount.Value.Currency),
+            ["amountCents"] = Json(cents),
+            [CurrencyField] = Json(currency),
             ["merchant"] = Json(string.IsNullOrWhiteSpace(merchant) ? Truncate(description, 40) : merchant),
             ["description"] = Json(description),
             ["importRef"] = Json(externalId),
@@ -652,9 +726,10 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         if (counterparty?.Text("iban") is { Length: > 0 } counterIban) fields["counterIban"] = Json(ImportIds.Normalize(counterIban));
         if (pending) fields["pending"] = Json(1);
         if (account.ConnectionId is { } fetchedBy) fields[FetchedByField] = Json(fetchedBy);
+        MarkMinorUnits(fields, currency);
 
         var op = Op(account.FeedSpaceId, TransactionEntity, entityId, fields, Seed(entityId, tx, fields));
-        return new TransactionRow(op, entityId, pending, amount.Value.Value < 0 ? "debit" : CreditDirection, $"{merchant} {description}", bookedAt);
+        return new TransactionRow(op, entityId, pending, cents < 0 ? "debit" : CreditDirection, $"{merchant} {description}", bookedAt);
     }
 
     // FLOOR clock: it only fills what nobody said yet, a person's choice (before or after) always outranks it.
@@ -724,6 +799,23 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         }
         await db.SaveChangesAsync(ct);
         return tombstoned;
+    }
+
+    // an unfinished pass settles nothing, but the bank may book what it landed before the next whole pass, which then
+    // no longer reports the row: a reserved row nobody remembered would stand beside its booked twin for good
+    public async Task TrackPendingAsync(IReadOnlyList<ConnectorPendingTx> seen, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(seen);
+        if (seen.Count == 0) return;
+        var accountIds = seen.Select(p => p.AccountRefId).Distinct().ToList();
+        var tracked = (await db.ConnectorPendingTxs.Where(p => accountIds.Contains(p.AccountRefId)).Select(p => new { p.AccountRefId, p.EntityId }).ToListAsync(ct))
+            .Select(p => (p.AccountRefId, p.EntityId))
+            .ToHashSet();
+        foreach (var fresh in seen.DistinctBy(p => (p.AccountRefId, p.EntityId)).Where(p => !tracked.Contains((p.AccountRefId, p.EntityId))))
+        {
+            db.ConnectorPendingTxs.Add(new ConnectorPendingTx { AccountRefId = fresh.AccountRefId, EntityId = fresh.EntityId });
+        }
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task RememberAccountAsync(ConnectorAccountRef fresh, CancellationToken ct)
@@ -808,21 +900,22 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
                 // the registry states what was registered, not what is left —
                 // the note says so, and an ended credit reads as settled
                 ["originalCents"] = Json(amount.Value.Value),
-                [BalanceField] = Json(ended ? 0L : amount.Value.Value),
+                [BalanceField] = Json(ended ? 0L : Owed(amount.Value.Value)),
                 ["archived"] = Json(ended ? 1 : 0),
                 [NoteField] = Json(RegistrationNote(credit)),
             };
-            if (Money(credit["monthly_amount"]) is { } monthly)
+            if (MoneyIn(credit["monthly_amount"], amount.Value.Currency) is { } monthly)
             {
-                fields["paymentCents"] = Json(monthly.Value);
+                fields["paymentCents"] = Json(monthly);
                 fields["paymentEvery"] = Json("month");
             }
             if (credit.Text("started_on") is { } started) fields[BalanceAsOfField] = Json(started);
+            MarkMinorUnits(fields, amount.Value.Currency);
 
             ops.Add(Op(feed.Id, AccountEntity, entityId, fields, Seed(entityId, credit, fields)));
         }
 
-        var accepted = await ApplyAsync(feed, ops, touched);
+        var accepted = await ApplyAsync(feed, await ChangedAsync(feed, ops, NoFieldsKeptApart, ct), touched);
         return new ConnectorIngestCounts(0, 0, 0, accepted, dropped);
     }
 
@@ -852,20 +945,25 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
                 [TypeField] = Json("loan"),
                 [PartyTypeField] = Json("loan"),
                 [CurrencyField] = Json(total.Value.Currency),
-                [BalanceField] = Json(total.Value.Value),
+                [BalanceField] = Json(Owed(total.Value.Value)),
                 [NoteField] = Json(StudentDebtNote(debt)),
             };
             if (debt["interest_rate"]?.GetValue<decimal>() is { } rate) fields["interestPctYear"] = Json(rate);
             // #566: the record's day (DUO's "rente is berekend tot") is as_of
             if (debt.Text("as_of") is { } asOf) fields[BalanceAsOfField] = Json(asOf);
-            AddRepaymentPlan(debt, fields);
+            AddRepaymentPlan(debt, total.Value.Currency, fields);
+            MarkMinorUnits(fields, total.Value.Currency);
 
             ops.Add(Op(feed.Id, AccountEntity, entityId, fields, Seed(entityId, debt, fields)));
         }
 
-        var accepted = await ApplyAsync(feed, ops, touched);
+        var accepted = await ApplyAsync(feed, await ChangedAsync(feed, ops, NoFieldsKeptApart, ct), touched);
         return new ConnectorIngestCounts(0, 0, 0, accepted, dropped);
     }
+
+    /// a registry states what is owed as a plain amount; a liability's balance is stored below zero, which is how the
+    /// app tells a debt from money held
+    internal static long Owed(long statedCents) => -statedCents;
 
     internal static string LiabilityTypeOf(string? kind) => kind switch
     {
@@ -894,15 +992,15 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
     }
 
     /// <summary>#566: original = what was owed when repayment began, the size the progress measures against.</summary>
-    private static void AddRepaymentPlan(JsonObject debt, Dictionary<string, JsonElement> fields)
+    private static void AddRepaymentPlan(JsonObject debt, string currency, Dictionary<string, JsonElement> fields)
     {
         var started = (debt["history"] as JsonArray ?? [])
             .OfType<JsonObject>()
             .FirstOrDefault(h => string.Equals(h.Text("kind")?.Replace("_", string.Empty, StringComparison.Ordinal), "repaymentstart", StringComparison.OrdinalIgnoreCase));
-        if (Money(started?[AmountField]) is { Value: > 0 } original) fields["originalCents"] = Json(original.Value);
+        if (MoneyIn(started?[AmountField], currency) is > 0 and { } original) fields["originalCents"] = Json(original);
 
-        if (Money(debt["monthly_amount"]) is not { Value: > 0 } monthly) return;
-        fields["paymentCents"] = Json(monthly.Value);
+        if (MoneyIn(debt["monthly_amount"], currency) is not { } monthly || monthly <= 0) return;
+        fields["paymentCents"] = Json(monthly);
         fields["paymentEvery"] = Json("month");
         if (DateOnly.TryParseExact(debt.Text("next_payment_due"), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var due))
         {
@@ -987,6 +1085,81 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         return accepted;
     }
 
+    // documents only ever grow (LaterInvoicesAsync); the reconciliation verdict is no new content (ContentHash)
+    private static readonly HashSet<string> ReceiptFieldsKeptApart = new(StringComparer.Ordinal) { ReceiptFileSplit.DocumentsField, "reconciled" };
+    private static readonly HashSet<string> NoFieldsKeptApart = new(StringComparer.Ordinal);
+
+    // which connection fetched a row is said once, when the row lands: a later fetch by another one is no change to it
+    private static readonly HashSet<string> TransactionFieldsKeptApart = new(StringComparer.Ordinal) { FetchedByField };
+
+    // a stored row is changed by what munni keeps from the source, not by the connector's hash, which leaves fields out,
+    // and a field a person wrote is theirs: it is neither a change nor overwritten by one
+    private async Task<List<SyncOpDto>> ChangedAsync(Space feed, List<SyncOpDto> ops, HashSet<string> keptApart, CancellationToken ct)
+    {
+        var changed = new List<SyncOpDto>();
+        var stored = await StoredRowsAsync(feed, ops, ct);
+        foreach (var op in ops)
+        {
+            var row = stored.GetValueOrDefault((op.Entity, op.EntityId));
+            // a new or a removed row keeps the op id the record's content hash gave it, the one an earlier fetch wrote.
+            // A removal has no fields to compare and passes as it is
+            if (row is null || row.Deleted || op.Deleted)
+            {
+                changed.Add(op);
+                continue;
+            }
+            var held = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(row.DataJson) ?? [];
+            var versions = JsonSerializer.Deserialize<Dictionary<string, string>>(row.FieldVersionsJson) ?? [];
+            var fields = op.Fields
+                .Where(f => !keptApart.Contains(f.Key) && SourceOwns(versions.GetValueOrDefault(f.Key)))
+                .Where(f => !held.TryGetValue(f.Key, out var value) || !JsonElement.DeepEquals(value, f.Value))
+                .ToDictionary(StringComparer.Ordinal);
+            foreach (var mark in Marks.Where(m => !op.Fields.ContainsKey(m) && HeldValue(held, m) && SourceOwns(versions.GetValueOrDefault(m))))
+            {
+                fields[mark] = Missing;
+            }
+            if (fields.Count == 0) continue;
+            // the row's stamps take part: a value returning to an earlier one is a new event, not a repeat of the first
+            var seed = $"conn:{op.EntityId}:{Fingerprint(fields)}:{Fingerprint(versions)}";
+            var stamp = ServerHlc.After(op.Hlc, fields.Keys.Select(versions.GetValueOrDefault));
+            changed.Add(op with { OpId = ImportIds.OpId(seed), Fields = fields, Hlc = stamp });
+        }
+        return changed;
+    }
+
+    // one read for the whole page: a bank's first fetch brings thousands of rows
+    private async Task<Dictionary<(string Entity, string EntityId), EntityRow>> StoredRowsAsync(Space feed, List<SyncOpDto> ops, CancellationToken ct)
+    {
+        var stored = new Dictionary<(string, string), EntityRow>();
+        var entities = ops.Select(op => op.Entity).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var ids in ops.Select(op => op.EntityId).Distinct(StringComparer.Ordinal).Chunk(500))
+        {
+            var rows = await db.EntityRows.AsNoTracking()
+                .Where(r => r.SpaceId == feed.Id && entities.Contains(r.Entity) && ids.Contains(r.EntityId))
+                .ToListAsync(ct);
+            foreach (var row in rows) stored[(row.Entity, row.EntityId)] = row;
+        }
+        return stored;
+    }
+
+    // a mark the record no longer states is cleared: a total the party now states is no estimate any more. Written only
+    // to a row that holds one, so a row that never did is not written again for it
+    private static readonly string[] Marks = [TotalSureField];
+
+    private static bool HeldValue(Dictionary<string, JsonElement> held, string field) =>
+        held.TryGetValue(field, out var value) && value.ValueKind != JsonValueKind.Null;
+
+    // a device's migration keeps the stamp it replaces with a "~" behind it, so that value is still the source's
+    internal static bool SourceOwns(string? stamp) =>
+        stamp is null || stamp.TrimEnd('~').EndsWith("-" + ServerHlc.DeviceId, StringComparison.Ordinal);
+
+    // keys in a fixed order: the same content is the same fingerprint whatever order it was assembled in
+    internal static string Fingerprint<T>(Dictionary<string, T> fields)
+    {
+        var ordered = new SortedDictionary<string, T>(fields, StringComparer.Ordinal);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(ordered))));
+    }
+
     private SyncOpDto Op(string spaceId, string entity, string entityId, Dictionary<string, JsonElement> fields, string seed) =>
         new(ImportIds.OpId(seed), spaceId, entity, entityId, fields, ServerHlc.Now(_counter++));
 
@@ -1014,10 +1187,53 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         if (node is not JsonObject money) return null;
         var value = money["value"];
         if (value is null) return null;
-        return (value.GetValue<long>(), money.Text(CurrencyField) ?? "EUR");
+        var currency = money.Text(CurrencyField) ?? "EUR";
+        // an agent that predates scaling by currency, or a result it staged, states hundredths of every currency
+        return (money["minor_units"] is null ? FromHundredths(value.GetValue<long>(), currency) : value.GetValue<long>(), currency);
+    }
+
+    private static long FromHundredths(long hundredths, string currency) =>
+        CurrencyMinorUnits.Of(currency) == 2 ? hundredths : CurrencyMinorUnits.ToMinor(hundredths / 100m, currency);
+
+    /// <summary>The figure in minor units when it is in the row's own currency; one in another currency has no place in it.
+    /// A row that names no currency (a wallet its bank states as "XXX") has no other one, and neither has a figure that
+    /// names none: the figure is taken as it stands, in the decimals of the row's own currency.</summary>
+    private static long? MoneyIn(JsonNode? node, string currency) => Money(node) is { } money ? In(money, currency) : null;
+
+    private static long? In((long Value, string Currency) money, string currency)
+    {
+        if (string.Equals(money.Currency, currency, StringComparison.OrdinalIgnoreCase)) return money.Value;
+        if (CurrencyCodes.Named(currency).Length > 0 && CurrencyCodes.Named(money.Currency).Length > 0) return null;
+        return CurrencyMinorUnits.ToMinor(CurrencyMinorUnits.ToMajor(money.Value, money.Currency), currency);
+    }
+
+    // the loan terms read a figure as a plain number, so each reaches them in minor units of the account's own currency
+    private static JsonObject LoanIn(JsonObject loan, string currency)
+    {
+        var terms = (JsonObject)loan.DeepClone();
+        foreach (var name in LoanAmounts.Where(terms.ContainsKey))
+        {
+            // parsed, not built: a figure is read back as any number type, as one from the page is
+            terms[name] = MoneyIn(loan[name], currency) is { } minor
+                ? JsonNode.Parse(JsonSerializer.Serialize(new { value = minor, currency }))
+                : null;
+        }
+        return terms;
+    }
+
+    // the devices' and the server's migration pass rescale a row of such a currency that lacks it, so a new row says it is done
+    private static void MarkMinorUnits(Dictionary<string, JsonElement> fields, string? currency)
+    {
+        if (CurrencyMinorUnits.Of(currency) is var digits and not 2) fields[MinorUnitsField] = Json(digits);
     }
 
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value, JsonWeb);
+
+    private const string TotalCentsField = "totalCents";
+    private const string TotalSureField = "totalSure";
+    /// the mark on a figure that was worked out, not stated (the app's FigureSure)
+    private const string Estimated = "est";
+    private static readonly JsonElement Missing = JsonSerializer.SerializeToElement<object?>(null);
 
     private static readonly JsonSerializerOptions JsonWeb = new(JsonSerializerDefaults.Web)
     {

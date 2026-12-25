@@ -25,7 +25,9 @@ import { measure } from '@/lib/perf';
 import { logActivity } from './activity';
 import type { ActivityFigures } from './activity';
 import { carriedWrites, orderStamp } from './planningCarry';
-import { availabilityByCat, buildPlanning, hasCurrentPlan, loadPlanningData, loadPlanningRows, sortSubjects } from './planningModel';
+import { useRateBook } from './fxBook';
+import { availabilityByCat, buildPlanning, hasCurrentPlan, loadPlanningData, loadPlanningRows, planLens, sortSubjects, storedPlanLens } from './planningModel';
+import { localToday } from './recurring';
 import type { CategoryAvailability, PlanningData, PlanningModel } from './planningModel';
 import { useSpaceTransactions } from './transactions';
 
@@ -47,7 +49,8 @@ function usePlanningData(active = true): PlanningData | undefined {
 
 export function usePlanning(): PlanningModel | undefined {
   const data = usePlanningData();
-  return useMemo(() => (data ? measure('planning.build', () => buildPlanning(data)) : undefined), [data]);
+  const book = useRateBook();
+  return useMemo(() => (data ? measure('planning.build', () => buildPlanning(data, planLens(data, book))) : undefined), [data, book]);
 }
 
 /** the tab's dot: does the current plan hold a subject in the red? Without a current plan it reads no transaction */
@@ -55,12 +58,14 @@ export function usePlanningDot(): boolean {
   const { store, spaceId } = useData();
   const current = useQuery(store, () => hasCurrentPlan(store, spaceId), [spaceId], false, `planCurrent:${spaceId}`) ?? false;
   const data = usePlanningData(current);
-  return useMemo(() => !!data && buildPlanning(data).attention.length > 0, [data]);
+  const book = useRateBook();
+  return useMemo(() => !!data && buildPlanning(data, planLens(data, book)).attention.length > 0, [data, book]);
 }
 
 export function useCategoryAvailability(active: boolean): ReadonlyMap<string, CategoryAvailability> {
   const data = usePlanningData(active);
-  return useMemo(() => (data ? availabilityByCat(buildPlanning(data)) : new Map<string, CategoryAvailability>()), [data]);
+  const book = useRateBook();
+  return useMemo(() => (data ? availabilityByCat(buildPlanning(data, planLens(data, book))) : new Map<string, CategoryAvailability>()), [data, book]);
 }
 
 export type PlanStart =
@@ -207,9 +212,39 @@ export function usePlanningOps(): PlanningOps {
   return useMemo(() => buildOps(store, repo, spaceId), [store, repo, spaceId]);
 }
 
+type Act = (kind: string, detail?: string, figures?: ActivityFigures) => void;
+
 export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, today?: string): PlanningOps {
-  const fresh = async (): Promise<PlanningModel> => buildPlanning(await loadPlanningData(store, spaceId), today);
-  const act = (kind: string, detail?: string, figures?: ActivityFigures) => void logActivity(store, repo, spaceId, kind, detail, figures);
+  const act: Act = (kind, detail, figures) => void logActivity(store, repo, spaceId, kind, detail, figures);
+  // a command that lays out, swaps or drops a plan's subjects is one set: cut short, the plan and its sandbox stay as they were.
+  // Its history line follows once the set landed
+  const inOneSet =
+    <A extends unknown[], R>(pick: (inner: PlanningOps) => (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
+      const lines: Parameters<Act>[] = [];
+      const later: Act = (...line) => void lines.push(line);
+      const result = await repo.atomic((tx) => pick(opsOn(tx.store, tx, spaceId, today, later))(...args));
+      for (const line of lines) act(...line);
+      return result;
+    };
+  return {
+    ...opsOn(store, repo, spaceId, today, act),
+    startPlan: inOneSet((inner) => inner.startPlan),
+    clearPlan: inOneSet((inner) => inner.clearPlan),
+    createSandbox: inOneSet((inner) => inner.createSandbox),
+    resetSandbox: inOneSet((inner) => inner.resetSandbox),
+    finalizeSandbox: inOneSet((inner) => inner.finalizeSandbox),
+    deleteSandbox: inOneSet((inner) => inner.deleteSandbox),
+    deleteBlueprint: inOneSet((inner) => inner.deleteBlueprint),
+  };
+}
+
+function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string | undefined, act: Act): PlanningOps {
+  // the rates the device keeps, read through the store it is given: inside a set nothing waits on the network
+  const fresh = async (): Promise<PlanningModel> => {
+    const data = await loadPlanningData(store, spaceId);
+    return buildPlanning(data, await storedPlanLens(store, data, localToday()), today);
+  };
   const nameOf = async (subjectId: string): Promise<string | undefined> => (await store.get('planSubject', subjectId))?.name;
   const write = (id: string, fields: Partial<SubjectFields>) => repo.upsert('planSubject', spaceId, id, fields);
 
@@ -354,6 +389,7 @@ export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, tod
       goals: model.data.goals,
       incomeCents: from.incomeCents,
       space: model.data.space ?? { periodType: 'month', periodDay: 1 },
+      lens: model.lens,
       period,
     }).map((shape, index) => ({
       id: shape.sourceId ? mirroredSubjectId(targetId, shape.segment, shape.sourceId) : `psub:${targetId}:expenses:${shape.catIds?.[0] ?? index}`,

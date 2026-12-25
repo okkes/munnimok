@@ -71,7 +71,13 @@ export type AccountType = 'checking' | 'savings' | 'cash' | 'brokerage' | 'credi
 /** 'connector' = fetched through the connector platform (#367, #414), open banking included; `provider` names the party */
 export type AccountSource = 'manual' | 'camt053' | 'connector';
 
-export interface AccountRow extends SyncEnvelope {
+/** A row whose amounts are in a currency without two decimals says the decimals they are stored in: without the mark
+ *  such a row still holds hundredths and the start pass rescales it once. Nothing reads it to show or count an amount */
+export interface MinorUnitMark {
+  minorUnits?: number;
+}
+
+export interface AccountRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   /** #536: what the party that feeds the account calls it (a savings account, a card, a loan), stamped by the server on
@@ -84,6 +90,10 @@ export interface AccountRow extends SyncEnvelope {
   balanceCents: number;
   /** date balanceCents was known true (yyyy-mm-dd): statements and manual edits stamp it; only a newer date overwrites */
   balanceAsOf?: string;
+  /** a hand-kept account's balance at the start of `openingDate` (no date: before every row); its balance is this plus
+   *  its own rows, never a stored total. Absent on a row the move to this model has not reached yet */
+  openingCents?: number;
+  openingDate?: string;
   /** when this account last heard from its source (ISO; bank fetch or statement import) */
   lastSyncedAt?: string;
   // #367: the connector party behind a 'connector' source (catalogue provider id), stamped by server ingest on every
@@ -233,10 +243,26 @@ export interface TxSplitCat {
   txType?: TxType;
 }
 
+/** where a link's figure came from when a rate worked it out; absent = typed or confirmed by the person */
+export interface ReimbursementFx {
+  derived: 'amountCents' | 'creditCents';
+  /** decimal text: units of the derived side's currency one unit of the other buys */
+  rate: string;
+  on: string;
+  source: 'ECB' | 'manual';
+}
+
 /** money received back against an expense (owned by the expense side) */
 export interface TxReimbursement {
   txId: string;
+  /** what the link takes from the expense, in the expense row's currency */
   amountCents: number;
+  /** what the link takes from the credit, in `creditCurrency`: written only when the two rows' currencies differ, so a
+   *  link between payments of one currency keeps one number */
+  creditCents?: number;
+  creditCurrency?: string;
+  /** present = one side is an estimate from a rate */
+  fx?: ReimbursementFx;
   /** which PART of a split expense it pays back (#126 r5) — absent =
    *  the whole transaction; container math is unchanged either way */
   partId?: string;
@@ -245,7 +271,7 @@ export interface TxReimbursement {
   creditPartId?: string;
 }
 
-export interface TransactionRow extends SyncEnvelope {
+export interface TransactionRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   accountId: string;
@@ -283,6 +309,9 @@ export interface TransactionRow extends SyncEnvelope {
   // the other leg of a transfer pair, written on both legs by the matcher or a manual link;
   // the list collapses a visible pair into one row
   transferPeerId?: string;
+  /** on a counter entry munni made: the space whose payment asked for it. An entry the payment no longer names is told
+   *  from one another space's payment still does by it */
+  mintedFor?: string;
   recurringId?: string;
   eventId?: string;
   /** #538: the split the payment was added to — a mark for everyone in the space, so the same payment is not
@@ -290,6 +319,9 @@ export interface TransactionRow extends SyncEnvelope {
   splitRef?: SplitRef | null;
   /** pre-anchor row deliberately counted into the linked manual loan's balance (one-shot marker) */
   loanCounted?: 1;
+  /** on a leg kept in another currency than its payment: present = its amount is an estimate from a rate; absent = the
+   *  same currency, or the amount the person typed for this side */
+  fx?: ReimbursementFx | null;
   /** #133 D: the manual correction marker (manual rows only); the view derives the adjustment type, none is stored */
   adjustment?: 0 | 1;
   /** #547: when this row was typed by hand on an account the bank or a
@@ -344,7 +376,7 @@ export type TxView = TransactionRow & { txType: TxType };
 
 // per-space transformation overlay for one raw transaction (raw bank data lives once in the feed space);
 // id uuidv5("meta:" + spaceId + ":" + txId), so concurrent creation by two members converges via LWW
-export interface TxMetaRow extends SyncEnvelope {
+export interface TxMetaRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   /** the viewing space that owns these opinions */
   spaceId: string;
@@ -385,8 +417,10 @@ export interface RecurringRow extends SyncEnvelope {
   kind: RecurringKind;
   /** could be cancelled anytime without real impact (insight label) */
   luxury?: 0 | 1;
-  /** estimated cost per occurrence, positive minor units */
+  /** estimated cost per occurrence, positive minor units of its currency */
   amountCents: number;
+  /** the currency its payments are in; absent = the space's, as for every cost from before (read it via recurringCurrency) */
+  currency?: string;
   catId?: string;
   icon?: string;
   /** brand logo: '/brands/{slug}.svg' (vendored, offline) or a logo.dev URL — wins over `icon` */
@@ -480,6 +514,8 @@ export interface EventRow extends SyncEnvelope {
   from?: string;
   to?: string;
   budgetCents?: number;
+  /** what `budgetCents` is in (ISO): the event is shared by spaces of other currencies; absent = the viewer's space's */
+  budgetCurrency?: string;
   archived?: 0 | 1;
 }
 
@@ -503,12 +539,13 @@ export interface EventSpaceRow extends SyncEnvelope {
 }
 
 /** a space's claim of one unit of a payment in a shared event; `card` is what the other spaces' members see */
-export interface EventTxRow extends SyncEnvelope {
+export interface EventTxRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   eventId: string;
   txId: string;
-  /** absolute cents "#" index among the payment's units of that amount */
+  /** the unit's amount in hundredths of the major unit, whatever its currency's decimals, "#" its index among the
+   *  payment's units of that amount */
   key: string;
   claimSpaceId: string;
   /** the feed of a bank payment, else the space of the row */
@@ -592,11 +629,18 @@ export interface GoalContributionRow extends SyncEnvelope {
 }
 
 
+/** #797: a receipt's figure that was worked out, not stated (our own sum of the lines, quantity times unit price, a
+ *  reading marked unsure); absent beside a number = confirmed, a `null` figure = missing — never 0, never a guess */
+export type FigureSure = 'est';
+
 export interface ReceiptItem {
   name: string;
   qty?: number;
   unitCents?: number;
-  totalCents: number;
+  /** null = the price is not on the receipt (the line is kept for its name) */
+  totalCents: number | null;
+  /** present = `totalCents` is estimated */
+  sure?: FigureSure;
   /** a line that is not a product (the connector says which) — absent = product */
   kind?: 'fee' | 'deposit' | 'discount' | 'adjustment' | 'unattributed';
   /** #567: what came off this very line (negative), as the shop states it — `totalCents` is the line before it */
@@ -677,7 +721,7 @@ export interface ReceiptPayment {
 // #648: a receipt lives ONCE — a fetched one in its connection's feed, a scan in its owner's scans feed, a photo taken
 // on a payment in that payment's space. A space that includes a feed reads it; what the space decides about a receipt
 // (which payment, which lines) is its `receiptLink`. Only the receipt's owner writes it
-export interface ReceiptRow extends SyncEnvelope {
+export interface ReceiptRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   /** the feed it lives in, or the space that made it */
   spaceId: string;
@@ -686,8 +730,11 @@ export interface ReceiptRow extends SyncEnvelope {
    *  catalogue is the only list; the client never enumerates parties */
   source: string;
   date: string;
-  totalCents: number;
-  /** the party's currency (ISO); absent on photo receipts = the space's */
+  /** null = the total is not known (the receipt is kept and can still be linked by hand) */
+  totalCents: number | null;
+  /** present = the total is estimated; absent = confirmed (or missing when `totalCents` is null) */
+  totalSure?: FigureSure;
+  /** the party's currency (ISO); absent on older photos and scans: read through `receiptCurrency` */
   currency?: string;
   merchant?: string;
   items?: ReceiptItem[];
@@ -701,7 +748,8 @@ export interface ReceiptRow extends SyncEnvelope {
   instanceId?: string;
   payment?: ReceiptPayment;
   documents?: ReceiptDocument[];
-  /** false when the party says the line items do not add up to the total */
+  /** false when the party's lines do not add up to its stated total — only ever written for a confirmed total with
+   *  every line price known: absent is no claim either way */
   reconciled?: boolean;
   /** #726: the time of the purchase (hh:mm) and the receipt's own number, as a reading found them: what tells two equal
    *  purchases apart */
@@ -803,8 +851,9 @@ export interface StoreConnRow extends SyncEnvelope {
   icon?: string;
   providerAccountHash?: string;
   connectedAt: string;
-  /** 'expired' = a sign-in is needed (mirrored from the device row) */
-  status?: 'ok' | 'expired';
+  /** 'expired' = a sign-in is needed (mirrored from the device row); 'ended' = disconnected with its receipts kept:
+   *  nothing imports it any more, its feed stays readable */
+  status?: 'ok' | 'expired' | 'ended';
   /** yyyy-mm-dd (UTC) a regular pass of this connection last landed, on any of the owner's devices: the next sync asks
    *  from the day before it, so a device that never synced it does not ask the party's whole history */
   fetchedOn?: string;
@@ -828,7 +877,7 @@ export interface StoreConnLinkRow extends SyncEnvelope {
 
 // #648: what a space decided about a receipt (txMeta analogue) — which payment it proves, which lines were picked. It
 // names the receipt and holds nothing of it: the receipt is read where it lives, and is gone from the space with it
-export interface ReceiptLinkRow extends SyncEnvelope {
+export interface ReceiptLinkRow extends SyncEnvelope, MinorUnitMark {
   id: string; // receiptLinkId(spaceId, receiptId)
   spaceId: string;
   receiptId: string;
@@ -853,14 +902,14 @@ export interface ReceiptLinkRow extends SyncEnvelope {
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
-    Pick<ShownReceipt, 'source' | 'instanceId' | 'date' | 'totalCents' | 'merchant' | 'items' | 'lineCats' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
+    Pick<ShownReceipt, 'source' | 'instanceId' | 'date' | 'totalCents' | 'totalSure' | 'merchant' | 'items' | 'lineCats' | 'reconciled' | 'currency' | 'imageId' | 'moreImageIds' | 'payment' | 'documents'> {
   receipt: ShownReceipt;
 }
 
 export type AssetClass = 'stock' | 'etf' | 'crypto' | 'cash' | 'other';
 export type PriceSource = 'yahoo' | 'coingecko' | 'manual';
 
-export interface HoldingRow extends SyncEnvelope {
+export interface HoldingRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   accountId?: string;
@@ -876,7 +925,7 @@ export interface HoldingRow extends SyncEnvelope {
   archived?: 0 | 1;
 }
 
-export interface LotRow extends SyncEnvelope {
+export interface LotRow extends SyncEnvelope, MinorUnitMark {
   id: string;
   spaceId: string;
   holdingId: string;

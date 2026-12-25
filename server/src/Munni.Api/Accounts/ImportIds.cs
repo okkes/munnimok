@@ -31,6 +31,12 @@ public static class ImportIds
         !accountRef.StartsWith("CONN:", StringComparison.Ordinal) && !string.Equals(feedId, FeedSpaceId(accountRef), StringComparison.Ordinal);
     /// <summary>per-space overlay row id for a raw transaction (matches client feedIds.ts)</summary>
     public static string TxMetaId(string spaceId, string txId) => V5($"meta:{spaceId}:{txId}").ToString();
+    /// the entry the app makes on a hand-kept account for a payment that names it, or for one part of it by the part's
+    /// reference: one per payment and account (matches client feedIds.ts)
+    public static string MintId(string sourceRef, string accountId) => V5($"mirror:{sourceRef}:{accountId}").ToString();
+    /// <summary>the id such an entry had while it named the payment alone (matches client feedIds.ts)</summary>
+    public static string LegacyMintId(string sourceRef) => V5($"mirror:{sourceRef}").ToString();
+    public static string PartMintRef(string txId, string partId) => $"{txId}:{partId}";
     /// <summary>attachment mirror row id, one per account per space (matches client feedIds.ts)</summary>
     public static string AccountLinkId(string spaceId, string feedId) => V5($"link:{spaceId}:{feedId}").ToString();
     /// <summary>#630: what a receipt or a link holds in one of its slots (matches client feedIds.ts)</summary>

@@ -4,6 +4,7 @@ import type { Repo } from '@/db/repo';
 import { normalizeIban } from '@/domain/feedIds';
 import { accountStamp, applyTypeChange, familyForCounter } from '@/domain/txType';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
+import { REIMBURSEMENT_MAIN_ID, mainCatOf } from '@/domain/categories';
 import { cachedCatalog } from '@/sync/catalogSync';
 
 // retroactive: a new account links every transaction whose counterparty IBAN is its own; linked rows and
@@ -25,6 +26,8 @@ export async function linkAllCounterparties(store: StorageBackend, repo: Repo, s
   let linked = 0;
   for (const tx of await visibleTransactions(store, spaceId)) {
     if (!tx.counterIban || tx.linkedAccountId) continue;
+    // #814: money filed as a reimbursement came from a person, even when the sender's account is one of the person's own
+    if (mainCatOf(tx.catId) === REIMBURSEMENT_MAIN_ID) continue;
     const account = byIban.get(normalizeIban(tx.counterIban));
     if (!account || account.id === tx.accountId) continue;
     const keepType = tx.txType !== 'expense' && tx.txType !== 'income';

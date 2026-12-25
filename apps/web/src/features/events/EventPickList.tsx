@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { eventViewSpace } from '@/application/eventStore';
@@ -7,7 +8,10 @@ import { useQuery } from '@/db/useQuery';
 import { visibleTransactions } from '@/db/joined';
 import type { EventRow } from '@/db/types';
 import { unitRefsIn, wholeEvent } from '@/domain/eventClaims';
-import { eventNetText, eventTotals } from '@/domain/events';
+import { eventNetText, eventTally, eventTotals } from '@/domain/events';
+import { useRateBook } from '@/application/fxBook';
+import { inSpaceAt } from '@/domain/trends';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
@@ -113,7 +117,7 @@ function EventPickRow({
   held?: string;
 }>) {
   const { t, lang } = useLang();
-  const day = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  const day = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
   const range = event.from && event.to ? `${day(event.from)} – ${day(event.to)}` : t('events.undated');
   const archived = event.archived === 1;
   return (
@@ -171,6 +175,7 @@ function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string
   const { t } = useLang();
   const { store, spaceId: openSpace } = useData();
   const { fmt } = useDisplayMoney();
+  const book = useRateBook();
   const summary = useQuery(
     store,
     async () => {
@@ -182,10 +187,18 @@ function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string
       ).length;
       const currency = space?.currency ?? 'EUR';
       // a shared event counts every space's payments, a payment two spaces hold once
-      const whole = wholeEvent(eventTotals(txs, event.id), unitRefsIn(txs, event.id), claims, spaceId, currency);
-      return { totals: whole.totals, count: count + whole.others.length, currency };
+      const lens = { currency, book };
+      const whole = wholeEvent(eventTotals(txs, event.id, inSpaceAt(lens)), unitRefsIn(txs, event.id), claims, spaceId, lens);
+      const tally = eventTally(txs, event.id, lens);
+      return {
+        totals: whole.totals,
+        count: count + whole.others.length,
+        currency,
+        estimated: tally.estimated || whole.estimated,
+        leftOut: tally.missing.length + whole.uncounted,
+      };
     },
-    [event.id, openSpace],
+    [event.id, openSpace, book],
   );
   return (
     <div className="mb-2.5 overflow-hidden rounded-card bg-bg" data-testid={testId}>
@@ -193,9 +206,10 @@ function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string
       <div className="px-3 py-2">
         {summary && (
           <span className="m-num block text-[13px] font-semibold text-ink">
-            {t('events.peekTotal', { amount: eventNetText(summary.totals.netCents, summary.currency, fmt), n: summary.count })}
+            {t('events.peekTotal', { amount: markEstimated(eventNetText(summary.totals.netCents, summary.currency, fmt), summary.estimated), n: summary.count })}
           </span>
         )}
+        {summary && <NotCountedNote count={summary.leftOut} testId={`${testId}-not-counted`} />}
         {event.note && <p className="mt-0.5 text-[12px] text-ink-3">{event.note}</p>}
       </div>
     </div>

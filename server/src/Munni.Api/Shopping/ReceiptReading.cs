@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Munni.Currency;
 
 namespace Munni.Api.Shopping;
 
@@ -27,14 +28,14 @@ public sealed record LineAnswer(int? Line, string? Result, string? Category, Rea
 /// <summary>A stored line as the reader is shown it. <c>Kind</c> is item, fee, deposit, discount, adjustment or
 /// unattributed — a shop's negative line without a kind reads as a discount. <c>ProductId</c> is the shop's id of the
 /// product, kept from the reader.</summary>
-public sealed record ReceiptContextLine(int Line, string Kind, string Name, decimal? Quantity, string? Unit, int? UnitCents, int TotalCents, int? DiscountCents, string? ProductId = null);
+public sealed record ReceiptContextLine(int Line, string Kind, string Name, decimal? Quantity, string? Unit, int? UnitCents, int? TotalCents, int? DiscountCents, string? ProductId = null);
 
 /// <summary>A line answered before, shown as context: a key, no_matching_category or not_applicable.</summary>
 public sealed record AnsweredLine(int Line, string Said);
 
 /// <summary>The whole receipt a categorisation is asked with: what it says, its lines and what was answered before.</summary>
 public sealed record ReceiptContext(
-    string? Merchant, string? Date, string? Time, string? Currency, int TotalCents, bool LinesAddUp,
+    string? Merchant, string? Date, string? Time, string? Currency, int? TotalCents, bool LinesAddUp,
     IReadOnlyList<ReceiptContextLine> Lines, IReadOnlyList<AnsweredLine> Answered);
 
 /// <summary>The reader's answers for a receipt's lines, and the model that gave them (a fallback may have).</summary>
@@ -56,14 +57,17 @@ public interface IReceiptReader
 }
 
 /// <summary>A read line as the app gets it. <c>Result</c> is cat, none, na or failed; <c>Key</c> the reader's key when
-/// cat; <c>OffLines</c> / <c>OffReceipt</c> what a discount takes off (neither: not known).</summary>
+/// cat; <c>OffLines</c> / <c>OffReceipt</c> what a discount takes off (neither: not known). <c>TotalCents</c> null: the
+/// price could not be read; <c>Sure</c> "est": the total is worked out (quantity times unit price), not printed.</summary>
 public sealed record ReceiptLine(
-    string Name, decimal Quantity, string? Unit, int UnitCents, int TotalCents, string Kind,
-    string Result, string? Key, IReadOnlyList<int>? OffLines = null, bool OffReceipt = false);
+    string Name, decimal Quantity, string? Unit, int? UnitCents, int? TotalCents, string Kind,
+    string Result, string? Key, IReadOnlyList<int>? OffLines = null, bool OffReceipt = false, string? Sure = null);
 
-/// <summary>The receipt the app gets back. <c>Reconciled</c>: the lines add up to the total. <c>Catalog</c>: the
-/// version of the reader's list the lines were answered against.</summary>
-public sealed record ReceiptReadResult(string? Merchant, string? Date, string? Currency, int TotalCents, IReadOnlyList<ReceiptLine> Lines, bool Reconciled, string? Time = null, string? Number = null, string? Catalog = null);
+/// <summary>The receipt the app gets back. <c>TotalCents</c> null: no total printed and a line without a price;
+/// <c>TotalSure</c> "est": the sum of the lines, as none was printed. <c>Reconciled</c>: the lines add up to the printed
+/// total; null when there was nothing to check. <c>Catalog</c>: the version of the reader's list the lines were answered
+/// against.</summary>
+public sealed record ReceiptReadResult(string? Merchant, string? Date, string? Currency, int? TotalCents, IReadOnlyList<ReceiptLine> Lines, bool? Reconciled, string? TotalSure, string? Time = null, string? Number = null, string? Catalog = null);
 
 /// <summary>One asked line's outcome; <c>Cached</c>: answered from what is known of the product, not read now.</summary>
 public sealed record LineResult(int Line, string Result, string? Key, IReadOnlyList<int>? OffLines, bool OffReceipt, bool Cached);
@@ -83,14 +87,15 @@ public sealed record BagLine(int Line, bool Product, bool Bag, int TotalCents, d
 /// photo and for a stored receipt: a cheap bag is part of what the purchase is mostly about, a dear one a product
 public static class CarrierBags
 {
-    /// <summary>Per bag, in minor units: the same number in every currency.</summary>
-    public const int ProductFrom = 200;
+    /// <summary>Per bag: two of the receipt's own currency, in its minor units.</summary>
+    public static long ProductFrom(string? currency) => CurrencyMinorUnits.ToMinor(2m, currency);
 
     /// <summary>The Other key each bag below <see cref="ProductFrom"/> takes: that of the main most of the receipt's
     /// money is in. Nothing when no other product has a category or that main has no Other: the reader's answer stays.</summary>
-    public static Dictionary<int, string> Moved(IReadOnlyList<BagLine> lines, ReaderCatalog catalog)
+    public static Dictionary<int, string> Moved(IReadOnlyList<BagLine> lines, ReaderCatalog catalog, string? currency)
     {
-        var cheap = lines.Where(l => l.Product && l.Bag && PerBag(l) < ProductFrom).Select(l => l.Line).ToList();
+        var dear = ProductFrom(currency);
+        var cheap = lines.Where(l => l.Product && l.Bag && PerBag(l) < dear).Select(l => l.Line).ToList();
         if (cheap.Count == 0 || MainOfMoney(lines, catalog) is not { } main || catalog.OtherOf(main) is not { } other) return [];
         return cheap.ToDictionary(line => line, _ => other);
     }
@@ -159,14 +164,26 @@ public static class ReceiptReadCheck
         if (kept.Count == 0) return null;
 
         var lines = kept.Select((entry, place) => entry.Line.Kind == Discount ? Related(entry.Line, place, entry.Read.DiscountOf, places, kept) : entry.Line).ToList();
+        // a line without a price is no product to weigh a bag against, so its missing price is never counted
         var bags = kept.Select((entry, place) => new BagLine(
-            place, entry.Line is { Kind: Item, TotalCents: > 0 }, entry.Read.Bag, entry.Line.TotalCents, entry.Line.Quantity,
+            place, entry.Line is { Kind: Item, TotalCents: > 0 }, entry.Read.Bag, entry.Line.TotalCents ?? 0, entry.Line.Quantity,
             entry.Read.UnitCents is > 0 ? entry.Read.UnitCents : null, entry.Line.Result == Cat ? entry.Line.Key : null)).ToList();
-        foreach (var (place, other) in CarrierBags.Moved(bags, catalog)) lines[place] = lines[place] with { Result = Cat, Key = other };
-        var sum = lines.Sum(l => l.TotalCents);
-        // a receipt without a printed total is worth what its lines are
-        var total = read.TotalCents is { } printed and > 0 ? printed : sum;
-        return new ReceiptReadResult(Text(read.Merchant, 80), Day(read.Date), Currency(read.Currency), total, lines, sum == total, Clock(read.Time), Number(read.Number), catalog.Version);
+        var currency = Currency(read.Currency);
+        foreach (var (place, other) in CarrierBags.Moved(bags, catalog, currency)) lines[place] = lines[place] with { Result = Cat, Key = other };
+        var (total, reconciled, sure) = Totalled(read.TotalCents, lines);
+        return new ReceiptReadResult(Text(read.Merchant, 80), Day(read.Date), currency, total, lines, reconciled, sure, Clock(read.Time), Number(read.Number), catalog.Version);
+    }
+
+    /// the mark on a figure worked out rather than read (the app's FigureSure)
+    public const string Estimated = "est";
+
+    // a receipt without a printed total is worth what its lines are, as an estimate; with a line whose price is missing
+    // that sum is not known, and a printed total cannot be checked
+    private static (int? Total, bool? Reconciled, string? Sure) Totalled(int? printed, List<ReceiptLine> lines)
+    {
+        int? sum = lines.TrueForAll(l => l.TotalCents is not null) ? lines.Sum(l => l.TotalCents ?? 0) : null;
+        if (printed is { } stated and > 0) return (stated, sum is { } all ? all == stated : null, null);
+        return sum is { } worked ? (worked, null, Estimated) : (null, null, null);
     }
 
     private static ReceiptLine Related(ReceiptLine line, int place, ReadRelation? said, Dictionary<int, int> places, List<(ReceiptLine Line, ReadLine Read)> kept)
@@ -178,17 +195,30 @@ public static class ReceiptReadCheck
 
     private static ReceiptLine? Line(ReadLine line, ReaderCatalog catalog)
     {
+        // a line whose price cannot be read is kept for its name: what it was is worth knowing without a figure
         var name = Text(line.Name, MaxNameLength);
-        if (name is null || line.TotalCents is not { } total) return null;
+        if (name is null) return null;
         var kind = Kinds.Contains(line.Kind) ? line.Kind! : Item;
-        // a discount takes off, whatever sign the reader gave it; the rest is never negative
-        var cents = kind == Discount ? -Math.Abs(total) : Math.Abs(total);
         var said = line.Quantity is > 0 and < 10_000;
         var quantity = said ? line.Quantity!.Value : 1m;
-        var unit = line.UnitCents is { } u and > 0 ? u : (int)Math.Round(Math.Abs(cents) / quantity, MidpointRounding.AwayFromZero);
+        var printedUnit = line.UnitCents is { } u and > 0 ? u : (int?)null;
+        var (total, sure) = LineTotal(line.TotalCents, said ? quantity : null, printedUnit);
+        // a discount takes off, whatever sign the reader gave it; any other line keeps the receipt's own sign, since
+        // bottles handed in or a product brought back lower what was paid
+        int? cents = total is { } read && kind == Discount ? -Math.Abs(read) : total;
+        var unit = printedUnit ?? (cents is { } known ? (int)Math.Round(Math.Abs(known) / quantity, MidpointRounding.AwayFromZero) : null);
         // a fee can be spending of its own kind (a restaurant's service charge, a tip); a discount or a deposit never is
         var (result, key) = kind is Item or Fee ? Judged(line.Result, line.Category, catalog) : (NotApplicable, null);
-        return new ReceiptLine(name, quantity, said ? UnitOf(line.Unit) : null, unit, cents, kind, result, key);
+        return new ReceiptLine(name, quantity, said ? UnitOf(line.Unit) : null, unit, cents, kind, result, key, Sure: sure);
+    }
+
+    // a line total the receipt leaves out is its printed quantity times its printed unit price, as an estimate; with
+    // either missing the price is not known
+    private static (int? Total, string? Sure) LineTotal(int? printed, decimal? quantity, int? unit)
+    {
+        if (printed is { } total) return (total, null);
+        if (quantity is not { } count || unit is not { } each) return (null, null);
+        return ((int)Math.Round(count * each, MidpointRounding.AwayFromZero), Estimated);
     }
 
     /// <summary>The reader's word on a line: a category must be one of the list's keys, else the line failed — a key it
@@ -233,7 +263,7 @@ public static class ReceiptReadCheck
         }
         var extra = answer.Count(a => a.Line is not { } line || !wanted.Contains(line));
         var counts = new AnswerCounts(asked.Count, results.Count(r => r.Result != Failed), missing, duplicate, invalid, extra);
-        var moved = CarrierBags.Moved(BagLines(receipt, results, bags, catalog), catalog);
+        var moved = CarrierBags.Moved(BagLines(receipt, results, bags, catalog), catalog, receipt.Currency);
         return new CheckedAnswers(results.Select(r => moved.TryGetValue(r.Line, out var other) ? r with { Result = Cat, Key = other } : r).ToList(), counts, bags);
     }
 
@@ -243,7 +273,7 @@ public static class ReceiptReadCheck
         var now = results.ToDictionary(r => r.Line, r => r.Result == Cat ? r.Key : null);
         var before = receipt.Answered.Where(a => catalog.Has(a.Said)).ToDictionary(a => a.Line, a => (string?)a.Said);
         return receipt.Lines.Select(line => new BagLine(
-            line.Line, IsProduct(line), bags.Contains(line.Line), line.TotalCents, line.Quantity, line.UnitCents,
+            line.Line, IsProduct(line), bags.Contains(line.Line), line.TotalCents ?? 0, line.Quantity, line.UnitCents,
             now.TryGetValue(line.Line, out var key) ? key : before.GetValueOrDefault(line.Line))).ToList();
     }
 
@@ -328,7 +358,8 @@ public static class ReceiptLineCats
 
     /// <summary>What a line's answer was said for: FNV-1a over the UTF-16 code units of name and amount, the device's
     /// own <c>lineMark</c> — a line the shop rewrote since reads as not asked.</summary>
-    public static string Mark(string name, int totalCents) => Hash(name + "\u0001" + totalCents.ToString(CultureInfo.InvariantCulture));
+    public static string Mark(string name, long? totalCents) =>
+        Hash(name + "\u0001" + (totalCents?.ToString(CultureInfo.InvariantCulture) ?? "null"));
 
     public static string Hash(string text)
     {
@@ -381,11 +412,12 @@ public static class ReceiptLineCats
             if (current is null || Due(current, catalog)) open.Add(line.Line);
             else if (ContextOf(current) is { } shown) answered.Add(new AnsweredLine(line.Line, shown));
         }
-        var total = row?.TotalCents ?? lines.Sum(l => l.TotalCents);
-        var sum = lines.Sum(l => l.TotalCents + (l.DiscountCents ?? 0));
+        var total = row?.TotalCents;
+        int? sum = lines.TrueForAll(l => l.TotalCents is not null) ? lines.Sum(l => (l.TotalCents ?? 0) + (l.DiscountCents ?? 0)) : null;
+        // a worked-out total adds up by construction and a missing figure gives nothing to add: neither is a check made
+        var addsUp = row?.Reconciled != false && row?.TotalSure is null && total is { } stated && sum is { } all && Math.Abs(all - stated) <= 1;
         var context = new ReceiptContext(
-            ReceiptReadCheck.Text(row?.Merchant, 80), row?.Date, row?.Time, row?.Currency, total,
-            row?.Reconciled != false && Math.Abs(sum - total) <= 1, lines, answered);
+            ReceiptReadCheck.Text(row?.Merchant, 80), row?.Date, row?.Time, row?.Currency, total, addsUp, lines, answered);
         return new StoredReceipt(context, open, row?.Source);
     }
 
@@ -410,10 +442,9 @@ public static class ReceiptLineCats
 
     private static ReceiptContextLine Shown(RowItem item, int place)
     {
-        var total = item.TotalCents ?? 0;
-        var kind = item.Kind ?? (total < 0 ? ReceiptReadCheck.Discount : ReceiptReadCheck.Item);
+        var kind = item.Kind ?? (item.TotalCents < 0 ? ReceiptReadCheck.Discount : ReceiptReadCheck.Item);
         return new ReceiptContextLine(place, kind, ReceiptReadCheck.Text(item.Name, ReceiptReadCheck.MaxNameLength) ?? string.Empty,
-            item.Qty, item.Unit, item.UnitCents, total, item.DiscountCents, item.ProductId);
+            item.Qty, item.Unit, item.UnitCents, item.TotalCents, item.DiscountCents, item.ProductId);
     }
 
     private sealed record Row(
@@ -423,6 +454,7 @@ public static class ReceiptLineCats
         [property: JsonPropertyName("time")] string? Time,
         [property: JsonPropertyName("currency")] string? Currency,
         [property: JsonPropertyName("totalCents")] int? TotalCents,
+        [property: JsonPropertyName("totalSure")] string? TotalSure,
         [property: JsonPropertyName("reconciled")] bool? Reconciled,
         [property: JsonPropertyName("items")] List<RowItem>? Items,
         [property: JsonPropertyName("lineCats")] Dictionary<string, RowLineCat>? LineCats);

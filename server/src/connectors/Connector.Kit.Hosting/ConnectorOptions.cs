@@ -2,12 +2,13 @@ using System.Text.Json.Serialization;
 
 namespace Connector.Kit.Hosting;
 
-/// in Production the service refuses to start without real bundle keys, a client-certificate allowlist and a JWT authority
+/// in Production the service refuses to start without real bundle keys, a JWT authority and audience, an enrollment key and Postgres
 public sealed class ConnectorOptions
 {
     public const string SectionName = "Connector";
 
-    public ConnectorMode Mode { get; set; } = ConnectorMode.Development;
+    /// production unless a setting says otherwise: a host started without its settings file must refuse, not come up open
+    public ConnectorMode Mode { get; set; } = ConnectorMode.Production;
 
     public ConnectorDatabaseOptions Database { get; set; } = new();
 
@@ -20,6 +21,10 @@ public sealed class ConnectorOptions
     /// bound on waiting jobs: past what the fleet drains, accepting is a spinner that is really a waiting list; refuse instead
     /// 50 is generous for a two-agent fleet: a backstop, not a throttle; per-session concurrency is already one
     public int MaxQueuedJobs { get; set; } = 50;
+
+    /// one person's share of those, for work a person or their schedule asked for: well under the whole, so one person's
+    /// backlog leaves room for everybody else's sign-in
+    public int MaxQueuedJobsPerSubject { get; set; } = 20;
 
     /// largest decoded failed-run screenshot (#441 L1); a larger picture is dropped and its digest kept
     public int MaxArtifactBytes { get; set; } = 1_048_576;
@@ -34,7 +39,7 @@ public sealed class ConnectorOptions
     /// wrong enrollment codes taken per window from one caller (by the address the environment's proxy saw)
     public int EnrollmentFailuresPerWindow { get; set; } = 10;
 
-    /// and from every caller together: many addresses guessing at once still meet this ceiling
+    /// from every caller together: past it the operator is warned, nobody is refused (a right code must not wait on others)
     public int EnrollmentFailuresPerWindowEveryone { get; set; } = 60;
 
     /// subjects whose agents are the operator's fleet and serve every user; every other agent serves only who enrolled it
@@ -73,6 +78,14 @@ public sealed class ConnectorOptions
 
     public bool IsFleet(string? subject) =>
         subject is not null && EffectiveFleetSubjects.Contains(subject, StringComparer.Ordinal);
+
+    /// a subject that is nobody's: the fleet's, a free slot's. An agent enrolled for one is offered everybody's sign-ins,
+    /// so its code comes from the operator's configuration at start-up and no caller of the API may name it
+    public bool IsReserved(string? subject) =>
+        IsFleet(subject)
+        || string.Equals(subject, FleetSubject, StringComparison.Ordinal)
+        || string.Equals(subject, DevFleetSubject, StringComparison.Ordinal)
+        || string.Equals(subject, PrivateSlotSubject, StringComparison.Ordinal);
 
     public bool IsProduction => Mode == ConnectorMode.Production;
 }

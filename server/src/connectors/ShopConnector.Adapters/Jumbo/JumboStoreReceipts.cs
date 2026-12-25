@@ -112,7 +112,8 @@ internal static class JumboStoreReceipts
     }
 }
 
-// nothing invented: no item without an amount, no discount from a promotion flag (the price is printed already net)
+// nothing invented: no item from a line without an amount column, no discount from a promotion flag (the price is printed
+// already net)
 // nothing dropped: a total without items still becomes a receipt, flagged as not reconciling
 internal sealed partial class JumboPrintLayoutParser : IJumboReceiptLayoutParser
 {
@@ -151,7 +152,9 @@ internal sealed partial class JumboPrintLayoutParser : IJumboReceiptLayoutParser
             }
 
             var totalIndex = IndexOfPrefix(lines, options.TotalPrefix, from: 0, requireAmount: true);
-            var total = totalIndex >= 0 ? Amount(lines[totalIndex].Fields, options, currency) : null;
+            var total = totalIndex >= 0 && AmountField(lines[totalIndex].Fields) is { } printed
+                ? Amount(printed, options, currency, "receipt.total")
+                : null;
 
             var headerIndex = HeaderIndex(lines, options);
             var payment = PaymentMethod(lines, options);
@@ -275,15 +278,14 @@ internal sealed partial class JumboPrintLayoutParser : IJumboReceiptLayoutParser
                 items[^1] = items[^1] with
                 {
                     Quantity = decimal.Parse(quantity.Groups[1].Value, CultureInfo.InvariantCulture),
-                    UnitPrice = new Money(
-                        MoneyParser.ToMinor(quantity.Groups[2].Value, options.StoreReceiptUnit, "receipt.unitPrice"),
-                        currency),
+                    UnitPrice = Amount(quantity.Groups[2].Value, options, currency, "receipt.unitPrice"),
                 };
 
                 continue;
             }
 
-            if (Amount(fields, options, currency) is not { } amount) continue;
+            // a line without an amount column is text on the receipt; one whose amount cannot be read is an item, its price missing
+            if (AmountField(fields) is not { } printed) continue;
 
             var name = fields[0];
             if (string.IsNullOrWhiteSpace(name)) continue;
@@ -294,11 +296,21 @@ internal sealed partial class JumboPrintLayoutParser : IJumboReceiptLayoutParser
             // a single-column line that is only a number is not an item
             if (PrintedAmount.IsMatch(name)) continue;
 
-            items.Add(new ReceiptItem { Name = name, Total = amount });
+            items.Add(new ReceiptItem
+            {
+                Name = name,
+                Kind = KindOf(name, options),
+                Total = Amount(printed, options, currency, "receipt.amount"),
+            });
         }
 
         return items;
     }
+
+    private static ReceiptLineKind KindOf(string name, JumboOptions options) =>
+        string.Equals(name, options.DepositLabel, StringComparison.OrdinalIgnoreCase)
+            ? ReceiptLineKind.Deposit
+            : ReceiptLineKind.Product;
 
     private static int HeaderIndex(IReadOnlyList<PrintLine> lines, JumboOptions options)
     {
@@ -340,22 +352,32 @@ internal sealed partial class JumboPrintLayoutParser : IJumboReceiptLayoutParser
     }
 
     // rightmost: money is in the last column, and a description containing a number must not read as one
-    private static Money? Amount(IReadOnlyList<string> fields, JumboOptions options, string currency)
+    private static string? AmountField(IReadOnlyList<string> fields)
     {
         for (var i = fields.Count - 1; i >= 0; i--)
         {
-            var field = fields[i];
-            if (!PrintedAmount.IsMatch(field)) continue;
-
-            // A till writes a credit with the sign on the right.
-            var negative = field.EndsWith('-');
-            var text = negative ? field[..^1] : field;
-
-            var minor = MoneyParser.ToMinor(text, options.StoreReceiptUnit, "receipt.amount");
-            return new Money(negative ? -minor : minor, currency);
+            if (PrintedAmount.IsMatch(fields[i])) return fields[i];
         }
 
         return null;
+    }
+
+    // one printed amount that cannot be read is that figure missing, never the run over
+    private static Money? Amount(string field, JumboOptions options, string currency, string name)
+    {
+        // A till writes a credit with the sign on the right.
+        var negative = field.EndsWith('-');
+        var text = negative ? field[..^1] : field;
+
+        try
+        {
+            var minor = MoneyParser.ToMinor(text, options.StoreReceiptUnit, name, MoneyFormat.DecimalComma, currency: currency);
+            return new Money(negative ? -minor : minor, currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
     }
 }
 

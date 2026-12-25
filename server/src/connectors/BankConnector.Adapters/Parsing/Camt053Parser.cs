@@ -5,6 +5,7 @@ using System.Xml;
 using System.Xml.Linq;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
+using Munni.Currency;
 
 namespace BankConnector.Adapters.Parsing;
 
@@ -36,6 +37,10 @@ public sealed record Camt053Statement
 
     /// <summary><c>CLBD</c>, when the bank states one.</summary>
     public Balance? Closing { get; init; }
+
+    /// <summary>The entries were added up against both balances. False when the statement gave nothing to add them up
+    /// against: a check never made must not read as passed.</summary>
+    public bool Reconciled { get; init; }
 }
 
 // optional elements stay optional (banks differ); a missing REQUIRED element or unparseable value is ProviderChanged
@@ -119,7 +124,7 @@ public static class Camt053Parser
             transactions.Add(ParseEntry(entry, options, accountId, currency, statementId, synthesized));
         }
 
-        VerifyAgainstBalances(provider, statementId, opening, closing, transactions);
+        var reconciled = VerifyAgainstBalances(provider, statementId, opening, closing, transactions);
 
         var account = BankRecords.NewAccount(options.SessionId, new AccountDraft
         {
@@ -138,6 +143,7 @@ public static class Camt053Parser
             Transactions = transactions,
             Opening = opening,
             Closing = closing,
+            Reconciled = reconciled,
         };
     }
 
@@ -167,7 +173,8 @@ public static class Camt053Parser
 
         // the currency lives on the amount; per-entry currencies occur on card statements
         var currency = amountElement.Attr("Ccy") ?? statementCurrency;
-        var magnitude = MoneyParser.ToMinor(amountElement.Text(), MoneyUnit.MajorString, $"{provider}: Ntry/Amt");
+        var magnitude = MoneyParser.ToMinor(
+            amountElement.Text(), MoneyUnit.MajorString, $"{provider}: Ntry/Amt", MoneyFormat.Machine, currency: currency);
 
         var sign = DebitCreditSign(entry.Child("CdtDbtInd").Text(), provider, "Ntry/CdtDbtInd");
         var amount = new Money(magnitude * sign, currency);
@@ -182,13 +189,15 @@ public static class Camt053Parser
 
         var details = entry.Path("NtryDtls").Children("TxDtls").ToList();
         var description = Description(entry, details);
-        var counterparty = Counterparty(details, sign);
+        var counterparty = WithShopName(Counterparty(details, sign), entry, details);
 
-        var externalId = ExternalId(entry, details, accountId, bookedAt, amount, description, synthesized);
+        var (externalId, derived) = ExternalId(entry, details, accountId, bookedAt, amount, description, synthesized);
 
         return BankRecords.NewTransaction(options.SessionId, accountId, new TransactionDraft
         {
             ExternalId = externalId,
+            // a built id carries the session through the account id: marked, the ingest follows it to the row it already holds
+            IdIsDerived = derived,
             BookedAt = bookedAt,
             Amount = amount,
             ValueAt = value,
@@ -236,13 +245,29 @@ public static class Camt053Parser
         return name is null && iban is null ? null : new Counterparty { Name = name, Iban = iban };
     }
 
+    // card payments carry no party block: the shop is written before the first '>' of AddtlNtryInf, as the file imports
+    // read it (docs/connectors/camt053.md); a batch keeps no counterparty
+    private static Counterparty? WithShopName(Counterparty? counterparty, XElement entry, List<XElement> details)
+    {
+        if (counterparty?.Name is not null || details.Count > 1) return counterparty;
+
+        var line = entry.Child("AddtlNtryInf").Text();
+        var mark = line?.IndexOf('>', StringComparison.Ordinal) ?? -1;
+        if (line is null || mark < 0) return counterparty;
+
+        var shop = line[..mark].Trim();
+        if (shop.Length == 0) return counterparty;
+
+        return counterparty is null ? new Counterparty { Name = shop } : counterparty with { Name = shop };
+    }
+
     // from camt.053.001.08 the party sits under an extra Pty wrapper; both shapes are in production
     private static string? PartyName(XElement parties, string role) =>
         parties.Path(role, "Nm").Text() ?? parties.Path(role, "Pty", "Nm").Text();
 
     // stable id in the order banks populate them; when none (older exports) synthesized from content plus an occurrence counter,
     // so identical rows on one day stay distinct and a re-fetch deduplicates
-    private static string ExternalId(
+    private static (string Id, bool Derived) ExternalId(
         XElement entry,
         List<XElement> details,
         string accountId,
@@ -261,18 +286,19 @@ public static class Camt053Parser
         // and treating it as an id would collapse every such row onto one.
         if (stated is not null && !string.Equals(stated, "NOTPROVIDED", StringComparison.OrdinalIgnoreCase))
         {
-            return stated;
+            return (stated, false);
         }
 
+        // hundredths in every currency, as before amounts were scaled by theirs: a statement read again keeps its ids
         var seed = string.Create(CultureInfo.InvariantCulture,
-            $"{accountId}|{bookedAt:yyyy-MM-dd}|{amount.Value}|{amount.Currency}|{description}");
+            $"{accountId}|{bookedAt:yyyy-MM-dd}|{CurrencyMinorUnits.LegacyHundredths(amount.Value, amount.Currency)}|{amount.Currency}|{description}");
 
         synthesized.TryGetValue(seed, out var occurrence);
         synthesized[seed] = occurrence + 1;
 
         var digest = SHA256.HashData(Encoding.UTF8.GetBytes(
             string.Create(CultureInfo.InvariantCulture, $"{seed}|{occurrence}")));
-        return "syn-" + Convert.ToHexStringLower(digest.AsSpan(0, 10));
+        return ("syn-" + Convert.ToHexStringLower(digest.AsSpan(0, 10)), true);
     }
 
     // a UI hint only: an unrecognised code degrades to Other instead of failing the run, unlike an unparseable amount
@@ -324,7 +350,8 @@ public static class Camt053Parser
                 var currency = amount.Attr("Ccy")
                                ?? throw ConnectorException.ProviderChanged($"{provider}: Bal '{code}' Amt without Ccy");
 
-                var minor = MoneyParser.ToMinor(amount.Text(), MoneyUnit.MajorString, $"{provider}: Bal[{code}]/Amt");
+                var minor = MoneyParser.ToMinor(
+                    amount.Text(), MoneyUnit.MajorString, $"{provider}: Bal[{code}]/Amt", MoneyFormat.Machine, currency: currency);
                 var sign = DebitCreditSign(balance.Child("CdtDbtInd").Text(), provider, $"Bal[{code}]/CdtDbtInd");
 
                 // A balance without a date is not a balance - a consumer
@@ -340,15 +367,15 @@ public static class Camt053Parser
     }
 
     // opening + entries = closing: catches a dropped entry, an inverted debit/credit flag and a misread decimal separator
-    private static void VerifyAgainstBalances(
+    private static bool VerifyAgainstBalances(
         string provider,
         string statementId,
         Balance? opening,
         Balance? closing,
         List<Transaction> transactions)
     {
-        if (opening is null || closing is null) return;
-        if (!string.Equals(opening.Amount.Currency, closing.Amount.Currency, StringComparison.OrdinalIgnoreCase)) return;
+        if (opening is null || closing is null) return false;
+        if (!string.Equals(opening.Amount.Currency, closing.Amount.Currency, StringComparison.OrdinalIgnoreCase)) return false;
 
         var expected = opening.Amount.Value;
         foreach (var amount in transactions.Select(tx => tx.Amount))
@@ -357,7 +384,7 @@ public static class Camt053Parser
             {
                 // A foreign-currency entry on a statement makes the sum
                 // meaningless; we decline to check rather than to claim.
-                return;
+                return false;
             }
 
             expected += amount.Value;
@@ -365,10 +392,13 @@ public static class Camt053Parser
 
         if (Math.Abs(expected - closing.Amount.Value) > Reconciliation.ToleranceMinorUnits)
         {
+            // no balance in the detail: it is logged, kept on the job and sent back to the caller
             throw ConnectorException.ProviderChanged(
                 $"{provider}: statement '{statementId}' does not reconcile - " +
-                $"OPBD {opening.Amount.Value} plus {transactions.Count} entries gives {expected}, CLBD states {closing.Amount.Value}");
+                $"the opening balance plus {transactions.Count} entries is not the closing balance it states");
         }
+
+        return true;
     }
 
     private static int DebitCreditSign(string? indicator, string provider, string where) => indicator switch
@@ -396,9 +426,10 @@ public static class Camt053Parser
         var timestamp = wrapper.Child("DtTm").Text();
         if (timestamp is not null)
         {
-            return DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture,
-                DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed)
-                ? DateOnly.FromDateTime(parsed.UtcDateTime)
+            // the day the stamp names in its own offset, as the bank booked it; in UTC a stamp just after midnight
+            // falls on the day before
+            return DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed)
+                ? DateOnly.FromDateTime(parsed.DateTime)
                 : throw ConnectorException.ProviderChanged($"{provider}: {where}/DtTm is not an ISO timestamp: '{timestamp}'");
         }
 

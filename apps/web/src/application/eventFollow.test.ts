@@ -46,10 +46,12 @@ interface DeviceOptions {
   name?: string;
   readOnly?: readonly string[];
   deviceId?: string;
+  /** the shared payment; 100 euro unless given */
+  payment?: { amountCents: number; currency: string };
 }
 
 async function device(spaces: readonly string[], options: DeviceOptions = {}): Promise<Device> {
-  const { name = `event_follow_${++seq}`, readOnly = [], deviceId = name } = options;
+  const { name = `event_follow_${++seq}`, readOnly = [], deviceId = name, payment = { amountCents: -10_000, currency: 'EUR' } } = options;
   const db = new MunniDB(name);
   opened.push(db);
   const store = new DexieBackend(db);
@@ -64,7 +66,7 @@ async function device(spaces: readonly string[], options: DeviceOptions = {}): P
     await seeder.upsert('accountLink', space, accountLinkId(space, FEED), { feedSpaceId: FEED, accountId: ACCOUNT, historyFrom: '2026-01-01' });
   }
   await seeder.upsert('account', FEED, ACCOUNT, { name: 'Joint', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
-  await seeder.upsert('transaction', FEED, BOAT, { accountId: ACCOUNT, date: '2026-07-01', amountCents: -10_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 1 });
+  await seeder.upsert('transaction', FEED, BOAT, { accountId: ACCOUNT, date: '2026-07-01', ...payment, merchant: 'Boat rental', needsReview: 1 });
   await saveEvent(seeder, HOME, E, { name: 'Lake weekend' });
   await shareEvent(seeder, E, FAMILY);
   const repo = new Repo(store, new HlcClock(deviceId, undefined, () => time.now), { trackOutbox: true, readOnly: (id) => readOnly.includes(id) });
@@ -136,6 +138,37 @@ describe('the spaces of a shared event follow each other', () => {
     await relay(family, home, [SCOPE, FEED]);
     await followEvents(home.store, home.repo.upkeep());
     expect((await meta(home, HOME))?.eventId).toBe('');
+  });
+
+  it.each([
+    ['no decimals', { amountCents: -1_234, currency: 'JPY' }, '123400#0'],
+    ['two decimals', { amountCents: -1_234, currency: 'EUR' }, '1234#0'],
+    ['three decimals', { amountCents: -1_234, currency: 'KWD' }, '123#0'],
+  ])('a payment in a currency with %s is claimed under its key in hundredths, and attached in the other space too', async (_, payment, key) => {
+    const home = await device([HOME], { payment });
+    const family = await device([FAMILY], { payment });
+    await attach(home, HOME, E);
+    await followEvents(home.store, home.repo.upkeep());
+    expect(await claimOf(home, HOME, key)).toMatchObject({ deleted: 0, key, absCents: 1_234, txAbsCents: 1_234, currency: payment.currency });
+
+    await relay(home, family, [SCOPE, FEED]);
+    await followEvents(family.store, family.repo.upkeep());
+    expect((await meta(family, FAMILY))?.eventId).toBe(E);
+    expect(await claimOf(family, FAMILY, key)).toMatchObject({ deleted: 0, absCents: 1_234 });
+  });
+
+  it('a claim of a payment in a currency without two decimals says so, as its payment does', async () => {
+    const home = await device([HOME]);
+    const claimIn = async (id: string, currency: string) => {
+      await home.repo.upsert('transaction', FEED, id, { accountId: ACCOUNT, date: '2026-07-02', amountCents: -1234, currency, merchant: 'Test Ferry', needsReview: 1 });
+      tick();
+      await writeTxTransform(home.repo, { id, spaceId: HOME, feedSpaceId: FEED, needsReview: 1, amountCents: -1234 }, { eventId: E });
+      await followEvents(home.store, home.repo.upkeep());
+      return (await home.store.allRows('eventTx')).find((claim) => claim.txId === id && claim.deleted === 0) as unknown as Record<string, unknown>;
+    };
+    expect(await claimIn('tx-yen', 'JPY')).toMatchObject({ currency: 'JPY', txAbsCents: 1234, minorUnits: 0 });
+    expect(await claimIn('tx-dinar', 'KWD')).toMatchObject({ currency: 'KWD', txAbsCents: 1234, minorUnits: 3 });
+    expect(await claimIn('tx-euro', 'EUR')).not.toHaveProperty('minorUnits');
   });
 
   it('one device holding both spaces follows on its own, with no network and no queue', async () => {
@@ -301,6 +334,19 @@ describe('the spaces of a shared event follow each other', () => {
     expect((await meta(d, HOME))?.eventId).toBe('');
     expect((await claimOf(d, HOME))?.deleted).toBe(1);
     expect((await claimOf(d, FAMILY))?.deleted).toBe(1);
+  });
+
+  it.each([
+    ['no decimals', { amountCents: -1_234, currency: 'JPY' }, '123400#0'],
+    ['three decimals', { amountCents: -1_234, currency: 'KWD' }, '123#0'],
+  ])('attached from a screen, a payment in a currency with %s moves under its key in hundredths', async (_, payment, key) => {
+    const d = await device([HOME, FAMILY], { payment });
+    const tx = (await visibleTransactions(d.store, HOME)).find((row) => row.id === BOAT)!;
+    tick();
+    expect(await setUnitEvent(d.repo, tx, key, E)).toBe(1);
+    expect((await meta(d, HOME))?.eventId).toBe(E);
+    expect(await claimOf(d, HOME, key)).toMatchObject({ deleted: 0, key, absCents: 1_234 });
+    expect((await meta(d, FAMILY))?.eventId).toBe(E);
   });
 
   it('moved to another event in one space, the payment stays in the shared event of the other space', async () => {

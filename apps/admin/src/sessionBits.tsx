@@ -16,7 +16,7 @@ export interface SessionRow {
   lastScheduleError?: string | null;
   scheduleNotBefore?: string | null;
   /** how many accounts the connection reached — a count, never the IBANs */
-  accounts: number;
+  accounts?: number | null;
   /** nothing fetches it any more: not active, no bundle kept — the rows to clear */
   stale: boolean;
 }
@@ -219,7 +219,7 @@ export function SessionsTable({
               <ScheduleCell row={row} now={now} />
             </td>
             <td>{row.keptBundle ? 'yes' : 'no'}</td>
-            <td>{row.accounts ?? 0}</td>
+            <td data-testid={`session-accounts-${row.sessionId}`}>{row.accounts ?? '—'}</td>
             <td className="cell-actions">
               <ConfirmButton
                 label="Disconnect"

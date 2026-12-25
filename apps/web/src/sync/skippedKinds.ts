@@ -39,13 +39,13 @@ export async function reopenSkippedSpaces(store: StorageBackend): Promise<string
   }
   if (reopened.length === 0) return reopened;
   // together: a cursor taken back while the record stays would start the space over on every round
-  await store.transact(['meta'], async () => {
+  await store.transact(['meta'], async (tx) => {
     for (const spaceId of reopened) {
-      await store.metaDelete(cursorKey(spaceId));
-      await store.metaDelete(snapshotKey(spaceId));
+      await tx.metaDelete(cursorKey(spaceId));
+      await tx.metaDelete(snapshotKey(spaceId));
     }
-    if (Object.keys(left).length > 0) await store.metaPut(SKIPPED_KINDS_KEY, left);
-    else await store.metaDelete(SKIPPED_KINDS_KEY);
+    if (Object.keys(left).length > 0) await tx.metaPut(SKIPPED_KINDS_KEY, left);
+    else await tx.metaDelete(SKIPPED_KINDS_KEY);
   });
   return reopened;
 }
@@ -58,12 +58,12 @@ export const SCOPES_RETAKEN_KEY = 'scopesRetaken';
 export async function retakeScopesOnce(store: StorageBackend, scopeIds: readonly string[]): Promise<number> {
   if ((await store.metaGet(SCOPES_RETAKEN_KEY))?.value === 1) return 0;
   // together: a mark set while a cursor stays would leave that scope as it is for good
-  await store.transact(['meta'], async () => {
+  await store.transact(['meta'], async (tx) => {
     for (const scopeId of scopeIds) {
-      await store.metaDelete(cursorKey(scopeId));
-      await store.metaDelete(snapshotKey(scopeId));
+      await tx.metaDelete(cursorKey(scopeId));
+      await tx.metaDelete(snapshotKey(scopeId));
     }
-    await store.metaPut(SCOPES_RETAKEN_KEY, 1);
+    await tx.metaPut(SCOPES_RETAKEN_KEY, 1);
   });
   return scopeIds.length;
 }

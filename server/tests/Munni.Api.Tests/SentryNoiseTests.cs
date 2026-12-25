@@ -51,13 +51,37 @@ public class SentryNoiseTests
         Assert.False(SentryNoise.IsHandledRace(spent));
     }
 
-    [Fact]
-    public void MutesTheRedundantSaveChangesLogLine()
+    private static SentryEvent SaveFailed(string? constraint)
     {
         var ev = LogEvent(
             "Microsoft.EntityFrameworkCore.Update",
             "An error occurred while saving the entity changes. See the inner exception for details.");
-        Assert.True(SentryNoise.IsHandledRace(ev));
+        if (constraint is not null)
+        {
+            ev.SentryExceptions = new[]
+            {
+                new SentryException { Type = "Microsoft.EntityFrameworkCore.DbUpdateException", Value = "An error occurred while saving the entity changes." },
+                new SentryException { Type = "Npgsql.PostgresException", Value = $"23505: duplicate key value violates unique constraint \"{constraint}\"" },
+            };
+        }
+        return ev;
+    }
+
+    [Fact]
+    public void MutesTheSaveChangesLogLineOnlyForAHandledDuplicateKey()
+    {
+        Assert.True(SentryNoise.IsHandledRace(SaveFailed("PK_UserDevices")));
+        Assert.True(SentryNoise.IsHandledRace(SaveFailed("PK_FeedSpaces")));
+        Assert.True(SentryNoise.IsHandledRace(SaveFailed("PK_EntityRows")));
+        Assert.False(SentryNoise.IsHandledRace(SaveFailed("IX_Receipts_Something")));
+        Assert.False(SentryNoise.IsHandledRace(SaveFailed(null)));
+
+        var deadlock = SaveFailed(null);
+        deadlock.SentryExceptions = new[]
+        {
+            new SentryException { Type = "Npgsql.PostgresException", Value = "40P01: deadlock detected on \"UserDevices\"" },
+        };
+        Assert.False(SentryNoise.IsHandledRace(deadlock));
     }
 
     [Fact]

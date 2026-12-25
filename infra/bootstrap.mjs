@@ -436,7 +436,7 @@ async function ciApply() {
   if (!isShared) {
     const write = {
       logto: (apps) => writeBack(stack, apps),
-      console: (c) => { execFileSync('gh', ['secret', 'set', 'LOGTO_CONSOLE_USERNAME', '--env', stack.githubEnvironment, '--body', c.username]); execFileSync('gh', ['secret', 'set', 'LOGTO_CONSOLE_PASSWORD', '--env', stack.githubEnvironment, '--body', c.password]); },
+      console: (c) => { setEnvSecret(stack.githubEnvironment, 'LOGTO_CONSOLE_USERNAME', c.username); setEnvSecret(stack.githubEnvironment, 'LOGTO_CONSOLE_PASSWORD', c.password); },
       glitchtip: (dsns) => writeBackDsns(stack, dsns),
       connector: (access) => writeBackConnector(stack, access),
     };

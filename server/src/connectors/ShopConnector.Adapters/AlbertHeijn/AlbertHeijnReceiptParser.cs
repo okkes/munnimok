@@ -11,8 +11,9 @@ internal sealed record AhReceiptSummary
 
     public required DateTimeOffset PurchasedAt { get; init; }
 
-    /// the only total AH states; the detail selects none, so list and detail are a real reconciliation pair
-    public required Money Total { get; init; }
+    /// the only total AH states; the detail selects none, so list and detail are a real reconciliation pair.
+    /// Null when this row's could not be read: the purchase is kept without one
+    public required Money? Total { get; init; }
 
     /// this receipt's own list row when include=raw asked, else null; the row and never the page, which holds other receipts
     public string? Raw { get; init; }
@@ -100,16 +101,24 @@ internal static class AlbertHeijnReceiptParser
                 // (a near-midnight purchase dated a day out is worse than one never matched)
                 PurchasedAt = ReceiptTime.Parse(
                     JsonAccess.StrOf(row, "dateTime"), zone, ProviderId, "posReceipt.dateTime"),
-                Total = MoneyReader.Require(row, options.ListTotalUnit, options.Currency,
+                Total = MoneyReader.IfReadable(row, options.ListTotalUnit, options.AmountFormat, options.Currency,
                     "posReceipt.totalAmount", "totalAmount"),
                 Raw = keepRaw ? row.GetRawText() : null,
             });
         }
 
+        if (ChangedDocument.NoneReadable(summaries, summary => summary.Total is not null))
+        {
+            // several rows and no total among them is the schema moving, not a history of unknown totals
+            throw ConnectorException.ProviderChanged($"{ProviderId}: no posReceipt on the page states a readable totalAmount");
+        }
+
         return summaries;
     }
 
-    /// AH states discounts in their own array linked to no product, so each is its own negative line, not attached to a guess
+    /// AH states discounts in their own array linked to no product, so each is its own negative line, not attached to a guess.
+    /// A till receipt has no delivery charge, and the recorded detail holds no deposit or fee collection to read: the list's
+    /// stated total is the receipt's, so anything the lines lack shows as an unreconciled receipt
     public static IReadOnlyList<ReceiptItem> ParseItems(JsonElement root, AlbertHeijnOptions options)
     {
         var detail = RequireDetail(root);
@@ -124,36 +133,41 @@ internal static class AlbertHeijnReceiptParser
             var name = JsonAccess.StrOf(product, "name");
             if (string.IsNullOrWhiteSpace(name)) continue;
 
-            var total = MoneyReader.Optional(product, options.ItemAmountUnit, currency,
-                $"product[{name}].amount", "amount");
-            if (total is not { } amount) continue;
-
             items.Add(new ReceiptItem
             {
                 Name = name,
                 Quantity = JsonAccess.Quantity(product, "quantity"),
                 // only AH's own unit price: total divided by quantity is wrong for anything sold by weight
-                UnitPrice = MoneyReader.Optional(product, options.ItemAmountUnit, currency,
+                UnitPrice = MoneyReader.IfReadable(product, options.ItemAmountUnit, options.AmountFormat, currency,
                     $"product[{name}].price", "price"),
-                Total = amount,
+                // an amount that cannot be read leaves the line's price missing, never a zero and never a dropped line
+                Total = MoneyReader.IfReadable(product, options.ItemAmountUnit, options.AmountFormat, currency,
+                    $"product[{name}].amount", "amount"),
             });
+        }
+
+        if (ChangedDocument.NoneReadable(items, item => item.Total is not null))
+        {
+            // several products and no price among them is the schema moving, not a basket of unknown prices
+            throw ConnectorException.ProviderChanged($"{ProviderId}: no product on the receipt states a readable amount");
         }
 
         foreach (var discount in discounts)
         {
-            // an absent confirmed field is a shape change that moves money: dropping the line would break the receipt's arithmetic
-            var label = JsonAccess.StrOf(discount, "name")
-                        ?? throw ConnectorException.ProviderChanged(
-                            $"{ProviderId}: a discount line carries no name");
+            // a discount moves money: it stays on the receipt under the shop's word for one when it has no name, and without
+            // an amount when that cannot be read. Dropping it would break the receipt's arithmetic with nothing to say why
+            var label = JsonAccess.StrOf(discount, "name") is { } stated && !string.IsNullOrWhiteSpace(stated)
+                ? stated
+                : options.DiscountLabel;
 
-            var amount = MoneyReader.Require(discount, options.DiscountAmountUnit, currency,
+            var amount = MoneyReader.IfReadable(discount, options.DiscountAmountUnit, options.AmountFormat, currency,
                 $"discount[{label}].amount", "amount");
 
             items.Add(new ReceiptItem
             {
                 Name = label,
-                // negative by contract whichever sign AH chose, so summing a receipt is unconditional
-                Total = amount.Value > 0 ? amount.Negated() : amount,
+                Kind = ReceiptLineKind.Discount,
+                Total = amount is { } off ? DiscountSign.Negative(off) : null,
             });
         }
 
@@ -174,7 +188,7 @@ internal static class AlbertHeijnReceiptParser
             if (stated is null) continue;
 
             // split tender: the largest leg is the one a bank transaction matches
-            var amount = MoneyReader.Optional(payment, options.PaymentAmountUnit, options.Currency,
+            var amount = MoneyReader.IfReadable(payment, options.PaymentAmountUnit, options.AmountFormat, options.Currency,
                 "payment.amount", "amount")?.Abs().Value ?? 0L;
 
             if (method is not null && amount <= largest) continue;
@@ -216,22 +230,5 @@ internal static class AlbertHeijnReceiptParser
     }
 
     /// <summary>Provider payment words mapped onto the four the schema allows.</summary>
-    private static string? Normalize(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-
-        if (raw.Contains("cash", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("contant", StringComparison.OrdinalIgnoreCase))
-        {
-            return "cash";
-        }
-
-        if (raw.Contains("ideal", StringComparison.OrdinalIgnoreCase)) return "ideal";
-
-        return raw.Contains("card", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("pin", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("maestro", StringComparison.OrdinalIgnoreCase)
-            ? "card"
-            : "other";
-    }
+    private static string? Normalize(string? raw) => PaymentWords.MethodOrOther(raw);
 }

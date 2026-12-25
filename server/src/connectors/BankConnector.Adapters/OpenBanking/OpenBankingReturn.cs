@@ -66,9 +66,10 @@ internal static class OpenBankingReturn
         {
             throw new ConnectorException(ErrorCode.ChallengeExpired, $"{providerId}: the bank returned an error instead of a consent ({error})");
         }
-        if (landing.TryGetValue(referenceKey, out var got) && !string.Equals(got, reference, StringComparison.Ordinal))
+        // a return that names no consent is refused like one naming another: only the reference ties a code to this job
+        if (!landing.TryGetValue(referenceKey, out var got) || !string.Equals(got, reference, StringComparison.Ordinal))
         {
-            throw ConnectorException.InvalidRequest($"{providerId}: the return belongs to another consent");
+            throw ConnectorException.InvalidRequest($"{providerId}: the return does not name this consent");
         }
         return landing;
     }

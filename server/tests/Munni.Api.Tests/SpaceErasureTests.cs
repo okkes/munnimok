@@ -151,6 +151,53 @@ public class SpaceErasureTests : IClassFixture<SyncApiFactory>
     }
 
     [Fact]
+    public async Task A_field_named_like_the_tombstone_deletes_nothing_and_is_not_passed_on()
+    {
+        var (spaceId, alice, bob, _) = await SharedSpaceAsync("field");
+        var fields = new Dictionary<string, JsonElement>
+        {
+            [LwwMerge.DeletedField] = JsonSerializer.SerializeToElement("x"),
+            ["name"] = JsonSerializer.SerializeToElement("Trip 2"),
+        };
+        var op = new SyncOpDto(Guid.NewGuid().ToString(), spaceId, "space", spaceId, fields, "000000200-0000-devB");
+
+        Assert.True((await Push(bob, spaceId, op)).IsSuccessStatusCode);
+
+        await InDb(async db =>
+        {
+            var row = await db.EntityRows.SingleAsync(r => r.SpaceId == spaceId && r.Entity == "space");
+            Assert.False(row.Deleted);
+            Assert.Contains("Trip 2", row.DataJson);
+            Assert.DoesNotContain(LwwMerge.DeletedField, row.DataJson);
+            Assert.DoesNotContain(LwwMerge.DeletedField, row.FieldVersionsJson);
+            Assert.DoesNotContain(LwwMerge.DeletedField, (await db.SyncOps.SingleAsync(o => o.SpaceId == spaceId && o.OpId == op.OpId)).PayloadJson);
+        });
+        Assert.Contains((await alice.GetFromJsonAsync<List<SpaceHead>>("/sync/heads"))!, h => h.SpaceId == spaceId);
+    }
+
+    [Fact]
+    public async Task A_push_never_erases_a_feed()
+    {
+        var iban = $"NL00TEST{Random.Shared.NextInt64(10_000_000_000):D10}";
+        var feed = ImportIds.FeedSpaceId(iban);
+        var alice = ClientFor($"alice-{Guid.NewGuid():N}");
+        Assert.True((await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(null, iban))).IsSuccessStatusCode);
+        Assert.True((await Push(alice, feed, Row(feed, "account", "a1", "000000100-0000-devA"))).IsSuccessStatusCode);
+
+        var deleting = await Push(alice, feed, DeleteSpace(feed, "000000200-0000-devA"), Row(feed, "account", "a2", "000000201-0000-devA"));
+
+        Assert.True(deleting.IsSuccessStatusCode);
+        Assert.Equal(1, (await deleting.Content.ReadFromJsonAsync<PushResponse>())!.Accepted);
+        await InDb(async db =>
+        {
+            Assert.True(await db.Spaces.AnyAsync(s => s.Id == feed));
+            Assert.Equal(["a1", "a2"], await db.EntityRows.Where(r => r.SpaceId == feed).Select(r => r.EntityId).OrderBy(id => id).ToListAsync());
+            Assert.True(await db.SpaceMembers.AnyAsync(m => m.SpaceId == feed));
+            Assert.False(await db.ErasedSpaces.AnyAsync(e => e.SpaceId == feed));
+        });
+    }
+
+    [Fact]
     public async Task Every_start_erases_the_spaces_deleted_before_and_finishes_an_erase_cut_short()
     {
         await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase($"erasure-{Guid.NewGuid():N}").Options);
@@ -177,17 +224,22 @@ public class SpaceErasureTests : IClassFixture<SyncApiFactory>
         db.ErasedSpaces.Add(new ErasedSpace { SpaceId = "cut-short" });
         db.Spaces.Add(new Space { Id = "cut-short", LastSeq = 1 });
         db.EntityRows.Add(new EntityRow { SpaceId = "cut-short", Entity = "category", EntityId = "c1", DataJson = "{}", FieldVersionsJson = "{}" });
+        // a feed is not erased this way: a mark on one is left alone, whatever its next fetch brought back
+        db.ErasedSpaces.Add(new ErasedSpace { SpaceId = "feed" });
+        db.Spaces.Add(new Space { Id = "feed", LastSeq = 1 });
+        db.FeedSpaces.Add(new FeedSpace { Id = "feed", OwnerUserId = owner, AccountRef = "NL01" });
+        db.EntityRows.Add(new EntityRow { SpaceId = "feed", Entity = "transaction", EntityId = "t1", DataJson = "{}", FieldVersionsJson = "{}" });
         await db.SaveChangesAsync();
 
         Assert.Equal(2, await SpaceErasure.SweepAsync(db, NullLogger.Instance, CancellationToken.None));
 
-        Assert.Equal(["alive", "by-contributor"], await db.Spaces.Select(s => s.Id).OrderBy(id => id).ToListAsync());
-        Assert.Equal(["alive", "by-contributor"], await db.EntityRows.Select(r => r.SpaceId).Distinct().OrderBy(id => id).ToListAsync());
+        Assert.Equal(["alive", "by-contributor", "feed"], await db.Spaces.Select(s => s.Id).OrderBy(id => id).ToListAsync());
+        Assert.Equal(["alive", "by-contributor", "feed"], await db.EntityRows.Select(r => r.SpaceId).Distinct().OrderBy(id => id).ToListAsync());
         Assert.Equal(["by-contributor"], await db.SyncOps.Select(o => o.SpaceId).Distinct().ToListAsync());
         Assert.Equal(["by-contributor"], await db.SpaceAccountLinks.Select(l => l.SpaceId).ToListAsync());
         Assert.Equal(["by-contributor"], await db.ReceiptProvenances.Select(p => p.SpaceId).ToListAsync());
         Assert.False(await db.SpaceMembers.AnyAsync(m => m.SpaceId == "by-owner"));
-        Assert.Equal(["by-owner", "cut-short"], await db.ErasedSpaces.Select(e => e.SpaceId).OrderBy(id => id).ToListAsync());
+        Assert.Equal(["by-owner", "cut-short", "feed"], await db.ErasedSpaces.Select(e => e.SpaceId).OrderBy(id => id).ToListAsync());
         Assert.Equal(0, await SpaceErasure.SweepAsync(db, NullLogger.Instance, CancellationToken.None));
     }
 }

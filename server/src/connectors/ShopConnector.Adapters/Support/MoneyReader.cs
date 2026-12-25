@@ -8,25 +8,45 @@ namespace ShopConnector.Adapters.Support;
 /// corrupts money silently. The declared unit governs and Reconciliation checks the result.
 internal static class MoneyReader
 {
-    public static Money Read(JsonElement element, MoneyUnit unit, string currency, string field) => element.ValueKind switch
+    // a JSON number has one reading; an amount sent as text is read by the format its adapter states, as a page's would be
+    public static Money Read(JsonElement element, MoneyUnit unit, MoneyFormat format, string currency, string field) => element.ValueKind switch
     {
-        JsonValueKind.Number => new Money(MoneyParser.ToMinor(element.GetDecimal(), unit), currency),
-        JsonValueKind.String => new Money(MoneyParser.ToMinor(element.GetString(), unit, field), currency),
+        JsonValueKind.Number => element.Decimal() is { } number
+            ? new Money(MoneyParser.ToMinor(number, unit, currency, field), currency)
+            : throw ConnectorException.ProviderChanged($"{field}: a number no amount can hold"),
+        JsonValueKind.String => new Money(MoneyParser.ToMinor(element.GetString(), unit, field, format, currency: currency), currency),
         _ => throw ConnectorException.ProviderChanged($"{field}: expected a money value, got {element.ValueKind}"),
     };
 
     /// amounts arrive as 12.34, {"amount": 12.34} or nested twice, sometimes across endpoints of one API
-    public static Money? Optional(JsonElement parent, MoneyUnit unit, string currency, string field, params string[] names)
+    public static Money? Optional(
+        JsonElement parent, MoneyUnit unit, MoneyFormat format, string currency, string field, params string[] names)
     {
         if (!JsonAccess.TryProp(parent, out var value, names)) return null;
-        return Unwrap(value, unit, currency, field);
+        return Unwrap(value, unit, format, currency, field);
     }
 
-    public static Money Require(JsonElement parent, MoneyUnit unit, string currency, string field, params string[] names) =>
-        Optional(parent, unit, currency, field, names)
+    // an amount that cannot be read with certainty is left out, never guessed and never a zero: the receipt still imports
+    // with the figure missing. The caller decides how many may be missing before the document counts as changed
+    public static Money? IfReadable(
+        JsonElement parent, MoneyUnit unit, MoneyFormat format, string currency, string field, params string[] names)
+    {
+        try
+        {
+            return Optional(parent, unit, format, currency, field, names);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+    }
+
+    public static Money Require(
+        JsonElement parent, MoneyUnit unit, MoneyFormat format, string currency, string field, params string[] names) =>
+        Optional(parent, unit, format, currency, field, names)
         ?? throw ConnectorException.ProviderChanged($"{field}: no amount under any of [{string.Join(", ", names)}]");
 
-    private static Money? Unwrap(JsonElement value, MoneyUnit unit, string currency, string field)
+    private static Money? Unwrap(JsonElement value, MoneyUnit unit, MoneyFormat format, string currency, string field)
     {
         for (var depth = 0; depth < 3 && value.ValueKind == JsonValueKind.Object; depth++)
         {
@@ -35,7 +55,7 @@ internal static class MoneyReader
         }
 
         return value.ValueKind is JsonValueKind.Number or JsonValueKind.String
-            ? Read(value, unit, currency, field)
+            ? Read(value, unit, format, currency, field)
             : null;
     }
 

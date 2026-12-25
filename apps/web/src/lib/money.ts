@@ -1,21 +1,122 @@
 import type { Lang } from '@/i18n';
+import { fromMinor, majorValue, minorUnits, mulDecimal, namedCurrency, toMinor } from '@/domain/currency';
 
 const LOCALE: Record<Lang, string> = { en: 'en-IE', nl: 'nl-NL', tr: 'tr-TR' };
 
-export function parseCents(input: string): number | null {
-  let s = input.trim();
-  if (!s) return null;
-  if (s.includes(',')) s = s.replaceAll('.', '').replace(',', '.');
-  const value = Number(s);
-  return Number.isFinite(value) ? Math.round(value * 100) : null;
+/** "1", "234", "567" is 1234567; null unless every group after the first has three digits */
+const ungrouped = (groups: readonly string[]): string | null =>
+  /^\d{1,3}$/.test(groups[0]) && groups.slice(1).every((group) => /^\d{3}$/.test(group)) ? groups.join('') : null;
+
+interface TypedDigits {
+  whole: string;
+  decimals: string;
 }
 
-// recursive-descent, never eval; with a comma present dots are thousand separators; null when not an expression or /0
-export function evalAmountCents(input: string): number | null {
-  let s = input.trim();
+/** The digits of a typed amount, whichever language wrote it; null when it is no number.
+ *  Both marks: the last one is the decimal mark, the other groups thousands. One mark: it groups thousands when it
+ *  repeats, or stands before exactly three digits after one to three that do not start with 0 ("1.234" and "1,234" are
+ *  both 1234) in a currency with fewer than three decimals; otherwise it is the decimal mark. */
+function typedDigits(token: string, currencyDecimals = 2): TypedDigits | null {
+  if (!/^[\d.,]+$/.test(token) || !/\d/.test(token)) return null;
+  const point = token.lastIndexOf('.');
+  const comma = token.lastIndexOf(',');
+  if (point >= 0 && comma >= 0) return withBothMarks(token, point > comma ? '.' : ',');
+  return withOneMark(token.split(point >= 0 ? '.' : ','), currencyDecimals);
+}
+
+function withBothMarks(token: string, decimal: '.' | ','): TypedDigits | null {
+  const pieces = token.split(decimal);
+  if (pieces.length !== 2) return null;
+  const whole = ungrouped(pieces[0].split(decimal === '.' ? ',' : '.'));
+  return whole === null ? null : { whole, decimals: pieces[1] };
+}
+
+function withOneMark(pieces: readonly string[], currencyDecimals: number): TypedDigits | null {
+  if (pieces.length > 2) {
+    const whole = ungrouped(pieces);
+    return whole === null ? null : { whole, decimals: '' };
+  }
+  const [whole, decimals = ''] = pieces;
+  const groupsThousands = currencyDecimals < 3 && decimals.length === 3 && /^[1-9]\d{0,2}$/.test(whole);
+  return groupsThousands ? { whole: whole + decimals, decimals: '' } : { whole, decimals };
+}
+
+/** one typed amount's digits in the currency; null as well for a fraction of a currency without one: "12,5" yen is a slip */
+function amountDigits(token: string, currency: string): TypedDigits | null {
+  const decimals = minorUnits(currency);
+  const digits = typedDigits(token, decimals);
+  return digits && decimals === 0 && /[1-9]/.test(digits.decimals) ? null : digits;
+}
+
+/** a typed amount in the currency's minor units; null when it is no number */
+export function parseCents(input: string, currency: string): number | null {
+  const s = input.trim();
+  const digits = amountDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s, currency);
+  if (!digits) return null;
+  const minor = toMinor(`${digits.whole || '0'}.${digits.decimals}`, currency);
+  if (minor === null) return null;
+  return s.startsWith('-') ? -minor : minor;
+}
+
+/** a typed amount, or any number of a typed sum, with digits past the currency's minor unit: "5,50" yen, "0,125" euro */
+export function finerThanCurrency(input: string, currency: string): boolean {
+  const decimals = minorUnits(currency);
+  return input
+    .split(/[^\d.,]+/u)
+    .filter(Boolean)
+    .some((token) => {
+      const digits = typedDigits(token, decimals);
+      return !!digits && /[1-9]/.test(digits.decimals.slice(decimals));
+    });
+}
+
+/** what an amount field holds in minor units: null for a fraction the currency cannot hold, never cut to fit it */
+export const fieldCents = (input: string, currency: string): number | null =>
+  finerThanCurrency(input, currency) ? null : parseCents(input, currency);
+
+/** a typed rate, percentage or quantity: one comma or point is the decimal mark (a third decimal is real here, so no
+ *  mark groups thousands); null for anything else, text after the number included */
+export function parseDecimal(input: string): number | null {
+  const s = input.trim();
+  if (!/^[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(s)) return null;
+  const value = Number(s.replace(',', '.'));
+  return Number.isFinite(value) ? value : null;
+}
+
+/** a typed share in percent, to two decimals; 0 for what is no number */
+export function parsePct(input: string): number {
+  const value = parseDecimal(input);
+  return value === null ? 0 : Math.round(value * 100) / 100;
+}
+
+/** minor units as the text of an amount field: the currency's decimals, no grouping, so parseCents reads it back whatever the mark */
+export const centsToInput = (cents: number, mark: ',' | '.', currency: string): string =>
+  Number.isFinite(cents) ? fromMinor(cents, currency).replace('.', mark) : String(cents);
+
+/** the hint of an empty amount field, so it shows the decimals the currency takes: "0" yen, "0,00" euro, "0,000" dinar */
+export const amountPlaceholder = (currency: string, mark: ',' | '.'): string => centsToInput(0, mark, currency);
+
+/** n / d with d above zero: the sum is worked on whole digits, so 0,1 + 0,2 is 0,3 and no float rounds a half */
+interface Ratio {
+  readonly n: bigint;
+  readonly d: bigint;
+}
+
+const ratioOf = (digits: TypedDigits): Ratio => ({ n: BigInt((digits.whole || '0') + digits.decimals), d: 10n ** BigInt(digits.decimals.length) });
+
+function combine(a: Ratio, op: string, b: Ratio): Ratio {
+  if (op === '+') return { n: a.n * b.d + b.n * a.d, d: a.d * b.d };
+  if (op === '-') return { n: a.n * b.d - b.n * a.d, d: a.d * b.d };
+  if (op === '*') return { n: a.n * b.n, d: a.d * b.d };
+  if (b.n === 0n) throw new Error('division by zero');
+  return b.n < 0n ? { n: -a.n * b.d, d: a.d * -b.n } : { n: a.n * b.d, d: a.d * b.n };
+}
+
+// recursive-descent, never eval; every number in it is read as an amount field reads one; null when not an expression or /0
+export function evalAmountCents(input: string, currency: string): number | null {
+  const s = input.trim();
   if (!s) return null;
-  if (s.includes(',')) s = s.replaceAll('.', '').replace(',', '.');
-  if (!/^[\d.+\-*/() ]+$/.test(s)) return null;
+  if (!/^[\d.,+\-*/() ]+$/.test(s)) return null;
   let pos = 0;
   const peek = () => s[pos];
   const eat = () => s[pos++];
@@ -23,7 +124,7 @@ export function evalAmountCents(input: string): number | null {
     while (s[pos] === ' ') pos++;
   };
   // eslint-disable-next-line sonarjs/cognitive-complexity
-  const parsePrimary = (): number => {
+  const parsePrimary = (): Ratio => {
     skip();
     if (peek() === '(') {
       eat();
@@ -35,49 +136,46 @@ export function evalAmountCents(input: string): number | null {
     }
     if (peek() === '-') {
       eat();
-      return -parsePrimary();
+      const negated = parsePrimary();
+      return { n: -negated.n, d: negated.d };
     }
     const start = pos;
-    while (/[\d.]/.test(s[pos] ?? '')) pos++;
+    while (/[\d.,]/.test(s[pos] ?? '')) pos++;
     if (pos === start) throw new Error('number expected');
-    const value = Number(s.slice(start, pos));
-    if (!Number.isFinite(value)) throw new Error('bad number');
-    return value;
+    const digits = amountDigits(s.slice(start, pos), currency);
+    if (!digits) throw new Error('bad number');
+    return ratioOf(digits);
   };
-  const parseProduct = (): number => {
+  const parseProduct = (): Ratio => {
     let value = parsePrimary();
     for (;;) {
       skip();
       const op = peek();
       if (op !== '*' && op !== '/') return value;
       eat();
-      const rhs = parsePrimary();
-      if (op === '/' && rhs === 0) throw new Error('division by zero');
-      value = op === '*' ? value * rhs : value / rhs;
+      value = combine(value, op, parsePrimary());
     }
   };
-  const parseSum = (): number => {
+  const parseSum = (): Ratio => {
     let value = parseProduct();
     for (;;) {
       skip();
       const op = peek();
       if (op !== '+' && op !== '-') return value;
       eat();
-      const rhs = parseProduct();
-      value = op === '+' ? value + rhs : value - rhs;
+      value = combine(value, op, parseProduct());
     }
   };
   try {
     const result = parseSum();
     skip();
     if (pos !== s.length) return null;
-    return Number.isFinite(result) ? Math.round(result * 100) : null;
+    return mulDecimal(result.n.toString(), 1, currency, result.d.toString());
   } catch {
     return null;
   }
 }
 
-/** #254: 'XXX' is ISO-4217's "no currency": wallets (PayPal) without one render the bare amount, not "XXX 12.34" */
 /** what stands where an amount is not known */
 export const NO_AMOUNT = '—';
 
@@ -87,14 +185,17 @@ export const knownCents = (cents: number | undefined): number => (typeof cents =
 export function fmtCents(cents: number, currency: string, lang: Lang, opts?: { sign?: boolean }): string {
   // an account whose bank states no balance carries none: a dash, never "NaN"
   if (!Number.isFinite(cents)) return NO_AMOUNT;
-  const noCurrency = !currency || currency === 'XXX';
+  // a wallet whose bank names no currency shows the bare amount, not "XXX 12.34"
+  const noCurrency = !namedCurrency(currency);
+  // the ISO digits stated outright: Intl's own come from CLDR, which gives HUF and IQD none
+  const digits = minorUnits(currency);
   const formatted = new Intl.NumberFormat(
     LOCALE[lang],
     noCurrency
-      ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+      ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
       : // #150: bare symbol: en-IE spells USD as "US$1.00", the prefix reads as noise in-app
-        { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 2 },
-  ).format(cents / 100);
+        { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: digits, maximumFractionDigits: digits },
+  ).format(majorValue(cents, currency));
   if (opts?.sign && cents > 0) return `+${formatted}`;
   return formatted;
 }

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { reportError } from '@/lib/report';
 import { HlcClock } from '@/sync/hlc';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
@@ -9,6 +10,11 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { createSuggestPasses, prepareReviewSuggestions, prepareSpaceSuggestions, suggestionFor, suggestionInputFingerprint } from './reviewSuggestions';
 import type { ReviewSuggestions } from './reviewSuggestions';
 import { saveEvent } from '@/application/eventStore';
+
+vi.mock('@/lib/report', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/report')>()),
+  reportError: vi.fn(),
+}));
 
 const SPACE = 'sp';
 const AH = 'Albert Heijn 1842 >S-GRAVENH30.10.2026 1';
@@ -170,6 +176,25 @@ describe('#565 the review suggestions are prepared when rows land', () => {
     await passes.settled();
     expect(filled).toHaveLength(1);
     passes.dispose();
+  });
+
+  it('a fill that fails is reported, and the pass still records what it read', async () => {
+    const { store } = await seed();
+    vi.mocked(reportError).mockClear();
+    const broken = new Error('fill broke');
+    const heard: string[] = [];
+    const passes = createSuggestPasses(store, async (fingerprint) => void heard.push(fingerprint), {
+      delayMs: 5,
+      idle: (callback) => callback(),
+      apply: async () => {
+        throw broken;
+      },
+    });
+    passes.request();
+    await passes.settled();
+    passes.dispose();
+    expect(reportError).toHaveBeenCalledWith('review-fill', broken);
+    expect(heard).toHaveLength(1);
   });
 
   it('a row munni filled is suggested on what it held before, so a better answer is not held back by the fill', async () => {

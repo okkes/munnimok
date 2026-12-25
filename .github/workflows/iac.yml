@@ -63,9 +63,15 @@ jobs:
             echo "::warning::could not list the GitHub environments — every stack of the config is tried"
             FILTER=()
           fi
-          node infra/ci/matrix.mjs --platform nas ${{ github.event_name == 'workflow_dispatch' && format('--stack {0}', inputs.stack) || '' }} "${FILTER[@]}"
+          STACK_ARGS=()
+          if [ -n "$STACK_INPUT" ]; then
+            STACK_ARGS=(--stack "$STACK_INPUT")
+          fi
+          node infra/ci/matrix.mjs --platform nas "${STACK_ARGS[@]}" "${FILTER[@]}"
         env:
           GH_TOKEN: ${{ github.token }}
+          # inputs reach the script as data, never as script text
+          STACK_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.stack || '' }}
 
   bootstrap:
     needs: stacks
@@ -97,28 +103,32 @@ jobs:
         run: |
           set -o pipefail
           FLAGS=()
-          if [ "${{ github.event_name }}" = "push" ] || [ "${{ inputs.verify_only }}" = "true" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ] || [ "$VERIFY_ONLY" = "true" ]; then
             FLAGS+=(--verify)
           fi
-          if [ -n "${{ inputs.rotate }}" ] && [ "${#FLAGS[@]}" -eq 0 ]; then
-            FLAGS+=(--rotate "${{ inputs.rotate }}")
+          if [ -n "$ROTATE" ] && [ "${#FLAGS[@]}" -eq 0 ]; then
+            FLAGS+=(--rotate "$ROTATE")
           fi
-          if [ "${{ inputs.cleanup }}" = "true" ] && [ "${#FLAGS[@]}" -eq 0 ]; then
+          if [ "$CLEANUP" = "true" ] && [ "${#FLAGS[@]}" -eq 0 ]; then
             FLAGS+=(--cleanup)
           fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           rc=0
-          node infra/bootstrap.mjs --stack "${{ matrix.stack }}" "${FLAGS[@]}" 2>&1 \
+          node infra/bootstrap.mjs --stack "$STACK" "${FLAGS[@]}" 2>&1 \
             | tee -a "$GITHUB_STEP_SUMMARY" || rc=$?
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           if [ "$rc" -ne 0 ]; then
-            if [ "${FLAGS[0]:-}" = "--verify" ] && [ "${{ github.event_name }}" = "push" ]; then
+            if [ "${FLAGS[0]:-}" = "--verify" ] && [ "$GITHUB_EVENT_NAME" = "push" ]; then
               echo "::warning::verify reported gaps — dispatch with verify_only for a red/green verdict"
               exit 0
             fi
             exit $rc
           fi
         env:
+          STACK: ${{ matrix.stack }}
+          VERIFY_ONLY: ${{ inputs.verify_only }}
+          ROTATE: ${{ inputs.rotate }}
+          CLEANUP: ${{ inputs.cleanup }}
           # GITHUB_TOKEN cannot manage environments + secrets; the wizard stores GH_PAT
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
           PLATFORM_DOMAIN: ${{ secrets.PLATFORM_DOMAIN }}
@@ -152,10 +162,11 @@ jobs:
       - name: Mask the domain in the artifact (this repository is public — the domain is a secret)
         if: ${{ !cancelled() }}
         run: |
-          if [ -n "${PLATFORM_DOMAIN:-}" ] && [ -d "infra/rendered/${{ matrix.stack }}" ]; then
-            grep -rlF --null -- "$PLATFORM_DOMAIN" "infra/rendered/${{ matrix.stack }}" | xargs -0 -r sed -i "s/$PLATFORM_DOMAIN/<domain>/g"
+          if [ -n "${PLATFORM_DOMAIN:-}" ] && [ -d "infra/rendered/$STACK" ]; then
+            grep -rlF --null -- "$PLATFORM_DOMAIN" "infra/rendered/$STACK" | xargs -0 -r sed -i "s/$PLATFORM_DOMAIN/<domain>/g"
           fi
         env:
+          STACK: ${{ matrix.stack }}
           PLATFORM_DOMAIN: ${{ secrets.PLATFORM_DOMAIN }}
       - name: Upload rendered stack + runbook
         if: ${{ !cancelled() }}
@@ -169,9 +180,10 @@ jobs:
         # chain=deploy: a green apply is followed by the Deploy, never over a NAS that refused the deploy account
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only != true && inputs.cleanup != true && inputs.chain == 'deploy' && steps.boot.outputs.nas != 'blocked' }}
         run: |
-          gh workflow run deploy-nas.yml --ref "$GITHUB_REF_NAME" -f stack="${{ matrix.stack }}"
-          echo "chained: Deploy ${{ matrix.stack }}" >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run deploy-nas.yml --ref "$GITHUB_REF_NAME" -f stack="$STACK"
+          echo "chained: Deploy $STACK" >> "$GITHUB_STEP_SUMMARY"
         env:
+          STACK: ${{ matrix.stack }}
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
       - name: Chain skipped — the deploy account may not use DSM
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only != true && inputs.cleanup != true && inputs.chain == 'deploy' && steps.boot.outputs.nas == 'blocked' }}

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import type { TFunc, TranslationKey } from '@/i18n';
 import { useData } from '@/app/data';
-import { useEventSpaces } from '@/application/events';
+import { useEventSpaceName } from '@/application/events';
+import type { SpaceName } from '@/application/spaceNames';
 import { eventLinks } from '@/application/eventStore';
 import { useQuery } from '@/db/useQuery';
 import type { EventTxRow } from '@/db/types';
@@ -16,12 +18,14 @@ import type { Catalog } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { ImageZoomView } from '@/features/shopping/ImageZoomView';
 import { formatQty } from '@/features/shopping/ReceiptItems';
+import { ReceiptFigure } from '@/features/shopping/ReceiptFigure';
 import { fmtCents } from '@/lib/money';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { SpaceNameText, SpaceSentence } from '@/features/spaces/SpaceNameText';
 
 // another space's payment in a shared event, as that space's writers wrote it into the event: the screen shows the card
 // and nothing else, so nothing of the other space is looked up here by an id the claim names
@@ -85,21 +89,26 @@ function Line({ icon, label, value, testId }: Readonly<{ icon: string; label: st
 }
 
 /** whose payment this is, and for a member of that space the way there */
-function Belongs({ spaceName, member, onSwitch }: Readonly<{ spaceName: string; member: boolean; onSwitch: () => void }>) {
-  const { t } = useLang();
+function Belongs({ spaceName, member, onSwitch }: Readonly<{ spaceName: SpaceName; member: boolean; onSwitch: () => void }>) {
   return (
     <div className="mt-3 rounded-card border border-line bg-bg-2 px-4 py-3" data-testid="eventpay-belongs">
       <div className="flex items-start gap-2.5 text-[13px] leading-snug text-ink-2">
         <Icon name="account-group-outline" size={18} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1">
-          {t('events.other.belongs', { space: spaceName })}
-          {member && <span className="mt-1 block">{t('events.other.switchHint', { space: spaceName })}</span>}
+          <SpaceSentence k="events.other.belongs" name={spaceName} />
+          {member && (
+            <span className="mt-1 block">
+              <SpaceSentence k="events.other.switchHint" name={spaceName} />
+            </span>
+          )}
         </span>
       </div>
       {member && (
         <Button size="sm" className="mt-2.5 w-full" data-testid="eventpay-switch" onClick={onSwitch}>
           <Icon name="swap-horizontal" size={16} />
-          {t('events.other.switch', { space: spaceName })}
+          <span>
+            <SpaceSentence k="events.other.switch" name={spaceName} />
+          </span>
         </Button>
       )}
     </div>
@@ -180,11 +189,11 @@ function Reimbursements({ lines, currency }: Readonly<{ lines: readonly CardReim
           <Icon name="cash-refund" size={20} color="var(--m-accent)" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] text-ink">{line.label}</span>
-            {line.date && <span className="block text-[11px] text-ink-4">{new Date(line.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' })}</span>}
+            {line.date && <span className="block text-[11px] text-ink-4">{localDate(line.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' })}</span>}
           </span>
           <span className={`m-num text-[14px] font-semibold ${line.cents > 0 ? 'text-accent-deep' : 'text-ink'}`}>
             {line.cents > 0 ? '+' : ''}
-            {fmtCents(Math.abs(line.cents), currency, lang)}
+            {fmtCents(Math.abs(line.cents), line.currency ?? currency, lang)}
           </span>
         </div>
       ))}
@@ -202,6 +211,8 @@ function Reimbursements({ lines, currency }: Readonly<{ lines: readonly CardReim
 function Receipt({ receipt, index, currency, pictures, onPicture }: Readonly<{ receipt: CardReceipt; index: number; currency: string; pictures: ReadonlyMap<string, string>; onPicture: (fileId: string) => void }>) {
   const { t, lang } = useLang();
   const shown = (receipt.fileIds ?? []).filter((fileId) => pictures.has(fileId));
+  // a card written before receipts named their currency is read in the claim's, as it was
+  const own = receipt.currency ?? currency;
   return (
     <div className="border-b border-line-2 last:border-0" data-testid={`eventpay-receipt-${index}`}>
       {shown.map((fileId, at) => (
@@ -222,15 +233,22 @@ function Receipt({ receipt, index, currency, pictures, onPicture }: Readonly<{ r
         <Icon name={receipt.merchant ? 'storefront-outline' : 'camera-outline'} size={15} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">
           {receipt.merchant ?? t('receipt.sourcePhoto')}
-          {receipt.date && ` · ${new Date(receipt.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}`}
+          {receipt.date && ` · ${localDate(receipt.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}`}
         </span>
-        {receipt.totalCents !== undefined && <span className="m-num text-[12px] font-semibold text-ink">{fmtCents(receipt.totalCents, currency, lang)}</span>}
+        <ReceiptFigure
+          cents={receipt.totalCents ?? null}
+          sure={receipt.totalSure}
+          currency={own}
+          total
+          testId={`eventpay-receipt-${index}-total`}
+          className="m-num text-[12px] font-semibold text-ink"
+        />
       </div>
       {(receipt.items ?? []).map((item, at) => (
         <div key={`${at}-${item.name}`} className="flex items-baseline gap-2 border-t border-line-2 px-4 py-2 text-[13px]" data-testid={`eventpay-receipt-${index}-item-${at}`}>
           <span className="min-w-0 flex-1 text-ink">{item.name}</span>
           {formatQty(item, lang) && <span className="text-[11px] text-ink-4">{formatQty(item, lang)}</span>}
-          {item.cents !== undefined && <span className="m-num text-ink">{fmtCents(item.cents, currency, lang)}</span>}
+          <ReceiptFigure cents={item.cents ?? null} sure={item.sure} currency={own} testId={`eventpay-receipt-${index}-item-${at}-amount`} className="m-num text-ink" />
         </div>
       ))}
     </div>
@@ -249,7 +267,7 @@ function PictureViewer({ pictures }: Readonly<{ pictures: ReadonlyMap<string, st
     if (src) setKept(src);
   }, [src]);
   return (
-    <Sheet open={!!src} onOpenChange={(next) => !next && router.history.back()} title={t('receipt.title')} size="full" wide>
+    <Sheet historyEntry={false} open={!!src} onOpenChange={(next) => !next && router.history.back()} title={t('receipt.title')} size="full" wide>
       {kept && (
         <div data-testid="eventpay-picture-view">
           <ImageZoomView src={kept} alt={t('receipt.title')} testId="eventpay-picture-zoom" />
@@ -296,7 +314,7 @@ export function EventPaymentScreen() {
   const { setActiveSpace } = useData();
   const { eventId, claimId } = useParams({ strict: false }) as { eventId: string; claimId: string };
   const shown = useShownPayment(eventId, claimId);
-  const spaces = useEventSpaces(eventId);
+  const spaceNameOf = useEventSpaceName(eventId);
   const { fmt } = useDisplayMoney();
   const switching = useRef(false);
 
@@ -307,7 +325,7 @@ export function EventPaymentScreen() {
 
   if (!shown) return <div className="h-full" data-testid="screen-event-payment" />;
   const { claim, card, pictures, member } = shown;
-  const spaceName = spaces?.find((space) => space.spaceId === claim.claimSpaceId)?.name ?? t('events.share.anotherSpace');
+  const spaceName = spaceNameOf(claim.claimSpaceId);
   const switchThere = async () => {
     switching.current = true;
     await setActiveSpace(claim.claimSpaceId);
@@ -332,9 +350,9 @@ export function EventPaymentScreen() {
           <div className="m-num text-4xl text-ink" data-testid="eventpay-amount">
             {fmt(claim.amountCents, claim.currency, { sign: true, date: claim.date })}
           </div>
-          <div className="mt-1 text-sm text-ink-3">{new Date(claim.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
+          <div className="mt-1 text-sm text-ink-3">{localDate(claim.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
           <Pill className="mt-2" testId="eventpay-space">
-            {spaceName}
+            <SpaceNameText name={spaceName} />
           </Pill>
         </div>
         {card ? (

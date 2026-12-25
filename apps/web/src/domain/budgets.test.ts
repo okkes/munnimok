@@ -4,7 +4,7 @@ import {
   budgetFamily,
   budgetPayments,
   budgetPeriodAt,
-  budgetSpentCents,
+  budgetSpent,
   budgetStatus,
   carriedCents,
   carryCapFor,
@@ -13,6 +13,10 @@ import {
   currentBudgetPeriod,
   sortByUrgency,
 } from './budgets';
+import type { SpaceLens } from './spaceLens';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
+
+const EUR: SpaceLens = { currency: 'EUR', book: NO_RATES };
 
 const budget = (partial: Partial<BudgetRow>): BudgetRow =>
   ({
@@ -104,12 +108,13 @@ describe('spent + family', () => {
   it('a main category claims its subs; refunds reduce spending', () => {
     const family = budgetFamily(['groceries'], catalog);
     expect(family.has('supermarket')).toBe(true);
-    const spent = budgetSpentCents(
+    const spent = budgetSpent(
       [tx('2026-06-02', -2500), tx('2026-06-03', -1000, 'supermarket'), tx('2026-06-04', 500), tx('2026-06-04', -999, 'transport')],
       family,
       { start: '2026-06-01', end: '2026-06-07' },
+      EUR,
     );
-    expect(spent).toBe(3000); // 2500 + 1000 − 500, transport ignored
+    expect(spent).toEqual({ cents: 3000, estimated: false, missing: [] }); // 2500 + 1000 − 500, transport ignored
   });
 
   it('#579: the payments list is exactly the money the budget counts — a split part in the budget is a line of its own', () => {
@@ -141,7 +146,7 @@ describe('spent + family', () => {
       ['spread', undefined, 1200],
       ['t2026-06-02--2500', undefined, 2500],
     ]);
-    expect(payments.reduce((sum, p) => sum + p.spentCents, 0)).toBe(budgetSpentCents(txs, family, period));
+    expect(payments.reduce((sum, p) => sum + p.spentCents, 0)).toBe(budgetSpent(txs, family, period, EUR).cents);
   });
 });
 
@@ -150,15 +155,15 @@ describe('carry-over replay', () => {
     // limit 100/week: week0 spends 40 (leftover 60), week1 spends 0
     const txs = [tx('2026-06-02', -4000)];
     const withOne = budget({ carryOver: 1, carryMode: 'periods', carryPeriods: 1 });
-    expect(carriedCents(withOne, txs, budgetFamily(['groceries'], catalog), '2026-06-10')).toBe(6000);
+    expect(carriedCents(withOne, txs, budgetFamily(['groceries'], catalog), '2026-06-10', EUR)).toBe(6000);
     // …but with N=1, by week2 only week1's (untouched full) leftover counts
-    expect(carriedCents(withOne, txs, budgetFamily(['groceries'], catalog), '2026-06-17')).toBe(10_000);
+    expect(carriedCents(withOne, txs, budgetFamily(['groceries'], catalog), '2026-06-17', EUR)).toBe(10_000);
   });
 
   it("mode 'cap' accumulates but never beyond the cap", () => {
     const capped = budget({ carryOver: 1, carryMode: 'cap', carryCapCents: 12_000 });
     // three empty weeks would carry 300 — the cap holds it at 120
-    expect(carriedCents(capped, [], budgetFamily(['groceries'], catalog), '2026-06-24')).toBe(12_000);
+    expect(carriedCents(capped, [], budgetFamily(['groceries'], catalog), '2026-06-24', EUR)).toBe(12_000);
   });
 
   it('#534: the maximum is the most a period may hold — the coffee budget of the ticket, week by week', () => {
@@ -166,7 +171,7 @@ describe('carry-over replay', () => {
     const coffee = budget({ amountCents: 2000, carryOver: 1, carryMode: 'cap', carryCapCents: carryCapFor(5000, 2000) });
     const family = budgetFamily(['groceries'], catalog);
     const txs = [tx('2026-06-02', -1000), tx('2026-06-09', -500), tx('2026-06-16', -800), tx('2026-06-23', -3800)];
-    const holds = (today: string) => coffee.amountCents + carriedCents(coffee, txs, family, today);
+    const holds = (today: string) => coffee.amountCents + carriedCents(coffee, txs, family, today, EUR);
     expect(holds('2026-06-08')).toBe(3000);
     expect(holds('2026-06-15')).toBe(4500);
     // 45 − 8 + 20 would be 57: the maximum holds it at 50
@@ -188,12 +193,12 @@ describe('carry-over replay', () => {
     const b = budget({ carryOver: 1, carryMode: 'periods', carryPeriods: 2 });
     // week0: spend 150 of 100 → leftover clamps to 0 (no debt carried)
     const txs = [tx('2026-06-02', -15_000)];
-    expect(carriedCents(b, txs, budgetFamily(['groceries'], catalog), '2026-06-10')).toBe(0);
+    expect(carriedCents(b, txs, budgetFamily(['groceries'], catalog), '2026-06-10', EUR)).toBe(0);
   });
 
   it('no carry before the second period or when disabled', () => {
-    expect(carriedCents(budget({}), [], budgetFamily(['groceries'], catalog), '2026-06-10')).toBe(0);
-    expect(carriedCents(budget({ carryOver: 1 }), [], budgetFamily(['groceries'], catalog), '2026-06-03')).toBe(0);
+    expect(carriedCents(budget({}), [], budgetFamily(['groceries'], catalog), '2026-06-10', EUR)).toBe(0);
+    expect(carriedCents(budget({ carryOver: 1 }), [], budgetFamily(['groceries'], catalog), '2026-06-03', EUR)).toBe(0);
   });
 });
 
@@ -201,7 +206,7 @@ describe('status + urgency', () => {
   it('computes limit, left and ratio with carry-over included', () => {
     const b = budget({ carryOver: 1, carryMode: 'periods', carryPeriods: 1 });
     const txs = [tx('2026-06-02', -4000), tx('2026-06-09', -12_000)];
-    const status = budgetStatus(b, txs, catalog, '2026-06-10');
+    const status = budgetStatus(b, txs, catalog, '2026-06-10', EUR);
     expect(status.carriedCents).toBe(6000);
     expect(status.limitCents).toBe(16_000);
     expect(status.leftCents).toBe(4000);
@@ -210,7 +215,7 @@ describe('status + urgency', () => {
 
   it('orders over-budget first, then closest to the limit', () => {
     const mk = (name: string, spent: number) =>
-      budgetStatus(budget({ id: name, name, catIds: ['groceries'] }), [tx('2026-06-02', -spent)], catalog, '2026-06-03');
+      budgetStatus(budget({ id: name, name, catIds: ['groceries'] }), [tx('2026-06-02', -spent)], catalog, '2026-06-03', EUR);
     const sorted = sortByUrgency([mk('calm', 1000), mk('over', 15_000), mk('close', 9000)]);
     expect(sorted.map((s) => s.budget.name)).toEqual(['over', 'close', 'calm']);
   });
@@ -223,5 +228,40 @@ describe('category exclusivity', () => {
     // picking the MAIN conflicts because Food owns one of its subs
     expect(conflicts.get('groceries')).toBe('Food');
     expect(conflicts.has('transport')).toBe(false);
+  });
+});
+
+describe('budgets in the space currency', () => {
+  // the dollar falls between the two weeks: each payment converts at its own day
+  const book = datedBook({ '2026-06-01': { USD: 1.25, JPY: 160, KWD: 0.25 }, '2026-06-08': { USD: 2, JPY: 200, KWD: 0.5 } });
+  const lens: SpaceLens = { currency: 'EUR', book };
+  const week = { start: '2026-06-08', end: '2026-06-14' };
+  const family = budgetFamily(['groceries'], catalog);
+  const foreign = (date: string, amountCents: number, currency: string): TxView => ({ ...tx(date, amountCents), id: `${currency}-${date}`, currency });
+
+  it('a payment in dollars counts at the rate of its own day and marks the figure as an estimate', () => {
+    expect(budgetSpent([tx('2026-06-09', -1000), foreign('2026-06-10', -4000, 'USD')], family, week, lens)).toEqual({ cents: 3000, estimated: true, missing: [] });
+  });
+
+  it('a payment with no rate is left out and named as missing', () => {
+    const status = budgetStatus(budget({}), [tx('2026-06-09', -1000), foreign('2026-06-10', -4000, 'CHF')], catalog, '2026-06-10', lens);
+    expect(status).toMatchObject({ spentCents: 1000, leftCents: 9000, estimated: false, missing: ['CHF-2026-06-10'] });
+  });
+
+  it('yen and dinar payments convert from their own minor units', () => {
+    // 2,000 yen = 10 euro; 5.000 dinar = 10 euro
+    expect(budgetSpent([foreign('2026-06-09', -2000, 'JPY'), foreign('2026-06-10', -5000, 'KWD')], family, week, lens).cents).toBe(2000);
+  });
+
+  it('a carried leftover replays past weeks converted, and names a past payment it has no rate for', () => {
+    const b = budget({ carryOver: 1, carryMode: 'periods', carryPeriods: 1 });
+    // last week: 50 dollars at 1.25 = 40 euro, so 60 euro carry over
+    const status = budgetStatus(b, [foreign('2026-06-02', -5000, 'USD'), foreign('2026-06-03', -100, 'CHF')], catalog, '2026-06-10', lens);
+    expect(status).toMatchObject({ carriedCents: 6000, limitCents: 16_000, estimated: true, missing: ['CHF-2026-06-03'] });
+  });
+
+  it('a space whose payments are all in its own currency reads as before, with no mark', () => {
+    const status = budgetStatus(budget({}), [tx('2026-06-09', -4000)], catalog, '2026-06-10', lens);
+    expect(status).toMatchObject({ spentCents: 4000, limitCents: 10_000, leftCents: 6000, estimated: false, missing: [] });
   });
 });

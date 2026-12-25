@@ -375,6 +375,29 @@ public sealed class LiveViewApiTests(ShopApiFactory factory)
             .GetProperty("sequence").GetInt64());
     }
 
+    // a challenge's picture is kept on its row and fetched by the person's every poll: it is held to the screenshot's size
+    [Fact]
+    public async Task A_challenge_picture_past_the_screenshot_cap_is_refused()
+    {
+        var run = await ArrangeAsync(ChallengeType.Image);
+        using var agent = AgentClient(run);
+
+        HttpRequestMessage Raise(int bytes) => Wire.Post($"/agent/v1/jobs/{run.JobId}/challenge", new
+        {
+            type = "image",
+            expires_at = DateTimeOffset.UtcNow.AddMinutes(5),
+            image_base64 = Convert.ToBase64String(new byte[bytes]),
+        });
+
+        using (var small = await agent.SendAsync(Raise(1_024)))
+        {
+            Assert.Equal(HttpStatusCode.OK, small.StatusCode);
+        }
+
+        using var large = await agent.SendAsync(Raise(new Connector.Kit.Hosting.ConnectorOptions().MaxArtifactBytes + 1));
+        await ErrorEnvelope.AssertAsync(large, HttpStatusCode.BadRequest, "invalid_request");
+    }
+
     [Fact]
     public async Task A_challenge_that_is_not_a_live_view_is_refused_on_both_legs()
     {
@@ -572,7 +595,8 @@ public sealed class LiveViewApiTests(ShopApiFactory factory)
 
         var stored = Db.Read(factory, db => new
         {
-            Images = db.Challenges.Count(c => c.ImageBytes != null),
+            // this run's own rows: the still relay's tests leave their captcha pictures in the database the classes share
+            Images = db.Challenges.Count(c => c.JobId == run.JobId && c.ImageBytes != null),
             Text = db.Challenges.Count(c => c.PayloadJson.Contains(typed)),
             Jobs = db.Jobs.Count(j =>
                 j.ParamsJson.Contains(typed)

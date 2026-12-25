@@ -61,6 +61,15 @@ internal sealed class BolJsonShape : IBolOrdersShape
                 orders.Add(ParseOrder(row, options, zone));
             }
 
+            if (ChangedDocument.NoneReadable(orders, order => order.Total is not null))
+            {
+                // several orders and no total among them is the wrong unit, format or name configured, not a history of
+                // unknown totals
+                throw ConnectorException.ProviderChanged(
+                    $"{ProviderId}: no order states a readable total under any of " +
+                    $"[{string.Join(", ", options.JsonOrderTotalNames)}]. {ConfigHint}");
+            }
+
             return orders;
         }
     }
@@ -108,9 +117,10 @@ internal sealed class BolJsonShape : IBolOrdersShape
             Id = id,
             PlacedAt = BolDate.Parse(
                 JsonAccess.StrOf(row, [.. options.JsonOrderDateNames]), zone, $"order[{id}].date"),
-            // unit declared, never sniffed: BolOptions.JsonAmountUnit is the one value here that can be wrong without anything noticing
-            Total = MoneyReader.Require(
-                row, options.JsonAmountUnit, currency, $"order[{id}].total", [.. options.JsonOrderTotalNames]),
+            // unit declared, never sniffed: BolOptions.JsonAmountUnit is the one value here that can be wrong without anything
+            // noticing. One order's total that cannot be read leaves it missing, and the order is kept
+            Total = MoneyReader.IfReadable(
+                row, options.JsonAmountUnit, options.JsonAmountFormat, currency, $"order[{id}].total", [.. options.JsonOrderTotalNames]),
             SellerName = Seller(row, options),
             Payment = Payment(row, options),
             Items = ParseItems(row, options, id, currency),
@@ -166,23 +176,25 @@ internal sealed class BolJsonShape : IBolOrdersShape
             var lineCurrency = MoneyReader.Currency(line, currency);
             var quantity = JsonAccess.Quantity(line, [.. options.JsonItemQuantityNames]);
 
-            var unit = MoneyReader.Optional(
-                line, options.JsonAmountUnit, lineCurrency, field + ".unitPrice", [.. options.JsonItemUnitPriceNames]);
+            // a name with no price field on its row is a shipping note or status label, not a purchase
+            if (!JsonAccess.TryProp(line, out _, [.. options.JsonItemTotalNames, .. options.JsonItemUnitPriceNames])) continue;
 
-            var total = MoneyReader.Optional(
-                line, options.JsonAmountUnit, lineCurrency, field + ".total", [.. options.JsonItemTotalNames]);
+            // a price that is there and cannot be read leaves the line's price missing, never a zero and never a dropped line
+            var total = MoneyReader.IfReadable(
+                line, options.JsonAmountUnit, options.JsonAmountFormat, lineCurrency, field + ".total", [.. options.JsonItemTotalNames]);
+            var unit = MoneyReader.IfReadable(
+                line, options.JsonAmountUnit, options.JsonAmountFormat, lineCurrency, field + ".unitPrice", [.. options.JsonItemUnitPriceNames]);
 
-            Money lineTotal;
-            if (total is { } stated) lineTotal = stated;
-            else if (unit is { } each) lineTotal = BolNormalize.Extended(each, quantity);
-            else continue;
+            var extended = total is null && unit is { } each ? BolNormalize.Extended(each, quantity) : null;
 
             items.Add(new ReceiptItem
             {
                 Name = name,
                 Quantity = quantity,
                 UnitPrice = unit,
-                Total = lineTotal,
+                Total = total ?? extended,
+                // the unit price times a count above one is worked out, not stated
+                TotalIsDerived = extended is not null && quantity is > 0 and not 1m,
                 Discount = Discount(line, options, lineCurrency, field),
             });
         }
@@ -192,8 +204,8 @@ internal sealed class BolJsonShape : IBolOrdersShape
     private static ReceiptDiscount? Discount(
         JsonElement line, BolOptions options, string currency, string field)
     {
-        var amount = MoneyReader.Optional(
-            line, options.JsonAmountUnit, currency, field + ".discount", [.. options.JsonItemDiscountNames]);
+        var amount = MoneyReader.IfReadable(
+            line, options.JsonAmountUnit, options.JsonAmountFormat, currency, field + ".discount", [.. options.JsonItemDiscountNames]);
 
         if (amount is not { } value || value.Value == 0) return null;
 
@@ -205,7 +217,7 @@ internal sealed class BolJsonShape : IBolOrdersShape
         // providers state a discount with either sign; the schema requires negative so summing for reconciliation is unconditional
         return new ReceiptDiscount
         {
-            Amount = value.Value > 0 ? value.Negated() : value,
+            Amount = DiscountSign.Negative(value),
             Label = label,
         };
     }

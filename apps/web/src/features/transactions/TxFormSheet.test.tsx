@@ -4,6 +4,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { saveEvent } from '@/application/eventStore';
+import { setShownBalance, shownBalance } from '@/test/balances';
 
 /** the ask is answered with `pot`, or walked away from with null (#348) */
 const pickMovement = async (catId: string, pot: string | null) => {
@@ -140,6 +141,33 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('money set aside on a hand-kept pot in another currency asks for the amount on the pot when no rate is known, and the leg takes what was typed', async () => {
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+    ]);
+    await openForm();
+    const seed = new MunniDB('munni_demo');
+    await new Repo(new DexieBackend(seed), new HlcClock('fxpot'), { trackOutbox: false }).upsert('account', 'demo_space', 'usd-pot', {
+      name: 'Dollar pot', type: 'savings', source: 'manual', currency: 'USD', balanceCents: 0, openingCents: 0,
+    });
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'To the dollar pot' } });
+    await pickMovement('savingDeposit', 'usd-pot');
+    expect(await screen.findByTestId('txform-counter-cents-norate')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('txform-counter-cents'), { target: { value: '54,10' } });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const legs = await seed.transactions.filter((r) => r.accountId === 'usd-pot' && r.deleted === 0).toArray();
+      expect(legs).toHaveLength(1);
+      expect(legs[0]).toMatchObject({ amountCents: 5_410, currency: 'USD' });
+      expect(legs[0].fx ?? null).toBeNull();
+    }, { timeout: 5000 });
+    seed.close();
+  }, 20_000);
+
   it('#348 (user): the counterparty waits for the category — an ordinary filing leaves it shut, a movement opens it', async () => {
     await openForm();
     const counter = () => screen.getByTestId('txform-counter') as HTMLButtonElement;
@@ -217,6 +245,366 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 30_000);
 
+  it('a corrected amount is shared out over the entry’s parts, and a transfer’s other side follows it', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }, { legacyMintId }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+      import('@/domain/feedIds'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('ed'), { trackOutbox: false });
+    const base = { accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'apart667', {
+      ...base, amountCents: -10_000, merchant: 'Taken apart', catId: 'groceries',
+      splits: [{ id: 'p1', catId: 'groceries', amountCents: 6_000 }, { id: 'p2', catId: 'restaurants', amountCents: 4_000 }],
+    });
+    const leg = legacyMintId('moved667');
+    await repo.upsert('transaction', 'demo_space', 'moved667', {
+      ...base, amountCents: -10_000, merchant: 'Set aside', catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: leg,
+    });
+    await repo.upsert('transaction', 'demo_space', leg, {
+      ...base, accountId: 'demo_save', amountCents: 10_000, merchant: 'Set aside', catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: 'moved667',
+    });
+    const potBefore = (await shownBalance(db, 'demo_save'))!;
+
+    const correct = async (id: string, amount: string) => {
+      cleanup();
+      renderApp(`/transactions/${id}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+      await screen.findByTestId('txform-save');
+      fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: amount } });
+      fireEvent.click(screen.getByTestId('txform-save'));
+    };
+
+    await correct('apart667', '80,00');
+    await waitFor(async () => {
+      const row = await db.transactions.get('apart667');
+      expect(row?.amountCents).toBe(-8_000);
+      expect(row?.splits?.map((part) => [part.id, part.amountCents])).toEqual([['p1', 4_800], ['p2', 3_200]]);
+    }, { timeout: 8000 });
+
+    await correct('moved667', '150,00');
+    await waitFor(async () => {
+      expect((await db.transactions.get('moved667'))?.amountCents).toBe(-15_000);
+      expect((await db.transactions.get(leg))?.amountCents).toBe(15_000);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBefore + 5_000);
+    }, { timeout: 8000 });
+    db.close();
+  }, 40_000);
+
+  it('an entry is shown and corrected in its account currency own decimals: yen, euro and dinar', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('cur'), { trackOutbox: false });
+    const cases = [
+      { currency: 'JPY', shown: '1234', typed: '2.500' },
+      { currency: 'EUR', shown: '12,34', typed: '25,00' },
+      { currency: 'KWD', shown: '1,234', typed: '2,5' },
+    ];
+    for (const { currency } of cases) {
+      await repo.upsert('account', 'demo_space', `acc-${currency}`, { name: `Pot ${currency}`, type: 'checking', source: 'manual', balanceCents: 0, currency });
+      await repo.upsert('transaction', 'demo_space', `tx-${currency}`, {
+        accountId: `acc-${currency}`, date: localToday(), currency, needsReview: 0, amountCents: -1234, merchant: 'Corner shop', catId: 'groceries',
+      });
+    }
+    for (const { currency, shown, typed } of cases) {
+      cleanup();
+      renderApp(`/transactions/tx-${currency}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+      await screen.findByTestId('txform-save');
+      expect((screen.getByTestId('txform-amount') as HTMLInputElement).value, currency).toBe(shown);
+      fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: typed } });
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(async () => expect((await db.transactions.get(`tx-${currency}`))?.amountCents, currency).toBe(-2500), { timeout: 8000 });
+    }
+    db.close();
+  }, 40_000);
+
+  it('register-style entry fills the account currency own decimals: yen, euro and dinar', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('reg'), { trackOutbox: false });
+    const cases = [
+      { currency: 'JPY', shown: '1234', next: '12345', fresh: '5' },
+      { currency: 'EUR', shown: '12,34', next: '123,45', fresh: '0,05' },
+      { currency: 'KWD', shown: '1,234', next: '12,345', fresh: '0,005' },
+    ];
+    for (const { currency } of cases) {
+      await repo.upsert('account', 'demo_space', `acc-${currency}`, { name: `Pot ${currency}`, type: 'checking', source: 'manual', balanceCents: 0, currency });
+      await repo.upsert('transaction', 'demo_space', `tx-${currency}`, {
+        accountId: `acc-${currency}`, date: localToday(), currency, needsReview: 0, amountCents: -1234, merchant: 'Corner shop', catId: 'groceries',
+      });
+    }
+    db.close();
+    for (const { currency, shown, next, fresh } of cases) {
+      cleanup();
+      renderApp(`/transactions/tx-${currency}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+      await screen.findByTestId('txform-save');
+      const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
+      expect(amount.value, currency).toBe(shown);
+      expect(amount.getAttribute('aria-label')).toBe(`Amount (${currency})`);
+      expect(screen.getByTestId('currency-of-txform-amount').textContent).toBe(currency);
+      fireEvent.focus(amount);
+      fireEvent.change(amount, { target: { value: `${shown}5` } });
+      expect(amount.value, currency).toBe(next);
+      fireEvent.change(amount, { target: { value: '' } });
+      fireEvent.change(amount, { target: { value: '5' } });
+      expect(amount.value, currency).toBe(fresh);
+    }
+  }, 40_000);
+
+  /** a hand-kept account in yen beside the demo's euro accounts */
+  const seedYenAccount = async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('yen'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'acc-yen', { name: 'Yen pot', type: 'checking', source: 'manual', balanceCents: 0, currency: 'JPY' });
+    return { db, repo };
+  };
+  const pickAccount = async (id: string) => {
+    fireEvent.click(screen.getByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId(`txform-account-${id}`));
+  };
+  const typeAmountKeys = (keys: string) => {
+    const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
+    for (const key of keys) fireEvent.change(amount, { target: { value: amount.value + key } });
+  };
+
+  it('another account in another currency keeps the typed amount as typed and reads it in that currency, both ways', async () => {
+    const { db } = await seedYenAccount();
+    cleanup();
+    renderApp('/transactions');
+    fireEvent.click(await screen.findByTestId('tx-add'));
+    await screen.findByTestId('txform-save');
+    await pickAccount('demo_main');
+    fireEvent.focus(screen.getByTestId('txform-amount'));
+    typeAmountKeys('550');
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Noodle bar' } });
+    await pickAccount('acc-yen');
+    const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
+    await waitFor(() => expect(amount.getAttribute('aria-label')).toBe('Amount (JPY)'));
+    expect(amount.value).toBe('5,50');
+    expect(amount.getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByTestId('switched-txform-amount').textContent).toBe('The amount is now in JPY.');
+    typeAmountKeys('1200');
+    expect(amount.value).toBe('1200');
+    expect(screen.queryByTestId('switched-txform-amount')).toBeNull();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Noodle bar');
+      expect(row).toMatchObject({ amountCents: -1200, currency: 'JPY', accountId: 'acc-yen' });
+    }, { timeout: 8000 });
+
+    cleanup();
+    renderApp('/transactions');
+    fireEvent.click(await screen.findByTestId('tx-add'));
+    await screen.findByTestId('txform-save');
+    await pickAccount('acc-yen');
+    fireEvent.focus(screen.getByTestId('txform-amount'));
+    typeAmountKeys('550');
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Tea house' } });
+    await pickAccount('demo_main');
+    await waitFor(() => expect(screen.getByTestId('txform-amount').getAttribute('aria-label')).toBe('Amount (EUR)'));
+    expect((screen.getByTestId('txform-amount') as HTMLInputElement).value).toBe('550');
+    expect(screen.getByTestId('switched-txform-amount').textContent).toBe('The amount is now in EUR.');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Tea house');
+      expect(row).toMatchObject({ amountCents: -55_000, currency: 'EUR', accountId: 'demo_main' });
+    }, { timeout: 8000 });
+    db.close();
+  }, 40_000);
+
+  it('a spread picked in one currency is shared out again over the amount the new currency reads', async () => {
+    const { db, repo } = await seedYenAccount();
+    const { localToday } = await import('@/application/recurring');
+    await repo.upsert('transaction', 'demo_space', 'tx-spread', {
+      accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0, amountCents: -600, merchant: 'Market stall', catId: 'groceries',
+      cats: [{ catId: 'groceries', amountCents: 400 }, { catId: 'transport', amountCents: 200 }],
+    });
+    cleanup();
+    renderApp('/transactions/tx-spread');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    await pickAccount('acc-yen');
+    await waitFor(() => expect(screen.getByTestId('txform-amount').getAttribute('aria-label')).toBe('Amount (JPY)'));
+    fireEvent.focus(screen.getByTestId('txform-amount'));
+    typeAmountKeys('900');
+    // opened before the save, the spread already shows what the save will keep: no stale figure read in the new currency
+    fireEvent.click(screen.getByTestId('txform-category'));
+    await waitFor(() => expect((screen.getByTestId('part-cat-amount-0') as HTMLInputElement).value).toBe('600'));
+    expect((screen.getByTestId('part-cat-amount-1') as HTMLInputElement).value).toBe('300');
+    expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      expect(await db.transactions.get('tx-spread')).toMatchObject({
+        amountCents: -900,
+        currency: 'JPY',
+        cats: [{ catId: 'groceries', amountCents: 600 }, { catId: 'transport', amountCents: 300 }],
+      });
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
+  it('an entry with reimbursements linked in its currency is not moved to an account in another one', async () => {
+    const { db, repo } = await seedYenAccount();
+    const { localToday } = await import('@/application/recurring');
+    const base = { accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'back-yen', { ...base, amountCents: 1_000, merchant: 'Paid me back', catId: 'receivedReimbursement' });
+    await repo.upsert('transaction', 'demo_space', 'lent-yen', {
+      ...base, amountCents: -4_000, merchant: 'Lent out', catId: 'groceries', reimbursements: [{ txId: 'back-yen', amountCents: 1_000 }],
+      cats: [{ catId: 'groceries', amountCents: 3_000 }, { catId: 'reimbursed', amountCents: 1_000 }],
+    });
+    cleanup();
+    renderApp('/transactions/lent-yen');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    await pickAccount('acc-yen');
+    fireEvent.focus(screen.getByTestId('txform-amount'));
+    typeAmountKeys('9000');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('are in EUR');
+    expect(await db.transactions.get('lent-yen')).toMatchObject({ amountCents: -4_000, currency: 'EUR', accountId: 'demo_main' });
+    db.close();
+  }, 30_000);
+
+  it('an entry that was paid back is not corrected below what came back, nor turned into money in', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('pb'), { trackOutbox: false });
+    const base = { accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'back404', { ...base, amountCents: 10_000, merchant: 'Paid me back', catId: 'receivedReimbursement' });
+    await repo.upsert('transaction', 'demo_space', 'lent404', {
+      ...base, amountCents: -10_000, merchant: 'Lent out', catId: 'groceries', reimbursements: [{ txId: 'back404', amountCents: 10_000 }],
+      cats: [{ catId: 'reimbursed', amountCents: 10_000 }],
+    });
+    cleanup();
+
+    renderApp('/transactions/lent404');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '60,00' } });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('100.00 — more than the amount');
+
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '100,00' } });
+    fireEvent.click(screen.getByTestId('txform-income'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('Unlink them');
+    expect(await db.transactions.get('lent404')).toMatchObject({ amountCents: -10_000, reimbursements: [{ txId: 'back404', amountCents: 10_000 }] });
+
+    // raised, it saves: the links still fit, and what was paid back stays what it was
+    fireEvent.click(screen.getByTestId('txform-expense'));
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '120,00' } });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => expect((await db.transactions.get('lent404'))?.amountCents).toBe(-12_000), { timeout: 8000 });
+    expect((await db.transactions.get('lent404'))?.cats).toEqual([{ catId: 'groceries', amountCents: 2000 }, { catId: 'reimbursed', amountCents: 10_000 }]);
+    db.close();
+  }, 30_000);
+
+  it('an entry moved away from an archived hand-kept account gives that account its money back', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('jar'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'old-jar', {
+      name: 'Old jar', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 20_000, archived: 1,
+    });
+    await repo.upsert('transaction', 'demo_space', 'jar-spend', {
+      accountId: 'old-jar', date: localToday(), currency: 'EUR', needsReview: 0, amountCents: -2_000, merchant: 'Bakery', catId: 'groceries',
+    });
+    const mainBefore = (await shownBalance(db, 'demo_main'))!;
+    cleanup();
+
+    renderApp('/transactions/jar-spend');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    fireEvent.click(await screen.findByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId('txform-account-demo_main'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+
+    await waitFor(async () => expect((await shownBalance(db, 'demo_main'))).toBe(mainBefore - 2_000), { timeout: 8000 });
+    expect((await shownBalance(db, 'old-jar'))).toBe(20_000 + 2_000);
+    db.close();
+  }, 30_000);
+
+  it('an entry paid back from elsewhere while its form was open is still saved, with what was paid back', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('pb'), { trackOutbox: false });
+    const base = { accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'back405', { ...base, amountCents: 10_000, merchant: 'Paid me back', catId: 'receivedReimbursement' });
+    await repo.upsert('transaction', 'demo_space', 'lent405', { ...base, amountCents: -10_000, merchant: 'Lent out', catId: 'groceries' });
+    cleanup();
+
+    renderApp('/transactions/lent405');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    // the link lands as another device's would: the form's own copy of the entry is older than the stored one
+    await repo.upsert('transaction', 'demo_space', 'lent405', {
+      reimbursements: [{ txId: 'back405', amountCents: 10_000 }],
+      cats: [{ catId: 'reimbursed', amountCents: 10_000 }],
+    });
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '120,00' } });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => expect((await db.transactions.get('lent405'))?.amountCents).toBe(-12_000), { timeout: 8000 });
+    expect((await db.transactions.get('lent405'))?.cats).toEqual([{ catId: 'groceries', amountCents: 2000 }, { catId: 'reimbursed', amountCents: 10_000 }]);
+    db.close();
+  }, 30_000);
+
   it('#228: a lone ◆ pick in the editor becomes the FORM\'s counterparty; save mints the row-key leg', async () => {
     await openForm();
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });
@@ -235,7 +623,7 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.click(screen.getByTestId('txform-save'));
 
     const { MunniDB } = await import('@/db/schema');
-    const { mirrorTxId } = await import('@/domain/feedIds');
+    const { mintId } = await import('@/domain/feedIds');
     const db = new MunniDB('munni_demo');
     await waitFor(
       async () => {
@@ -245,7 +633,7 @@ describe('TxFormSheet (demo identity)', () => {
         expect(row!.linkedAccountId).toBe('demo_save');
         expect(row!.cats ?? undefined).toBeUndefined();
         // the pot leg rides the ROW's own key, sized to the whole €50
-        const mid = mirrorTxId(row!.id);
+        const mid = mintId(row!.id, 'demo_save');
         expect(row!.transferPeerId).toBe(mid);
         expect(await db.transactions.get(mid)).toMatchObject({ accountId: 'demo_save', amountCents: 5000 });
       },
@@ -267,18 +655,202 @@ describe('TxFormSheet (demo identity)', () => {
     await waitFor(() => expect(document.querySelector('[data-testid^="chooser-manual"]')).toBeTruthy(), { timeout: 5000 });
   }, 15_000);
 
+  it('an entry that could not be written moves no balance and is not logged', async () => {
+    await openForm();
+    const [{ MunniDB }, { Repo }] = await Promise.all([import('@/db/schema'), import('@/db/repo')]);
+    const db = new MunniDB('munni_demo');
+    const before = (await shownBalance(db, 'demo_main'))!;
+    const logged = await db.activities.count();
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      if (args[0] !== 'transaction') return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+
+    try {
+      fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });
+      fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Never written' } });
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(() => expect(refused).toBe(1));
+      // the writes that used to run beside the row have had their turn by now
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await shownBalance(db, 'demo_main'))!).toBe(before);
+    expect(await db.activities.count()).toBe(logged);
+    expect((await db.transactions.toArray()).some((row) => row.merchant === 'Never written')).toBe(false);
+    db.close();
+  }, 15_000);
+
+  it('a save that failed leaves the form open as typed, and Add saves it on the next tap', async () => {
+    await openForm();
+    const [{ MunniDB }, { Repo }] = await Promise.all([import('@/db/schema'), import('@/db/repo')]);
+    const db = new MunniDB('munni_demo');
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      if (args[0] !== 'transaction') return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+    try {
+      fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '18,40' } });
+      fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Second try' } });
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(() => expect(refused).toBe(1));
+      await db.transaction('rw', db.transactions, db.activities, async () => undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await screen.findByTestId('txform-save-failed')).textContent).toContain('Not saved');
+    expect(screen.getByTestId('screen-tx-create')).toBeTruthy();
+    expect(screen.queryByTestId('screen-tx-detail')).toBeNull();
+    expect((screen.getByTestId('txform-merchant') as HTMLInputElement).value).toBe('Second try');
+    expect((screen.getByTestId('txform-amount') as HTMLInputElement).value).toBe('18,40');
+
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      expect((await db.transactions.toArray()).filter((row) => row.merchant === 'Second try')).toHaveLength(1);
+      expect(screen.getByTestId('screen-tx-detail').textContent).toContain('Second try');
+    }, { timeout: 5000 });
+    db.close();
+  }, 15_000);
+
+  it('a transfer whose other side cannot be written keeps neither side: no entry, no balance moved, nothing logged', async () => {
+    await openForm();
+    const [{ MunniDB }, { Repo }] = await Promise.all([import('@/db/schema'), import('@/db/repo')]);
+    const db = new MunniDB('munni_demo');
+    const mainBefore = (await shownBalance(db, 'demo_main'))!;
+    const potBefore = (await shownBalance(db, 'demo_save'))!;
+    const logged = await db.activities.count();
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '100,00' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Half a transfer' } });
+    await pickMovement('savingDeposit', 'demo_save');
+
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      const onPot = args[0] === 'transaction' && (args[3] as { accountId?: string }).accountId === 'demo_save';
+      if (!onPot) return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+    try {
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(() => expect(refused).toBe(1));
+      // a write of its own takes its turn after the save's
+      await db.transaction('rw', db.transactions, db.activities, async () => undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await db.transactions.toArray()).some((row) => row.merchant === 'Half a transfer')).toBe(false);
+    expect((await shownBalance(db, 'demo_main'))!).toBe(mainBefore);
+    expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore);
+    expect(await db.activities.count()).toBe(logged);
+    db.close();
+  }, 15_000);
+
+  /** a new expense on the create screen with one paid-back link picked on the way, Add not yet pressed */
+  const stageRepaidExpense = async (merchant: string) => {
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+    ]);
+    await openForm();
+    const db = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(db), new HlcClock('rb796'), { trackOutbox: false });
+    await seedRepo.upsert('transaction', 'demo_space', 'back796', {
+      accountId: 'demo_main', date: new Date().toISOString().slice(0, 10), amountCents: 2_500, currency: 'EUR', merchant: 'Pays half back', catId: 'uncategorized', needsReview: 0,
+    });
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: merchant } });
+    fireEvent.click(screen.getByTestId('txform-link-reimb'));
+    fireEvent.click((await screen.findAllByTestId(/^reimb-(pick|suggest)-back796-check$/, {}, { timeout: 5000 }))[0]);
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(() => expect(screen.queryByTestId('screen-reimb-link')).toBeNull(), { timeout: 5000 });
+    expect(screen.getByTestId('txform-reimb-staged-back796').textContent).toContain('€25.00');
+    return db;
+  };
+
+  it('the paid-back link picked while adding is written with the entry and its history line', async () => {
+    const db = await stageRepaidExpense('Concert tickets');
+    const logged = await db.activities.count();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Concert tickets');
+      expect(row?.reimbursements).toEqual([{ txId: 'back796', amountCents: 2_500 }]);
+      expect((await db.transactions.get('back796'))?.catId).toBe('reimbursed');
+      expect((await db.activities.toArray()).slice(logged).map((a) => a.kind).sort()).toEqual(['reimburse', 'txAdd']);
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
+  it('a reimbursement picked in one currency is let go when the entry moves to an account in another', async () => {
+    const db = await stageRepaidExpense('Shared taxi');
+    const { DexieBackend } = await import('@/db/backend');
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    await new Repo(new DexieBackend(db), new HlcClock('yen2'), { trackOutbox: false }).upsert('account', 'demo_space', 'acc-yen', {
+      name: 'Yen pot', type: 'checking', source: 'manual', balanceCents: 0, currency: 'JPY',
+    });
+    fireEvent.click(screen.getByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId('txform-account-acc-yen'));
+    await waitFor(() => expect(screen.queryByTestId('txform-reimb-staged-back796')).toBeNull());
+    db.close();
+  }, 30_000);
+
+  it.each([
+    ['the entry’s paid-back link', (args: unknown[]) => args[0] === 'transaction' && Object.hasOwn(args[3] as object, 'reimbursements')],
+    ['the paying-back row’s settle', (args: unknown[]) => args[0] === 'transaction' && args[2] === 'back796'],
+  ])('a save that fails at %s keeps nothing: no entry, no link, nothing settled, nothing logged', async (_step, refuses) => {
+    const db = await stageRepaidExpense('Never half paid');
+    const { Repo } = await import('@/db/repo');
+    const logged = await db.activities.count();
+    const mainBefore = (await shownBalance(db, 'demo_main'))!;
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      if (!refuses(args)) return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+    try {
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+      // a write of its own takes its turn after the save's
+      await db.transaction('rw', db.transactions, db.activities, async () => undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await db.transactions.toArray()).some((row) => row.merchant === 'Never half paid')).toBe(false);
+    expect(await db.transactions.get('back796')).toMatchObject({ catId: 'uncategorized' });
+    expect((await db.transactions.get('back796'))?.cats ?? null).toBeNull();
+    expect((await shownBalance(db, 'demo_main'))!).toBe(mainBefore);
+    expect(await db.activities.count()).toBe(logged);
+    db.close();
+  }, 30_000);
+
   it('a manual expense adjusts the account balance live (user bug: it froze)', async () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    const before = (await db.accounts.get('demo_main'))!.balanceCents;
+    const before = (await shownBalance(db, 'demo_main'))!;
 
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '50,00' } });
     fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Markt' } });
     fireEvent.click(screen.getByTestId('txform-save'));
 
     await waitFor(async () => {
-      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(before - 5000);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(before - 5000);
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
@@ -287,7 +859,7 @@ describe('TxFormSheet (demo identity)', () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    const before = (await db.accounts.get('demo_main'))!.balanceCents;
+    const before = (await shownBalance(db, 'demo_main'))!;
 
     fireEvent.click(screen.getByTestId('txform-adjustment'));
     await screen.findByTestId('txform-adjust-panel');
@@ -302,7 +874,7 @@ describe('TxFormSheet (demo identity)', () => {
       const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Fix saldo');
       expect(row?.amountCents).toBe(5000 - before);
       expect(row?.catId).toBe('balanceAdjustment');
-      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(5000);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(5000);
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
@@ -311,7 +883,7 @@ describe('TxFormSheet (demo identity)', () => {
     await openForm();
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    const before = (await db.accounts.get('demo_main'))!.balanceCents;
+    const before = (await shownBalance(db, 'demo_main'))!;
     expect(before).not.toBe(0);
 
     fireEvent.click(screen.getByTestId('txform-adjustment'));
@@ -328,10 +900,67 @@ describe('TxFormSheet (demo identity)', () => {
     await waitFor(async () => {
       const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Leeg');
       expect(row?.amountCents).toBe(-before);
-      expect((await db.accounts.get('demo_main'))!.balanceCents).toBe(0);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(0);
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
+
+  it('a new balance below zero is reached: the switch starts on the side the account is on', async () => {
+    await openForm();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await setShownBalance(db, 'demo_main', -20_000);
+
+    fireEvent.click(screen.getByTestId('txform-adjustment'));
+    await screen.findByTestId('txform-adjust-panel');
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '150,00' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Kaart' } });
+    await waitFor(() => expect(screen.getByTestId('txform-adjust-impact').textContent).toContain('200.00'));
+
+    fireEvent.click(screen.getByTestId('txform-adjust-mode-target'));
+    await waitFor(() => expect(screen.getByTestId('txform-adjust-impact').textContent).toContain('+€50.00'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Kaart');
+      expect(row?.amountCents).toBe(5000);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(-15_000);
+    }, { timeout: 5000 });
+    db.close();
+  }, 15_000);
+
+  it('a correction edited to a new balance lands on it: the balance it starts from is the one without the correction', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
+      import('@/db/schema'),
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/recurring'),
+    ]);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('fx'), { trackOutbox: false });
+    await repo.upsert('transaction', 'demo_space', 'fix408', {
+      accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const,
+      amountCents: 2000, merchant: 'Old fix', catId: 'balanceAdjustment', adjustment: 1 as const,
+    });
+    await setShownBalance(db, 'demo_main', 10_000);
+    cleanup();
+
+    renderApp('/transactions/fix408');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-adjust-panel');
+    fireEvent.click(screen.getByTestId('txform-adjust-mode-target'));
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '150,00' } });
+    await waitFor(() => expect(screen.getByTestId('txform-adjust-impact').textContent).toContain('+€70.00'));
+    expect(screen.getByTestId('txform-adjust-impact').textContent).toContain('€80.00');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      expect((await db.transactions.get('fix408'))?.amountCents).toBe(7000);
+      expect((await shownBalance(db, 'demo_main'))!).toBe(15_000);
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
 
   it('a movement keeps its story when the counterparty is re-picked; the Adjustment mark writes through', async () => {
     await openForm();
@@ -451,6 +1080,69 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('#547: an entry on a bank account with a hand-kept counterparty, linked to the bank’s row at save, moves that account once', async () => {
+    const { db } = await openFormOnBankAccount();
+    const { mintId } = await import('@/domain/feedIds');
+    const potBefore = (await shownBalance(db, 'demo_save'))!;
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Coffee to the pot' } });
+    await pickMovement('savingDeposit', 'demo_save');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    fireEvent.click(await screen.findByTestId('txform-link-yes', {}, { timeout: 5000 }));
+
+    const entry = await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Coffee to the pot');
+      expect(row).toMatchObject({ bankTxId: 'dm102', deleted: 0 });
+      return row!;
+    }, { timeout: 5000 });
+    await screen.findByTestId('screen-tx-detail', {}, { timeout: 5000 });
+    const legs = async () =>
+      (await db.transactions.toArray())
+        .filter((r) => r.deleted === 0 && r.accountId === 'demo_save' && [mintId(entry.id, 'demo_save'), mintId('dm102', 'demo_save')].includes(r.id))
+        .map((r) => [r.id, r.amountCents]);
+    expect(await legs()).toEqual([[mintId('dm102', 'demo_save'), 420]]);
+    expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore + 420);
+
+    // taken apart again, the entry's own leg is back in the bank row's place
+    const [{ DexieBackend }, { Repo }, { HlcClock }, { unlinkEntry }] = await Promise.all([
+      import('@/db/backend'),
+      import('@/db/repo'),
+      import('@/sync/hlc'),
+      import('@/application/entryLink'),
+    ]);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('apart'), { trackOutbox: false });
+    await unlinkEntry(repo, 'demo_space', (await db.transactions.get(entry.id))!, { raw: (await db.transactions.get('dm102'))! });
+    expect(await legs()).toEqual([[mintId(entry.id, 'demo_save'), 420]]);
+    expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore + 420);
+    db.close();
+  }, 20_000);
+
+  it('#547: the paid-back link picked while adding moves onto the bank’s row when the entry is linked to it at save', async () => {
+    const { db, today } = await openFormOnBankAccount();
+    const [{ DexieBackend }, { Repo }, { HlcClock }] = await Promise.all([import('@/db/backend'), import('@/db/repo'), import('@/sync/hlc')]);
+    const seedRepo = new Repo(new DexieBackend(db), new HlcClock('rb547'), { trackOutbox: false });
+    await seedRepo.upsert('transaction', 'demo_space', 'back547', {
+      accountId: 'demo_save', date: today, amountCents: 210, currency: 'EUR', merchant: 'Pays a coffee back', catId: 'uncategorized', needsReview: 0,
+    });
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Coffee for two' } });
+    fireEvent.click(screen.getByTestId('txform-link-reimb'));
+    fireEvent.click((await screen.findAllByTestId(/^reimb-(pick|suggest)-back547-check$/, {}, { timeout: 5000 }))[0]);
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(() => expect(screen.queryByTestId('screen-reimb-link')).toBeNull(), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    fireEvent.click(await screen.findByTestId('txform-link-yes', {}, { timeout: 5000 }));
+
+    await waitFor(async () => {
+      const entry = (await db.transactions.toArray()).find((r) => r.merchant === 'Coffee for two');
+      expect(entry).toMatchObject({ bankTxId: 'dm102', deleted: 0 });
+      expect((await db.transactions.get('dm102'))?.reimbursements).toEqual([{ txId: 'back547', amountCents: 210 }]);
+      expect((await db.transactions.get('back547'))?.catId).toBe('reimbursed');
+    }, { timeout: 8000 });
+    await screen.findByTestId('screen-tx-detail', {}, { timeout: 5000 });
+    db.close();
+  }, 30_000);
+
   it('#547: kept separate, the two stay two — and are not linked behind the person’s back later', async () => {
     const { db } = await openFormOnBankAccount();
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });
@@ -462,6 +1154,39 @@ describe('TxFormSheet (demo identity)', () => {
       expect(entry).toMatchObject({ noBankTxIds: ['dm102'] });
       expect(entry?.bankTxId ?? null).toBeNull();
     });
+    db.close();
+  }, 20_000);
+
+  it('#547: a save that fails at the link to the bank’s row keeps nothing: no entry, no counter leg, the bank’s row as it was', async () => {
+    const { db } = await openFormOnBankAccount();
+    const { Repo } = await import('@/db/repo');
+    const potBefore = (await shownBalance(db, 'demo_save'))!;
+    const bankBefore = await db.transactions.get('dm102');
+    const logged = await db.activities.count();
+    fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,20' } });
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Never linked' } });
+    await pickMovement('savingDeposit', 'demo_save');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    const write = Repo.prototype.upsert;
+    let refused = 0;
+    const spy = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<typeof write>) {
+      if (!(args[0] === 'transaction' && Object.hasOwn(args[3], 'bankTxId'))) return write.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof write);
+    try {
+      fireEvent.click(await screen.findByTestId('txform-link-yes', {}, { timeout: 5000 }));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+      await db.transaction('rw', db.transactions, db.activities, async () => undefined);
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect((await db.transactions.toArray()).some((row) => row.merchant === 'Never linked')).toBe(false);
+    expect(await db.transactions.get('dm102')).toEqual(bankBefore);
+    expect((await shownBalance(db, 'demo_save'))!).toBe(potBefore);
+    expect(await db.activities.count()).toBe(logged);
+    expect(screen.getByTestId('screen-tx-create')).toBeTruthy();
     db.close();
   }, 20_000);
 

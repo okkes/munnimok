@@ -1,15 +1,16 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { TxTransformFields } from '@/db/joined';
-import { accountLinkId, mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, mintId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { carry, uncarry } from './rowCarry';
 import type { CarryOptions } from './rowCarry';
+import { shownBalanceIn } from '@/test/balances';
 
 const SPACE = 'space_row_carry';
 const FEED = 'feed_row_carry';
@@ -30,8 +31,8 @@ const opinion = (txId: string, fields: TxTransformFields, needsReview: 0 | 1 = 1
 
 const rowOf = async (id: string) => (await store.get('transaction', id))!;
 const metaOf = (txId: string) => store.get('txMeta', txMetaId(SPACE, txId));
-const balance = async () => (await store.get('account', 'wallet'))?.balanceCents;
-const partLeg = (txId: string, partId: string) => mirrorTxId(partMirrorSourceId(txId, partId));
+const balance = async () => (await shownBalanceIn(store, 'wallet'));
+const partLeg = (txId: string, partId: string, accountId: string) => mintId(partMirrorSourceId(txId, partId), accountId);
 
 const carryBetween = async (fromId: string, toId: string, options?: CarryOptions) =>
   carry(store, repo, SPACE, { from: await rowOf(fromId), to: await rowOf(toId) }, await visibleTransactions(store, SPACE), options);
@@ -52,7 +53,7 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     await repo.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 } as never);
     await repo.upsert('account', FEED, ACCOUNT, { name: 'Bank · 0001', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
     await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { feedSpaceId: FEED, accountId: ACCOUNT });
-    await repo.upsert('account', SPACE, 'wallet', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'wallet', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await repo.upsert('event', SPACE, 'ev', { name: 'Study trip' });
     await feedRow('old', '2026-06-10', -5000, 'Bakery');
     await feedRow('new', '2026-06-11', -5000, 'BAKERY');
@@ -77,9 +78,9 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     expect(await balance()).toBe(5000);
 
     await carryBetween('old', 'new');
-    expect(await metaOf('new')).toMatchObject({ ...fullStory, transferPeerId: mirrorTxId('new'), needsReview: 1 });
-    expect(await store.get('transaction', mirrorTxId('new'))).toMatchObject({ accountId: 'wallet', amountCents: 5000, deleted: 0 });
-    expect((await store.get('transaction', mirrorTxId('old')))?.deleted).toBe(1);
+    expect(await metaOf('new')).toMatchObject({ ...fullStory, transferPeerId: mintId('new', 'wallet'), needsReview: 1 });
+    expect(await store.get('transaction', mintId('new', 'wallet'))).toMatchObject({ accountId: 'wallet', amountCents: 5000, deleted: 0 });
+    expect((await store.get('transaction', mintId('old', 'wallet')))?.deleted).toBe(1);
     expect((await metaOf('old'))?.deleted).toBe(1);
     expect(await balance()).toBe(5000);
   });
@@ -90,11 +91,19 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     await carryBetween('old', 'smaller');
     expect((await metaOf('smaller'))?.splits).toEqual([
       { id: 'p1', catId: 'groceries', amountCents: 2700 },
-      { id: 'p2', catId: 'cashWithdraw', amountCents: 1800, linkedAccountId: 'wallet', transferPeerId: partLeg('smaller', 'p2') },
+      { id: 'p2', catId: 'cashWithdraw', amountCents: 1800, linkedAccountId: 'wallet', transferPeerId: partLeg('smaller', 'p2', 'wallet') },
     ]);
-    expect(await store.get('transaction', partLeg('smaller', 'p2'))).toMatchObject({ amountCents: 1800, deleted: 0 });
-    expect((await store.get('transaction', partLeg('old', 'p2')))?.deleted).toBe(1);
+    expect(await store.get('transaction', partLeg('smaller', 'p2', 'wallet'))).toMatchObject({ amountCents: 1800, deleted: 0 });
+    expect((await store.get('transaction', partLeg('old', 'p2', 'wallet')))?.deleted).toBe(1);
     expect(await balance()).toBe(1800);
+  });
+
+  it('a link paid back in another currency moves onto a smaller row with both sides cut in proportion', async () => {
+    await feedRow('smaller', '2026-06-11', -2500, 'BAKERY');
+    const fx = { derived: 'creditCents' as const, rate: '1.1', on: '2026-06-12', source: 'ECB' as const };
+    await opinion('old', { reimbursements: [{ txId: 'refund', amountCents: 5000, creditCents: 5500, creditCurrency: 'USD', fx }] });
+    await carryBetween('old', 'smaller');
+    expect((await metaOf('smaller'))?.reimbursements).toEqual([{ txId: 'refund', amountCents: 2500, creditCents: 2750, creditCurrency: 'USD', fx }]);
   });
 
   it('the review flag stays the new row’s own unless the feature says otherwise', async () => {
@@ -149,8 +158,8 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     expect(await picture()).not.toEqual(start);
     await uncarry(store, repo, record);
     expect(await picture()).toEqual(start);
-    expect(await store.get('transaction', mirrorTxId('old'))).toMatchObject({ deleted: 0, amountCents: 5000 });
-    expect((await store.get('transaction', mirrorTxId('new')))?.deleted).toBe(1);
+    expect(await store.get('transaction', mintId('old', 'wallet'))).toMatchObject({ deleted: 0, amountCents: 5000 });
+    expect((await store.get('transaction', mintId('new', 'wallet')))?.deleted).toBe(1);
   });
 
   it('a real other leg and a split of another amount come back exactly as they were', async () => {
@@ -177,7 +186,7 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     const record = await carryBetween('typed', 'new', { needsReview: 1 });
     expect(await rowOf('typed')).toMatchObject({ catId: 'cashWithdraw', linkedAccountId: null });
     expect(await metaOf('new')).toMatchObject({ catId: 'cashWithdraw', linkedAccountId: 'wallet', needsReview: 1 });
-    expect((await store.get('transaction', mirrorTxId('typed')))?.deleted).toBe(1);
+    expect((await store.get('transaction', mintId('typed', 'wallet')))?.deleted).toBe(1);
     expect(await balance()).toBe(5000);
 
     await uncarry(store, repo, record);
@@ -203,5 +212,26 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     await uncarry(store, repo, { spaceId: SPACE, fromId: 'typed', toId: 'new', before: { catId: 'coffee', needsReview: 0 }, wrote: ['catId', 'notes', 'needsReview'] });
     expect(await metaOf('new')).toMatchObject({ catId: 'coffee', notes: null, needsReview: 0 });
     expect((await rowOf('typed')).catId).toBe('groceries');
+  });
+
+  it.each([
+    ['the counterparty’s', { linkedAccountId: 'wallet' }, mintId('old', 'wallet')],
+    ['a part’s', { splits: [{ id: 'p1', catId: 'groceries', amountCents: 3000 }, { id: 'p2', catId: 'cashWithdraw', amountCents: 2000, linkedAccountId: 'wallet' }] }, partLeg('old', 'p2', 'wallet')],
+  ] as const)('%s leg that cannot be taken off the old row stops the carry: in one set nothing of it stays, the payment counts once', async (_, story, leg) => {
+    await opinion('old', story as TxTransformFields, 0);
+    const start = await picture();
+    const from = await rowOf('old');
+    const to = await rowOf('new');
+    const remove = Repo.prototype.remove;
+    const failing = vi.spyOn(Repo.prototype, 'remove').mockImplementation(function (this: Repo, ...args: Parameters<typeof remove>) {
+      return args[2] === leg ? Promise.reject(new Error('storage full')) : remove.apply(this, args);
+    });
+    try {
+      await expect(repo.atomic(async (set) => carry(set.store, set, SPACE, { from, to }, await visibleTransactions(set.store, SPACE)))).rejects.toThrow('storage full');
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await picture()).toEqual(start);
+    expect((await store.get('transaction', leg))?.deleted).toBe(0);
   });
 });

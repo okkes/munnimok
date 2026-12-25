@@ -8,10 +8,11 @@ import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Sheet } from '@/ui/Sheet';
 import { connectorApi } from './api';
-import { ConnectFlowSheet, forgetTypedValues } from './ConnectFlowSheet';
+import { ConnectFlowSheet } from './ConnectFlowSheet';
 import type { ResumeLogin } from './ConnectFlowSheet';
 import { usePendingLoginFollower } from './pendingLogins';
 import { SpacePicker } from './SpacePicker';
+import { forgetTypedValues } from './typedDrafts';
 import type { ProviderManifest } from './types';
 import type { CatalogueState } from './useCatalogue';
 

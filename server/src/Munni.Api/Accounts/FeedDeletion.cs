@@ -44,7 +44,6 @@ public static class FeedDeletion
 
         // 3: full erasure; a recorded owner with no living presence (a deleted test identity) no longer blocks it (#240)
         await EraseFeedAsync(db, feed);
-        await db.SaveChangesAsync();
         return Results.Ok(new FeedDeletionResult(true));
     }
 
@@ -119,9 +118,12 @@ public static class FeedDeletion
         db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.UserId == next).ToListAsync());
     }
 
-    /// the per-space overlays are NOT in the feed space and no other path cleans them: erased first
+    /// the per-space overlays are NOT in the feed space and no other path cleans them: erased first. The feed's rows and
+    /// log go a table at a time without being loaded (a shop's invoice files alone can run to hundreds of MB), in one
+    /// transaction with the rest: a feed half gone would come back with its old rows on the account's next connection
     private static async Task EraseFeedAsync(AppDbContext db, FeedSpace feed)
     {
+        await using var transaction = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync() : null;
         var feedSpaceId = feed.Id;
         var txIds = await db.EntityRows
             .Where(r => r.SpaceId == feedSpaceId && r.Entity == "transaction")
@@ -137,14 +139,12 @@ public static class FeedDeletion
         await StoreLinkEndpoints.RemoveForFeedAsync(db, feedSpaceId);
         db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feedSpaceId).ToListAsync());
         await AccountSourceBook.ForgetFeedAsync(db, feedSpaceId, CancellationToken.None);
-
-        db.EntityRows.RemoveRange(await db.EntityRows.Where(r => r.SpaceId == feedSpaceId).ToListAsync());
-        await Shopping.ReceiptProvenances.ForgetSpaceAsync(db, feedSpaceId);
-        db.SyncOps.RemoveRange(await db.SyncOps.Where(o => o.SpaceId == feedSpaceId).ToListAsync());
         db.SpaceMembers.RemoveRange(await db.SpaceMembers.Where(m => m.SpaceId == feedSpaceId).ToListAsync());
-        var space = await db.Spaces.FindAsync(feedSpaceId);
-        if (space is not null) db.Spaces.Remove(space);
         db.FeedSpaces.Remove(feed);
+        await db.SaveChangesAsync();
+
+        await SpaceErasure.EraseRowsAsync(db, feedSpaceId);
+        if (transaction is not null) await transaction.CommitAsync();
     }
 
     /// deletes must travel the oplog, or other devices revive the rows
@@ -156,18 +156,22 @@ public static class FeedDeletion
             var space = await db.Spaces.FindAsync(spaceId);
             if (space is null) continue;
             var counter = 0;
-            var ops = new List<SyncOpDto>
+            var ops = new List<SyncOpDto>();
+            var targets = new List<(string Entity, string EntityId)> { ("accountLink", ImportIds.AccountLinkId(spaceId, feedSpaceId)) };
+            targets.AddRange((txIds ?? []).Select(txId => ("txMeta", ImportIds.TxMetaId(spaceId, txId))));
+            foreach (var (entity, entityId) in targets)
             {
-                DeleteOp(spaceId, "accountLink", ImportIds.AccountLinkId(spaceId, feedSpaceId), counter++),
-            };
-            foreach (var txId in txIds ?? [])
-                ops.Add(DeleteOp(spaceId, "txMeta", ImportIds.TxMetaId(spaceId, txId), counter++));
+                var row = await db.EntityRows.FindAsync(spaceId, entity, entityId);
+                if (row is { Deleted: true }) continue;
+                ops.Add(DeleteOp(spaceId, entity, entityId, row?.FieldVersionsJson, counter++));
+            }
             await writer.ApplyAsync(space, null, ops);
         }
     }
 
-    private static SyncOpDto DeleteOp(string spaceId, string entity, string entityId, int counter) => new(
-        ImportIds.OpId($"feeddel:{spaceId}:{entityId}"),
+    // the row's stamps name the event: the same row shown again and deleted again is a second deletion, not the first
+    private static SyncOpDto DeleteOp(string spaceId, string entity, string entityId, string? versions, int counter) => new(
+        ImportIds.OpId(versions is null ? $"feeddel:{spaceId}:{entityId}" : $"feeddel:{spaceId}:{entityId}:{versions}"),
         spaceId,
         entity,
         entityId,

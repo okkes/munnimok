@@ -1,9 +1,11 @@
 // mirrors app state into the service worker's IDB store: the worker boots cold and cannot read localStorage;
 // dependency-free on purpose
 
+const SW_DB = 'munni_sw';
+
 function kvPut(key: string, value: unknown): void {
   try {
-    const open = indexedDB.open('munni_sw', 1);
+    const open = indexedDB.open(SW_DB, 1);
     open.onupgradeneeded = () => open.result.createObjectStore('kv');
     open.onsuccess = () => {
       try {
@@ -15,6 +17,31 @@ function kvPut(key: string, value: unknown): void {
   } catch {
     // indexedDB unavailable (some private modes)
   }
+}
+
+/** the worker's side: undefined when nothing is stored or the store cannot be read */
+export function kvGet(key: string): Promise<unknown> {
+  return new Promise((resolve) => {
+    try {
+      const open = indexedDB.open(SW_DB, 1);
+      open.onupgradeneeded = () => open.result.createObjectStore('kv');
+      open.onerror = () => resolve(undefined);
+      open.onsuccess = () => {
+        try {
+          const get = open.result.transaction('kv', 'readonly').objectStore('kv').get(key);
+          get.onsuccess = () => {
+            open.result.close();
+            resolve(get.result);
+          };
+          get.onerror = () => resolve(undefined);
+        } catch {
+          resolve(undefined);
+        }
+      };
+    } catch {
+      resolve(undefined);
+    }
+  });
 }
 
 export function mirrorLangForSw(lang: string): void {

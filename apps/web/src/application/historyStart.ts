@@ -1,4 +1,4 @@
-import { accountFolds, isShownRow, readsThrough, spaceAccountLinks } from '@/db/joined';
+import { spaceAccountLinks, spaceReadRows } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { logActivity } from './activity';
@@ -15,40 +15,30 @@ export interface HistoryMoveImpact {
 }
 
 export async function historyMoveImpact(store: StorageBackend, spaceId: string, newDate: string): Promise<HistoryMoveImpact> {
-  const [space, own, links] = await Promise.all([
-    store.get('space', spaceId),
-    store.bySpace('transaction', spaceId),
-    spaceAccountLinks(store, spaceId),
-  ]);
+  const [space, own] = await Promise.all([store.get('space', spaceId), store.bySpace('transaction', spaceId)]);
   const oldDate = space?.historyStartDate ?? '';
   if (newDate === oldDate) return { direction: 'none', feedHiddenCount: 0, manualDeleteCount: 0, surfacedCount: 0 };
 
-  const ownLive = own.filter((t) => t.deleted === 0);
-  const folds = await accountFolds(store, links);
+  // what hides or surfaces is counted over the rows the lists show: a replaced record counts where the space keeps it
+  const read = await spaceReadRows(store, spaceId);
   if (newDate > oldDate) {
     let feedHidden = 0;
-    for (const link of links) {
-      const rows = await store.bySpace('transaction', link.feedSpaceId);
-      feedHidden += rows.filter(
-        (t) => isShownRow(t) && readsThrough(t, link, folds) && (!link.historyFrom || t.date >= link.historyFrom) && t.date < newDate,
-      ).length;
+    for (const { link, rows } of read.linked) {
+      feedHidden += rows.filter((t) => (!link.historyFrom || t.date >= link.historyFrom) && t.date < newDate).length;
     }
     return {
       direction: 'newer',
       feedHiddenCount: feedHidden,
       // every own row before the new start goes, including ones an older start had already hidden
-      manualDeleteCount: ownLive.filter((t) => t.date < newDate).length,
+      manualDeleteCount: own.filter((t) => t.deleted === 0 && t.date < newDate).length,
       surfacedCount: 0,
     };
   }
 
-  let surfaced = ownLive.filter((t) => !!oldDate && t.date >= newDate && t.date < oldDate).length;
-  for (const link of links) {
+  let surfaced = read.own.filter((t) => !!oldDate && t.date >= newDate && t.date < oldDate).length;
+  for (const { link, rows } of read.linked) {
     if (!link.historyFrom || link.historyFrom <= newDate) continue;
-    const rows = await store.bySpace('transaction', link.feedSpaceId);
-    surfaced += rows.filter(
-      (t) => isShownRow(t) && readsThrough(t, link, folds) && t.date >= newDate && t.date < link.historyFrom!,
-    ).length;
+    surfaced += rows.filter((t) => t.date >= newDate && t.date < link.historyFrom!).length;
   }
   return { direction: 'older', feedHiddenCount: 0, manualDeleteCount: 0, surfacedCount: surfaced };
 }

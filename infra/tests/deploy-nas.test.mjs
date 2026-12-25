@@ -166,6 +166,18 @@ const RUNS = '/repos/okkes/munnimok/actions/workflows/deploy-nas.yml/runs';
 const NEWER_RUN = { id: 300, status: 'in_progress', display_title: 'Deploy after images (master)' };
 const aJob = (name, status, conclusion = null) => ({ name, status, conclusion });
 
+test('after a deploy the api is asked through its public host: only a good answer to its readiness question counts, and a route that is down reads as silent', async () => {
+  const { apiAnswers } = await import('../modules/apiHealth.mjs');
+  const stack = { urls: { api: 'https://api.example.test' } };
+  const asked = [];
+  const answering = (status) => async (url) => { asked.push(url); return { ok: status >= 200 && status < 300, status }; };
+  assert.equal(await apiAnswers(stack, answering(200)), true);
+  assert.deepEqual(asked, ['https://api.example.test/health/ready']);
+  assert.equal(await apiAnswers(stack, answering(503)), false, 'the api is up and its database is not');
+  assert.equal(await apiAnswers(stack, answering(502)), false, 'the proxy answers for an api that is not there');
+  assert.equal(await apiAnswers(stack, async () => { throw new Error('ECONNREFUSED'); }), false);
+});
+
 test('readiness step: GitHub not answering never holds an image-triggered deploy back — it deploys and says why', async () => {
   const down = await readiness({ event: 'workflow_run', answer: () => [500, { message: 'Server Error' }] });
   assert.equal(down.ok, 'true', 'an API error is no newer deploy');

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HlcClock } from '@/sync/hlc';
 import { accountLinkId, feedSpaceId, txMetaId } from '@/domain/feedIds';
 import { MunniDB } from './schema';
@@ -285,6 +285,41 @@ describe('feature B join layer', () => {
     expect(await visibleTransactions(store, OTHER_SPACE)).toEqual([]);
   });
 
+  it('a hand-kept account shows its opening plus its own rows, whatever total is stored; one not moved yet its stored total', async () => {
+    const base = { type: 'savings', source: 'manual', currency: 'EUR' } as const;
+    await repo.upsert('account', SPACE, 'pot', { ...base, name: 'Pot', balanceCents: 999_999, openingCents: 10_000, openingDate: '2026-06-01' });
+    await repo.upsert('account', SPACE, 'jar', { ...base, name: 'Jar', balanceCents: 4_200 });
+    const row = { currency: 'EUR', merchant: 'Move' };
+    await repo.upsert('transaction', SPACE, 'in1', { ...row, accountId: 'pot', date: '2026-06-01', amountCents: 2_500 });
+    await repo.upsert('transaction', SPACE, 'old1', { ...row, accountId: 'pot', date: '2026-05-31', amountCents: 7_000 });
+    await repo.upsert('transaction', SPACE, 'jar1', { ...row, accountId: 'jar', date: '2026-06-02', amountCents: 300 });
+    const store = new DexieBackend(db);
+
+    const accounts = await visibleAccounts(store, SPACE);
+    expect(accounts.find((a) => a.id === 'pot')?.balanceCents).toBe(12_500);
+    expect(accounts.find((a) => a.id === 'jar')?.balanceCents).toBe(4_200);
+    expect((await asSpaceAccount(store, SPACE, await store.get('account', 'pot')))?.balanceCents).toBe(12_500);
+  });
+
+  it.each([
+    ['JPY', 'EUR'],
+    ['EUR', 'JPY'],
+    ['KWD', 'EUR'],
+  ])('a %s account adds its own currency’s rows and entries, never a row in %s', async (currency, other) => {
+    await repo.upsert('account', SPACE, 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency, balanceCents: 0, openingCents: 10_000 });
+    await repo.upsert('account', SPACE, 'bank', { name: 'Bank', type: 'checking', source: 'connector', currency, balanceCents: 50_000 });
+    const row = { merchant: 'Move', date: '2026-06-02' };
+    await repo.upsert('transaction', SPACE, 'own1', { ...row, currency, accountId: 'pot', amountCents: 2_500 });
+    await repo.upsert('transaction', SPACE, 'far1', { ...row, currency: other, accountId: 'pot', amountCents: 700 });
+    const entry = { ...row, enteredAt: '2026-06-02T09:00:00.000Z', inBalance: 1 as const, accountId: 'bank' };
+    await repo.upsert('transaction', SPACE, 'e-own', { ...entry, currency, amountCents: -400 });
+    await repo.upsert('transaction', SPACE, 'e-far', { ...entry, currency: other, amountCents: -300 });
+
+    const accounts = await visibleAccounts(new DexieBackend(db), SPACE);
+    expect(accounts.find((a) => a.id === 'pot')?.balanceCents).toBe(12_500);
+    expect(accounts.find((a) => a.id === 'bank')).toMatchObject({ balanceCents: 49_600, bankBalanceCents: 50_000, entriesCents: -400 });
+  });
+
   it('#239: a space-level display name wins in its space and NOWHERE else', async () => {
     await seedFeed();
     await repo.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { displayName: 'Our groceries card' });
@@ -327,6 +362,21 @@ describe('feature B join layer', () => {
     expect(potRows).toEqual([]);
   });
 
+  it('#815: an account the space neither owns nor attached is marked as outside it; its own and an attached one are not', async () => {
+    await seedFeed();
+    const store = new DexieBackend(db);
+    await repo.upsert('account', SPACE, 'own', { name: 'Own', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', OTHER_SPACE, 'far', { name: 'Far', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 'feed-elsewhere', 'loose', { name: 'Loose', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    const read = async (id: string) => asSpaceAccount(store, SPACE, await store.get('account', id));
+    expect((await read('own'))?.outside).toBeUndefined();
+    expect((await read('acct1'))?.outside).toBeUndefined();
+    expect((await read('far'))?.outside).toBe(true);
+    expect((await read('loose'))?.outside).toBe(true);
+    // in its own space the same account is simply an account
+    expect((await asSpaceAccount(store, OTHER_SPACE, await store.get('account', 'far')))?.outside).toBeUndefined();
+  });
+
   it("the space's own rows are served as-is and write in place (no overlay)", async () => {
     await repo.upsert('transaction', SPACE, 'legacy1', {
       accountId: 'oldAcct',
@@ -345,6 +395,30 @@ describe('feature B join layer', () => {
     await writeTxTransform(repo, ownRow, { notes: 'ok' });
     expect((await db.transactions.get('legacy1'))?.notes).toBe('ok');
     expect(await db.txMeta.count()).toBe(0);
+  });
+
+  it('a set that writes a payment’s links and parts waits for no file: a browser ends the storage transaction meanwhile', async () => {
+    await repo.upsert('transaction', SPACE, 'paid', { accountId: 'own', date: '2026-07-02', amountCents: -4600, currency: 'EUR', merchant: 'Shoes', catId: 'groceries', needsReview: 0 });
+    await repo.upsert('transaction', SPACE, 'back', { accountId: 'own', date: '2026-07-04', amountCents: 4600, currency: 'EUR', merchant: 'Refund', needsReview: 0 });
+    const rows = await visibleTransactions(new DexieBackend(db), SPACE);
+    const paid = rows.find((t) => t.id === 'paid')!;
+    const back = rows.find((t) => t.id === 'back')!;
+    // a file asked for inside the set takes a moment to arrive, as a chunk of the built app does on a first save
+    const planner = await vi.importActual<typeof import('@/application/mirrorMint')>('@/application/mirrorMint');
+    vi.doMock('@/application/mirrorMint', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return planner;
+    });
+    vi.resetModules();
+
+    await repo.atomic(async (set) => {
+      await writeTxTransform(set, paid, { reimbursements: [{ txId: 'back', amountCents: 4600 }] });
+      await writeTxTransform(set, back, { splits: [{ id: 'p1', catId: 'groceries', amountCents: 4000 }, { id: 'p2', catId: 'reimburse', amountCents: 600 }] });
+    });
+
+    expect((await db.transactions.get('paid'))?.reimbursements).toEqual([{ txId: 'back', amountCents: 4600 }]);
+    expect((await db.transactions.get('back'))?.splits?.map((part) => part.amountCents)).toEqual([4000, 600]);
+    vi.doUnmock('@/application/mirrorMint');
   });
 
   it('visibleAccounts includes attached feed accounts with their link info', async () => {

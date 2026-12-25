@@ -1,0 +1,230 @@
+{
+  "about": "Made-up rows in hundredths of the major unit and the one change the server's MinorUnitFold and every device's minorUnitFold write for each. Read by server/tests/Munni.Api.Tests/MinorUnitFoldTests.cs and apps/web/src/application/minorUnitFold.test.ts.",
+  "spaceId": "space-fixture",
+  "cases": [
+    {
+      "name": "a payment in yen, its categories and a reimbursement",
+      "entity": "transaction",
+      "id": "tx-fixture-jpy",
+      "currency": "JPY",
+      "row": {
+        "accountId": "acct-fixture-jpy",
+        "date": "2026-11-03",
+        "amountCents": -123456,
+        "currency": "JPY",
+        "merchant": "Made-up Shop",
+        "catId": "cat-a",
+        "cats": [
+          { "catId": "cat-a", "amountCents": 61728 },
+          { "catId": "cat-b", "amountCents": 61728 }
+        ],
+        "reimbursements": [{ "txId": "tx-fixture-back", "amountCents": 20000 }]
+      },
+      "fieldVersions": {
+        "accountId": "0mj4k2a00-0000-devA",
+        "date": "0mj4k2a00-0000-devA",
+        "amountCents": "0mj4k2a20-0001-devA",
+        "currency": "0mj4k2a00-0000-devA",
+        "merchant": "0mj4k2a00-0000-devA",
+        "catId": "0mj4k2a30-0000-devB",
+        "cats": "0mj4k2a30-0000-devB",
+        "reimbursements": "0mj4k2a10-0000-devA"
+      },
+      "fields": {
+        "amountCents": -1235,
+        "cats": [
+          { "catId": "cat-a", "amountCents": 618 },
+          { "catId": "cat-b", "amountCents": 617 }
+        ],
+        "reimbursements": [{ "txId": "tx-fixture-back", "amountCents": 200 }],
+        "minorUnits": 0
+      },
+      "rounded": 3,
+      "opId": "816f3c2d-bf92-5e2c-8f23-d72ffa80e603",
+      "hlc": "0mj4k2a30-0000-devB~96ff1673"
+    },
+    {
+      "name": "the categories a space gave the same payment",
+      "entity": "txMeta",
+      "id": "meta-fixture-jpy",
+      "currency": "JPY",
+      "row": {
+        "txId": "tx-fixture-jpy",
+        "needsReview": 0,
+        "splits": [
+          {
+            "catId": "cat-a",
+            "amountCents": 100000,
+            "cats": [
+              { "catId": "cat-a", "amountCents": 50050 },
+              { "catId": "cat-c", "amountCents": 49950 }
+            ]
+          },
+          { "catId": "cat-b", "amountCents": 23456 }
+        ]
+      },
+      "fieldVersions": {
+        "txId": "0mj4k2a00-0000-devA",
+        "needsReview": "0mj4k2a00-0000-devA",
+        "splits": "0mj4k2a35-0000-devA"
+      },
+      "fields": {
+        "splits": [
+          {
+            "catId": "cat-a",
+            "amountCents": 1000,
+            "cats": [
+              { "catId": "cat-a", "amountCents": 500 },
+              { "catId": "cat-c", "amountCents": 500 }
+            ]
+          },
+          { "catId": "cat-b", "amountCents": 235 }
+        ],
+        "minorUnits": 0
+      },
+      "rounded": 3,
+      "opId": "43fddf84-b683-59b2-8ada-2bebba3eb3e4",
+      "hlc": "0mj4k2a35-0000-devA~9b6226f2"
+    },
+    {
+      "name": "an account in dinar with its loan terms",
+      "entity": "account",
+      "id": "acct-fixture-kwd",
+      "currency": "KWD",
+      "row": {
+        "name": "Made-up Dinar",
+        "type": "checking",
+        "source": "connector",
+        "currency": "KWD",
+        "balanceCents": 123456,
+        "openingCents": null,
+        "bankTerms": { "interestPctYear": 3.5, "originalCents": 500000, "paymentCents": 12345 }
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-server",
+        "type": "0mj4k2a00-0000-server",
+        "source": "0mj4k2a00-0000-server",
+        "currency": "0mj4k2a00-0000-server",
+        "balanceCents": "0mj4k2a40-0000-server",
+        "bankTerms": "0mj4k2a20-0000-server"
+      },
+      "fields": {
+        "balanceCents": 1234560,
+        "bankTerms": { "interestPctYear": 3.5, "originalCents": 5000000, "paymentCents": 123450 },
+        "minorUnits": 3
+      },
+      "rounded": 0,
+      "opId": "49e121e7-c2db-501a-9b90-e1b0df8aa9b8",
+      "hlc": "0mj4k2a40-0000-server~de9a1717"
+    },
+    {
+      "name": "a receipt in dinar whose first line has an answer and whose second line's answer was said for another line",
+      "entity": "receipt",
+      "id": "rcp-fixture-kwd",
+      "currency": "KWD",
+      "row": {
+        "source": "scan",
+        "date": "2026-11-04",
+        "currency": "KWD",
+        "totalCents": 1550,
+        "items": [
+          { "name": "Made-up tea", "qty": 2, "unitCents": 375, "totalCents": 750 },
+          { "name": "Made-up bread", "totalCents": 800, "discountCents": 100, "discountLabel": "Made-up offer" }
+        ],
+        "lineCats": {
+          "0": { "of": "jr1szl", "s": "cat", "k": "groceries", "v": "v1" },
+          "1": { "of": "zz0000", "s": "none", "v": "v1" }
+        }
+      },
+      "fieldVersions": {
+        "source": "0mj4k2a00-0000-devB",
+        "date": "0mj4k2a00-0000-devB",
+        "currency": "0mj4k2a00-0000-devB",
+        "totalCents": "0mj4k2a00-0000-devB",
+        "items": "0mj4k2a10-0000-devB",
+        "lineCats": "0mj4k2a50-0000-server~ab12cd34"
+      },
+      "fields": {
+        "totalCents": 15500,
+        "items": [
+          { "name": "Made-up tea", "qty": 2, "unitCents": 3750, "totalCents": 7500 },
+          { "name": "Made-up bread", "totalCents": 8000, "discountCents": 1000, "discountLabel": "Made-up offer" }
+        ],
+        "lineCats": {
+          "0": { "of": "hy1vs3", "s": "cat", "k": "groceries", "v": "v1" },
+          "1": { "of": "zz0000", "s": "none", "v": "v1" }
+        },
+        "minorUnits": 3
+      },
+      "rounded": 0,
+      "opId": "936895cc-1e8c-5d25-beb0-72b765949640",
+      "hlc": "0mj4k2a50-0000-server~~d0ea8553"
+    },
+    {
+      "name": "an event's claim of the payment in yen: its key and id stay",
+      "entity": "eventTx",
+      "id": "claim-fixture-jpy",
+      "currency": "JPY",
+      "row": {
+        "eventId": "event-fixture",
+        "txId": "tx-fixture-jpy",
+        "key": "123456#1",
+        "claimSpaceId": "space-fixture",
+        "home": "space-fixture",
+        "txAbsCents": 123456,
+        "absCents": 123456,
+        "at": "2026-11-03T12:00:00.000Z",
+        "title": "Made-up dinner",
+        "date": "2026-11-03",
+        "amountCents": -123456,
+        "currency": "JPY",
+        "txType": "expense",
+        "spentCents": 123456,
+        "receivedCents": 0,
+        "card": {
+          "notes": "Made-up note",
+          "parts": [{ "absCents": 123456, "note": "Made-up part", "inEvent": true }],
+          "receipts": [{ "merchant": "Made-up Shop", "date": "2026-11-03", "totalCents": 123400, "items": [{ "name": "Made-up ramen", "qty": 1, "cents": 123400 }] }],
+          "reimbursements": [{ "label": "Made-up refund", "cents": 20000, "date": "2026-11-05", "settled": true }],
+          "loan": { "name": "Made-up loan", "cents": 5000 }
+        }
+      },
+      "fieldVersions": {
+        "eventId": "0mj4k2a60-0003-devB",
+        "txId": "0mj4k2a60-0003-devB",
+        "key": "0mj4k2a60-0003-devB",
+        "claimSpaceId": "0mj4k2a60-0003-devB",
+        "home": "0mj4k2a60-0003-devB",
+        "at": "0mj4k2a60-0003-devB",
+        "title": "0mj4k2a60-0003-devB",
+        "date": "0mj4k2a60-0003-devB",
+        "currency": "0mj4k2a60-0003-devB",
+        "txType": "0mj4k2a60-0003-devB",
+        "txAbsCents": "0mj4k2a60-0003-devB",
+        "absCents": "0mj4k2a60-0003-devB",
+        "amountCents": "0mj4k2a60-0003-devB",
+        "spentCents": "0mj4k2a60-0003-devB",
+        "receivedCents": "0mj4k2a60-0003-devB",
+        "card": "0mj4k2a60-0004-devB"
+      },
+      "fields": {
+        "absCents": 1235,
+        "amountCents": -1235,
+        "card": {
+          "notes": "Made-up note",
+          "parts": [{ "absCents": 1235, "note": "Made-up part", "inEvent": true }],
+          "receipts": [{ "merchant": "Made-up Shop", "date": "2026-11-03", "totalCents": 1234, "items": [{ "name": "Made-up ramen", "qty": 1, "cents": 1234 }] }],
+          "reimbursements": [{ "label": "Made-up refund", "cents": 200, "date": "2026-11-05", "settled": true }],
+          "loan": { "name": "Made-up loan", "cents": 50 }
+        },
+        "receivedCents": 0,
+        "spentCents": 1235,
+        "txAbsCents": 1235,
+        "minorUnits": 0
+      },
+      "rounded": 5,
+      "opId": "fa12657e-f3a1-5d24-bbd0-3e2bf027fa01",
+      "hlc": "0mj4k2a60-0004-devB~cb2f6870"
+    }
+  ]
+}

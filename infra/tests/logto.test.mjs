@@ -19,8 +19,10 @@ function fakeLogto({ users = [], apps = [], roles = [], resources = [], signInEx
   let n = 0;
   const calls = [];
   const fetchImpl = async (url, init = {}) => {
-    const { pathname } = new URL(url);
+    const { pathname, searchParams } = new URL(url);
     const method = init.method ?? 'GET';
+    // Logto answers one page per call (page from 1, page_size 20 unless asked)
+    const paged = (rows) => { const size = Number(searchParams.get('page_size') ?? 20); const page = Number(searchParams.get('page') ?? 1); return rows.slice((page - 1) * size, page * size); };
     const body = init.body && String(init.body).startsWith('{') ? JSON.parse(init.body) : null;
     calls.push({ url, method, body });
     if (pathname === '/oidc/token') { state.tokens.push({ auth: init.headers.authorization, form: Object.fromEntries(new URLSearchParams(String(init.body))) }); return ok({ access_token: 't' }); }
@@ -53,7 +55,7 @@ function fakeLogto({ users = [], apps = [], roles = [], resources = [], signInEx
     }
     if ((m = /^\/api\/roles\/([^/]+)\/users$/.exec(pathname))) {
       state.roleUsers[m[1]] ??= [];
-      if (method === 'GET') return ok(state.roleUsers[m[1]].map((id) => ({ id })));
+      if (method === 'GET') return ok(paged(state.roleUsers[m[1]].map((id) => ({ id }))));
       state.roleUsers[m[1]].push(...body.userIds); return ok({});
     }
     if ((m = /^\/api\/roles\/([^/]+)\/users\/([^/]+)$/.exec(pathname)) && method === 'DELETE') { state.roleUsers[m[1]] = (state.roleUsers[m[1]] ?? []).filter((id) => id !== m[2]); return gone(); }
@@ -66,7 +68,7 @@ function fakeLogto({ users = [], apps = [], roles = [], resources = [], signInEx
     if (pathname === '/api/sign-in-exp') { if (method === 'PATCH') state.signInExp = { ...state.signInExp, ...body }; return ok(state.signInExp); }
     // the account page's settings: a PATCH replaces the keys it carries
     if (pathname === '/api/account-center') { if (method === 'PATCH') state.accountCenter = { ...state.accountCenter, ...body }; return ok(state.accountCenter); }
-    if (pathname === '/api/users') return ok(state.users);
+    if (pathname === '/api/users') return ok(paged(state.users));
     // Logto keeps one customizer per token type under its config key; the list is the only read that never answers 404
     if (pathname === '/api/configs/jwt-customizer') return ok(Object.entries(state.jwt).map(([key, value]) => ({ key, value })));
     if (pathname === '/api/configs/jwt-customizer/access-token' && method === 'PUT') { state.jwt['jwt.accessToken'] = body; return { ...ok(body), status: 201 }; }
@@ -186,6 +188,23 @@ test('listUsers + setAdmin: every user of the environment with whether they hold
   assert.ok(logto.calls.some((c) => c.method === 'DELETE' && c.url.endsWith(`/roles/${role.id}/users/u2`)));
 });
 
+test('listUsers + setAdmin: an environment with more people than one page of Logto\'s answer lists them all, and a revoke reaches a member past the first page', async () => {
+  const prod = loadStack('munni-nas-prod');
+  const users = Array.from({ length: 230 }, (_, i) => ({ id: `u${i + 1}`, username: `user${i + 1}` }));
+  const logto = fakeLogto({ users });
+  const { roleId } = await ensureAdminRole(prod, creds, { fetchImpl: logto.fetchImpl });
+  logto.state.roleUsers[roleId] = users.slice(0, 150).map((u) => u.id);
+  const listed = await listUsers(prod, creds, { fetchImpl: logto.fetchImpl });
+  assert.equal(listed.length, 230);
+  assert.equal(listed.find((u) => u.id === 'u140').admin, true);
+  assert.equal(listed.find((u) => u.id === 'u151').admin, false);
+  await setAdmin(prod, creds, 'u140', false, { fetchImpl: logto.fetchImpl });
+  assert.ok(!logto.state.roleUsers[roleId].includes('u140'), 'the revoke was sent');
+  const grants = () => logto.calls.filter((c) => c.method === 'POST' && c.url.endsWith(`/roles/${roleId}/users`)).length;
+  await setAdmin(prod, creds, 'u149', true, { fetchImpl: logto.fetchImpl });
+  assert.equal(grants(), 0, 'already a member past the first page: nothing sent');
+});
+
 test('removeApps: the environment\'s apps go by their names and its API resource by its indicator — another environment\'s stay', async () => {
   const prod = loadStack('munni-nas-prod');
   const logto = fakeLogto({ apps: [{ id: 'keep', name: 'munni-nas-staging web', type: 'SPA' }], resources: [{ id: 'keep-res', name: 'munni-nas-staging api', indicator: `https://munni-staging-nas-api.${DOMAIN}` }] });
@@ -209,6 +228,7 @@ test('writeBack: the frontends\' app ids and endpoints become variables of the s
       NATIVE_LOGTO_APP_ID: 'n1', NATIVE_API_URL: `https://munni-prod-nas-api.${DOMAIN}`, NATIVE_PUBLIC_ORIGIN: `https://munni-prod-nas.${DOMAIN}`, NATIVE_LOGTO_ENDPOINT: `https://munni-prod-nas-logto.${DOMAIN}`, NATIVE_LOGTO_RESOURCE: `https://munni-prod-nas-api.${DOMAIN}`,
     });
     assert.deepEqual(gh.secrets('nas-prod'), { LOGTO_M2M_APP_ID: 'm1', LOGTO_M2M_APP_SECRET: 'ms' });
+    assert.ok(gh.calls().filter((c) => c[0] === 'secret').every((c) => !c.includes('m1') && !c.includes('ms')), 'a secret value travels on stdin, never in the arguments');
   } finally {
     gh.cleanup();
   }
@@ -225,6 +245,7 @@ test('writeBack / writeBackConnector refuse a credential without a value — the
     assert.deepEqual(gh.variables('nas-prod'), {}, 'not even the ids — the write-back is all or nothing');
     writeBackConnector(prod, { appId: 'c1', secret: 'cs' });
     assert.deepEqual(gh.secrets('nas-prod'), { CONNECTOR_M2M_APP_ID: 'c1', CONNECTOR_M2M_APP_SECRET: 'cs' });
+    assert.ok(gh.calls().filter((c) => c[0] === 'secret').every((c) => !c.includes('c1') && !c.includes('cs')), 'a secret value travels on stdin, never in the arguments');
   } finally {
     gh.cleanup();
   }

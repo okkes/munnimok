@@ -1,4 +1,5 @@
 import type { TxView } from '@/db/types';
+import { minorOfMajor } from './currency';
 import { merchantKey } from './merchantKey';
 
 /** the payday the cash-flow projection (Trends) draws towards; safe to spend uses the space's own period (#541) */
@@ -16,12 +17,22 @@ const isoAddMonths = (iso: string, months: number): string => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 };
 
-/** the largest merchant that paid in at least two distinct months of the last four; its day-of-month projects forward */
+/** the largest merchant that paid at least 100 units of its currency in two distinct months of the last four; its
+ *  day-of-month projects forward */
 export function nextPayday(txs: readonly TxView[], today: string): PaydayInfo | null {
   const cutoff = isoAddMonths(today, -4);
   const groups = new Map<string, { merchant: string; months: Set<string>; latest: TxView }>();
+  const floors = new Map<string | undefined, number>();
+  const payAtLeast = (currency: string | undefined): number => {
+    let floor = floors.get(currency);
+    if (floor === undefined) {
+      floor = minorOfMajor(100, currency);
+      floors.set(currency, floor);
+    }
+    return floor;
+  };
   for (const tx of txs) {
-    if (tx.deleted !== 0 || tx.amountCents < 10_000 || tx.pending === 1) continue; // ≥ €100
+    if (tx.deleted !== 0 || tx.amountCents < payAtLeast(tx.currency) || tx.pending === 1) continue;
     if (tx.date < cutoff || tx.date > today) continue;
     const key = merchantKey(tx.merchant);
     const group = groups.get(key) ?? { merchant: tx.merchant, months: new Set<string>(), latest: tx };

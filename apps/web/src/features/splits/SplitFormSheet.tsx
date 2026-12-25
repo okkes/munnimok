@@ -43,9 +43,12 @@ export function SplitFormSheet({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const uploadRef = useRef<HTMLInputElement>(null);
+  // one id per form: the server knows an event by it, so a save tried again after a lost answer is the same event
+  const newId = useRef(uuidv7());
 
   useEffect(() => {
     if (!open) return;
+    newId.current = uuidv7();
     setName(editing?.name ?? '');
     setPicture(editing?.picture ?? EVENT_PICTURES[0]);
     setFrom(editing?.startDate ?? '');
@@ -77,7 +80,7 @@ export function SplitFormSheet({
     setBusy(true);
     setFailed(false);
     const facts: SplitFacts = { name: name.trim(), currency, picture, startDate: from || null, endDate: to || null };
-    const id = editing?.id ?? uuidv7();
+    const id = editing?.id ?? newId.current;
     const saved = editing ? await api.update(id, facts) : await api.create(id, facts, spaceId);
     setBusy(false);
     if (!saved) {

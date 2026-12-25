@@ -4,7 +4,7 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { tombstonedIds } from '@/domain/catalogDoc';
 import { REIMBURSED_ID, UNCATEGORIZED_ID } from '@/domain/categories';
 import type { TxReimbursement, TxSplit, TxSplitCat } from '@/db/types';
-import { isReimbContainer, largestOpenPartId, reimbCentsByPart, reimbSettleFields } from '@/domain/reimbursement';
+import { currencyIndex, isReimbContainer, largestOpenPartId, linkCreditCents, linkExpenseCents, reimbCentsByPart, reimbSettleFields } from '@/domain/reimbursement';
 import { cachedCatalog } from '@/sync/catalogSync';
 
 // AC3: once per catalog version, retired builtins detach their transactions and overlays to Uncategorized and back to
@@ -67,6 +67,10 @@ const bump = (map: Map<string, number>, key: string, cents: number): void => {
   map.set(key, (map.get(key) ?? 0) + cents);
 };
 
+/** what a link takes from its credit, in the credit's currency; nothing while its amounts are to confirm */
+const creditSideOf = (link: TxReimbursement, expenseCurrency: string, creditCurrency: string | undefined): number =>
+  linkCreditCents(link, { expenseCurrency, creditCurrency: link.creditCurrency ?? creditCurrency }) ?? 0;
+
 function nameLooseLink(
   tx: SpaceRows[number],
   link: TxReimbursement,
@@ -87,20 +91,20 @@ function nameLooseLink(
     const creditPartId = largestOpenPartId(credit.splits, givenOf(credit.id));
     if (creditPartId) {
       next = { ...next, creditPartId };
-      bump(givenOf(credit.id), creditPartId, next.amountCents);
+      bump(givenOf(credit.id), creditPartId, creditSideOf(next, tx.currency, credit.currency));
     }
   }
   return next;
 }
 
-function seedNamedGiven(txs: SpaceRows): Map<string, Map<string, number>> {
+function seedNamedGiven(txs: SpaceRows, byId: Map<string, SpaceRows[number]>): Map<string, Map<string, number>> {
   const namedGiven = new Map<string, Map<string, number>>();
   for (const tx of txs) {
     for (const link of tx.reimbursements ?? []) {
       if (!link.creditPartId) continue;
       const map = namedGiven.get(link.txId) ?? new Map<string, number>();
       namedGiven.set(link.txId, map);
-      bump(map, link.creditPartId, link.amountCents);
+      bump(map, link.creditPartId, creditSideOf(link, tx.currency, byId.get(link.txId)?.currency));
     }
   }
   return namedGiven;
@@ -109,7 +113,7 @@ function seedNamedGiven(txs: SpaceRows): Map<string, Map<string, number>> {
 // pass A: a link made before the row was split lands on the largest open part, in stable row order so devices converge
 async function nameReimbursementParts(repo: Repo, txs: SpaceRows): Promise<Map<string, TxReimbursement[]>> {
   const byId = new Map(txs.map((tx) => [tx.id, tx]));
-  const namedGiven = seedNamedGiven(txs);
+  const namedGiven = seedNamedGiven(txs, byId);
   const givenOf = (creditId: string) => {
     const map = namedGiven.get(creditId) ?? new Map<string, number>();
     namedGiven.set(creditId, map);
@@ -180,10 +184,15 @@ async function normalizeSpaceReimbursements(store: StorageBackend, repo: Repo, a
   const renamed = await nameReimbursementParts(repo, txs);
   const linksOf = (tx: SpaceRows[number]) => renamed.get(tx.id) ?? tx.reimbursements ?? [];
 
+  // each link is read on the side the row stands on, in that row's currency; a link whose amounts are to confirm counts as nothing
+  const currencyOf = currencyIndex(txs);
+  const sideCents = new Map<TxReimbursement, number>();
   const namedBy = new Map<string, TxReimbursement[]>();
   for (const tx of txs) {
     for (const link of linksOf(tx)) {
       namedBy.set(link.txId, [...(namedBy.get(link.txId) ?? []), link]);
+      const ends = { expenseCurrency: tx.currency, creditCurrency: link.creditCurrency ?? currencyOf(link.txId) };
+      sideCents.set(link, linkCreditCents(link, ends) ?? 0);
     }
   }
   let touched = dropped;
@@ -191,9 +200,12 @@ async function normalizeSpaceReimbursements(store: StorageBackend, repo: Repo, a
     const own = linksOf(tx);
     const named = namedBy.get(tx.id) ?? [];
     if (!own.length && !named.length && !hasReimbRemnant(tx)) continue;
-    const side = tx.amountCents > 0 ? named : own;
-    const total = side.reduce((sum, link) => sum + link.amountCents, 0);
-    const byPart = reimbCentsByPart(side, tx.amountCents > 0 ? 'creditPartId' : 'partId', tx.splits);
+    const credit = tx.amountCents > 0;
+    const centsOf = (link: TxReimbursement): number =>
+      credit ? (sideCents.get(link) ?? 0) : (linkExpenseCents(link, { expenseCurrency: tx.currency, creditCurrency: link.creditCurrency ?? currencyOf(link.txId) }) ?? 0);
+    const side = credit ? named : own;
+    const total = side.reduce((sum, link) => sum + centsOf(link), 0);
+    const byPart = reimbCentsByPart(side, credit ? 'creditPartId' : 'partId', tx.splits, centsOf);
     const fields = settleDiffFields(tx, reimbSettleFields(tx, total, byPart, nameOf));
     if (!Object.keys(fields).length) continue;
     await writeTxTransform(repo, tx, fields);

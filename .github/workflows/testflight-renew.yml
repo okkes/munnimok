@@ -53,13 +53,14 @@ jobs:
             echo "::warning::could not list the GitHub environments — every iOS environment of the config is tried"
             FILTER=()
           fi
-          if [ -n "${{ inputs.stack }}" ]; then
-            node infra/ci/matrix.mjs --stack "${{ inputs.stack }}" --role env --feature ios
+          if [ -n "$STACK_INPUT" ]; then
+            node infra/ci/matrix.mjs --stack "$STACK_INPUT" --role env --feature ios
           else
             node infra/ci/matrix.mjs --role env --feature ios "${FILTER[@]}"
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+          STACK_INPUT: ${{ inputs.stack }}
 
   check:
     needs: stacks
@@ -107,16 +108,22 @@ jobs:
         if: steps.expiry.outputs.renew == 'true' && inputs.dry_run != true
         run: |
           # a Native iOS run already going for the stack is the renewal
-          if gh run list --workflow native-ios.yml --limit 20 --json displayTitle,status --jq '.[] | select(.status == "in_progress" or .status == "queued") | .displayTitle' | grep -qx "iOS ${{ matrix.stack }}"; then
-            echo "::notice::${{ matrix.stack }}: a Native iOS build is already running — not dispatching another"
+          if gh run list --workflow native-ios.yml --limit 20 --json displayTitle,status --jq '.[] | select(.status == "in_progress" or .status == "queued") | .displayTitle' | grep -qx "iOS $STACK"; then
+            echo "::notice::$STACK: a Native iOS build is already running — not dispatching another"
             exit 0
           fi
-          gh workflow run native-ios.yml --ref "${{ matrix.ref }}" -f stack="${{ matrix.stack }}"
-          echo "::notice::${{ matrix.stack }}: ${{ steps.expiry.outputs.reason }} — Native iOS dispatched on ${{ matrix.ref }} (a fresh upload restarts the 90 days)"
-          echo "dispatched: Native iOS ${{ matrix.stack }} on ${{ matrix.ref }} — ${{ steps.expiry.outputs.reason }}" >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run native-ios.yml --ref "$REF" -f stack="$STACK"
+          echo "::notice::$STACK: $REASON — Native iOS dispatched on $REF (a fresh upload restarts the 90 days)"
+          echo "dispatched: Native iOS $STACK on $REF — $REASON" >> "$GITHUB_STEP_SUMMARY"
         env:
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
+          STACK: ${{ matrix.stack }}
+          REF: ${{ matrix.ref }}
+          REASON: ${{ steps.expiry.outputs.reason }}
       - name: Dry run — would rebuild
         if: steps.expiry.outputs.renew == 'true' && inputs.dry_run == true
         run: |
-          echo "::notice::${{ matrix.stack }}: ${{ steps.expiry.outputs.reason }} — dry run, nothing dispatched"
+          echo "::notice::$STACK: $REASON — dry run, nothing dispatched"
+        env:
+          STACK: ${{ matrix.stack }}
+          REASON: ${{ steps.expiry.outputs.reason }}

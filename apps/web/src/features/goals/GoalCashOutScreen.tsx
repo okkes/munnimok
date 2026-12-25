@@ -5,12 +5,15 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useQuery } from '@/db/useQuery';
+import { useRateBook } from '@/application/fxBook';
 import { useGoalOps, useGoals } from '@/application/goals';
 import { localToday } from '@/application/recurring';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { cashOutCandidates, poolAfterCashOut, purchaseCandidates } from '@/domain/goals';
+import { tallyRows } from '@/domain/spaceLens';
 import { filterTxs } from '@/domain/txFilter';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -73,6 +76,7 @@ export function GoalCashOutScreen() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const { fmt, fmtSensitive } = useDisplayMoney();
+  const book = useRateBook();
 
   const goal = goals?.find((g) => g.id === goalId);
   // cashed out already: the money that paid for it is settled, what it bought can still be named
@@ -101,14 +105,19 @@ export function GoalCashOutScreen() {
   // #530: what the goal holds and what goes back hide with the sensitive figures; the picked spending stays
   const balance = (cents: number) => fmtSensitive(cents, currency);
   const selected = (candidates ?? []).filter((tx) => picked.has(tx.id));
-  const selectedCents = selected.reduce((sum, tx) => sum + Math.abs(tx.amountCents), 0);
+  const lens = { currency, book };
+  // the goal holds the space's money: each picked row counts at its own day's rate, one without a rate stays out
+  const selectedTally = tallyRows(selected, lens, (tx) => Math.abs(tx.amountCents));
+  const selectedCents = selectedTally.cents;
   const leftover = goal.allocatedCents - selectedCents;
-  const poolAfter = poolAfterCashOut(goal, goals ?? [], accounts ?? [], space);
+  const poolTally = poolAfterCashOut(goal, goals ?? [], accounts ?? [], lens, space);
+  const poolAfter = poolTally.cents;
 
   const bought: ReadonlySet<string> = boughtPick ?? new Set(goal.cashOut?.purchaseTxIds ?? []);
   // only rows still on offer are kept: a deleted purchase drops out of the goal's story
   const boughtTxs = (purchases ?? []).filter((tx) => bought.has(tx.id));
-  const boughtCents = boughtTxs.reduce((sum, tx) => sum + Math.abs(tx.amountCents), 0);
+  const boughtTally = tallyRows(boughtTxs, lens, (tx) => Math.abs(tx.amountCents));
+  const boughtCents = boughtTally.cents;
   const shown = listed.slice(0, shownRows);
   const remaining = listed.length - shown.length;
 
@@ -128,8 +137,8 @@ export function GoalCashOutScreen() {
 
   const figures: [string, string, string][] = [
     ['saved', t('goals.cashOutSaved'), balance(goal.allocatedCents)],
-    ['selected', t('goals.cashOutSelected'), money(selectedCents)],
-    ['back', t('goals.cashOutBack'), balance(Math.max(0, leftover))],
+    ['selected', t('goals.cashOutSelected'), markEstimated(money(selectedCents), selectedTally.estimated)],
+    ['back', t('goals.cashOutBack'), markEstimated(balance(Math.max(0, leftover)), selectedTally.estimated)],
   ];
 
   return (
@@ -161,9 +170,10 @@ export function GoalCashOutScreen() {
                 data-negative={poolAfter < 0}
               >
                 <Icon name="alert-outline" size={16} color="var(--m-warning)" />
-                <span>{t(poolAfter < 0 ? 'goals.cashOutOverNegative' : 'goals.cashOutOver', { amount: balance(-leftover), pool: balance(poolAfter) })}</span>
+                <span>{t(poolAfter < 0 ? 'goals.cashOutOverNegative' : 'goals.cashOutOver', { amount: markEstimated(balance(-leftover), selectedTally.estimated), pool: markEstimated(balance(poolAfter), poolTally.estimated) })}</span>
               </p>
             )}
+            <NotCountedNote count={selectedTally.missing.length + poolTally.missing.length} testId="goalcashout-not-counted" className="mt-2" />
             <div className="m-cap mt-5 mb-1 px-1">{t('goals.cashOutPick')}</div>
             <div className="divide-y divide-line-2 rounded-card border border-line bg-surface px-3 py-1" data-testid="goalcashout-list">
               {(candidates ?? []).map((tx) => (
@@ -188,7 +198,7 @@ export function GoalCashOutScreen() {
           <span>{t('goals.boughtPick')}</span>
           {boughtCents > 0 && (
             <span className="m-num font-normal normal-case text-ink-3" data-testid="goalcashout-bought-total">
-              {money(boughtCents)}
+              {markEstimated(money(boughtCents), boughtTally.estimated)}
             </span>
           )}
         </div>

@@ -106,6 +106,29 @@ public class ConnectorJobTests(ConnectorApiFactory factory) : IClassFixture<Conn
         Assert.Equal(HttpStatusCode.BadRequest, grab.StatusCode);
     }
 
+    /// <summary>The relay forwards a provider as a path word under the api's own token, so the control plane's own
+    /// words are refused before anything is forwarded: one of them is answered by a route that is nobody's provider.</summary>
+    [Theory]
+    [InlineData("admin")]
+    [InlineData("Admin")]
+    [InlineData("agents")]
+    [InlineData("private-agents")]
+    [InlineData("providers")]
+    public async Task A_path_word_of_the_control_plane_is_no_provider(string word)
+    {
+        using var owner = factory.ClientFor("job-word-owner");
+        using var stranger = factory.ClientFor("job-word-stranger");
+        var connectionId = $"conn-job-word-{Guid.NewGuid():N}";
+        var bundle = await LoginAsync(owner, SlowStore, connectionId);
+        using var sync = await owner.PostAsJsonAsync($"/connectors/{SlowStore}/sync", new { connectionId, bundle, since = "2026-06-01" });
+        var jobId = (await sync.Content.ReadFromJsonAsync<JsonObject>())!["jobId"]!.GetValue<string>();
+
+        using var peek = await stranger.GetAsync($"/connectors/{word}/jobs/{jobId}");
+
+        Assert.Equal(HttpStatusCode.BadRequest, peek.StatusCode);
+        Assert.DoesNotContain(jobId, await peek.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
     /// <summary>#441 L1: the picture is seeded on the person's job (an agent would have sent it);
     /// somebody else's yes is refused like an unknown job.</summary>
     [Fact]

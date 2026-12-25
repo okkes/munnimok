@@ -1,4 +1,4 @@
-import { compareHlc } from './hlc';
+import { compareHlc, decodeHlc } from './hlc';
 
 // per-field last-writer-wins: the same rule runs on every device and the server, so any order of the same ops converges
 // deletion is the pseudo-field $deleted: a row is deleted only while the tombstone is newer than every field edit,
@@ -48,6 +48,8 @@ export function applyOp<T extends Record<string, unknown>>(
   const appliedFields: string[] = [];
 
   for (const [field, value] of Object.entries(op.fields)) {
+    // only the op's own flag deletes: a field of this name would be read back as a tombstone
+    if (field === DELETED_FIELD) continue;
     const current = fieldVersions[field];
     if (!current || compareHlc(op.hlc, current) > 0) {
       fieldVersions[field] = op.hlc;
@@ -71,6 +73,31 @@ export function applyOp<T extends Record<string, unknown>>(
   merged.fieldVersions = fieldVersions;
   merged.deleted = deriveDeleted(fieldVersions);
   return { row: merged as T & SyncEnvelope, appliedFields, changed: true };
+}
+
+/** the server keeps a stamp at most this far ahead of its own clock; beyond it, the server's time replaces the stamp's wall */
+const SERVER_AHEAD_MS = 48 * 60 * 60 * 1000;
+const WALL_CHARS = 9;
+
+/** the same write, kept by the server at an earlier time: same counter and device after the wall, and only a rewrite
+ *  moves a wall that far back */
+function keptEarlier(version: string | undefined, stamp: string): boolean {
+  if (version?.slice(WALL_CHARS) !== stamp.slice(WALL_CHARS)) return false;
+  return decodeHlc(version).wallMs - decodeHlc(stamp).wallMs > SERVER_AHEAD_MS;
+}
+
+/** a change this device stamped with its clock far ahead comes back with the time the server kept: the fields it still
+ *  holds take that stamp, so this device orders later changes as every other replica does (applied before `applyOp`) */
+export function takeKeptStamps<T extends SyncEnvelope>(local: T, op: Op): T {
+  const row = local as T & Record<string, unknown>;
+  // the stamps first: comparing values is the costly part, and almost every op has no field to compare
+  const kept = Object.keys(op.fields)
+    .filter((field) => field !== DELETED_FIELD && keptEarlier(local.fieldVersions?.[field], op.hlc))
+    .filter((field) => JSON.stringify(op.fields[field]) === JSON.stringify(row[field]));
+  if (op.deleted && keptEarlier(local.fieldVersions?.[DELETED_FIELD], op.hlc)) kept.push(DELETED_FIELD);
+  if (kept.length === 0) return local;
+  const fieldVersions = { ...local.fieldVersions, ...Object.fromEntries(kept.map((field) => [field, op.hlc])) };
+  return { ...local, fieldVersions, deleted: deriveDeleted(fieldVersions) };
 }
 
 /** a row as the server holds it: every field with the stamp of the write that won it (#606) */

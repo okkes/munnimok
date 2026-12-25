@@ -3,6 +3,7 @@ import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { useLang } from '@/i18n';
 import { useBudgets } from './budgets';
+import { useRateBook } from './fxBook';
 import { appendNotification, notificationTitle } from './notifications';
 import { osNotifyAllowed } from './spaceNotifications';
 import { localToday, useRecurrings } from './recurring';
@@ -29,6 +30,7 @@ export function useInsights(): InsightGroup[] | undefined {
   const recurrings = useRecurrings();
   const budgets = useBudgets();
   const catalog = useCategories();
+  const book = useRateBook();
   const dismissals = useQuery(
     store,
     async () => (await store.bySpace('insightDismiss', spaceId)).filter((d) => d.deleted === 0),
@@ -53,10 +55,11 @@ export function useInsights(): InsightGroup[] | undefined {
       periods,
       today,
       currency: space?.currency ?? 'EUR',
+      book,
       space,
     });
     return groupInsights(findings.filter((insight) => !dismissed.has(insight.id)));
-  }, [txs, accounts, recurrings, budgets, dismissals, catalog, space]);
+  }, [txs, accounts, recurrings, budgets, dismissals, catalog, space, book]);
 }
 
 export interface InsightOps {

@@ -19,6 +19,16 @@ public sealed class JobTraceService(
 {
     private readonly ConnectorOptions _options = options.Value;
 
+    /// asked before a posted recording is read: one that would be dropped is not unpacked either
+    public async Task<bool> WantsAsync(string jobId, CancellationToken ct)
+    {
+        var job = await db.Jobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == jobId, ct);
+        if (job is not null && JobArtifactService.IsOperatorRun(job)) return true;
+
+        logger.LogWarning("a recording arrived for job {JobId}, which is not the operator's run; dropped unread", LogSafe.Line(jobId));
+        return false;
+    }
+
     public async Task<JobTraceRow?> KeepAsync(string jobId, JobTrace trace, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(jobId);
@@ -118,7 +128,7 @@ public sealed class JobTraceService(
         return packed.ToArray();
     }
 
-    /// <summary>Unpacks up to <paramref name="max"/> bytes; past that the stream is a bomb and the result null.</summary>
+    /// <summary>Unpacks up to <paramref name="max"/> bytes; past that the stream is a bomb and <see cref="InvalidDataException"/> is thrown.</summary>
     public static byte[] Gunzip(byte[] packed, int max)
     {
         ArgumentNullException.ThrowIfNull(packed);

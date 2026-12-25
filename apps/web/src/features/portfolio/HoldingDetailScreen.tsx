@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
+import { localDate } from '@/domain/periods';
+import { mulDecimal } from '@/domain/currency';
 import { LOCALES, useLang } from '@/i18n';
 import { usePortfolio, usePortfolioOps } from '@/application/portfolio';
 import { useData } from '@/app/data';
@@ -7,19 +9,31 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useQuery } from '@/db/useQuery';
 import type { HoldingRow, LotRow } from '@/db/types';
-import { fmtCents, parseCents } from '@/lib/money';
+import { fieldCents, fmtCents, parseDecimal } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
-import { HoldingFormSheet } from './PortfolioScreen';
+import { markEstimated } from '@/features/currency/NotCountedNote';
+import { HoldingFormSheet, holdingValueText } from './PortfolioScreen';
 import { usePortfolioOpen } from './portfolioGate';
+import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
 
 const LOT_KINDS = ['buy', 'sell', 'dividend', 'fee'] as const;
 const LOT_ICON: Record<string, string> = { buy: 'tray-arrow-down', sell: 'tray-arrow-up', dividend: 'cash-plus', fee: 'cash-minus' };
+
+/** a trade's worth in minor units from the quantity as typed, so no float rounds it; null past what an amount can hold */
+function tradeCents(priceCents: number, quantityText: string, currency: string): number | null {
+  try {
+    return mulDecimal(priceCents, quantityText.trim().replace(',', '.'), currency);
+  } catch {
+    return null;
+  }
+}
 
 export function HoldingDetailScreen() {
   const { t, lang } = useLang();
@@ -43,6 +57,7 @@ export function HoldingDetailScreen() {
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [qty, setQty] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
+  const once = useSingleFlight();
   // #530: the position — its worth, size, gain, realized and dividends — hides with the sensitive figures; lots and prices stay
   const { fmtSensitive, hideSensitive } = useDisplayMoney();
 
@@ -55,18 +70,25 @@ export function HoldingDetailScreen() {
   if (!open || !view)
     return <div className="h-full" data-testid="screen-holding-detail" />;
 
-  const money = (cents: number) => fmtCents(cents, 'EUR', lang);
-  const worth = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, 'EUR', { ...opts, asRecorded: true });
-  const fmtDate =(iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+  const currency = model?.currency ?? 'EUR';
+  const money = (cents: number) => fmtCents(cents, view.holding.currency, lang);
+  // the position is kept in the holding's currency, the one its cost was booked in
+  const worth = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, view.holding.currency, { ...opts, asRecorded: true });
+  const own = (cents: number, inCurrency: string) => fmtSensitive(cents, inCurrency, { asRecorded: true });
+  const fmtDate =(iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
-  const saveLot = async () => {
-    const quantity = Number.parseFloat(qty.replace(',', '.'));
-    const priceCents = parseCents(unitPrice);
+  const saveLot = () => once(async () => {
+    const quantity = parseDecimal(qty) ?? Number.NaN;
+    const priceCents = fieldCents(unitPrice, view.holding.currency);
     if (priceCents === null || priceCents <= 0) return;
     const isTrade = kind === 'buy' || kind === 'sell';
     if (isTrade && (!Number.isFinite(quantity) || quantity <= 0)) return;
     let totalCents = priceCents;
-    if (isTrade) totalCents = Math.round(quantity * priceCents) * (kind === 'buy' ? -1 : 1);
+    if (isTrade) {
+      const traded = tradeCents(priceCents, qty, view.holding.currency);
+      if (traded === null) return;
+      totalCents = kind === 'buy' ? -traded : traded;
+    }
     await ops.addLot(view.holding.id, {
       kind,
       date,
@@ -77,7 +99,7 @@ export function HoldingDetailScreen() {
     setLotOpen(false);
     setQty('');
     setUnitPrice('');
-  };
+  });
 
   const renderLot = (lot: LotRow) => (
     <div key={lot.id} className="flex items-center gap-3 border-b border-line-2 py-2.5 last:border-0" data-testid={`pf-lot-${lot.id}`}>
@@ -124,7 +146,7 @@ export function HoldingDetailScreen() {
         <ReadOnlyNote className="mb-3" testId="pfdetail-readonly-note" />
         <div className="rounded-card border border-line bg-surface p-4" data-testid="pfdetail-hero">
           <div className="m-num text-[24px] font-semibold text-ink" data-testid="pfdetail-value">
-            {view.valueCents === null ? t('pf.noPrice') : worth(view.valueCents)}
+            {holdingValueText(view, own) ?? t('pf.noPrice')}
           </div>
           <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-ink-3">
             <span data-testid="pfdetail-qty">
@@ -132,8 +154,8 @@ export function HoldingDetailScreen() {
             </span>
             {view.position.qty > 0 && <span>{t('pf.avgCost', { amount: money(Math.round(view.position.costCents / view.position.qty)) })}</span>}
             {view.gainCents !== null && (
-              <span className="m-num font-medium" style={{ color: view.gainCents >= 0 ? 'var(--m-accent-deep)' : 'var(--m-negative)' }}>
-                {worth(view.gainCents, { sign: true })}
+              <span className="m-num font-medium" style={{ color: view.gainCents >= 0 ? 'var(--m-accent-deep)' : 'var(--m-negative)' }} data-testid="pfdetail-gain">
+                {markEstimated(worth(view.gainCents, { sign: true }), view.valueEstimated)}
               </span>
             )}
           </div>
@@ -196,8 +218,11 @@ export function HoldingDetailScreen() {
               className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
             />
           )}
-          <DecimalInput
-            data-testid="pf-lot-price"
+          <AmountInput
+            testId="pf-lot-price"
+            entry="decimal"
+            currency={view.holding.currency}
+            label={kind === 'buy' || kind === 'sell' ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder')}
             value={unitPrice}
             onValue={setUnitPrice}
             placeholder={kind === 'buy' || kind === 'sell' ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder')}
@@ -209,7 +234,7 @@ export function HoldingDetailScreen() {
         </div>
       </Sheet>
 
-      <HoldingFormSheet initial={formInitial} onClose={() => setFormInitial(null)} />
+      <HoldingFormSheet initial={formInitial} currency={currency} onClose={() => setFormInitial(null)} />
     </div>
   );
 }

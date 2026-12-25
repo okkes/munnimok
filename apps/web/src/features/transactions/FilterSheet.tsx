@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
+import { useData } from '@/app/data';
 import { useSpaceAccounts } from '@/application/transactions';
 import type { SpaceAccount } from '@/db/joined';
 import type { TxType } from '@/db/types';
+import { useQuery } from '@/db/useQuery';
 import { institutionLogoUrl } from '@/features/accounts/useInstitutionLogos';
 import { typeDef } from '@/features/accounts/accountTypes';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useLang } from '@/i18n';
-import { parseCents } from '@/lib/money';
+import { centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
@@ -25,6 +27,8 @@ export interface SheetFilters {
   /** inclusive bounds on the amount's size, in cents */
   minCents?: number;
   maxCents?: number;
+  /** the currency the two were typed in */
+  boundsCurrency?: string;
 }
 
 export const EMPTY_FILTERS: SheetFilters = { accountIds: new Set(), txTypes: new Set(), mainCatIds: new Set() };
@@ -88,22 +92,22 @@ function AccountChips({
   );
 }
 
-const centsText = (cents: number | undefined): string => (cents === undefined ? '' : (cents / 100).toFixed(2));
+const centsText = (cents: number | undefined, currency: string): string => (cents === undefined ? '' : centsToInput(cents, '.', currency));
 
 // applies to the amount's SIZE so a €50 purchase and a €50 refund both match;
 // boxes keep half-typed text, a reset from outside empties them
-function AmountRange({ value, onChange }: Readonly<{ value: SheetFilters; onChange: (next: SheetFilters) => void }>) {
+function AmountRange({ value, currency, onChange }: Readonly<{ value: SheetFilters; currency: string; onChange: (next: SheetFilters) => void }>) {
   const { t } = useLang();
-  const [minText, setMinText] = useState(() => centsText(value.minCents));
-  const [maxText, setMaxText] = useState(() => centsText(value.maxCents));
+  const [minText, setMinText] = useState(() => centsText(value.minCents, currency));
+  const [maxText, setMaxText] = useState(() => centsText(value.maxCents, currency));
   useEffect(() => {
-    if (value.minCents === undefined && parseCents(minText) !== null) setMinText('');
-    if (value.maxCents === undefined && parseCents(maxText) !== null) setMaxText('');
-  }, [value.minCents, value.maxCents, minText, maxText]);
+    if (value.minCents === undefined && parseCents(minText, currency) !== null) setMinText('');
+    if (value.maxCents === undefined && parseCents(maxText, currency) !== null) setMaxText('');
+  }, [value.minCents, value.maxCents, minText, maxText, currency]);
   const edit = (field: 'minCents' | 'maxCents', text: string) => {
     (field === 'minCents' ? setMinText : setMaxText)(text);
-    const cents = parseCents(text);
-    onChange({ ...value, [field]: cents === null ? undefined : Math.abs(cents) });
+    const cents = parseCents(text, currency);
+    onChange({ ...value, [field]: cents === null ? undefined : Math.abs(cents), boundsCurrency: currency });
   };
   const box = 'h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none';
   return (
@@ -148,6 +152,8 @@ export function FilterSheet({
   const { t } = useLang();
   const cats = useCategories();
   const accounts = useSpaceAccounts();
+  const { store, spaceId } = useData();
+  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={t('tx.filters')} size="tall">
@@ -169,7 +175,7 @@ export function FilterSheet({
           ))}
         </div>
 
-        <AmountRange value={value} onChange={onChange} />
+        <AmountRange value={value} currency={space?.currency ?? 'EUR'} onChange={onChange} />
 
         <div className="m-cap px-1">{t('tx.dateRange')}</div>
         <div className="flex items-center gap-2">

@@ -1,19 +1,22 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import Dexie from 'dexie';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { HlcClock } from '@/sync/hlc';
 import { readMark, stillOwnFill, writeMark } from '@/domain/autoFill';
-import { mirrorTxId, receiptLinkId } from '@/domain/feedIds';
+import { mintId, receiptLinkId } from '@/domain/feedIds';
 import { merchantKey } from '@/domain/merchantKey';
 import { lineMark } from '@/domain/receiptLineCats';
 import type { LineCat, ReceiptItem } from '@/db/types';
 import { RATES_META_KEY } from '@/lib/rates';
 import { autoFillSpace, autoFillSpaces } from './autoFill';
+import { writeReceiptLink } from './receiptLinkRows';
 import { prepareReviewSuggestions, spacesWithNewReceipts } from './reviewSuggestions';
+import { shownBalanceIn } from '@/test/balances';
 
 const SPACE = 's1';
 const stores: DexieBackend[] = [];
@@ -26,8 +29,8 @@ async function fixture(readOnly = false) {
   stores.push(store);
   const seed = new Repo(store, new HlcClock('seed'), { trackOutbox: false });
   await seed.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
-  await seed.upsert('account', SPACE, 'main', { name: 'Main', type: 'checking', currency: 'EUR', balanceCents: 500_000, source: 'manual', iban: 'NL11TEST0000000001' });
-  await seed.upsert('account', SPACE, 'pot', { name: 'Pot', type: 'savings', currency: 'EUR', balanceCents: 100_000, source: 'manual', iban: 'NL22TEST0000000002' });
+  await seed.upsert('account', SPACE, 'main', { name: 'Main', type: 'checking', currency: 'EUR', balanceCents: 500_000, openingCents: 500_000, source: 'manual', iban: 'NL11TEST0000000001' });
+  await seed.upsert('account', SPACE, 'pot', { name: 'Pot', type: 'savings', currency: 'EUR', balanceCents: 100_000, openingCents: 100_000, source: 'manual', iban: 'NL22TEST0000000002' });
   // the space's memory: this shop was filed under groceries before
   await seed.upsert('transaction', SPACE, 'past', { accountId: 'main', date: '2026-10-02', amountCents: -1250, currency: 'EUR', merchant: 'Corner Market', catId: 'groceries', needsReview: 0 });
   const repo = new Repo(store, new HlcClock('dev'), { trackOutbox: false, readOnly: readOnly ? () => true : undefined });
@@ -63,14 +66,14 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     expect(filled.linkedAccountId).toBe('pot');
     expect(filled.needsReview).toBe(1);
     expect(readMark(filled.autoFill)?.parts).toContain('l');
-    const leg = await store.get('transaction', mirrorTxId('t2'));
+    const leg = await store.get('transaction', mintId('t2', 'pot'));
     expect(leg).toMatchObject({ accountId: 'pot', amountCents: 5000, deleted: 0 });
-    expect((await store.get('account', 'pot'))?.balanceCents).toBe(105_000);
+    expect((await shownBalanceIn(store, 'pot'))).toBe(105_000);
 
     // the person decides it is no transfer: the leg goes and the pot is back where it was
     await writeTxTransform(repo, await row('t2'), { catId: 'groceries', linkedAccountId: null as never, needsReview: 0 });
-    expect((await store.get('transaction', mirrorTxId('t2')))?.deleted).toBe(1);
-    expect((await store.get('account', 'pot'))?.balanceCents).toBe(100_000);
+    expect((await store.get('transaction', mintId('t2', 'pot')))?.deleted).toBe(1);
+    expect((await shownBalanceIn(store, 'pot'))).toBe(100_000);
     expect((await row('t2')).linkedAccountId ?? null).toBeNull();
   });
 
@@ -184,6 +187,135 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     expect(await row('bank-named')).toMatchObject({ catId: 'restaurants', titleOverride: 'Lunch', needsReview: 1 });
   });
 
+  describe('#802: the pass checks a row and fills it in one set, so the person always comes first', () => {
+    /** the person acts the moment the pass reads the row: inside a set their write waits for the set, outside one it
+     *  lands at once, between the pass's check and its fill */
+    function actWhileChecked(store: DexieBackend, txId: string, act: () => Promise<void>) {
+      const get = store.get.bind(store);
+      let acted: Promise<void> | undefined;
+      vi.spyOn(store, 'get').mockImplementation((async (entity: string, id: string) => {
+        const found = await get(entity as never, id);
+        if (acted || id !== txId) return found;
+        if (Dexie.currentTransaction) {
+          acted = new Promise<void>((resolve, reject) => {
+            setTimeout(() => void act().then(resolve, reject), 0);
+          });
+        } else {
+          acted = act();
+          await acted;
+        }
+        return found;
+      }) as never);
+      return async () => {
+        vi.mocked(store.get).mockRestore();
+        await vi.waitFor(() => expect(acted).toBeDefined());
+        await acted;
+      };
+    }
+
+    it('a Confirm that comes while the pass checks the row stands; the fill does not land on it', async () => {
+      const { store, repo, land, row } = await fixture();
+      await land('t1', {});
+      await prepareReviewSuggestions(store, [SPACE]);
+      const asRead = await visibleTransactions(store, SPACE);
+      const confirm = () => writeTxTransform(repo, asRead.find((tx) => tx.id === 't1')!, { catId: 'restaurants', needsReview: 0 });
+      const settled = actWhileChecked(store, 't1', confirm);
+      await autoFillSpace(store, repo.upkeep(), SPACE, async () => asRead);
+      await settled();
+      expect(await row('t1')).toMatchObject({ catId: 'restaurants', needsReview: 0 });
+    });
+
+    it('a receipt the matcher asks about is not taken by a row a bulk confirm settles while the pass checks it', async () => {
+      const { seed, store, repo, land, row } = await fixture();
+      await land('p1', { amountCents: -1600, merchant: 'Shoe Corner' });
+      await seed.upsert('receipt', SPACE, 'r1', { source: 'photo', date: '2026-11-19', totalCents: 1600, merchant: 'Shoe Corner' } as never);
+      const linkId = receiptLinkId(SPACE, 'r1');
+      await seed.upsert('receiptLink', SPACE, linkId, { receiptId: 'r1', feedSpaceId: SPACE, proposedTxId: 'p1', auto: 0 });
+      await prepareReviewSuggestions(store, [SPACE]);
+      const asRead = await visibleTransactions(store, SPACE);
+      const bulk = () => writeTxTransform(repo, asRead.find((tx) => tx.id === 'p1')!, { catId: 'clothing', needsReview: 0 });
+      const settled = actWhileChecked(store, 'p1', bulk);
+      await autoFillSpace(store, repo.upkeep(), SPACE, async () => asRead);
+      await settled();
+      expect((await row('p1')).needsReview).toBe(0);
+      // the pass either took it before the confirm (then the walk asks about it) or left it asking: never taken after
+      const link = await store.get('receiptLink', linkId);
+      if (link?.txId) expect(link.auto).toBe(1);
+      else expect(link?.proposedTxId).toBe('p1');
+    });
+
+    it('two passes over the same read fill a row once: the second finds it changed and leaves it', async () => {
+      const { store, repo, land, row } = await fixture();
+      await land('t2', { merchant: 'To my pot', counterIban: 'NL22TEST0000000002', amountCents: -5000 });
+      await land('t3', {});
+      await prepareReviewSuggestions(store, [SPACE]);
+      const asRead = await visibleTransactions(store, SPACE);
+      const upkeep = repo.upkeep();
+      const [first, second] = await Promise.all([
+        autoFillSpace(store, upkeep, SPACE, async () => asRead),
+        autoFillSpace(store, upkeep, SPACE, async () => asRead),
+      ]);
+      expect(first + second).toBe(2);
+      expect((await row('t2')).linkedAccountId).toBe('pot');
+      expect((await row('t3')).catId).toBe('groceries');
+      const legs = (await store.bySpace('transaction', SPACE)).filter((tx) => tx.deleted === 0 && tx.accountId === 'pot');
+      expect(legs).toHaveLength(1);
+      expect(await shownBalanceIn(store, 'pot')).toBe(105_000);
+    });
+  });
+
+  describe('#802: the page and the service worker run the same pass', () => {
+    it('a pass whose time runs out stops between rows: what it wrote stands, the next pass fills the rest', async () => {
+      const { store, repo, land, row } = await fixture();
+      for (const id of ['b1', 'b2', 'b3']) await land(id, {});
+      await prepareReviewSuggestions(store, [SPACE]);
+      let checks = 0;
+      // time for the first row only: the loop's own look, then the first row's
+      expect(await autoFillSpace(store, repo.upkeep(), SPACE, undefined, 'all', () => ++checks <= 2)).toBe(1);
+      const filled = await Promise.all(['b1', 'b2', 'b3'].map(async (id) => (await row(id)).catId ?? null));
+      expect(filled.filter((catId) => catId === 'groceries')).toHaveLength(1);
+      expect(await autoFillSpace(store, repo.upkeep(), SPACE)).toBe(2);
+      for (const id of ['b1', 'b2', 'b3']) expect((await row(id)).catId).toBe('groceries');
+    });
+
+    it('two passes over one space take turns where the platform has Web Locks', async () => {
+      const { store, repo, land, row } = await fixture();
+      await land('l1', {});
+      await prepareReviewSuggestions(store, [SPACE]);
+      const names: string[] = [];
+      let holders = 0;
+      let most = 0;
+      let queue: Promise<unknown> = Promise.resolve();
+      const locks = {
+        request: (name: string, callback: () => Promise<unknown>) => {
+          names.push(name);
+          const turn = queue.then(async () => {
+            holders += 1;
+            most = Math.max(most, holders);
+            try {
+              return await callback();
+            } finally {
+              holders -= 1;
+            }
+          });
+          queue = turn.catch(() => undefined);
+          return turn;
+        },
+      };
+      vi.stubGlobal('navigator', { ...globalThis.navigator, locks });
+      try {
+        const upkeep = repo.upkeep();
+        const [first, second] = await Promise.all([autoFillSpaces(store, upkeep, [SPACE]), autoFillSpaces(store, upkeep, [SPACE])]);
+        expect(first + second).toBe(1);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect(names).toEqual([`munni-fill:${SPACE}`, `munni-fill:${SPACE}`]);
+      expect(most).toBe(1);
+      expect((await row('l1')).catId).toBe('groceries');
+    });
+  });
+
   it('#767: a first fill of many rows goes in portions, so the screens keep up with it', async () => {
     const { store, repo, land, row } = await fixture();
     const ids = Array.from({ length: 85 }, (_, i) => `many-${i}`);
@@ -246,6 +378,23 @@ describe('#565: a transaction is filled with what munni works out the moment it 
       const link = await store.get('receiptLink', receiptLinkId(SPACE, 'r1'));
       expect(link?.txId).toBe('p1');
       expect(link?.picks?.p1).toEqual([{ line: 0, catId: 'clothing', amountCents: 800 }, { line: 1, catId: 'clothing', amountCents: 800 }]);
+      expect(await pass()).toBe(0);
+    });
+
+    it('#806: a row holding two receipts that only together state its amount is filed by the lines of both, and each receipt keeps its own picks', async () => {
+      const { seed, store, land, pass, row } = await fixture();
+      const HAT: ReceiptItem[] = [{ name: 'Hat', totalCents: 900 }];
+      await seed.upsert('receipt', SPACE, 'r1', { ...receipt, lineCats: said(SOCKS, { 0: 'clothing', 1: 'clothing' }) } as never);
+      await seed.upsert('receipt', SPACE, 'r2', { ...receipt, date: '2026-11-21', totalCents: 900, items: HAT, lineCats: said(HAT, { 0: 'restaurants' }) } as never);
+      await land('p1', { ...shoes, amountCents: -2500 });
+      // the person put both on the payment
+      await writeReceiptLink(seed, SPACE, { id: 'r1', spaceId: SPACE }, 'p1', false);
+      await writeReceiptLink(seed, SPACE, { id: 'r2', spaceId: SPACE }, 'p1', false);
+      await pass();
+      const cats = [...((await row('p1')).cats ?? [])].sort((a, b) => a.catId.localeCompare(b.catId));
+      expect(cats).toMatchObject([{ catId: 'clothing', amountCents: 1600 }, { catId: 'restaurants', amountCents: 900 }]);
+      expect((await store.get('receiptLink', receiptLinkId(SPACE, 'r1')))?.picks?.p1).toEqual([{ line: 0, catId: 'clothing', amountCents: 800 }, { line: 1, catId: 'clothing', amountCents: 800 }]);
+      expect((await store.get('receiptLink', receiptLinkId(SPACE, 'r2')))?.picks?.p1).toEqual([{ line: 0, catId: 'restaurants', amountCents: 900 }]);
       expect(await pass()).toBe(0);
     });
 

@@ -3,6 +3,8 @@ import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
+import type { RateBook } from '@/domain/fx';
+import { fmtThroughLens } from './useDisplayMoney';
 
 // demo identity is fully local — the lens must work with zero network
 const fetchSpy = vi.fn(() => Promise.reject(new Error('network disabled in test')));
@@ -49,6 +51,7 @@ describe('display currency lens (demo identity, manual rates)', () => {
     fireEvent.click(await screen.findByTestId('band-lens-TRY'));
 
     await waitFor(() => expect(screen.getByTestId('band-display-toggle').textContent).toContain('TRY'));
+    expect((await screen.findByTestId('band-display-save')).textContent).toBe('Saved');
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
@@ -99,4 +102,27 @@ describe('display currency lens (demo identity, manual rates)', () => {
     await waitFor(() => expect(band.textContent).toMatch(/€[1-9]/), { timeout: 5000 });
     expect(band.textContent).not.toContain('≈');
   }, 15_000);
+});
+
+describe('an amount through the display lens', () => {
+  /** dollars per euro by fixing day, the way the rate book answers on or before a day */
+  const book: RateBook = {
+    between: (from, to, on) => {
+      if (from !== 'EUR' || to !== 'USD') return null;
+      if (on === 'latest') return { rate: 1.2, on: '2026-12-07', source: 'ECB' };
+      return on >= '2026-12-01' ? { rate: 1.1, on: '2026-12-01', source: 'ECB' } : null;
+    },
+  };
+
+  it('converts at the row’s own day and marks the estimate; a balance takes the latest', () => {
+    expect(fmtThroughLens(1000, 'EUR', 'en', 'USD', book, { date: '2026-12-03' })).toBe('≈ $11.00');
+    expect(fmtThroughLens(1000, 'EUR', 'en', 'USD', book)).toBe('≈ $12.00');
+  });
+
+  it('without a rate shows the amount in its own currency, never the same figure in the other', () => {
+    expect(fmtThroughLens(1000, 'EUR', 'en', 'USD', book, { date: '2026-11-03' })).toBe('€10.00');
+    expect(fmtThroughLens(1000, 'GBP', 'en', 'USD', book)).toBe('£10.00');
+    expect(fmtThroughLens(1000, 'USD', 'en', 'USD', book)).toBe('$10.00');
+    expect(fmtThroughLens(1000, 'EUR', 'en', null, book)).toBe('€10.00');
+  });
 });

@@ -1,12 +1,15 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { HlcClock, encodeHlc } from '@/sync/hlc';
+import { shownBalance } from '@/test/balances';
+import type { SpaceTx } from '@/db/joined';
+import { loanMatchCandidates } from './LoanMatchSheet';
 
 async function createLoan(name: string, current: string, apr?: string, payment?: string, original?: string) {
   fireEvent.click(await screen.findByTestId('debts-add'));
@@ -51,6 +54,60 @@ describe('Debts (demo identity)', () => {
     indexedDB.deleteDatabase('munni_demo');
   });
 
+  it('loans in two currencies are each summed in their own; the total leaves out the one without a rate and says so', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = demoRepo(db);
+    await repo.upsert('account', 'demo_space', 'eur-loan', { name: 'Euro loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -120_000, openingCents: -120_000, paymentCents: 10_000 });
+    await repo.upsert('account', 'demo_space', 'usd-loan', { name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -50_000, openingCents: -50_000, paymentCents: 5_000 });
+    db.close();
+    cleanup();
+    renderApp('/debts');
+    await waitFor(() => expect(screen.getByTestId('debts-not-counted').textContent).toMatch(/not counted|rate/i), { timeout: 5000 });
+    expect(screen.getByTestId('debts-by-currency-USD').textContent).toContain('500');
+    expect(screen.getByTestId('debts-by-currency-EUR').textContent).toContain('1,200');
+    expect(screen.getByTestId('debts-total-owed').textContent).not.toContain('1,700');
+  });
+
+  it('a loan kept in dollars shows its own figures in dollars, on its card and on its own screen', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = demoRepo(db);
+    await repo.upsert('account', 'demo_space', 'usd-loan', { name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -50_000, openingCents: -50_000, originalCents: 80_000, paymentCents: 5_000 });
+    db.close();
+    cleanup();
+    renderApp('/debts');
+    const card = await screen.findByTestId('debt-card-usd-loan', undefined, { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('debt-remaining-usd-loan').textContent).toBe('$500.00'));
+    expect(card.textContent).toContain('$800.00');
+    expect(card.textContent).toContain('$50.00');
+    fireEvent.click(card);
+    await waitFor(() => expect(screen.getByTestId('debtdetail-remaining').textContent).toBe('$500.00'), { timeout: 5000 });
+    const detail = screen.getByTestId('screen-debt-detail').textContent ?? '';
+    expect(detail).toContain('$800.00');
+    expect(detail).toContain('$50.00');
+  }, 15_000);
+
+  it('bare payments in two currencies are not added up as one: the one without a rate is left out, and the card says so', async () => {
+    renderApp('/debts');
+    await screen.findByTestId('screen-debts');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = demoRepo(db);
+    const base = { accountId: 'demo_main', needsReview: 0 as const, txType: 'debtPayment' as const, catId: 'loanRepayment' };
+    await repo.upsert('transaction', 'demo_space', 'bare-eur', { ...base, currency: 'EUR', date: '2026-07-01', amountCents: -15_000, merchant: 'Loan Example' });
+    await repo.upsert('transaction', 'demo_space', 'bare-usd', { ...base, currency: 'USD', date: '2026-07-15', amountCents: -4_000, merchant: 'Loan Example' });
+    db.close();
+    await waitFor(() => expect(screen.getByTestId('debts-unassigned-not-counted').textContent).toMatch(/not counted/i), { timeout: 5000 });
+    const card = screen.getByTestId('debts-unassigned').textContent ?? '';
+    expect(card).toContain('€150.00');
+    expect(card).not.toContain('190');
+  }, 15_000);
+
   it('#693: a loan paid back beyond what it owed says so — on the list, on the loan with the payment that went past zero, and on that payment', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');
@@ -58,14 +115,14 @@ describe('Debts (demo identity)', () => {
     const seed = new MunniDB('munni_demo');
     const repo = demoRepo(seed);
     // borrowed 800, then paid back 750 twice on one day: the loan stands 700 above zero
-    await repo.upsert('account', 'demo_space', 'loan693', { name: 'Loan from a friend', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 70_000, originalCents: 80_000 });
+    await repo.upsert('account', 'demo_space', 'loan693', { name: 'Loan from a friend', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 70_000, openingCents: 70_000, originalCents: 80_000 });
     const leg = (id: string, date: string, cents: number) =>
       repo.upsert('transaction', 'demo_space', id, { accountId: 'loan693', date, amountCents: cents, currency: 'EUR', merchant: 'A friend', needsReview: 0, catId: 'uncategorized' });
     await leg('borrow693', isoDayOffset(-14), -80_000);
     await leg('pay693a', isoDayOffset(-2), 75_000);
     await leg('pay693b', isoDayOffset(-2), 75_000);
     // created owing nothing: what it borrowed by the day it was made never moved its balance, the repayments after did
-    await repo.upsert('account', 'demo_space', 'even693', { name: 'Loan from family', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 120_000, balanceAsOf: isoDayOffset(-10) });
+    await repo.upsert('account', 'demo_space', 'even693', { name: 'Loan from family', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 120_000, openingCents: 120_000, balanceAsOf: isoDayOffset(-10) });
     const evenLeg = (id: string, date: string, cents: number) =>
       repo.upsert('transaction', 'demo_space', id, { accountId: 'even693', date, amountCents: cents, currency: 'EUR', merchant: 'Family', needsReview: 0, catId: 'uncategorized' });
     await evenLeg('even-borrow-a', isoDayOffset(-12), -70_000);
@@ -142,7 +199,7 @@ describe('Debts (demo identity)', () => {
       expect(account).toMatchObject({
         type: 'loan',
         source: 'manual',
-        balanceCents: -1_000_000,
+        balanceCents: -1_000_000, openingCents: -1_000_000,
         iban: 'NL77LOAN0000000077',
         originalCents: 1_200_000,
         interestPctYear: 12,
@@ -229,6 +286,29 @@ describe('Debts (demo identity)', () => {
     expect((screen.getByTestId('chooser-acctform-payment') as HTMLInputElement).value).toBe('250.00');
   }, 15_000);
 
+  it('a loan started from a cost paid in another currency starts in that currency, with the payment as typed', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    await demoRepo(db).upsert('account', 'demo_space', 'yen-pot', { name: 'Travel pot', type: 'checking', source: 'manual', currency: 'JPY', balanceCents: 0, openingCents: 0 });
+    db.close();
+    cleanup();
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    fireEvent.click(await screen.findByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Bike loan' } });
+    fireEvent.click(await screen.findByTestId('recform-currency-JPY'));
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '25000' } });
+    fireEvent.click(screen.getByTestId('recform-kind-debt'));
+    fireEvent.click(await screen.findByTestId('mina-debt-handoff-continue'));
+    await screen.findByTestId('screen-debts');
+    fireEvent.click(await screen.findByTestId('chooser-accttype-loan'));
+    await waitFor(() => expect((screen.getByTestId('chooser-acctform-name') as HTMLInputElement).value).toBe('Bike loan'));
+    expect(screen.getByTestId('chooser-currency-JPY').getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByTestId('chooser-acctform-payment') as HTMLInputElement).value).toBe('25000');
+  }, 15_000);
+
   it('the home block totals the debts; the settings row reaches debts', async () => {
     renderApp('/debts');
     await screen.findByTestId('screen-debts');
@@ -290,10 +370,15 @@ describe('Debts (demo identity)', () => {
     await repo.upsert('transaction', 'demo_space', 'pay2', { ...base, date: '2026-05-01', amountCents: -25_000, merchant: 'Termijn' });
     await repo.upsert('transaction', 'demo_space', 'pay3', { ...base, date: '2026-06-01', amountCents: -25_000, merchant: 'Termijn' });
     // the balance was typed a while ago: a payment of today moves it (one of the very day it was typed would not)
-    await repo.upsert('account', 'demo_space', accountId, { balanceAsOf: '2026-01-01' });
+    await repo.upsert('account', 'demo_space', accountId, { balanceAsOf: '2026-01-01', openingDate: '2026-01-02' });
+
+    // the list card dates the payoff from the same estimate as the loan's page
+    await waitFor(() => expect(screen.getByTestId(`debt-card-${accountId}`).textContent).toMatch(/free by/));
+    const listed = screen.getByTestId(`debt-card-${accountId}`).textContent!.match(/free by (.+)$/)![1];
 
     fireEvent.click(card);
     await screen.findByTestId('debtdetail-hero');
+    expect(screen.getByTestId('debtdetail-projection').textContent).toContain(listed.split(' ').at(-1)!);
     const estimate = await screen.findByTestId('debtdetail-estimate');
     expect(estimate.textContent).toMatch(/250/);
     expect(estimate.textContent).toMatch(/estimated from payments/);
@@ -431,13 +516,13 @@ describe('Debts (demo identity)', () => {
       expect((await db.transactions.get('oldpay'))?.linkedAccountId).toBe(accountId);
     }, { timeout: 5000 });
     // linked but NOT counted: the typed balance already contained it
-    expect((await db.accounts.get(accountId))?.balanceCents).toBe(-500_000);
+    expect((await shownBalance(db, accountId))).toBe(-500_000);
 
     cleanup();
     renderApp('/transactions/oldpay');
     fireEvent.click(await screen.findByTestId('tx-detail-loan-count', {}, { timeout: 5000 }));
     await waitFor(async () => {
-      expect((await db.accounts.get(accountId))?.balanceCents).toBe(-485_000);
+      expect((await shownBalance(db, accountId))).toBe(-485_000);
     }, { timeout: 5000 });
     expect((await db.transactions.get('oldpay'))?.loanCounted).toBe(1);
     db.close();
@@ -472,7 +557,7 @@ describe('Debts (demo identity)', () => {
     await waitFor(async () => {
       expect((await db.transactions.get('oldpay2'))?.loanCounted).toBe(1);
       // counted: the pre-anchor payment lowers the loan (−5000 → −4850)
-      expect((await db.accounts.get(accountId))?.balanceCents).toBe(-485_000);
+      expect((await shownBalance(db, accountId))).toBe(-485_000);
     }, { timeout: 5000 });
     db.close();
   }, 20_000);
@@ -503,13 +588,31 @@ describe('Debts (demo identity)', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
   }, 15_000);
 
+  it('marking a loan paid off that the device cannot store says so and leaves the loan open', async () => {
+    renderApp('/debts');
+    await screen.findByTestId('screen-debts');
+    fireEvent.click(await createLoan('Boat loan', '3000'));
+    await screen.findByTestId('debtdetail-hero');
+    const upsert = Repo.prototype.upsert;
+    const refused = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<Repo['upsert']>) {
+      if (args[0] === 'account' && 'archived' in args[3]) return Promise.reject(new Error('storage full'));
+      return upsert.apply(this, args);
+    } as Repo['upsert']);
+
+    fireEvent.click(screen.getByTestId('debtdetail-archive'));
+
+    expect(await screen.findByTestId('debtdetail-archive-failed')).toBeTruthy();
+    refused.mockRestore();
+    expect(screen.getByTestId('debtdetail-archive').textContent).not.toContain('Reopen');
+  }, 15_000);
+
   it('#697: a loan paid off in an earlier year is gone from the list; this year’s wait behind the fold, open loans stay', async () => {
     renderApp('/debts');
     await screen.findByTestId('screen-debts');
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const db = new MunniDB('munni_demo');
     const repo = demoRepo(db);
-    const loan = { type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0 } as const;
+    const loan = { type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 } as const;
     const at = (iso: string) => encodeHlc({ wallMs: new Date(iso).getTime(), counter: 0, deviceId: 't' });
     const lastYear = `${new Date().getFullYear() - 1}-06-15T12:00:00`;
     await repo.upsert('account', 'demo_space', 'loan-open', { ...loan, name: 'Open loan', balanceCents: -50_000 });
@@ -620,7 +723,7 @@ describe('Debts (demo identity)', () => {
     fireEvent.click(screen.getByTestId('loanmatch-apply'));
     await waitFor(async () => {
       expect((await db.transactions.get('auto1'))?.linkedAccountId).toBe(accountId);
-      expect((await db.accounts.get(accountId))?.balanceCents).toBe(-485_000);
+      expect((await shownBalance(db, accountId))).toBe(-485_000);
     }, { timeout: 5000 });
     // #509: a loan typed at its original amount carries no balance date — every payment counts by itself
     expect((await db.accounts.get(accountId))?.balanceAsOf ?? undefined).toBeUndefined();
@@ -718,4 +821,20 @@ describe('Debts (demo identity)', () => {
     expect((await db.accounts.toArray()).find((a) => a.name === 'Car loan')?.balanceCents).toBe(-500_000);
     db.close();
   }, 20_000);
+});
+
+describe('loan match candidates', () => {
+  const payment = (id: string, amountCents: number, currency: string) =>
+    ({ id, accountId: 'acc-pay', date: '2026-11-02', amountCents: -amountCents, currency, merchant: 'Garage', deleted: 0 }) as unknown as SpaceTx;
+  const matched = (paymentCents: number, currency: string, amounts: number[]) =>
+    loanMatchCandidates(
+      { id: 'loan-1', name: 'Car', paymentCents, currency },
+      amounts.map((cents) => payment(`tx-${cents}`, cents, currency)),
+    ).map((hit) => hit.tx.amountCents);
+
+  it('a payment near the loan’s instalment counts as it: a tenth off, and at least half a unit of the loan’s currency', () => {
+    expect(matched(100, 'EUR', [150, 151])).toEqual([-150]);
+    expect(matched(100, 'JPY', [110, 111])).toEqual([-110]);
+    expect(matched(1_000, 'KWD', [1_500, 1_501])).toEqual([-1_500]);
+  });
 });

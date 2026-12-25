@@ -14,22 +14,36 @@ interface BrowserPlugin {
 const plugins = (): { AuthSession?: AuthSessionPlugin; Browser?: BrowserPlugin } | undefined =>
   (globalThis as { Capacitor?: { Plugins?: { AuthSession?: AuthSessionPlugin; Browser?: BrowserPlugin } } }).Capacitor?.Plugins;
 
-export async function openPartyPage(url: string, returnPattern: string | undefined): Promise<string | null> {
-  const p = plugins();
-  if (ownReturn(returnPattern, publicOrigin())) {
-    if (nativePlatform() === 'ios' && p?.AuthSession?.start) {
-      const result = await p.AuthSession.start({ url, callbackScheme: config.nativeScheme });
-      // the scheme form the return page bounced to, answered as the https landing the party named
-      const path = result.url ? deepLinkToPath(result.url) : null;
-      return path ? `${publicOrigin()}${path}` : null;
-    }
-    if (p?.Browser?.open) {
-      await p.Browser.open({ url });
-      return null;
-    }
-    globalThis.location.assign(url);
+// the address comes from the party through the relay: anything but a web page could run inside the app's own origin
+const isWebPage = (url: string): boolean => {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  return parsed.protocol === 'https:' || (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'));
+};
+
+async function openForOwnReturn(url: string, p: ReturnType<typeof plugins>): Promise<string | null> {
+  if (nativePlatform() === 'ios' && p?.AuthSession?.start) {
+    const result = await p.AuthSession.start({ url, callbackScheme: config.nativeScheme });
+    // the scheme form the return page bounced to, answered as the https landing the party named
+    const path = result.url ? deepLinkToPath(result.url) : null;
+    return path ? `${publicOrigin()}${path}` : null;
+  }
+  if (p?.Browser?.open) {
+    await p.Browser.open({ url });
     return null;
   }
+  globalThis.location.assign(url);
+  return null;
+}
+
+export async function openPartyPage(url: string, returnPattern: string | undefined): Promise<string | null> {
+  if (!isWebPage(url)) return null;
+  const p = plugins();
+  if (ownReturn(returnPattern, publicOrigin())) return openForOwnReturn(url, p);
   const scheme = callbackSchemeOf(returnPattern);
   if (nativePlatform() === 'ios' && p?.AuthSession?.start && scheme) {
     const result = await p.AuthSession.start({ url, callbackScheme: scheme });

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import Dexie from 'dexie';
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { setOidcSignIn } from '@/app/authToken';
 import { useBootStep } from '@/app/bootStep';
@@ -19,15 +19,29 @@ import { settlePristineLoans } from '@/application/loanBalance';
 import { saveEvent, shareEvent } from '@/application/eventStore';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { wasDeviceDisconnected } from '@/features/auth/deviceDisconnected';
-import { mirrorTxId } from '@/domain/feedIds';
+import { mintId } from '@/domain/feedIds';
 import type { Op } from '@/sync/merge';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { shownBalance } from '@/test/balances';
+import { usePulledRounds } from '@/app/data';
+import { realignRecurringCategories } from '@/application/recurring';
+import { reportError } from '@/lib/report';
 
 // logto stays unconfigured whatever .env.local says: the real TokenBridge would overwrite the setOidcSignIn spy
 vi.mock('@/app/config', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/app/config')>()),
   logtoConfigured: false,
 }));
+
+vi.mock('@/lib/report', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/report')>();
+  return { ...real, reportError: vi.fn(real.reportError) };
+});
+
+vi.mock('@/application/recurring', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/application/recurring')>();
+  return { ...real, realignRecurringCategories: vi.fn(real.realignRecurringCategories) };
+});
 
 // the real store, with an ear on the one call that lets go of what a phone's database took the place of
 vi.mock('@/db/openStore', async (importOriginal) => {
@@ -380,15 +394,23 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
 
   async function seedSpace(repo: Repo) {
     await repo.upsert('space', SPACE, SPACE, { name: 'Personal', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
-    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', SPACE, 'main', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
   }
+
+  it('a start-up pass over the recurring costs that fails is reported to monitoring', async () => {
+    vi.mocked(realignRecurringCategories).mockRejectedValueOnce(new Error('pass failed'));
+    renderApp('/');
+    await screen.findByTestId('screen-home', {}, { timeout: 5000 });
+    await bootChain();
+    expect(reportError).toHaveBeenCalledWith('recurring-realign', expect.any(Error));
+  });
 
   it('a device that starts offline keeps its default accounts, so the review made on another device survives the next sync', async () => {
     const other = otherDevice();
     const pot = defaultAccountId(SPACE, 'saving');
     await seedSpace(other.repo);
-    await other.repo.upsert('account', SPACE, 'real', { name: 'ASN Sparen', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await other.repo.upsert('account', SPACE, pot, { name: 'Default savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, defaultFor: 'saving' });
+    await other.repo.upsert('account', SPACE, 'real', { name: 'ASN Sparen', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await other.repo.upsert('account', SPACE, pot, { name: 'Default savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, defaultFor: 'saving' });
     await other.repo.upsert('transaction', SPACE, 'aside1', {
       accountId: 'main', date: '2026-07-01', amountCents: -5000, currency: 'EUR', merchant: 'Set aside', catId: 'savingDeposit', needsReview: 0,
     });
@@ -409,9 +431,9 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       server.reach();
       await waitFor(async () => expect((await db.transactions.get('aside1'))?.linkedAccountId).toBe('real'), { timeout: 5000 });
       expect((await db.transactions.get('aside1'))?.needsReview).toBe(0);
-      expect(await db.transactions.get(mirrorTxId('aside1'))).toMatchObject({ deleted: 0, accountId: 'real' });
-      expect((await db.accounts.get('real'))?.balanceCents).toBe(5000);
-      expect(server.state.pushed.filter((op) => op.entityId === 'aside1' || op.entityId === mirrorTxId('aside1'))).toEqual([]);
+      expect(await db.transactions.get(mintId('aside1', 'real'))).toMatchObject({ deleted: 0, accountId: 'real' });
+      expect((await shownBalance(db, 'real'))).toBe(5000);
+      expect(server.state.pushed.filter((op) => op.entityId === 'aside1' || op.entityId === mintId('aside1', pot) || op.entityId === mintId('aside1', 'real'))).toEqual([]);
     } finally {
       db.close();
       await other.store.destroy();
@@ -422,7 +444,7 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
     const other = otherDevice();
     await seedSpace(other.repo);
     await other.repo.upsert('account', SPACE, 'loan', {
-      name: 'ING Loan 1', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, originalCents: 1_000_000, balanceAsOf: '2026-10-01',
+      name: 'ING Loan 1', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, openingCents: -1_000_000, originalCents: 1_000_000, balanceAsOf: '2026-10-01',
     });
     for (const [id, date] of [['p1', '2026-08-24'], ['p2', '2026-09-24'], ['p3', '2026-07-24']] as const) {
       await other.repo.upsert('transaction', SPACE, id, {
@@ -444,11 +466,13 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       expect(await db.accounts.get('loan')).toMatchObject({ balanceCents: -1_000_000, balanceAsOf: '2026-10-01' });
 
       server.reach();
-      await waitFor(async () => expect((await db.transactions.get(mirrorTxId('p3')))?.deleted).toBe(0), { timeout: 5000 });
+      await waitFor(async () => expect((await db.transactions.get(mintId('p3', 'loan')))?.deleted).toBe(0), { timeout: 5000 });
       const legs = (await db.transactions.toArray()).filter((t) => t.deleted === 0 && t.accountId === 'loan');
       expect(legs).toHaveLength(3);
-      expect((await db.accounts.get('loan'))?.balanceCents).toBe(-1_000_000 + 3 * 6324);
-      expect(server.state.pushed.filter((op) => op.entityId === 'loan')).toEqual([]);
+      expect((await shownBalance(db, 'loan'))).toBe(-1_000_000 + 3 * 6324);
+      // only the move to an opening, which every writer derives alike, leaves the device for the loan
+      const loanOps = server.state.pushed.filter((op) => op.entityId === 'loan');
+      expect(loanOps.every((op) => Object.keys(op.fields).every((field) => field === 'openingCents' || field === 'openingDate'))).toBe(true);
     } finally {
       db.close();
       await other.store.destroy();
@@ -458,8 +482,8 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
   it('a device that starts offline links no bare movement from its old copy, so the account picked on another device stays the counterparty', async () => {
     const other = otherDevice();
     await seedSpace(other.repo);
-    await other.repo.upsert('account', SPACE, 'vak', { name: 'Vakantiepot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
-    await other.repo.upsert('account', SPACE, 'real', { name: 'ASN Sparen', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await other.repo.upsert('account', SPACE, 'vak', { name: 'Vakantiepot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await other.repo.upsert('account', SPACE, 'real', { name: 'ASN Sparen', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     await other.repo.upsert('transaction', SPACE, 'move1', {
       accountId: 'main', date: '2026-07-15', amountCents: -12_000, currency: 'EUR', merchant: 'Overboeking naar Vakantiepot', catId: 'transferOut', needsReview: 1,
     });
@@ -473,14 +497,14 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
     const db = new MunniDB(USER_TEST_DB);
     try {
       expect((await db.transactions.get('move1'))?.linkedAccountId ?? undefined).toBeUndefined();
-      expect((await db.accounts.get('vak'))?.balanceCents).toBe(0);
+      expect((await shownBalance(db, 'vak'))).toBe(0);
 
       server.reach();
       await waitFor(async () => expect((await db.transactions.get('move1'))?.linkedAccountId).toBe('real'), { timeout: 5000 });
-      expect(await db.transactions.get(mirrorTxId('move1'))).toMatchObject({ deleted: 0, accountId: 'real' });
-      expect((await db.accounts.get('real'))?.balanceCents).toBe(12_000);
-      expect((await db.accounts.get('vak'))?.balanceCents).toBe(0);
-      expect(server.state.pushed.filter((op) => op.entityId === 'move1' || op.entityId === mirrorTxId('move1'))).toEqual([]);
+      expect(await db.transactions.get(mintId('move1', 'real'))).toMatchObject({ deleted: 0, accountId: 'real' });
+      expect((await shownBalance(db, 'real'))).toBe(12_000);
+      expect((await shownBalance(db, 'vak'))).toBe(0);
+      expect(server.state.pushed.filter((op) => op.entityId === 'move1' || op.entityId === mintId('move1', 'real') || op.entityId === mintId('move1', 'vak'))).toEqual([]);
     } finally {
       db.close();
       await other.store.destroy();
@@ -517,7 +541,7 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
     const other = otherDevice();
     const pot = defaultAccountId(SPACE, 'saving');
     await seedSpace(other.repo);
-    await other.repo.upsert('account', SPACE, pot, { name: 'Default savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, defaultFor: 'saving' });
+    await other.repo.upsert('account', SPACE, pot, { name: 'Default savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0, defaultFor: 'saving' });
     await other.repo.upsert('transaction', SPACE, 'aside1', {
       accountId: 'main', date: '2026-07-01', amountCents: -5000, currency: 'EUR', merchant: 'Set aside', catId: 'savingDeposit', needsReview: 0,
     });
@@ -533,6 +557,25 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       await waitFor(async () => expect((await db.accounts.get(pot))?.deleted).toBe(1), { timeout: 5000 });
       await bootChain();
       expect(await db.transactions.get('aside1')).toMatchObject({ catId: 'savingDeposit', needsReview: 1 });
+    } finally {
+      db.close();
+      await other.store.destroy();
+    }
+  }, 20_000);
+
+  it('#804: a device whose first round finished reads a payment its bank stated no currency for in its account’s own', async () => {
+    const other = otherDevice();
+    await seedSpace(other.repo);
+    await other.repo.upsert('transaction', SPACE, 'unstated', { accountId: 'main', date: '2026-07-01', amountCents: -1_250, currency: 'XXX', merchant: 'Corner shop', needsReview: 0 });
+    await shareCopy(other);
+    const server = serverBehind([]);
+    server.state.online = true;
+
+    renderAppAsUser('/', { api: server.api });
+    await screen.findByTestId('screen-home', {}, { timeout: 5000 });
+    const db = new MunniDB(USER_TEST_DB);
+    try {
+      await waitFor(async () => expect(await db.transactions.get('unstated')).toMatchObject({ currency: 'EUR', amountCents: -1_250 }), { timeout: 5000 });
     } finally {
       db.close();
       await other.store.destroy();
@@ -581,9 +624,32 @@ describe('DataProvider: a write that changes what a shared event holds reaches t
       const claim = (await claimed())!;
       await app.router.navigate({ to: '/events/$eventId', params: { eventId: 'ev-picnic' }, search: { space: 'family' } as never });
       expect((await screen.findByTestId(`eventdetail-other-${claim.id}`, {}, { timeout: 8000 })).textContent).toContain('Picnic basket');
-      expect(screen.getByTestId(`eventdetail-other-space-${claim.id}`).textContent).toBe('Demo');
+      // the space's name comes from a query of its own, which can land after the row
+      await waitFor(() => expect(screen.getByTestId(`eventdetail-other-space-${claim.id}`).textContent).toBe('Demo'));
     } finally {
       db.close();
     }
   }, 30_000);
+});
+
+describe('usePulledRounds', () => {
+  it('counts each round that brought rows, and lets go of the engine when unmounted', () => {
+    let tell: ((rows: number) => void) | null = null;
+    const engine = {
+      onPulled: (listener: (rows: number) => void) => {
+        tell = listener;
+        return () => {
+          tell = null;
+        };
+      },
+    };
+    const { result, unmount } = renderHook(() => usePulledRounds(engine));
+    expect(result.current).toBe(0);
+    act(() => tell!(3));
+    expect(result.current).toBe(1);
+    act(() => tell!(1));
+    expect(result.current).toBe(2);
+    unmount();
+    expect(tell).toBeNull();
+  });
 });

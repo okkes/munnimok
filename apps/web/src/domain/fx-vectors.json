@@ -1,0 +1,33 @@
+{
+  "about": "Minor units of one currency in another at two rates per euro, rounded once, half away from zero. JPY has 0 decimals, EUR 2, KWD 3, CLF 4. Rates are made up.",
+  "vectors": [
+    { "from": "EUR", "to": "JPY", "cents": 1000, "perEurFrom": "1", "perEurTo": "160.5", "expected": 1605 },
+    { "from": "JPY", "to": "EUR", "cents": 1605, "perEurFrom": "160.5", "perEurTo": "1", "expected": 1000 },
+    { "from": "EUR", "to": "JPY", "cents": 1, "perEurFrom": "1", "perEurTo": "160.5", "expected": 2 },
+    { "from": "EUR", "to": "JPY", "cents": -1, "perEurFrom": "1", "perEurTo": "160.5", "expected": -2 },
+    { "from": "JPY", "to": "EUR", "cents": 1, "perEurFrom": "160.5", "perEurTo": "1", "expected": 1 },
+    { "from": "JPY", "to": "EUR", "cents": -1, "perEurFrom": "160.5", "perEurTo": "1", "expected": -1 },
+    { "from": "EUR", "to": "JPY", "cents": 1, "perEurFrom": "1", "perEurTo": "150", "expected": 2 },
+    { "from": "EUR", "to": "JPY", "cents": -1, "perEurFrom": "1", "perEurTo": "150", "expected": -2 },
+    { "from": "JPY", "to": "EUR", "cents": 1, "perEurFrom": "200", "perEurTo": "1", "expected": 1 },
+    { "from": "JPY", "to": "EUR", "cents": -1, "perEurFrom": "200", "perEurTo": "1", "expected": -1 },
+    { "from": "EUR", "to": "KWD", "cents": 1000, "perEurFrom": "1", "perEurTo": "0.3345", "expected": 3345 },
+    { "from": "KWD", "to": "EUR", "cents": 3345, "perEurFrom": "0.3345", "perEurTo": "1", "expected": 1000 },
+    { "from": "EUR", "to": "KWD", "cents": 15, "perEurFrom": "1", "perEurTo": "0.3345", "expected": 50 },
+    { "from": "KWD", "to": "EUR", "cents": 1, "perEurFrom": "0.3345", "perEurTo": "1", "expected": 0 },
+    { "from": "KWD", "to": "EUR", "cents": 2, "perEurFrom": "0.3345", "perEurTo": "1", "expected": 1 },
+    { "from": "EUR", "to": "CLF", "cents": 1000, "perEurFrom": "1", "perEurTo": "0.0285", "expected": 2850 },
+    { "from": "CLF", "to": "EUR", "cents": 2850, "perEurFrom": "0.0285", "perEurTo": "1", "expected": 1000 },
+    { "from": "EUR", "to": "CLF", "cents": 1, "perEurFrom": "1", "perEurTo": "0.0285", "expected": 3 },
+    { "from": "CLF", "to": "EUR", "cents": 1, "perEurFrom": "0.0285", "perEurTo": "1", "expected": 0 },
+    { "from": "CLF", "to": "EUR", "cents": -2, "perEurFrom": "0.0285", "perEurTo": "1", "expected": -1 },
+    { "from": "KWD", "to": "JPY", "cents": 3345, "perEurFrom": "0.3345", "perEurTo": "160.5", "expected": 1605 },
+    { "from": "JPY", "to": "KWD", "cents": 1605, "perEurFrom": "160.5", "perEurTo": "0.3345", "expected": 3345 },
+    { "from": "JPY", "to": "KWD", "cents": 1, "perEurFrom": "160.5", "perEurTo": "0.3345", "expected": 2 },
+    { "from": "KWD", "to": "JPY", "cents": 2, "perEurFrom": "0.3345", "perEurTo": "160.5", "expected": 1 },
+    { "from": "JPY", "to": "CLF", "cents": 1605, "perEurFrom": "160.5", "perEurTo": "0.0285", "expected": 2850 },
+    { "from": "CLF", "to": "JPY", "cents": 2850, "perEurFrom": "0.0285", "perEurTo": "160.5", "expected": 1605 },
+    { "from": "KWD", "to": "CLF", "cents": 3345, "perEurFrom": "0.3345", "perEurTo": "0.0285", "expected": 2850 },
+    { "from": "CLF", "to": "KWD", "cents": 2850, "perEurFrom": "0.0285", "perEurTo": "0.3345", "expected": 3345 }
+  ]
+}

@@ -49,6 +49,9 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
     public ProviderManifest Describe() => Manifest;
 
+    // the order pages a fetch reads all live on this host, so the stored cookies are matched to it as a browser would
+    private string PageHost => new Uri(_options.OrdersPageUrl).Host;
+
     public async Task<LoginResult> LoginAsync(IJobContext ctx, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(ctx);
@@ -160,7 +163,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
         // the cookie IS the credential and no refresh is possible during a fetch: a dead session needs a new login job
         // (session_expired)
-        var cookies = CoolblueCookies.Header(ctx.Material?.StorageState, _options.CookieDomainSuffix)
+        var cookies = CookieJar.Header(ctx.Material?.StorageState, PageHost, ProviderId)
                       ?? throw ConnectorException.SessionExpired(
                           $"{ProviderId}: the stored browser session carries no {_options.CookieDomainSuffix} " +
                           "cookies, so no fetch could carry a session");
@@ -182,6 +185,8 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
         var receipts = new List<Receipt>(ordered.Count);
         var unread = 0;
+        var totalled = 0;
+        var untotalled = 0;
 
         foreach (var listing in ordered)
         {
@@ -189,14 +194,32 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
             var priced = await PricedAsync(ctx, cookies, listing, request.WantsItems, ct).ConfigureAwait(false);
 
-            if (priced is not { } order)
+            if (priced is null)
             {
-                // dropped, not emitted with an invented total; the pass reports partial so the caller comes back: a silent gap becomes
-                // permanent
+                // the list still proves the purchase: emitted without a total, never with an invented one; the pass reports
+                // partial so the caller comes back for it, or the gap becomes permanent
                 unread++;
                 complete = false;
-                continue;
             }
+            else if (priced.Value.Total is null)
+            {
+                // the total's label moved: every remaining page would answer alike, and carrying on would spend a request
+                // on each to import a history without totals
+                if (totalled == 0 && ++untotalled > 1)
+                {
+                    throw ConnectorException.ProviderChanged(
+                        $"{ProviderId}: the order details pages state no readable total; " +
+                        $"looked for [{string.Join(", ", _options.TotalLabels)}]");
+                }
+
+                ctx.Note($"order '{listing.Id}': its page states no readable total, so it is in this pass without one");
+            }
+            else
+            {
+                totalled++;
+            }
+
+            var order = priced ?? new CoolblueOrder(null, []);
 
             var documents = request.WantsInvoice
                 ? await DocumentsAsync(ctx, cookies, listing, ct).ConfigureAwait(false)
@@ -204,22 +227,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
             ctx.Progress(JobStep.Normalizing);
 
-            var receipt = ReceiptFactory.Build(
-                ctx.SessionId,
-                listing.Id,
-                Merchant(listing.Title),
-                listing.PlacedAt,
-                order.Total,
-                // Coolblue's details page names no payment method; fields stay null and stated so a consumer knows matching is weaker
-                ReceiptFactory.Payment(),
-                order.Items);
-
-            // some orders itemise less than charged (399 of 463, reason unstated; another agrees exactly): a per-order fact, not a
-            // parse failure. The derived line is deliberately not called a fee (amount known, reason not); the total stays
-            // Coolblue's own, which is what a bank transaction matches.
-            if (receipt.Items.Count > 0) receipt = receipt.WithUnattributedLine(CoolblueMessageKeys.Unattributed);
-
-            receipts.Add(receipt with
+            receipts.Add(ReceiptFor(ctx, listing, order) with
             {
                 // attached AFTER the factory, as bol does: the content hash must be the same with and without include=invoice, or
                 // consumer dedupe breaks
@@ -229,8 +237,8 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
         if (unread > 0)
         {
-            ctx.Note($"{unread} order(s) in the window could not be priced and are not in this pass; " +
-                     "their details pages did not answer");
+            ctx.Note($"{unread} order(s) in the window could not be priced: their details pages did not answer, " +
+                     "so they are in this pass without a total and it is partial");
         }
 
         return new FetchResult
@@ -252,6 +260,26 @@ public sealed class CoolblueAdapter : IProviderAdapter
 
     /// Complete says whether the walk saw everything; getting it backwards tells a consumer it holds the whole history
     /// when it holds twenty pages.
+    private Receipt ReceiptFor(IJobContext ctx, CoolblueListing listing, CoolblueOrder order)
+    {
+        var receipt = ReceiptFactory.Build(
+            ctx.SessionId,
+            listing.Id,
+            Merchant(listing.Title),
+            listing.PlacedAt,
+            // never summed from the lines: some orders itemise less than charged, so the sum is no estimate of the total
+            new ReceiptAmount(order.Total is { } total ? new ReceiptTotal(total) : null, _options.Currency),
+            // Coolblue's details page names no payment method; fields stay null and stated so a consumer knows matching is weaker
+            ReceiptFactory.Payment(),
+            order.Items);
+
+        // some orders itemise less than charged (399 of 463, reason unstated; another agrees exactly): a per-order fact, not a
+        // parse failure. The recorded page states no delivery charge, discount or deposit to tell the gap by, so the derived
+        // line is deliberately not called a fee (amount known, reason not); the total stays Coolblue's own, which is what a
+        // bank transaction matches.
+        return receipt.Items.Count > 0 ? receipt.WithUnattributedLine(CoolblueMessageKeys.Unattributed) : receipt;
+    }
+
     private async Task<(List<CoolblueListing> Listings, bool Complete)> WalkAsync(
         IJobContext ctx, string cookies, ResourceRequest request, int cap, CancellationToken ct)
     {
@@ -323,9 +351,9 @@ public sealed class CoolblueAdapter : IProviderAdapter
         return (fresh, older);
     }
 
-    /// Failures that repeat for every order (session over, a wall, the total's LABEL moved) are thrown: carrying on would
-    /// spend sixty more requests and report a short history as complete. An order-specific failure becomes a note, a skipped
-    /// receipt and Complete = false.
+    /// Failures that repeat for every order (session over, a wall) are thrown: carrying on would spend sixty more requests
+    /// and report a short history as complete. An order-specific failure becomes a note, a receipt without a total and
+    /// Complete = false; a page that answers without a total is its caller's to count.
     private async Task<CoolblueOrder?> PricedAsync(
         IJobContext ctx, string cookies, CoolblueListing listing, bool wantsItems, CancellationToken ct)
     {
@@ -354,7 +382,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
         }
 
         return new CoolblueOrder(
-            CoolblueHtmlOrders.ParseTotal(page, _options),
+            CoolblueHtmlOrders.TotalIfStated(page, _options),
             // read off the same page: a second visit for the lines would double the most expensive thing here; no items asked,
             // none read (reconciles trivially)
             wantsItems
@@ -412,7 +440,7 @@ public sealed class CoolblueAdapter : IProviderAdapter
         }
 
         // same filter as the fetch, so "the login found a session" and "the fetch can send one" cannot differ
-        if (CoolblueCookies.Header(jar, _options.CookieDomainSuffix) is not null) return jar!;
+        if (CookieJar.Header(jar, PageHost, ProviderId) is not null) return jar!;
 
         throw ConnectorException.ProviderChanged(
             $"{ProviderId}: the browser reached '{_options.SignedInUrlMarker}', which needs a session, and yet holds " +

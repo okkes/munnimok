@@ -1,5 +1,7 @@
+import { legacyHundredths } from '@/domain/currency';
 import type { CamtEntry, CamtStatement } from '@/lib/camt053/parse';
-import { euAmountToCents, normalizeDate, parseCsv } from './csv';
+import { statementMinor } from './amount';
+import { normalizeDate, parseCsv } from './csv';
 
 // ING offers no CAMT.053 to consumers: every shape ships in NL and EN, semicolon-separated (older current exports: comma);
 // the EN credit-card file has DOT decimals. No file carries a bank id: the dedupe ref is synthesized (stable per-day
@@ -31,17 +33,21 @@ interface RawEntry {
   description: string;
 }
 
-function toEntries(raws: RawEntry[]): CamtEntry[] {
+/** the files whose amount column names the euro */
+const EURO = 'EUR';
+
+function toEntries(raws: RawEntry[], currency: string): CamtEntry[] {
   const sorted = [...raws].sort((a, b) => a.date.localeCompare(b.date));
   const ordinals = new Map<string, number>();
   return sorted.map((raw) => {
     const content = `${raw.counterpartyName ?? ''}|${raw.description}`;
-    const key = `${raw.date}:${raw.amountCents}:${tinyHash(content)}`;
+    // hundredths of the major unit whatever the currency, the scale every earlier import used: the refs stay the same
+    const key = `${raw.date}:${legacyHundredths(raw.amountCents, currency)}:${tinyHash(content)}`;
     const ordinal = (ordinals.get(key) ?? 0) + 1;
     ordinals.set(key, ordinal);
     return {
       amountCents: raw.amountCents,
-      currency: 'EUR',
+      currency,
       date: raw.date,
       counterpartyName: raw.counterpartyName,
       counterpartyIban: raw.counterpartyIban,
@@ -62,11 +68,11 @@ function sniffRows(content: string): string[][] {
   return parseCsv(content, delimiter);
 }
 
-function newestBalance(rows: string[][], dateCol: number, balanceCol: number): { date: string; cents: number } | null {
+function newestBalance(rows: string[][], dateCol: number, balanceCol: number, currency: string): { date: string; cents: number } | null {
   let closing: { date: string; cents: number } | null = null;
   for (const row of rows.slice(1)) {
     const date = normalizeDate(row[dateCol] ?? '');
-    const cents = euAmountToCents(row[balanceCol] ?? '');
+    const cents = statementMinor(row[balanceCol] ?? '', currency);
     if (date && cents !== null && (!closing || date > closing.date)) closing = { date, cents };
   }
   return closing;
@@ -92,10 +98,10 @@ export function parseIngCurrentCsv(content: string): ParsedStatement[] {
   let closing: { date: string; cents: number } | null = null;
   for (const row of rows.slice(1)) {
     const date = normalizeDate(row[col.date] ?? '');
-    const cents = euAmountToCents(row[col.amount] ?? '');
+    const cents = statementMinor(row[col.amount] ?? '', EURO);
     if (!date || cents === null) continue;
     if (col.balance >= 0) {
-      const balanceCents = euAmountToCents(row[col.balance] ?? '');
+      const balanceCents = statementMinor(row[col.balance] ?? '', EURO);
       // exports are newest-first: the first row of the newest day is the latest state
       if (balanceCents !== null && (!closing || date > closing.date)) closing = { date, cents: balanceCents };
     }
@@ -110,10 +116,10 @@ export function parseIngCurrentCsv(content: string): ParsedStatement[] {
   return [
     {
       iban,
-      currency: 'EUR',
+      currency: EURO,
       closingBalanceCents: closing?.cents ?? null,
       balanceAsOf: closing?.date ?? null,
-      entries: toEntries(raws),
+      entries: toEntries(raws, EURO),
       accountType: 'checking',
     },
   ];
@@ -136,13 +142,14 @@ export function parseIngSavingsCsv(content: string): ParsedStatement[] {
   };
   const accountRef = rows[1]?.[col.account]?.trim() ?? '';
   const accountName = rows[1]?.[col.accountName]?.trim() || undefined;
+  const currency = rows[1]?.[col.currency]?.trim() || EURO;
   const raws: RawEntry[] = [];
   let closing: { date: string; cents: number } | null = null;
   for (const row of rows.slice(1)) {
     const date = normalizeDate(row[col.date] ?? '');
-    const cents = euAmountToCents(row[col.amount] ?? '');
+    const cents = statementMinor(row[col.amount] ?? '', currency);
     if (!date || cents === null) continue;
-    const balanceCents = euAmountToCents(row[col.balance] ?? '');
+    const balanceCents = statementMinor(row[col.balance] ?? '', currency);
     if (balanceCents !== null && (!closing || date > closing.date)) closing = { date, cents: balanceCents };
     raws.push({
       date,
@@ -155,10 +162,10 @@ export function parseIngSavingsCsv(content: string): ParsedStatement[] {
   return [
     {
       iban: accountRef, // not an IBAN, but the stable account reference
-      currency: rows[1]?.[col.currency]?.trim() || 'EUR',
+      currency,
       closingBalanceCents: closing?.cents ?? null,
       balanceAsOf: closing?.date ?? null,
-      entries: toEntries(raws),
+      entries: toEntries(raws, currency),
       accountType: 'savings',
       accountName,
     },
@@ -185,7 +192,7 @@ export function parseIngCreditcardCsv(content: string, fileName?: string): Parse
   const raws: RawEntry[] = [];
   for (const row of rows.slice(1)) {
     const date = normalizeDate(row[col.date] ?? '');
-    const cents = euAmountToCents(row[col.amount] ?? '');
+    const cents = statementMinor(row[col.amount] ?? '', EURO);
     if (!date || cents === null) continue;
     raws.push({
       date,
@@ -197,9 +204,9 @@ export function parseIngCreditcardCsv(content: string, fileName?: string): Parse
   return [
     {
       iban: card.replaceAll(/[^0-9A-Za-z]/g, ''),
-      currency: 'EUR',
+      currency: EURO,
       closingBalanceCents: null,
-      entries: toEntries(raws),
+      entries: toEntries(raws, EURO),
       accountType: 'credit',
       accountName: 'ING Creditcard',
     },
@@ -218,11 +225,12 @@ export function parseIngBalanceCsv(content: string): ParsedStatement[] {
   };
   const accountRef = rows[1]?.[col.account]?.trim() ?? '';
   const accountName = col.accountName >= 0 ? rows[1]?.[col.accountName]?.trim() || undefined : undefined;
-  const closing = newestBalance(rows, col.date, col.balance);
+  const currency = (col.currency >= 0 && rows[1]?.[col.currency]?.trim()) || EURO;
+  const closing = newestBalance(rows, col.date, col.balance, currency);
   return [
     {
       iban: accountRef,
-      currency: (col.currency >= 0 && rows[1]?.[col.currency]?.trim()) || 'EUR',
+      currency,
       closingBalanceCents: closing?.cents ?? null,
       balanceAsOf: closing?.date ?? null,
       entries: [],

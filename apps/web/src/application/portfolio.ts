@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { localToday } from './recurring';
+import { refreshRates, useRateBook } from './fxBook';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { readSessionIdentity } from '@/app/session';
@@ -6,11 +8,12 @@ import { holdingView, portfolioTotals, quoteKey } from '@/domain/portfolio';
 import type { HoldingView, PortfolioTotals } from '@/domain/portfolio';
 import { parseDegiroPortfolio, parseDegiroTransactions } from '@/domain/degiro';
 import { logActivity, logRowActivity } from './activity';
+import type { ParsedHolding } from '@/domain/degiro';
 import type { HoldingRow, LotRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
 
 const QUOTE_STALE_MS = 15 * 60 * 1000;
-const USD_BRIDGE = 'yahoo:EURUSD=X';
+const CURRENCY = /^[A-Z]{3}$/;
 
 /** live quotes are a signed-in convenience: demo/offline stay silent */
 export const quotesAvailable = (): boolean => readSessionIdentity()?.kind === 'user';
@@ -18,6 +21,8 @@ export const quotesAvailable = (): boolean => readSessionIdentity()?.kind === 'u
 export interface PortfolioModel {
   views: HoldingView[];
   totals: PortfolioTotals;
+  /** the currency of the totals: the space's own; each holding's figures are in the holding's currency */
+  currency: string;
 }
 
 export function usePortfolio(): PortfolioModel | undefined {
@@ -38,23 +43,30 @@ export function usePortfolio(): PortfolioModel | undefined {
     [spaceId],
   );
   const quotes = useQuery(store, async () => store.quoteCacheAll(), []);
+  const book = useRateBook();
+
+  // the device's rates cover the currencies its accounts hold; a holding or a quote may name another
+  const wanted = useMemo(() => {
+    const codes = new Set([...(holdings ?? []).map((h) => h.currency), ...(quotes ?? []).map((q) => q.currency)]);
+    return [...codes].filter((code) => CURRENCY.test(code)).sort((a, b) => a.localeCompare(b)).join(',');
+  }, [holdings, quotes]);
+  useEffect(() => {
+    if (wanted) void refreshRates(store, { from: localToday(), currencies: wanted.split(',') }).catch(() => undefined);
+  }, [store, wanted]);
 
   return useMemo(() => {
     if (!holdings || !lots || !quotes) return undefined;
     const quoteMap = new Map(quotes.map((q) => [q.key, q]));
     const currency = space?.currency ?? 'EUR';
-    // EURUSD=X quotes USD per EUR — flip it to convert USD values back
-    const bridge = quoteMap.get(USD_BRIDGE);
-    const usdRate = currency === 'EUR' && bridge && bridge.price > 0 ? 1 / bridge.price : undefined;
     const byHolding = new Map<string, LotRow[]>();
     for (const lot of lots) {
       const list = byHolding.get(lot.holdingId) ?? [];
       list.push(lot);
       byHolding.set(lot.holdingId, list);
     }
-    const views = holdings.map((h) => holdingView(h, byHolding.get(h.id) ?? [], quoteMap, currency, usdRate));
-    return { views, totals: portfolioTotals(views) };
-  }, [holdings, lots, quotes, space?.currency]);
+    const views = holdings.map((h) => holdingView(h, byHolding.get(h.id) ?? [], quoteMap, book));
+    return { views, totals: portfolioTotals(views, currency, book), currency };
+  }, [holdings, lots, quotes, space?.currency, book]);
 }
 
 interface QuotePayload {
@@ -71,8 +83,6 @@ export function useQuoteRefresh(): void {
       const holdings = (await store.bySpace('holding', spaceId)).filter((h) => h.deleted === 0);
       const keys = new Set(holdings.map(quoteKey).filter((k): k is string => k !== null));
       if (keys.size === 0) return;
-      const anyUsdCandidate = [...keys].some((k) => k.startsWith('yahoo:'));
-      if (anyUsdCandidate) keys.add(USD_BRIDGE);
 
       const now = Date.now();
       const cached = new Map((await store.quoteCacheAll()).map((q) => [q.key, q]));
@@ -99,6 +109,8 @@ export function useQuoteRefresh(): void {
 export interface DegiroImportResult {
   holdings: number;
   lots: number;
+  /** entries the file gives no currency for, or another than their holding's */
+  skipped: number;
 }
 
 export interface PortfolioOps {
@@ -112,42 +124,62 @@ export interface PortfolioOps {
 export function usePortfolioOps(): PortfolioOps {
   const { store, repo, spaceId } = useData();
 
-  const upsertHolding = async (parsed: { key: string; name: string; isin?: string; assetClass: HoldingRow['assetClass'] }): Promise<number> => {
-    if (await store.get('holding', parsed.key)) return 0;
+  // a holding kept already is never rewritten: its lots are in its currency, whatever a later file states
+  const upsertHolding = async (parsed: ParsedHolding): Promise<{ added: number; currency: string | null }> => {
+    const kept = await store.get('holding', parsed.key);
+    if (kept) return { added: 0, currency: kept.currency };
+    if (parsed.currency === null) return { added: 0, currency: null };
     await repo.upsert('holding', spaceId, parsed.key, {
       name: parsed.name,
       isin: parsed.isin,
       assetClass: parsed.assetClass,
-      currency: 'EUR',
+      currency: parsed.currency,
       priceSource: 'manual',
     });
-    return 1;
+    return { added: 1, currency: parsed.currency };
   };
 
   const importTransactionsFile = async (text: string): Promise<DegiroImportResult> => {
     const { holdings, lots } = parseDegiroTransactions(text);
     let holdingCount = 0;
     let lotCount = 0;
-    for (const parsed of holdings) holdingCount += await upsertHolding(parsed);
+    let skipped = 0;
+    const currencyOf = new Map<string, string | null>();
+    for (const parsed of holdings) {
+      const { added, currency } = await upsertHolding(parsed);
+      holdingCount += added;
+      currencyOf.set(parsed.key, currency);
+    }
     for (const parsed of lots) {
       if (await store.get('lot', parsed.key)) continue;
+      const totalCents = parsed.amount.cents;
+      if (totalCents === null || parsed.amount.currency !== currencyOf.get(parsed.holdingKey)) {
+        skipped += 1;
+        continue;
+      }
       await repo.upsert('lot', spaceId, parsed.key, {
         holdingId: parsed.holdingKey,
         kind: parsed.kind,
         date: parsed.date,
         quantity: parsed.quantity,
-        totalCents: parsed.totalCents,
+        totalCents,
       });
       lotCount += 1;
     }
-    return { holdings: holdingCount, lots: lotCount };
+    return { holdings: holdingCount, lots: lotCount, skipped };
   };
 
   const importPortfolioFile = async (text: string): Promise<DegiroImportResult> => {
     let holdingCount = 0;
     let lotCount = 0;
+    let skipped = 0;
     for (const parsed of parseDegiroPortfolio(text)) {
-      holdingCount += await upsertHolding(parsed);
+      const { added, currency } = await upsertHolding(parsed);
+      holdingCount += added;
+      if (currency === null) {
+        skipped += 1;
+        continue;
+      }
       // a position without transaction history opens at unknown cost
       const openKey = `deg:open:${parsed.key}`;
       const hasLots = (await store.bySpace('lot', spaceId)).some(
@@ -157,23 +189,24 @@ export function usePortfolioOps(): PortfolioOps {
         await repo.upsert('lot', spaceId, openKey, {
           holdingId: parsed.key,
           kind: 'buy',
-          date: new Date().toISOString().slice(0, 10),
+          date: localToday(),
           quantity: parsed.quantity,
           totalCents: 0,
         });
         lotCount += 1;
       }
     }
-    return { holdings: holdingCount, lots: lotCount };
+    return { holdings: holdingCount, lots: lotCount, skipped };
   };
 
   const importDegiro = async (files: readonly { name: string; text: string }[]): Promise<DegiroImportResult> => {
-    const total: DegiroImportResult = { holdings: 0, lots: 0 };
+    const total: DegiroImportResult = { holdings: 0, lots: 0, skipped: 0 };
     for (const file of files) {
       const isTransactions = /datum,tijd|date,time/i.test(file.text.slice(0, 200)) || /transaction/i.test(file.name);
       const result = isTransactions ? await importTransactionsFile(file.text) : await importPortfolioFile(file.text);
       total.holdings += result.holdings;
       total.lots += result.lots;
+      total.skipped += result.skipped;
     }
     return total;
   };

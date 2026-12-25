@@ -128,6 +128,17 @@ public class FcmPushSenderTests
     private static (string Title, string Body) Text(string payload, string lang = "en") =>
         FcmTexts.Build(JsonDocument.Parse(payload).RootElement, lang)!.Value;
 
+    [Theory]
+    [InlineData("JPY", "you get 1250 JPY")]
+    [InlineData("EUR", "you get 12.50 EUR")]
+    [InlineData("KWD", "you get 1.250 KWD")]
+    public void A_split_amount_is_written_with_the_decimals_of_the_splits_currency(string currency, string said)
+    {
+        var (_, body) = Text($$"""{"type":"split","kind":"settled","splitName":"Made-up trip","cents":1250,"currency":"{{currency}}"}""");
+
+        Assert.Equal($"\"Made-up trip\" is settled: {said}", body);
+    }
+
     [Fact]
     public void A_notification_about_one_space_is_titled_with_its_name()
     {

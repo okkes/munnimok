@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Munni.Api.Social;
+using Munni.Currency;
 
 namespace Munni.Api.Push;
 
@@ -161,7 +162,8 @@ public static class FcmTexts
         if (kind == "settled") kind = cents switch { > 0 => SettledGet, < 0 => SettledPay, _ => SettledEven };
         var texts = Split.GetValueOrDefault(lang) ?? Split["en"];
         if (!texts.TryGetValue(kind, out var template)) return null;
-        var amount = $"{(Math.Abs(cents) / 100m).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} {Str("currency", "")}".Trim();
+        var currency = Str("currency", "");
+        var amount = $"{CurrencyMinorUnits.ToMajor(Math.Abs(cents), currency).ToString("F" + CurrencyMinorUnits.Of(currency), System.Globalization.CultureInfo.InvariantCulture)} {currency}".Trim();
         return template.Replace(NameSlot, Str(FromNameField, someone)).Replace("{split}", Str("splitName", "")).Replace("{amount}", amount);
     }
 

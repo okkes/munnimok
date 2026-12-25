@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { localAwareFetch } from './insecure-fetch.mjs';
+import { setEnvSecret } from './secrets.mjs';
 import { loadStack } from './stack.mjs';
 
 // every environment runs its own Logto, reached through the machine credential its first deploy seeded
@@ -32,6 +33,18 @@ async function api(logtoUrl, token, path, init = {}, fetchImpl = localAwareFetch
   const text = await res.text();
   if (!text.trim()) return null;
   try { return JSON.parse(text); } catch { return text; }
+}
+
+const PAGE_SIZE = 100;
+
+/** Logto answers one page per call: people and role members can outgrow it */
+async function everyPage(call, path) {
+  const rows = [];
+  for (let page = 1; ; page += 1) {
+    const batch = await call(`${path}?page=${page}&page_size=${PAGE_SIZE}`);
+    rows.push(...batch);
+    if (batch.length < PAGE_SIZE) return rows;
+  }
 }
 
 async function client(stack, { m2mId, m2mSecret }, fetchImpl = localAwareFetch) {
@@ -136,10 +149,10 @@ export async function ensureAdminRole(stack, creds, { fetchImpl = localAwareFetc
 
 export async function listUsers(stack, creds, { fetchImpl = localAwareFetch } = {}) {
   const call = await client(stack, creds, fetchImpl);
-  const users = await call('/users?page_size=100');
+  const users = await everyPage(call, '/users');
   const roles = await call('/roles?page_size=100');
   const role = roles.find((r) => r.name === ADMIN_ROLE);
-  const admins = new Set(role ? (await call(`/roles/${role.id}/users?page_size=100`)).map((u) => u.id) : []);
+  const admins = new Set(role ? (await everyPage(call, `/roles/${role.id}/users`)).map((u) => u.id) : []);
   // Logto's timestamps are epoch milliseconds — handed on as ISO strings, the shape every other date on the page has
   return users.map((u) => ({ id: u.id, username: u.username ?? null, name: u.name ?? null, email: u.primaryEmail ?? null, avatar: u.avatar ?? null, admin: admins.has(u.id), lastSignInAt: u.lastSignInAt ? new Date(u.lastSignInAt).toISOString() : null }));
 }
@@ -147,7 +160,7 @@ export async function listUsers(stack, creds, { fetchImpl = localAwareFetch } = 
 export async function setAdmin(stack, creds, userId, on, { fetchImpl = localAwareFetch } = {}) {
   const { roleId } = await ensureAdminRole(stack, creds, { fetchImpl });
   const call = await client(stack, creds, fetchImpl);
-  const members = await call(`/roles/${roleId}/users?page_size=100`);
+  const members = await everyPage(call, `/roles/${roleId}/users`);
   const has = members.some((u) => u.id === userId);
   if (on && !has) await call(`/roles/${roleId}/users`, { method: 'POST', body: JSON.stringify({ userIds: [userId] }) });
   if (!on && has) await call(`/roles/${roleId}/users/${userId}`, { method: 'DELETE' });
@@ -369,8 +382,8 @@ export function writeBackConnector(stack, access) {
   const env = stack.githubEnvironment;
   const appId = credential('CONNECTOR_M2M_APP_ID', access.appId);
   const secret = credential('CONNECTOR_M2M_APP_SECRET', access.secret);
-  execFileSync('gh', ['secret', 'set', 'CONNECTOR_M2M_APP_ID', '--env', env, '--body', appId]);
-  execFileSync('gh', ['secret', 'set', 'CONNECTOR_M2M_APP_SECRET', '--env', env, '--body', secret]);
+  setEnvSecret(env, 'CONNECTOR_M2M_APP_ID', appId);
+  setEnvSecret(env, 'CONNECTOR_M2M_APP_SECRET', secret);
 }
 
 export function writeBack(stack, apps) {
@@ -387,8 +400,8 @@ export function writeBack(stack, apps) {
   setVar('NATIVE_PUBLIC_ORIGIN', stack.urls.web);
   setVar('NATIVE_LOGTO_ENDPOINT', stack.urls.logto);
   setVar('NATIVE_LOGTO_RESOURCE', stack.urls.api);
-  execFileSync('gh', ['secret', 'set', 'LOGTO_M2M_APP_ID', '--env', env, '--body', m2mId]);
-  execFileSync('gh', ['secret', 'set', 'LOGTO_M2M_APP_SECRET', '--env', env, '--body', m2mSecret]);
+  setEnvSecret(env, 'LOGTO_M2M_APP_ID', m2mId);
+  setEnvSecret(env, 'LOGTO_M2M_APP_SECRET', m2mSecret);
 }
 
 export async function claimConsole(stack, { adminId, adminSecret }, { fetchImpl = localAwareFetch, password = null } = {}) {

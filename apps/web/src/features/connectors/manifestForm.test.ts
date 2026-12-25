@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   TERMINAL_STATES,
-  actionKey,
-  allFields,
   appProvidedConfig,
   callbackSchemeOf,
   connectableHere,
@@ -18,6 +16,9 @@ import {
   validateValues,
 } from './manifestForm';
 import { manifestOf } from '@/test/connectorFixtures';
+import type { ProviderManifest } from './types';
+
+const allFields = (manifest: ProviderManifest) => formSteps(manifest).flatMap((s) => s.fields);
 
 describe('manifestForm — a manifest becomes a form', () => {
   it('turns the steps into form steps, the non-secret config leading', () => {
@@ -42,8 +43,6 @@ describe('manifestForm — a manifest becomes a form', () => {
     expect(errorKey('no_such_code')).toBe('connect.error.internal');
     expect(errorKey('rate_limited')).toBe('connect.error.rate_limited');
     expect(progressKey('downloading')).toBe('connect.progress.downloading');
-    expect(actionKey('none')).toBeNull();
-    expect(actionKey('start_your_agent')).toBe('connect.action.start_your_agent');
   });
 
   it('validates required fields and the manifest pattern, tolerating a pattern the browser cannot compile', () => {

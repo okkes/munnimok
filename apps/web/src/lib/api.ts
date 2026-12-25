@@ -70,6 +70,18 @@ async function noteSessionRefused(): Promise<void> {
   void attemptSilentReentry(() => oidcSignIn(callbackUri()).then(() => undefined)).catch(() => undefined);
 }
 
+// a stalled connection (a captive portal, a proxy that never answers) left a screen waiting for good. Generous: the
+// API waits up to a minute on a connector, and a receipt photo read takes its time
+export const API_REQUEST_LIMIT_MS = 90_000;
+
+function withinLimit(own: AbortSignal | null | undefined, limitMs: number | null): AbortSignal | undefined {
+  if (limitMs === null || typeof AbortSignal.timeout !== 'function') return own ?? undefined;
+  const limit = AbortSignal.timeout(limitMs);
+  if (!own) return limit;
+  // a WebKit without AbortSignal.any keeps the caller's own signal
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any([own, limit]) : own;
+}
+
 export async function apiFetch(
   path: string,
   init: RequestInit = {},
@@ -78,6 +90,8 @@ export async function apiFetch(
     expectStatuses?: readonly number[];
     /** the relay speaks for a PARTY: its 401 is the party's lapsed login, never munni's session: no retry, no expiry mark */
     partyAuth?: boolean;
+    /** null for a response that stays open on purpose (a stream): the limit would cut its body */
+    limitMs?: number | null;
   },
 ): Promise<Response> {
   assertNetworkAllowed();
@@ -102,7 +116,8 @@ export async function apiFetch(
         if (token) headers.set('Authorization', `Bearer ${token}`);
       }
     }
-    return fetch(`${config.apiUrl}${path}`, { ...init, headers });
+    const signal = withinLimit(init.signal, opts?.limitMs === undefined ? API_REQUEST_LIMIT_MS : opts.limitMs);
+    return fetch(`${config.apiUrl}${path}`, { ...init, headers, signal });
   };
   let response = await attempt();
   await noticeDeviceRevoked(response);
@@ -115,8 +130,9 @@ export async function apiFetch(
   // #186: unexpected answers reach GlitchTip from here; 401/403/410 have own handlers, plain 4xx are the caller's business
   // 500 and 409 are "should not happen"; 502/503/504 are a gateway's or restart's answer, left to the callers' retry UI
   if ((response.status === 500 || response.status === 409) && !opts?.expectStatuses?.includes(response.status)) {
-    const { reportWarning } = await import('@/lib/report');
-    reportWarning('api', `apiFetch ${init.method ?? 'GET'} ${path} -> ${response.status}`, { status: response.status });
+    const [{ reportWarning }, { scrubUrl }] = await Promise.all([import('@/lib/report'), import('@/lib/perf')]);
+    // the route only: a query or an id would carry what a person typed or owns, and split one fault into many issues
+    reportWarning('api', `apiFetch ${init.method ?? 'GET'} ${scrubUrl(path)} -> ${response.status}`, { status: response.status });
   }
   return response;
 }
@@ -134,6 +150,8 @@ export interface ApiCapabilities {
   receiptAiCatalog?: string;
   /** sign-up is closed: accounts come from invitation links (Logto's magic link, /invite) */
   inviteOnly?: boolean;
+  /** the connector relay is mapped; false: every `/connectors` address answers "not found" */
+  connectors?: boolean;
 }
 
 let capabilities: ApiCapabilities | null = null;
@@ -151,13 +169,18 @@ export const getProtocolIssue = (): ProtocolIssue | null => (refusedAsOutdated ?
 /** false until /health has answered: an empty answer from getApiCapabilities then means "could not ask", not "offers nothing" */
 export const apiCapabilitiesKnown = (): boolean => capabilities !== null;
 
+// the start of the app must not hang on a server that is away; a sync round gets what each of its requests gets,
+// or a slow line ends every round at this question while the sync itself would have gone through
+const START_HEALTH_LIMIT_MS = 3000;
+const ROUND_HEALTH_LIMIT_MS = 30_000;
+
 /** null: the question got no answer, and nothing is cached — the next caller asks again */
-async function askHealth(): Promise<ApiCapabilities | null> {
+async function askHealth(limitMs = START_HEALTH_LIMIT_MS): Promise<ApiCapabilities | null> {
   const identity = readSessionIdentity();
   // offline identities ask no server anything, and nothing is kept in case a user signs in later
   if (identity && identity.kind !== 'user') return null;
   try {
-    const res = await fetch(`${config.apiUrl}/health`, { signal: AbortSignal.timeout(3000) });
+    const res = await fetch(`${config.apiUrl}/health`, { signal: AbortSignal.timeout(limitMs) });
     const body = (await res.json()) as {
       capabilities?: ApiCapabilities;
       protocol: number;
@@ -181,5 +204,5 @@ export async function getApiCapabilities(): Promise<ApiCapabilities> {
 export async function refreshApiCapabilities(): Promise<ApiCapabilities | null> {
   capabilities = null;
   protocolIssue = null;
-  return askHealth();
+  return askHealth(ROUND_HEALTH_LIMIT_MS);
 }

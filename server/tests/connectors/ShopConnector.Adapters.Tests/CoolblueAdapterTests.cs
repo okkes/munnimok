@@ -9,7 +9,6 @@ using Connector.Kit.Manifests;
 using Connector.Kit.Normalization;
 using Connector.Kit.Security;
 using ShopConnector.Adapters.Coolblue;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Support;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
@@ -601,8 +600,8 @@ public sealed class CoolblueAdapterTests
         Assert.Equal(
             new DateTimeOffset(2025, 12, 15, 0, 0, 0, TimeSpan.FromHours(1)), fridge.PurchasedAt);
 
-        Assert.Equal(46_300L, fridge.Total.Value);
-        Assert.Equal("EUR", fridge.Total.Currency);
+        Assert.Equal(46_300L, fridge.Total?.Value);
+        Assert.Equal("EUR", fridge.Total?.Currency);
 
         // no items, so no reconciliation claim: the page itemises 399 of 463 and does not say what the rest is
         Assert.Empty(fridge.Items);
@@ -680,12 +679,64 @@ public sealed class CoolblueAdapterTests
 
         var result = await Adapter().FetchAsync(ctx, Receipts(), CancellationToken.None);
 
-        Assert.Equal(["80000001", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        // the list still proves the purchase: the order is in the pass without a total or lines, and the pass is partial
+        Assert.Equal(["80000001", "80000002", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        var unpriced = result.Receipts[1];
+        Assert.Null(unpriced.Total);
+        Assert.Equal("EUR", unpriced.Currency);
+        Assert.Empty(unpriced.Items);
         Assert.False(result.Complete);
 
         Assert.Contains(ctx.Notes, n =>
             n.Contains("80000002", StringComparison.Ordinal)
             && n.Contains("Ordernummer", StringComparison.Ordinal));
+    }
+
+    // one order's own page without a total is an odd page: the order is kept with its lines, its total missing
+    [Fact]
+    public async Task An_order_whose_page_states_no_total_is_kept_without_one()
+    {
+        var handler = new StubHttpHandler((request, _) => request.Path switch
+        {
+            "/mijn-coolblue-account/orderoverzicht" => Stub.Page(Overview),
+            "/mijn-coolblue-account/orderoverzicht/80000002" => Stub.Page(
+                DetailsFor("80000002").Replace("Totaalbedrag", "Bedrag", StringComparison.Ordinal)),
+            var p when p.Contains("orderoverzicht/", StringComparison.Ordinal) => Stub.Page(DetailsFor(Order(p))),
+            _ => Stub.Page(Empty),
+        });
+
+        using var ctx = Fetching(handler);
+
+        var result = await Adapter().FetchAsync(ctx, Receipts(items: true), CancellationToken.None);
+
+        Assert.Equal(["80000001", "80000002", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        Assert.Null(result.Receipts[1].Total);
+        Assert.NotEmpty(result.Receipts[1].Items);
+        Assert.DoesNotContain(result.Receipts[1].Items, item => item.Kind == ReceiptLineKind.Unattributed);
+        Assert.Equal(46_300L, result.Receipts[0].Total?.Value);
+        Assert.True(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("80000002", StringComparison.Ordinal));
+    }
+
+    // the label moved: every remaining page would answer alike, so the second one in a row ends the run
+    [Fact]
+    public async Task Order_pages_that_state_no_total_one_after_another_are_a_shape_change()
+    {
+        var handler = new StubHttpHandler((request, _) => request.Path switch
+        {
+            "/mijn-coolblue-account/orderoverzicht" => Stub.Page(Overview),
+            var p when p.Contains("orderoverzicht/", StringComparison.Ordinal) => Stub.Page(
+                DetailsFor(Order(p)).Replace("Totaalbedrag", "Bedrag", StringComparison.Ordinal)),
+            _ => Stub.Page(Empty),
+        });
+
+        using var ctx = Fetching(handler);
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(
+            () => Adapter().FetchAsync(ctx, Receipts(), CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Equal(2, handler.Requests.Count(r => r.Path.Contains("orderoverzicht/", StringComparison.Ordinal)));
     }
 
     [Theory]
@@ -717,7 +768,8 @@ public sealed class CoolblueAdapterTests
 
         var result = await Adapter().FetchAsync(ctx, Receipts(), CancellationToken.None);
 
-        Assert.Equal(["80000001", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        Assert.Equal(["80000001", "80000002", "80000003"], result.Receipts.Select(r => r.ExternalId));
+        Assert.Null(result.Receipts[1].Total);
         Assert.False(result.Complete);
         Assert.Contains(ctx.Notes, n => n.Contains("80000002", StringComparison.Ordinal));
     }
@@ -808,7 +860,7 @@ public sealed class CoolblueAdapterTests
 
         var product = receipt.Items[0];
         Assert.Equal("Testmerk Koelkast RB100", product.Name);
-        Assert.Equal(39_900L, product.Total.Value);
+        Assert.Equal(39_900L, product.Total?.Value);
         Assert.Equal(ReceiptLineKind.Product, product.Kind);
 
         // quantity 1: this page writes "3x" when it sells three, so nothing before the name means one
@@ -824,12 +876,13 @@ public sealed class CoolblueAdapterTests
         // the remainder is derived and named by a copy KEY: the connector may not invent prose in anybody's language
         var remainder = receipt.Items[1];
         Assert.Equal(ReceiptLineKind.Unattributed, remainder.Kind);
-        Assert.Equal(6_400L, remainder.Total.Value);
+        Assert.Equal(6_400L, remainder.Total?.Value);
         Assert.Equal("receipt.line.unattributed", remainder.Name);
         Assert.Null(remainder.ProductId);
 
-        Assert.True(receipt.Reconciled);
-        Assert.Equal(46_300L, receipt.Total.Value);
+        // the remainder is an estimate: the lines Coolblue listed did not add up to what it charged
+        Assert.False(receipt.Reconciled);
+        Assert.Equal(46_300L, receipt.Total?.Value);
 
         // the total stays Coolblue's own figure: what a bank transaction is matched against
         Assert.False(receipt.TotalIsDerived);
@@ -856,7 +909,7 @@ public sealed class CoolblueAdapterTests
         var item = Assert.Single(receipt.Items);
 
         Assert.Equal(ReceiptLineKind.Product, item.Kind);
-        Assert.Equal(46_300L, item.Total.Value);
+        Assert.Equal(46_300L, item.Total?.Value);
         Assert.True(receipt.Reconciled);
     }
 
@@ -886,8 +939,8 @@ public sealed class CoolblueAdapterTests
         var product = result.Receipts[0].Items[0];
 
         Assert.Equal(3m, product.Quantity);
-        Assert.Equal(40_497L, product.Total.Value);
-        Assert.NotEqual(121_491L, product.Total.Value);
+        Assert.Equal(40_497L, product.Total?.Value);
+        Assert.NotEqual(121_491L, product.Total?.Value);
 
         // unit price not invented even where the arithmetic would work
         Assert.Null(product.UnitPrice);
@@ -1120,7 +1173,7 @@ public sealed class CoolblueAdapterTests
         };
 
     // the cookie list is awkward on purpose: the session cookie has a NEGATIVE expiry and must not be filtered as expired.
-    // a genuinely stale one and another domain's must not travel
+    // a genuinely stale one, another domain's and one the sign-in host keeps to itself must not travel
     private static FakeJobContext Fetching(HttpMessageHandler handler) =>
         new(handler)
         {
@@ -1133,7 +1186,8 @@ public sealed class CoolblueAdapterTests
                     {"cookies":[
                       {"name":"Coolblue-Session","value":"session-fixture","domain":".coolblue.nl","expires":-1},
                       {"name":"stale","value":"x","domain":".coolblue.nl","expires":1},
-                      {"name":"elsewhere","value":"x","domain":".example.test"}
+                      {"name":"elsewhere","value":"x","domain":".example.test"},
+                      {"name":"sign-in-host","value":"x","domain":"accounts.coolblue.nl","expires":-1}
                     ]}
                     """,
             },

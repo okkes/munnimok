@@ -131,6 +131,10 @@ describe('amount range (user 2026-10-06)', () => {
     expect(filterTxs(txs, { minCents: 2000, maxCents: 5000 }).map((t) => t.amountCents)).toEqual([-2500, 4000]);
     expect(filterTxs(txs, { minCents: 2500, maxCents: 2500 })).toHaveLength(1);
     expect(hasActiveFilter({ minCents: 0 })).toBe(true);
+    // typed as 10 and 50 in a euro space: a yen and a dinar row are held against the number they show
+    const mixed = [tx({ id: 'yen', amountCents: -30, currency: 'JPY' }), tx({ id: 'yen-big', amountCents: -3_000, currency: 'JPY' }), tx({ id: 'dinar', amountCents: -30_000, currency: 'KWD' }), tx({ id: 'dinar-small', amountCents: -3_000, currency: 'KWD' }), tx({ id: 'euro', amountCents: -3_000, currency: 'EUR' })];
+    expect(filterTxs(mixed, { minCents: 1_000, maxCents: 5_000, boundsCurrency: 'EUR' }).map((t) => t.id)).toEqual(['yen', 'dinar', 'euro']);
+    expect(filterTxs(mixed, { minCents: 30, maxCents: 30, boundsCurrency: 'JPY' }).map((t) => t.id)).toEqual(['yen', 'dinar', 'euro']);
     expect(hasActiveFilter({ maxCents: 100 })).toBe(true);
     expect(hasActiveFilter({})).toBe(false);
   });

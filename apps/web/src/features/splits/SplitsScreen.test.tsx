@@ -384,6 +384,66 @@ describe('Splits', () => {
     check.close();
   }, 20_000);
 
+  it('a transaction is found by its amount written in its own currency’s decimals', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed'), { trackOutbox: false });
+    await repo.upsert('space', 's-user', 's-user', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 's-user', 'acc-card', { name: 'Card', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    const tx = (id: string, merchant: string, currency: string) =>
+      repo.upsert('transaction', 's-user', id, { accountId: 'acc-card', date: '2026-11-08', amountCents: -1234, currency, merchant, needsReview: 0 } as never);
+    await tx('tx-yen', 'Ramen bar', 'JPY');
+    await tx('tx-euro', 'Bakery', 'EUR');
+    await tx('tx-dinar', 'Spice market', 'KWD');
+    db.close();
+
+    const { api } = server();
+    renderAppAsUser(`/splits/${ID}`, { api });
+    fireEvent.click(await screen.findByTestId('split-add-entry'));
+    fireEvent.click(await screen.findByTestId('split-add-from-tx'));
+    await screen.findByTestId('split-tx-tx-dinar');
+    const found = () => ['tx-yen', 'tx-euro', 'tx-dinar'].filter((id) => screen.queryByTestId(`split-tx-${id}`));
+    type('split-tx-search', '1234');
+    await waitFor(() => expect(found()).toEqual(['tx-yen']));
+    type('split-tx-search', '12,34');
+    await waitFor(() => expect(found()).toEqual(['tx-euro']));
+    type('split-tx-search', '1.234');
+    await waitFor(() => expect(found()).toEqual(['tx-dinar']));
+  }, 20_000);
+
+  it('a save tried again after an answer that never came is the same payment and the same expense: one id per draft', async () => {
+    const { api } = server();
+    const bodies: { id: string }[] = [];
+    const lostOnce = (body: unknown) => {
+      bodies.push(body as { id: string });
+      return bodies.length % 2 === 1 ? new Response('{}', { status: 503 }) : { id: (body as { id: string }).id };
+    };
+    renderAppAsUser(`/splits/${ID}`, { api: { ...api, [`POST /splits/${ID}/entries`]: lostOnce } });
+    fireEvent.click(await screen.findByTestId('split-settle'));
+    await screen.findByTestId('split-payment-sheet');
+    fireEvent.click(screen.getByTestId('split-payment-save'));
+    await waitFor(() => expect(bodies.length).toBeGreaterThan(0));
+    await waitFor(() => expect((screen.getByTestId('split-payment-save') as HTMLButtonElement).disabled).toBe(false));
+    const first = bodies.length;
+    fireEvent.click(screen.getByTestId('split-payment-save'));
+    await waitFor(() => expect(bodies.length).toBeGreaterThan(first));
+    expect(new Set(bodies.map((b) => b.id)).size).toBe(1);
+
+    cleanup();
+    bodies.length = 0;
+    renderAppAsUser(`/splits/${ID}`, { api: { ...api, [`POST /splits/${ID}/entries`]: lostOnce } });
+    fireEvent.click(await screen.findByTestId('split-add-entry'));
+    fireEvent.click(await screen.findByTestId('split-add-manual'));
+    await screen.findByTestId('splitentry-form');
+    type('split-entry-desc', 'Taxi');
+    type('split-entry-amount', '24,00');
+    fireEvent.click(screen.getByTestId('split-entry-save'));
+    await screen.findByTestId('splitentry-failed');
+    const before = bodies.length;
+    fireEvent.click(screen.getByTestId('split-entry-save'));
+    await waitFor(() => expect(bodies.length).toBeGreaterThan(before));
+    expect(new Set(bodies.map((b) => b.id)).size).toBe(1);
+  }, 20_000);
+
   it('a payment between two members is recorded from what settling would ask, or from scratch', async () => {
     const { api, sent } = server();
     renderAppAsUser(`/splits/${ID}`, { api });
@@ -521,6 +581,32 @@ describe('Splits', () => {
     await screen.findByTestId('screen-splits');
     expect(sent('leave')).toHaveLength(1);
   }, 25_000);
+
+  it('an action that did not go through says so, and leaving stays on the split until the server has let the person go', async () => {
+    const { api } = server({ split: { role: 'contributor' }, members: [member(ME, 'Me'), member(ANNA, 'Anna', 'owner')], requests: null, friendInvites: null });
+    let down = true;
+    const leaves: number[] = [];
+    renderAppAsUser(`/splits/${ID}`, {
+      api: {
+        ...api,
+        [`POST /splits/${ID}/leave`]: (body) => {
+          leaves.push(1);
+          return down ? new Response('{}', { status: 503 }) : api[`POST /splits/${ID}/leave`](body, new URL('http://x'));
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId('split-leave'));
+    fireEvent.click(await screen.findByTestId('split-ask-confirm'));
+    expect((await screen.findByTestId('split-action-failed')).textContent).toContain('did not go through');
+    expect(screen.getByTestId('screen-split-detail')).toBeTruthy();
+    expect(screen.queryByTestId('screen-splits')).toBeNull();
+
+    down = false;
+    fireEvent.click(screen.getByTestId('split-leave'));
+    fireEvent.click(await screen.findByTestId('split-ask-confirm'));
+    await screen.findByTestId('screen-splits');
+    expect(leaves.length).toBeGreaterThanOrEqual(2);
+  }, 20_000);
 
   it('a contributor sees the split and its people but none of an owner’s doors; taken out, the split leaves the list and its page says it is gone', async () => {
     const { api, state } = server({ split: { role: 'contributor' }, members: [member(ME, 'Me'), member(ANNA, 'Anna', 'owner')], requests: null, friendInvites: null });
@@ -1126,7 +1212,7 @@ describe('Splits: entering an expense', () => {
 
   it('another currency keeps what was paid there next to what it counts as; a receipt photo rides along', async () => {
     const { api, sent } = server();
-    renderAppAsUser(`/splits/${ID}`, { api: { ...api, 'GET /rates': () => ({ date: '2026-11-10', base: 'EUR', rates: { EUR: 1, CHF: 0.5 } }) } });
+    renderAppAsUser(`/splits/${ID}`, { api: { ...api, 'GET /rates/range': () => ({ source: 'ECB', base: 'EUR', days: [{ date: '2026-11-10', rates: { CHF: '0.5' } }] }) } });
     fireEvent.click(await screen.findByTestId('split-add-entry'));
     fireEvent.click(await screen.findByTestId('split-add-manual'));
     type('split-entry-desc', 'Raclette');
@@ -1145,5 +1231,29 @@ describe('Splits: entering an expense', () => {
     await waitFor(() => expect(sent('entry')).toHaveLength(1));
     expect(sent('entry')[0]).toMatchObject({ amountCents: 10_135, originalCurrency: 'CHF', originalCents: 5000, receipt: 'data:image/jpeg;base64,ZmFrZQ==' });
     await waitFor(() => expect(text('split-entries')).toMatch(/Raclette.*CHF.*€101\.35/));
+  }, 15_000);
+
+  it('an expense in another currency that is opened again keeps what it counts as, until what was paid there changes', async () => {
+    const rates = vi.fn(() => ({ source: 'ECB', base: 'EUR', days: [{ date: '2026-11-10', rates: { CHF: '0.5' } }] }));
+    const changed: unknown[] = [];
+    const { api } = server({ entries: [entry('e-souvenirs', 'Souvenirs', 5120, ME, [[ME, 2560], [ANNA, 2560]], { originalCurrency: 'CHF', originalCents: 4900 })] });
+    renderAppAsUser(`/splits/${ID}`, { api: { ...api, 'GET /rates/range': rates, [`PUT /splits/${ID}/entries/e-souvenirs`]: (body) => void changed.push(body) } });
+    const counts = () => (screen.getByTestId('split-entry-amount') as HTMLInputElement).value;
+
+    fireEvent.click(await screen.findByTestId('split-entry-open-e-souvenirs'));
+    await screen.findByTestId('splitentry-form');
+    // nothing happens is the point: a rate asked for would be the conversion on its way
+    await waitFor(() => expect(rates).toHaveBeenCalled(), { timeout: 500 }).catch(() => undefined);
+    expect(rates).not.toHaveBeenCalled();
+    expect(counts()).toBe('51,20');
+    type('split-entry-desc', 'Souvenirs, Bern');
+    fireEvent.click(screen.getByTestId('split-entry-save'));
+    await waitFor(() => expect(changed).toHaveLength(1));
+    expect(changed[0]).toMatchObject({ description: 'Souvenirs, Bern', amountCents: 5120, originalCurrency: 'CHF', originalCents: 4900 });
+
+    fireEvent.click(await screen.findByTestId('split-entry-open-e-souvenirs'));
+    await screen.findByTestId('splitentry-form');
+    type('splitentry-foreign-amount', '50,00');
+    await waitFor(() => expect(counts()).toBe('100,00'));
   }, 15_000);
 });

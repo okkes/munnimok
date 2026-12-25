@@ -9,7 +9,6 @@ using Connector.Kit.Manifests;
 using Connector.Kit.Security;
 using Microsoft.Playwright;
 using ShopConnector.Adapters.Bol;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Support;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
@@ -721,6 +720,43 @@ public sealed class BolAdapterTests
         Assert.Contains(ctx.Notes, n => n.Contains("partial page", StringComparison.Ordinal) && n.Contains("errors=1", StringComparison.Ordinal));
     }
 
+    // bol states no order total: a line without a price is kept with its price missing, and the summed total is then
+    // missing too, never a zero and never a sum that leaves the line out
+    [Fact]
+    public async Task A_line_without_a_price_is_kept_and_leaves_the_summed_total_missing()
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(FixtureCatalog.Read("bol/orders-graphql.json"))!;
+        var orders = node["data"]!["me"]!["orders"]!;
+        orders[0]!["items"]![0]!["offerInformation"]!["listPrice"] = null;
+        orders[1]!["items"]![1]!["offerInformation"]!["listPrice"] = null;
+        var page = node.ToJsonString();
+        var handler = new StubHttpHandler((_, _) => Stub.Json(page));
+        using var ctx = FetchContext(handler);
+
+        var result = await Adapter().FetchAsync(ctx, Requests.Receipts(), CancellationToken.None);
+
+        Assert.Equal(2, result.Receipts.Count);
+        Assert.All(result.Receipts, r => Assert.Equal(((Connector.Kit.Normalization.Money?)null, "EUR", (bool?)null), (r.Total, r.Currency, r.Reconciled)));
+        Assert.All(result.Receipts, r => Assert.Single(r.Items, i => i.Total is null));
+        Assert.True(result.Complete);
+    }
+
+    [Fact]
+    public async Task An_order_without_a_reference_is_counted_and_leaves_the_pass_partial()
+    {
+        var node = System.Text.Json.Nodes.JsonNode.Parse(FixtureCatalog.Read("bol/orders-graphql.json"))!;
+        node["data"]!["me"]!["orders"]![1]!.AsObject().Remove("reference");
+        var page = node.ToJsonString();
+        var handler = new StubHttpHandler((_, _) => Stub.Json(page));
+        using var ctx = FetchContext(handler);
+
+        var result = await Adapter().FetchAsync(ctx, Requests.Receipts(), CancellationToken.None);
+
+        Assert.Single(result.Receipts);
+        Assert.False(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("1 order(s) without a reference", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_hash_the_sign_in_learned_is_the_one_the_fetch_sends()
     {
@@ -1073,10 +1109,12 @@ public sealed class BolAdapterTests
 
         Assert.NotEmpty(result.Receipts);
         Assert.All(result.Receipts, r => Assert.True(r.TotalIsDerived));
-        Assert.All(result.Receipts, r => Assert.False(r.Reconciled));
+        Assert.All(result.Receipts, r => Assert.Null(r.Reconciled));
+        // a line's total is its list price times its count: worked out where it counts more than one
+        Assert.All(result.Receipts.SelectMany(r => r.Items), i => Assert.Equal(i.Quantity > 1, i.TotalIsDerived));
 
         var order = result.Receipts.Single(r => r.ExternalId == "A000TEST002");
-        Assert.Equal(4248 + 1199, order.Total.Value);
+        Assert.Equal(4248 + 1199, order.Total?.Value);
     }
 
     [Fact]

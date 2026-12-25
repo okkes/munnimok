@@ -13,7 +13,10 @@ internal sealed record JumboOrderSummary
 
     public required DateTimeOffset PurchasedAt { get; init; }
 
-    public required Money Total { get; init; }
+    // null when the row states none or one that cannot be read: the order is still a purchase on a day
+    public Money? Total { get; init; }
+
+    public required string Currency { get; init; }
 
     public string? StoreName { get; init; }
 
@@ -61,11 +64,10 @@ internal static class JumboOrders
             ? MoneyReader.Currency(money, options.Currency)
             : options.Currency;
 
-        // decimal-string euros, declared (see JumboOptions.OrderTotalUnit)
-        var total = MoneyReader.Optional(row, options.OrderTotalUnit, currency,
-                        $"order[{id}].totalToPayMoneyType", "totalToPayMoneyType")
-                    ?? throw ConnectorException.ProviderChanged(
-                        $"{ProviderId}: order '{id}' states no totalToPayMoneyType");
+        // decimal-string euros, declared (see JumboOptions.OrderTotalUnit); a page of orders with none readable
+        // is the caller's to judge
+        var total = MoneyReader.IfReadable(row, options.OrderTotalUnit, options.OrderAmountFormat, currency,
+            $"order[{id}].totalToPayMoneyType", "totalToPayMoneyType");
 
         return new JumboOrderSummary
         {
@@ -74,6 +76,7 @@ internal static class JumboOrders
             PurchasedAt = ReceiptTime.Parse(
                 JsonAccess.StrOf(row, "deliveryDate"), zone, ProviderId, $"order[{id}].deliveryDate"),
             Total = total,
+            Currency = currency,
             StoreName = JsonAccess.StrOf(row, "branchName"),
             Raw = keepRaw ? row.GetRawText() : null,
         };
@@ -96,20 +99,13 @@ internal static class JumboOrders
             var name = LineName(line);
             var field = $"order[{orderId}].item[{name}]";
 
-            var gross = MoneyReader.Optional(line, options.OrderLineUnit, currency,
+            // a price that cannot be read leaves the line's price missing, never a zero and never a dropped line
+            var gross = MoneyReader.IfReadable(line, options.OrderLineUnit, options.OrderAmountFormat, currency,
                 $"{field}.linePriceExDiscount", "linePriceExDiscount");
-            var net = MoneyReader.Optional(line, options.OrderLineUnit, currency,
+            var net = MoneyReader.IfReadable(line, options.OrderLineUnit, options.OrderAmountFormat, currency,
                 $"{field}.linePriceIncDiscount", "linePriceIncDiscount");
 
-            if (gross is null && net is null)
-            {
-                // both price fields gone is the schema moving, not a free product
-                throw ConnectorException.ProviderChanged(
-                    $"{ProviderId}: order '{orderId}' line '{name}' states neither " +
-                    "linePriceExDiscount nor linePriceIncDiscount");
-            }
-
-            var total = gross ?? net!.Value;
+            var total = gross ?? net;
             var quantity = JsonAccess.Quantity(line, "quantity", "orderedQuantity", "pickedQuantity");
             var unitPrice = UnitPrice(line, options, currency, field);
 
@@ -119,15 +115,26 @@ internal static class JumboOrders
                 Quantity = quantity,
                 UnitPrice = unitPrice,
                 Total = total,
-                Discount = Discount(line, total, net),
+                Discount = total is { } listed ? Discount(line, listed, net) : null,
                 // the sku, which the line's product details repeat; lineId restarts at 1 in every order
                 ProductId = ProductIds.Shape(JsonAccess.StrOf(line, "sku")),
-                QuantityUnit = WeightUnit(line, quantity, unitPrice, total),
+                QuantityUnit = total is { } charged ? WeightUnit(line, quantity, unitPrice, charged) : null,
             });
+        }
+
+        if (ChangedDocument.NoneReadable(items, item => item.Total is not null))
+        {
+            // several lines and no price among them is the schema moving, not a basket of unknown prices
+            throw ConnectorException.ProviderChanged(
+                $"{ProviderId}: order '{orderId}' states neither linePriceExDiscount nor linePriceIncDiscount on any line");
         }
 
         AddDeposits(items, order, options, currency, orderId);
         AddSurcharges(items, order, options, currency, orderId);
+
+        // the recorded order states no delivery charge anywhere, a home delivery included: the list's stated total is the
+        // receipt's, so a charge the lines lack shows as an unreconciled receipt rather than being guessed here
+        AddOrderDiscount(items, order, options, currency, orderId);
 
         return new JumboOrderDetail
         {
@@ -155,7 +162,7 @@ internal static class JumboOrders
 
         // pricePerUnit wraps its money one level deeper than everything else
         // in this document: { price: { amount, currency }, unit }.
-        return MoneyReader.Optional(perUnit, options.OrderLineUnit, currency, $"{field}.pricePerUnit", "price");
+        return MoneyReader.IfReadable(perUnit, options.OrderLineUnit, options.OrderAmountFormat, currency, $"{field}.pricePerUnit", "price");
     }
 
     // KG is the only weighed unit a recorded order shows; PIECE and anything unseen stay a count
@@ -181,8 +188,7 @@ internal static class JumboOrders
 
         return new ReceiptDiscount
         {
-            // Negative by contract, whichever sign the provider chose.
-            Amount = new Money(delta > 0 ? -delta : delta, gross.Currency),
+            Amount = DiscountSign.Negative(new Money(delta, gross.Currency)),
             Label = PromotionLabel(line),
         };
     }
@@ -207,21 +213,23 @@ internal static class JumboOrders
             foreach (var deposit in JsonAccess.Array(line, "deposits"))
             {
                 var name = JsonAccess.StrOf(deposit, "description") ?? options.DepositLabel;
-                var unit = MoneyReader.Optional(deposit, options.OrderLineUnit, currency,
+                var unit = MoneyReader.IfReadable(deposit, options.OrderLineUnit, options.OrderAmountFormat, currency,
                     $"order[{orderId}].deposit[{name}].unitPrice", "unitPrice");
-                if (unit is not { } price) continue;
 
                 var quantity = JsonAccess.Quantity(deposit, "quantity") ?? 1m;
+
+                // multiplied: the document states a unit price and a count but no line total. Without a readable unit price
+                // the deposit is kept with its price missing
+                var total = LineTotal.Times(unit, quantity);
 
                 items.Add(new ReceiptItem
                 {
                     Name = name,
+                    Kind = ReceiptLineKind.Deposit,
                     Quantity = quantity,
-                    UnitPrice = price,
-                    // multiplied: the document states a unit price and a count but no line total; rounded away from zero like MoneyParser
-                    Total = new Money(
-                        (long)decimal.Round(price.Value * quantity, 0, MidpointRounding.AwayFromZero),
-                        price.Currency),
+                    UnitPrice = unit,
+                    Total = total,
+                    TotalIsDerived = total is not null,
                 });
             }
         }
@@ -235,13 +243,31 @@ internal static class JumboOrders
             foreach (var surcharge in JsonAccess.Array(line, "surcharges"))
             {
                 var name = JsonAccess.StrOf(surcharge, "type") ?? "surcharge";
-                var value = MoneyReader.Optional(surcharge, options.OrderLineUnit, currency,
+                var value = MoneyReader.IfReadable(surcharge, options.OrderLineUnit, options.OrderAmountFormat, currency,
                     $"order[{orderId}].surcharge[{name}].value", "value");
-                if (value is not { } amount) continue;
 
-                items.Add(new ReceiptItem { Name = name, Total = amount });
+                items.Add(new ReceiptItem { Name = name, Kind = ReceiptLineKind.Fee, Total = value });
             }
         }
+    }
+
+    // totals.orderDiscounts comes off the whole order, beside the per-line gaps itemDiscounts already sums.
+    // One that cannot be read is left out: the receipt then stays unreconciled against the stated total instead of guessed
+    private static void AddOrderDiscount(
+        List<ReceiptItem> items, JsonElement order, JumboOptions options, string currency, string orderId)
+    {
+        if (!JsonAccess.TryProp(order, out var totals, "totals")) return;
+
+        var stated = MoneyReader.IfReadable(totals, options.OrderLineUnit, options.OrderAmountFormat, currency,
+            $"order[{orderId}].totals.orderDiscounts", "orderDiscounts");
+        if (stated is not { Value: not 0 } amount) return;
+
+        items.Add(new ReceiptItem
+        {
+            Name = MessageKeys.OrderDiscountLine,
+            Kind = ReceiptLineKind.Discount,
+            Total = DiscountSign.Negative(amount),
+        });
     }
 }
 
@@ -255,23 +281,5 @@ internal static class JumboReceipts
     };
 
     // mapped onto the four normalized names; null stays null, a guess weakens the consumer's receipt-to-transaction match
-    public static string? Method(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-
-        if (raw.Contains("ideal", StringComparison.OrdinalIgnoreCase)) return "ideal";
-        if (raw.Contains("cash", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("contant", StringComparison.OrdinalIgnoreCase))
-        {
-            return "cash";
-        }
-
-        return raw.Contains("card", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("pin", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("maestro", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("visa", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("mastercard", StringComparison.OrdinalIgnoreCase)
-            ? "card"
-            : "other";
-    }
+    public static string? Method(string? raw) => PaymentWords.MethodOrOther(raw);
 }

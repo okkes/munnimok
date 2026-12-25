@@ -5,6 +5,7 @@ import { useBudgetStatuses } from '@/application/budgets';
 import { localToday } from '@/application/recurring';
 import { budgetDaysLeft, budgetOptsFor } from '@/domain/budgets';
 import type { BudgetStatus, BudgetPeriodOpts } from '@/domain/budgets';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { useQuery } from '@/db/useQuery';
 import { useData } from '@/app/data';
@@ -25,7 +26,8 @@ export function BudgetCard({
 }: Readonly<{ status: BudgetStatus; currency: string; onClick: () => void; opts?: BudgetPeriodOpts }>) {
   const { t } = useLang();
   const { fmt } = useDisplayMoney();
-  const { budget, leftCents, carriedCents, ratio, spentCents, limitCents } = status;
+  const { budget, leftCents, carriedCents, ratio, spentCents, limitCents, estimated } = status;
+  const money = (cents: number) => markEstimated(fmt(cents, currency), estimated);
   const over = ratio > 1;
   const color = budgetColor(ratio);
 
@@ -41,13 +43,13 @@ export function BudgetCard({
           <span className="flex items-baseline justify-between gap-2">
             <span className="truncate text-[15px] font-semibold text-ink">{budget.name}</span>
             <span className="m-num shrink-0 text-[14px] font-semibold" style={{ color }} data-testid={`budget-left-${budget.id}`}>
-              {t(over ? 'budgets.over' : 'budgets.left', { amount: fmt(Math.abs(leftCents), currency) })}
+              {t(over ? 'budgets.over' : 'budgets.left', { amount: money(Math.abs(leftCents)) })}
             </span>
           </span>
           <span className="block text-[11px] text-ink-4" data-testid={`budget-cadence-${budget.id}`}>
             {t(CADENCE_KEYS[budget.every])}
             {` · ${t('budgets.daysLeft', { n: budgetDaysLeft(budget, localToday(), opts) })}`}
-            {carriedCents > 0 && ` · ${t('budgets.carryLine', { amount: fmt(carriedCents, currency) })}`}
+            {carriedCents > 0 && ` · ${t('budgets.carryLine', { amount: money(carriedCents) })}`}
           </span>
         </span>
       </div>
@@ -66,10 +68,11 @@ export function BudgetCard({
       />
       <div className="mt-1.5 flex justify-between text-[11px] text-ink-3">
         <span>
-          <span className="m-num font-semibold text-ink-2">{fmt(spentCents, currency)}</span> {t('budgets.spent')}
+          <span className="m-num font-semibold text-ink-2">{money(spentCents)}</span> {t('budgets.spent')}
         </span>
         <span>{t('budgets.of', { amount: fmt(limitCents, currency) })}</span>
       </div>
+      <NotCountedNote count={status.missing.length} testId={`budget-not-counted-${budget.id}`} className="mt-1" />
     </button>
   );
 }

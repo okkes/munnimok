@@ -34,6 +34,7 @@ import { DuplicateNote, useDuplicateKeeper } from './ReceiptDuplicate';
 import { useFileByReceipt } from './useFileByReceipt';
 import { ReceiptBody, receiptTitle } from './ReceiptBody';
 import { filedLines } from './ReceiptItems';
+import { useReceiptCurrency } from './useReceiptCurrency';
 import type { StorageBackend } from '@/db/backend';
 
 // born: the space's own (a photo taken on a transaction); own: a scan seen without a link here;
@@ -167,7 +168,7 @@ export function ReceiptScreen({
     setOcrState('idle');
   }, [receipt?.id]);
 
-  const currency = receipt?.currency ?? space?.currency ?? 'EUR';
+  const currency = useReceiptCurrency(receipt);
   const back = () => window.history.back();
   const leave = () => {
     if (contextTxId) void navigate({ to: '/transactions/$txId', params: { txId: contextTxId } });
@@ -197,7 +198,7 @@ export function ReceiptScreen({
   const toCategorise = aiReader && readerOwes(receipt, mine, readerVersion, cats);
 
   const readItems = async () => {
-    if (!picture || !receipt) return;
+    if (!picture || !receipt || !currency) return;
     setOcrState('busy');
     try {
       const response = await apiFetch('/ocr/receipt', { method: 'POST', body: JSON.stringify({ image: picture }) });
@@ -206,7 +207,7 @@ export function ReceiptScreen({
         return;
       }
       const { text } = (await response.json()) as { text: string };
-      const items = parseReceiptText(text);
+      const items = parseReceiptText(text, currency);
       if (items.length === 0) {
         setOcrState('failed');
         return;
@@ -261,7 +262,7 @@ export function ReceiptScreen({
             <p className="text-[13px] text-ink-4">{t('receipt.missing')}</p>
           </div>
         )}
-        {entry && receipt && (
+        {entry && receipt && currency && (
           <div className="flex flex-col gap-3 pt-1">
             {(dup === 'same' || dup === 'updated') && <DuplicateNote updated={dup === 'updated'} testId="receipt-dup-note" onClose={dropNote} />}
             {/* shared with the picker's peek; keyed so another receipt starts with its invoice sheet closed — each sibling's
@@ -292,9 +293,10 @@ export function ReceiptScreen({
                 <ReceiptFacts
                   key={`${receipt.date}:${receipt.totalCents}:${receipt.merchant ?? ''}`}
                   receipt={receipt}
+                  currency={currency}
                   onSave={(facts) => receiptOps.setOwnFacts(receipt, facts)}
                 />
-                {receipt.totalCents > 0 && (
+                {receipt.totalCents !== null && receipt.totalCents > 0 && (
                   <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receipt-waiting">
                     {t('receipt.waiting')}
                   </p>

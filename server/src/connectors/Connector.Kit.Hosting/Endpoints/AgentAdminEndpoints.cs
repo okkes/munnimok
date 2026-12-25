@@ -5,6 +5,7 @@ using Connector.Kit.Hosting.Agents;
 using Connector.Kit.Hosting.Auth;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
+using Connector.Kit.Hosting.Jobs;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -70,7 +71,7 @@ internal static class AgentAdminEndpoints
                 return Results.NoContent();
             }
 
-            await RevokeAsync(db, agent, ct);
+            await RevokeAsync(db, agent, time.GetUtcNow(), ct);
             return Results.NoContent();
         })
         .Produces(StatusCodes.Status204NoContent);
@@ -103,12 +104,13 @@ internal static class AgentAdminEndpoints
         admin.MapDelete("/agents/{agentId}", async (
             string agentId,
             ConnectorDbContext db,
+            TimeProvider time,
             CancellationToken ct) =>
         {
             var agent = await db.Agents.FirstOrDefaultAsync(a => a.Id == agentId, ct)
                         ?? throw ConnectorException.Unsupported($"unknown agent '{agentId}'");
 
-            await RevokeAsync(db, agent, ct);
+            await RevokeAsync(db, agent, time.GetUtcNow(), ct);
             return Results.NoContent();
         })
         .Produces(StatusCodes.Status204NoContent);
@@ -135,7 +137,7 @@ internal static class AgentAdminEndpoints
         };
     }
 
-    private static async Task RevokeAsync(ConnectorDbContext db, AgentRow agent, CancellationToken ct)
+    internal static async Task RevokeAsync(ConnectorDbContext db, AgentRow agent, DateTimeOffset now, CancellationToken ct)
     {
         agent.Revoked = true;
         // the token stops matching anything; an agent that learns it is revoked stops and wipes its profiles
@@ -146,6 +148,9 @@ internal static class AgentAdminEndpoints
             .ExecuteUpdateAsync(s => s.SetProperty(p => p.Healthy, false), ct);
 
         await db.SaveChangesAsync(ct);
+
+        // after the revocation is stored: a claim racing it is refused, one that won is taken back here
+        await EfLeasedJobQueue.TakeBackFromAsync(db, agent.Id, now, ct);
     }
 
     internal static AgentView View(

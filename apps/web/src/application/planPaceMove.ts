@@ -1,6 +1,7 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { EntityName, RecurringRow } from '@/db/types';
+import { localIsoDay } from '@/domain/periods';
 import { periodAt, planId } from '@/domain/planning';
 import { DELETED_FIELD } from '@/sync/merge';
 
@@ -10,15 +11,10 @@ import { DELETED_FIELD } from '@/sync/merge';
 
 type CostWithPace = RecurringRow & { planPace?: string | null };
 
-const localToday = (): string => {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-};
-
 /** a plan started over before 5.33.0 carries no `fresh`: the current period's is marked, so it begins with nothing as
  *  its owner expected when they started over. A plan that was removed and stands again was started over by hand — a
  *  carry-over never revives one. Stamped right behind the removal it follows from, so every device writes the same. */
-export async function markRestartedPlans(store: StorageBackend, repo: Repo, today = localToday()): Promise<number> {
+export async function markRestartedPlans(store: StorageBackend, repo: Repo, today = localIsoDay()): Promise<number> {
   let marked = 0;
   for (const space of await store.allRows('space')) {
     if (space.deleted !== 0 || !space.kind) continue;

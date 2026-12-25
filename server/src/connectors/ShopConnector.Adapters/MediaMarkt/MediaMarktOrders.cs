@@ -13,7 +13,11 @@ internal sealed record MediaMarktOrder
 
     public required DateTimeOffset PurchasedAt { get; init; }
 
-    public required Money Total { get; init; }
+    /// null when billing.total could not be read: the order is kept without one
+    public required Money? Total { get; init; }
+
+    /// the order's own, which its total cannot name once that is missing
+    public required string Currency { get; init; }
 
     public required ReceiptPayment Payment { get; init; }
 
@@ -35,7 +39,8 @@ internal static class MediaMarktOrders
     /// GetDecimal plus ToMinor never touches binary floating point; nothing here may call GetDouble
     public const MoneyUnit Unit = MoneyUnit.MajorDecimal;
 
-    /// an unreadable order is skipped so one malformed order does not cost nine good ones; no order list is a changed provider
+    /// an order without an id or a date is kept out so one malformed order does not cost nine good ones; the walk counts it
+    /// against Stated. One without a readable total is kept without it. No order list is a changed provider
     public static IReadOnlyList<MediaMarktOrder> Read(
         JsonDocument payload, MediaMarktOptions options, bool raw = false)
     {
@@ -57,6 +62,13 @@ internal static class MediaMarktOrders
         foreach (var order in orders.EnumerateArray())
         {
             if (One(order, options, raw) is { } parsed) read.Add(parsed);
+        }
+
+        if (ChangedDocument.NoneReadable(read, order => order.Total is not null))
+        {
+            // several orders and no total among them is the answer's shape moving, not a history of unknown totals
+            throw ConnectorException.ProviderChanged(
+                $"{MediaMarktAdapter.ProviderId}: no order on the page states a readable billing.total");
         }
 
         return read;
@@ -84,15 +96,14 @@ internal static class MediaMarktOrders
         var billing = order.Child("billing");
 
         if (Stamp(order.Child("meta").Text(options.PurchasedAtField)) is not { } purchasedAt) return null;
-        if (Amount(billing, "total") is not { } total) return null;
-
         return new MediaMarktOrder
         {
             Id = id,
             PurchasedAt = purchasedAt,
-            Total = total,
+            Total = Amount(billing, "total", options),
+            Currency = options.Currency,
             Payment = Payment(billing, options),
-            Items = [.. Lines(order, options)],
+            Items = [.. Lines(order, options), .. Shipping(billing, options)],
             State = order.Text("state") ?? string.Empty,
             Raw = raw ? Kept(order, options) : null,
         };
@@ -179,24 +190,33 @@ internal static class MediaMarktOrders
         var prices = product.Child("prices");
         var quantity = product.Int32("quantity") ?? 1;
 
-        if (Amount(prices, "price") is not { } paid) return null;
-
-        var listed = Amount(prices, "unitOriginal");
+        // neither readable leaves the line's price missing, never a zero and never a dropped line
+        var paid = Amount(prices, "price", options);
+        var listed = Amount(prices, "unitOriginal", options);
         var discount = Discount(prices, options);
 
         // derived from the list price, not paid + discount: a provider that stops stating coupons then fails reconciliation
         // instead of balancing by construction
-        var gross = listed is { } list ? new Money(list.Value * quantity, list.Currency) : paid;
+        var gross = listed is not null ? LineTotal.Times(listed, quantity) : paid;
 
         return new ReceiptItem
         {
             Name = name,
             Kind = ReceiptLineKind.Product,
             Quantity = quantity,
-            UnitPrice = listed ?? Amount(prices, "unit"),
+            UnitPrice = listed ?? Amount(prices, "unit", options),
             Total = gross,
             Discount = discount,
         };
+    }
+
+    /// billing.shipping is the order's charge; every item repeats its own share in items.prices, which would count it twice.
+    /// One that cannot be read is left out and the order still imports: its stated total already holds the charge
+    private static IEnumerable<ReceiptItem> Shipping(JsonElement billing, MediaMarktOptions options)
+    {
+        if (Amount(billing, "shipping", options) is not { Value: not 0 } amount) yield break;
+
+        yield return new ReceiptItem { Name = MessageKeys.ShippingLine, Kind = ReceiptLineKind.Fee, Total = amount };
     }
 
     private static ReceiptDiscount? Discount(JsonElement prices, MediaMarktOptions options)
@@ -211,7 +231,13 @@ internal static class MediaMarktOrders
 
         foreach (var adjustment in adjustments.EnumerateArray())
         {
-            if (Amount(adjustment, "value") is not { } value) continue;
+            if (Amount(adjustment, "value", options) is not { } value)
+            {
+                // a value that is there and cannot be read: a sum of the others would be a discount nobody stated.
+                // A promotion's null value is a banner and no money
+                if (adjustment.Child("value").Has("amount", out var sent) && sent.ValueKind != JsonValueKind.Null) return null;
+                continue;
+            }
 
             total += value.Value;
             currency = value.Currency;
@@ -220,7 +246,7 @@ internal static class MediaMarktOrders
             label ??= adjustment.Text("description");
         }
 
-        return total == 0 ? null : new ReceiptDiscount { Amount = new Money(-total, currency), Label = label };
+        return total == 0 ? null : new ReceiptDiscount { Amount = DiscountSign.Negative(new Money(total, currency)), Label = label };
     }
 
     /// the LARGEST payment wins: only a card reaches a bank statement, and the first one depends on MediaMarkt's order
@@ -232,7 +258,7 @@ internal static class MediaMarktOrders
 
         foreach (var payment in billing.Items("payments"))
         {
-            var amount = Amount(payment, "amount")?.Value ?? 0;
+            var amount = Amount(payment, "amount", options)?.Value ?? 0;
             if (amount <= largest) continue;
 
             largest = amount;
@@ -242,21 +268,43 @@ internal static class MediaMarktOrders
         return ReceiptFactory.Payment(options.PaymentMethod(method));
     }
 
-    private static Money? Amount(JsonElement parent, string property)
+    private static Money? Amount(JsonElement parent, string property, MediaMarktOptions options)
     {
         var money = parent.Child(property);
 
         if (money.Decimal("amount") is not { } value) return null;
+        if (Currency(money, options) is not { } currency) return null;
 
-        var currency = money.Text("currency") is { Length: 3 } code ? code.ToUpperInvariant() : "EUR";
-
-        return new Money(MoneyParser.ToMinor(value, Unit), currency);
+        return Minor(value, currency) is { } minor ? new Money(minor, currency) : null;
     }
 
-    /// meta.created is ISO-8601 with a real offset, so a near-midnight order lands on its own day
+    /// a value a decimal holds but a long of minor units does not is as unreadable as no number at all
+    private static long? Minor(decimal value, string currency)
+    {
+        try
+        {
+            return MoneyParser.ToMinor(value, Unit, currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+    }
+
+    /// an absent currency is the shop's configured one; a stated one that is no ISO code would be misread as that, so the
+    /// figure it belongs to is missing (null)
+    private static string? Currency(JsonElement money, MediaMarktOptions options)
+    {
+        if (!money.Has("currency", out var stated)) return options.Currency;
+
+        return stated.Text() is { Length: 3 } code && code.All(char.IsAsciiLetter) ? code.ToUpperInvariant() : null;
+    }
+
+    /// meta.created is ISO-8601 in UTC; a receipt is filed under the day it was in the shop, so a near-midnight order
+    /// is moved to the shop's own clock
     private static DateTimeOffset? Stamp(string? value) =>
         DateTimeOffset.TryParse(
             value, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var stamp)
-            ? stamp
+            ? TimeZoneInfo.ConvertTime(stamp, RetailZones.Dutch)
             : null;
 }

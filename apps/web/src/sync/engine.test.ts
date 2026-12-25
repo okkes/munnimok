@@ -24,7 +24,8 @@ vi.mock('@/lib/perf', () => ({
     });
   },
 }));
-import { DEFAULT_PAUSE_MS, PUSH_CHARS, SyncEngine } from './engine';
+import { DEFAULT_PAUSE_MS, SyncEngine } from './engine';
+import { PUSH_CHARS } from './push';
 import { cursorKey, drainPull } from './drain';
 import { READABLE_FROM_KEY } from './readableFrom';
 import { FEED_ATTENTION_KEY } from './feedAttention';
@@ -65,11 +66,15 @@ class InMemoryServer implements SyncBackend {
   maxOpsPerPush: number | null = null;
   /** every push REQUEST that arrived, denied ones included */
   pushAttempts: string[] = [];
+  /** a limit of the server a push to this space (or to any, '*') runs into */
+  limits = new Map<string, SyncHttpError>();
 
   async push(spaceId: string, _clientId: string, ops: Op[]): Promise<PushResult> {
     this.pushAttempts.push(spaceId);
     this.denied(spaceId);
     if (this.pushStatus !== null) throw new SyncHttpError(this.pushStatus, this.retryAfterMs);
+    const refusal = this.limits.get(spaceId) ?? this.limits.get('*');
+    if (refusal) throw refusal;
     if (this.readerSpaces.has(spaceId)) throw new SyncHttpError(403);
     if (this.rejectedSpaces.has(spaceId)) throw new SyncHttpError(400);
     if (this.maxOpsPerPush !== null && ops.length > this.maxOpsPerPush) throw new SyncHttpError(413);
@@ -318,6 +323,24 @@ describe('SyncEngine', () => {
     const told = seen.length;
     await a.engine.syncAll();
     expect(seen).toHaveLength(told);
+  });
+
+  it('a round that brought rows says so once at its end; a round that brought nothing stays silent', async () => {
+    let w = 3_200_000;
+    const a = device('devPulledA', () => ++w, server);
+    const b = device('devPulledB', () => ++w, server);
+    dbs.push(a.db, b.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'One', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.repo.upsert('category', 's1', 'c1', { name: 'Food' });
+    await a.engine.syncAll();
+    const brought: number[] = [];
+    const off = b.engine.onPulled((rows) => brought.push(rows));
+    await b.engine.syncAll();
+    expect(brought).toHaveLength(1);
+    expect(brought[0]).toBeGreaterThan(0);
+    await b.engine.syncAll();
+    off();
+    expect(brought).toHaveLength(1);
   });
 
   it('a long first pull says how far it is, page by page — one large space no longer reads as a standstill (#594)', async () => {
@@ -667,6 +690,62 @@ describe('SyncEngine', () => {
     expect(await b.db.outbox.count()).toBe(0);
   });
 
+  it('a live stream the server ended after its lifetime is opened again at once; one that ended at once waits', async () => {
+    // the engine listens for the page waking up; this file runs without a page
+    const page = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: 'hidden' };
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('document', page);
+    let clock = 1_000_000;
+    let opened = 0;
+    let lived = 16 * 60_000;
+    Object.assign(server, {
+      events: async (signal: AbortSignal) => {
+        opened++;
+        if (opened === 1) {
+          clock += lived;
+          return;
+        }
+        await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve()));
+      },
+    });
+    const long = device('devStream', () => clock, server, () => clock);
+    const short = device('devStreamShort', () => clock, server, () => clock);
+    try {
+      long.engine.start();
+      await vi.waitFor(() => expect(opened).toBe(2), { timeout: 600 });
+      long.engine.stop();
+
+      opened = 0;
+      lived = 0;
+      short.engine.start();
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(opened).toBe(1);
+    } finally {
+      long.engine.stop();
+      short.engine.stop();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('a nudge or a live event waiting when the engine stops starts no round afterwards', () => {
+    const a = device('devStopped', () => 1_000_000, server);
+    dbs.push(a.db);
+    const page = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: 'hidden' };
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('document', page);
+    const rounds = vi.spyOn(a.engine as unknown as { syncAll: () => Promise<void> }, 'syncAll').mockResolvedValue(undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      a.engine.nudge();
+      a.engine.stop();
+      vi.advanceTimersByTime(5_000);
+      expect(rounds).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('pull cursor prevents re-fetch; own ops are no-ops on replay', async () => {
     let w = 1_000_000;
     const a = device('devA', () => ++w, server);
@@ -860,6 +939,25 @@ describe('SyncEngine', () => {
     a.engine.resume();
     await vi.waitFor(async () => expect(await a.db.outbox.count()).toBe(0));
     expect(server.headsCalls).toBeGreaterThan(heads);
+  });
+
+  it('stopped, the engine starts no round on a nudge that comes after', async () => {
+    let w = 1_500_000;
+    const a = device('devStop', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Signing out', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+
+    // the engine lets go of the page's wake events; this file runs without a page
+    const page = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: 'hidden' };
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('document', page);
+    a.engine.stop();
+    const heads = server.headsCalls;
+    await a.repo.upsert('account', 's1', 'acc', { name: 'Typed at the door' });
+    await a.engine.syncAll();
+    expect(server.headsCalls).toBe(heads);
+    expect(await a.db.outbox.count()).toBe(1);
   });
 
   it('halt waits out the round in flight, and a membership that ends under that round purges nothing', async () => {
@@ -1360,6 +1458,10 @@ describe('SyncEngine', () => {
     expect(poisonOutbox).toHaveLength(0);
     const parked = (await a.db.meta.get('parkedOps_s-poison'))?.value as unknown[];
     expect(parked.length).toBeGreaterThan(0);
+    // the report names the kind of change and the answer, never which row or space
+    const reported = vi.mocked(reportError).mock.calls.map(([, error]) => String((error as Error).message));
+    expect(reported).toContain('server rejected op (400), parked: entity=space');
+    expect(reported.some((message) => message.includes('s-poison'))).toBe(false);
   });
 
   it('a push is cut by what its changes carry, not only by their number (#630): photos go a few at a time, a huge one alone', async () => {
@@ -1395,6 +1497,143 @@ describe('SyncEngine', () => {
     expect((await server.pull('s1', 0)).ops.filter((op) => op.entity === 'receipt')).toHaveLength(9);
   });
 
+  it('a day\'s share of the server that is spent holds every push until the time asked, keeps the queue, still pulls and says nothing', async () => {
+    let w = 1_000_000;
+    let now = 0;
+    const a = device('devA', () => ++w, server, () => now);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Busy', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    for (const n of [1, 2]) await a.repo.upsert('account', 's1', `acc-${n}`, { name: `Account ${n}` });
+    const queued = await a.db.outbox.count();
+    vi.mocked(reportError).mockClear();
+
+    server.limits.set('*', new SyncHttpError(429, 3_600_000, undefined, { code: 'push-rows-per-day', max: 10, used: 10 }));
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(queued);
+    expect(a.engine.getStatus()).toBe('idle');
+    expect(a.engine.pushHold()).toEqual({ until: 3_600_000, code: 'push-rows-per-day' });
+    expect(reportError).not.toHaveBeenCalled();
+
+    // what others write still arrives, and no push leaves while the hold lasts
+    let wb = 2_000_000;
+    const b = device('devB', () => ++wb, server);
+    dbs.push(b.db);
+    server.limits.clear();
+    await b.engine.syncAll();
+    await b.repo.upsert('account', 's1', 'acc-b', { name: 'From B' });
+    await b.engine.syncAll();
+    const attempts = server.pushAttempts.length;
+    now += 60_000;
+    await a.engine.syncAll();
+    expect(server.pushAttempts).toHaveLength(attempts);
+    expect((await a.db.accounts.toArray()).map((row) => row.name)).toContain('From B');
+
+    now = 3_600_001;
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(0);
+    expect(a.engine.pushHold()).toBeNull();
+  });
+
+  it('a new space past the day\'s count waits for the time asked with its queue, while every other space goes on', async () => {
+    let w = 1_000_000;
+    let now = 0;
+    const a = device('devA', () => ++w, server, () => now);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    await a.repo.upsert('space', 's-new', 's-new', { name: 'Tomorrow', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.repo.upsert('account', 's1', 'acc-1', { name: 'Today' });
+    server.limits.set('s-new', new SyncHttpError(429, 7_200_000, undefined, { code: 'spaces-per-day', max: 20, used: 20 }));
+    const pull = server.pull.bind(server);
+    vi.spyOn(server, 'pull').mockImplementation(async (spaceId, since) => {
+      if (spaceId === 's-new' && server.limits.has('s-new')) throw new SyncHttpError(403);
+      return pull(spaceId, since);
+    });
+
+    await a.engine.syncAll();
+    now += 60_000;
+    await a.engine.syncAll();
+    expect(await a.db.spaces.get('s-new')).toBeDefined();
+    expect((await a.db.outbox.toArray()).every((op) => op.spaceId === 's-new')).toBe(true);
+    expect(await a.db.outbox.count()).toBeGreaterThan(0);
+    expect((await server.pull('s1', 0)).ops.some((op) => op.entityId === 'acc-1')).toBe(true);
+    expect(a.engine.pushHold()).toEqual({ until: 7_200_000, code: 'spaces-per-day' });
+
+    server.limits.clear();
+    now = 7_200_001;
+    await a.engine.syncAll();
+    expect(await a.db.outbox.count()).toBe(0);
+  });
+
+  it('a new space past the server\'s count is kept aside whole at once with the reason, and every other space goes on', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.repo.upsert('space', 's-many', 's-many', { name: 'One more', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    for (const n of [1, 2, 3]) await a.repo.upsert('account', 's-many', `acc-${n}`, { name: `Account ${n}` });
+    const queued = (await a.db.outbox.toArray()).filter((o) => o.spaceId === 's-many').length;
+    server.limits.set('s-many', new SyncHttpError(413, undefined, undefined, { code: 'spaces-total', max: 50, used: 50 }));
+    // a space the server never created is no space of this person's there: its pull is refused
+    const pull = server.pull.bind(server);
+    const pulls = vi.spyOn(server, 'pull').mockImplementation(async (spaceId, since) => {
+      if (spaceId === 's-many' && server.limits.has('s-many')) throw new SyncHttpError(403);
+      return pull(spaceId, since);
+    });
+    vi.mocked(reportError).mockClear();
+
+    await a.engine.syncAll();
+    await a.engine.syncAll();
+    // never read as being taken out of it: the space and what was kept aside stay on this device
+    expect(await a.db.spaces.get('s-many')).toBeDefined();
+    expect(pulls.mock.calls.some(([spaceId]) => spaceId === 's-many')).toBe(false);
+    expect(await a.db.outbox.count()).toBe(0);
+    expect(server.pushAttempts.filter((space) => space === 's-many')).toHaveLength(1);
+    const parked = (await a.db.meta.get('parkedOps_s-many'))?.value as { refusedFor?: string }[];
+    expect(parked).toHaveLength(queued);
+    expect(parked.every((op) => op.refusedFor === 'spaces-total')).toBe(true);
+    expect((await server.pull('s1', 0)).ops.length).toBeGreaterThan(0);
+    expect(reportError).not.toHaveBeenCalled();
+    expect(a.engine.getStatus()).toBe('idle');
+
+    // offered again while the count still stands: one answer stands for the whole space
+    const attempts = server.pushAttempts.length;
+    await a.engine.retryRefused();
+    expect(server.pushAttempts.slice(attempts).filter((space) => space === 's-many')).toHaveLength(1);
+    expect(await a.db.spaces.get('s-many')).toBeDefined();
+
+    // offered again once the person made room: the reason is never sent along
+    server.limits.clear();
+    await a.engine.retryRefused();
+    expect(await a.db.meta.get('parkedOps_s-many')).toEqual(expect.objectContaining({ value: [] }));
+    expect((await server.pull('s-many', 0)).ops.every((op) => !('refusedFor' in op))).toBe(true);
+  });
+
+  it('a change too large for the server is kept aside with the reason, without a report, and the rest goes on', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Scans', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await a.engine.syncAll();
+    await a.repo.upsert('receiptFile', 's1', 'huge', { ownerId: 'link-huge', dataUrl: 'p'.repeat(100) });
+    await a.repo.upsert('account', 's1', 'acc-1', { name: 'After it' });
+    const tooLarge = new SyncHttpError(413, undefined, undefined, { code: 'change-bytes', max: 16, used: 17 });
+    const push = server.push.bind(server);
+    vi.spyOn(server, 'push').mockImplementation(async (spaceId, clientId, ops) => {
+      if (ops.some((op) => op.entityId === 'huge')) throw tooLarge;
+      return push(spaceId, clientId, ops);
+    });
+    vi.mocked(reportError).mockClear();
+
+    await a.engine.syncAll();
+    const parked = (await a.db.meta.get('parkedOps_s1'))?.value as { entityId: string; refusedFor?: string }[];
+    expect(parked.map((op) => [op.entityId, op.refusedFor])).toEqual([['huge', 'change-bytes']]);
+    expect(await a.db.outbox.count()).toBe(0);
+    expect((await server.pull('s1', 0)).ops.some((op) => op.entityId === 'acc-1')).toBe(true);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
   it('parked (400-rejected) ops are re-offered and catch up once the server accepts them', async () => {
     let w = 1_000_000;
     const a = device('devA', () => ++w, server);
@@ -1409,6 +1648,38 @@ describe('SyncEngine', () => {
     await revived.syncAll();
     expect((await a.db.meta.get('parkedOps_s-heal'))?.value as unknown[]).toHaveLength(0);
     expect((await server.pull('s-heal', 0)).ops.some((op) => op.entity === 'space')).toBe(true);
+  });
+
+  it('a refused change is kept however many refused changes already wait', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    const earlier = Array.from({ length: 500 }, (_, i) => ({ opId: `old${i}`, spaceId: 's-full', entity: 'receipt', entityId: `r${i}`, fields: {}, hlc: '0mj4k2b00-0000-devA' }));
+    await a.db.meta.put({ key: 'parkedOps_s-full', value: earlier });
+    await a.repo.upsert('space', 's-full', 's-full', { name: 'Full', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    server.rejectedSpaces.add('s-full');
+    await a.engine.syncAll();
+    const parked = (await a.db.meta.get('parkedOps_s-full'))?.value as { opId: string }[];
+    expect(parked).toHaveLength(501);
+    expect(parked[0].opId).toBe('old0');
+  });
+
+  it('refused changes are offered again on request, without waiting for the next start', async () => {
+    let w = 1_000_000;
+    const a = device('devA', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's-again', 's-again', { name: 'Again', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    server.rejectedSpaces.add('s-again');
+    await a.engine.syncAll();
+    expect(((await a.db.meta.get('parkedOps_s-again'))?.value as unknown[]).length).toBeGreaterThan(0);
+
+    server.rejectedSpaces.delete('s-again');
+    await a.engine.syncAll();
+    expect(((await a.db.meta.get('parkedOps_s-again'))?.value as unknown[]).length).toBeGreaterThan(0);
+    // a round already under way is waited for: the answer is about the round that offered them
+    void a.engine.syncAll();
+    expect(await a.engine.retryRefused()).toBe(true);
+    expect((await a.db.meta.get('parkedOps_s-again'))?.value as unknown[]).toHaveLength(0);
   });
 
   it('fresh device discovers and pulls spaces it has never seen', async () => {

@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
@@ -5,7 +6,7 @@ import { WHATS_NEW } from './releaseNotes';
 
 export function WhatsNewSheet({ open, onOpenChange }: Readonly<{ open: boolean; onOpenChange: (open: boolean) => void }>) {
   const { t, lang } = useLang();
-  const fmtDate = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'long', year: 'numeric' });
+  const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'long', year: 'numeric' });
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={t('whatsnew.title')} size="tall" dragHandle>

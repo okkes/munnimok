@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Munni.Api.Data;
 using Munni.Api.Social;
 using Munni.Api.Sync;
+using Munni.Currency;
 
 namespace Munni.Api.Events;
 
@@ -18,15 +19,18 @@ public static partial class EventScopes
     internal const string ClaimIdField = "claimId";
     internal const string DataUrlField = "dataUrl";
     private const string AbsCentsField = "absCents";
+    private const string CurrencyField = "currency";
 
-    // absolute cents, then the index among the payment's units of that amount
+    // the amount in hundredths of its major unit in every currency, then the index among the payment's units of that amount
     [GeneratedRegex("^([0-9]{1,15})#[0-9]{1,4}$")]
     private static partial Regex UnitKey();
 
-    private sealed record Claim(string? EventId, string? TxId, string? Key, string? SpaceId, string? Home);
+    // the currency is what the claim says of the payment, not part of whose and which it is
+    private sealed record Claim(string? EventId, string? TxId, string? Key, string? SpaceId, string? Home, string? Currency);
 
     private static Claim ClaimIn(IReadOnlyDictionary<string, JsonElement> fields) =>
-        new(Text(fields, EventIdField), Text(fields, TxIdField), Text(fields, KeyField), Text(fields, ClaimSpaceField), Text(fields, HomeField));
+        new(Text(fields, EventIdField), Text(fields, TxIdField), Text(fields, KeyField), Text(fields, ClaimSpaceField), Text(fields, HomeField),
+            Text(fields, CurrencyField));
 
     private sealed class Claiming(AppDbContext db, EventSpace scope, Guid userId)
     {
@@ -70,9 +74,9 @@ public static partial class EventScopes
             var kept = _claims.GetValueOrDefault(op.EntityId) ?? await StoredClaimAsync(op.EntityId);
             var named = ClaimIn(op.Fields);
             if (kept is not null && Changes(named, kept)) return null;
-            var claim = kept is null ? named : kept with { Home = kept.Home ?? named.Home };
+            var claim = kept is null ? named : kept with { Home = kept.Home ?? named.Home, Currency = named.Currency ?? kept.Currency };
             if (claim.EventId != scope.EventId || claim.TxId is null || claim.Key is null || claim.SpaceId is null) return null;
-            if (UnitKey().Match(claim.Key) is not { Success: true } unit || !SameCents(op.Fields, unit.Groups[1].Value)) return null;
+            if (UnitKey().Match(claim.Key) is not { Success: true } unit || !KeyedAmount(op.Fields, unit.Groups[1].Value, claim.Currency)) return null;
             return op.EntityId == EventTxId(claim.EventId, claim.TxId, claim.Key, claim.SpaceId) ? claim : null;
         }
 
@@ -83,10 +87,26 @@ public static partial class EventScopes
         private static bool Differs(string? named, string? kept) => named is not null && kept is not null && named != kept;
 
         // the amount a claim states is the amount its id was made of
-        private static bool SameCents(Dictionary<string, JsonElement> fields, string keyCents) =>
+        private static bool KeyedAmount(Dictionary<string, JsonElement> fields, string keyCents, string? currency) =>
             !fields.TryGetValue(AbsCentsField, out var cents)
             || (cents.ValueKind == JsonValueKind.Number && cents.TryGetInt64(out var value)
-                && long.TryParse(keyCents, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var keyed) && value == keyed);
+                && long.TryParse(keyCents, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var keyed)
+                && (Keys(value, keyed, currency) || HundredthsStill(fields, value, keyed, currency)));
+
+        // a change queued by a build that kept hundredths for every currency states the key's digits and no mark; the
+        // device's own rescale of the row follows it and wins
+        private static bool HundredthsStill(Dictionary<string, JsonElement> fields, long value, long keyCents, string? currency) =>
+            value == keyCents && value is >= 0 and <= MaxKeyedMinor && CurrencyMinorUnits.Of(currency) != 2 && !fields.ContainsKey(MinorUnitFields.Marker);
+
+        // keys hold hundredths of the major unit for good; a no-decimal amount rescaled from them was rounded, so its key's
+        // hundredths, rescaled the same way, give the amount
+        private static bool Keys(long minor, long keyCents, string? currency) =>
+            minor is >= 0 and <= MaxKeyedMinor
+            && (CurrencyMinorUnits.LegacyHundredths(minor, currency) == keyCents
+                || (CurrencyMinorUnits.Of(currency) < 2 && CurrencyMinorUnits.ToMinor(keyCents / 100m, currency) == minor));
+
+        // far above any real amount, and below one whose hundredths would overflow a long
+        private const long MaxKeyedMinor = 10_000_000_000_000_000;
 
         private static bool IsPicture(JsonElement data) =>
             data.ValueKind == JsonValueKind.Null

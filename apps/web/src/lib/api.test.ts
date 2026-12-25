@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiFetch, getApiCapabilities } from './api';
+import { API_REQUEST_LIMIT_MS, apiFetch, getApiCapabilities, refreshApiCapabilities, resetApiCapabilitiesCache } from './api';
 import { reportWarning } from './report';
 
 vi.mock('./report', () => ({ reportError: vi.fn(), reportWarning: vi.fn() }));
@@ -57,6 +57,19 @@ describe('apiFetch', () => {
     expect(reportWarning).toHaveBeenCalledTimes(2);
   });
 
+  it('an unexpected answer is reported by its route: no query and no ids', async () => {
+    localStorage.setItem('munni_session', JSON.stringify({ kind: 'user', sub: 'a', testAuth: true }));
+    vi.mocked(reportWarning).mockClear();
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}, 500));
+    await apiFetch('/images/search?q=made%20up%20words');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}, 409));
+    await apiFetch('/spaces/00000000-0000-4000-8000-000000000001/members/00000000-0000-4000-8000-000000000002?spaceName=Example', { method: 'DELETE' });
+    expect(vi.mocked(reportWarning).mock.calls.map((call) => call[1])).toEqual([
+      'apiFetch GET /images/search -> 500',
+      'apiFetch DELETE /spaces/:id/members/:id -> 409',
+    ]);
+  });
+
   it('preserves caller-supplied headers and method', async () => {
     localStorage.setItem('munni_session', JSON.stringify({ kind: 'user', sub: 'a', testAuth: true }));
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}));
@@ -64,6 +77,34 @@ describe('apiFetch', () => {
     const [, init] = fetchMock.mock.calls[0];
     expect(init!.method).toBe('DELETE');
     expect(new Headers(init!.headers).get('X-Extra')).toBe('1');
+  });
+
+  // a request that is never answered fails at its limit like a lost connection, instead of leaving a screen waiting
+  const answersUntilAborted = () =>
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      if (init?.signal?.aborted) throw init.signal.reason;
+      return jsonResponse({});
+    });
+
+  it('a request runs into a time limit', async () => {
+    const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new DOMException('limit', 'TimeoutError')));
+    answersUntilAborted();
+    await expect(apiFetch('/friends')).rejects.toMatchObject({ name: 'TimeoutError' });
+    expect(limit).toHaveBeenCalledWith(API_REQUEST_LIMIT_MS);
+  });
+
+  it('the caller can still cut its own request short, and a stream asks for no limit', async () => {
+    const limit = vi.spyOn(AbortSignal, 'timeout');
+    const fetchMock = answersUntilAborted();
+    const own = new AbortController();
+    own.abort(new DOMException('left', 'AbortError'));
+    await expect(apiFetch('/friends', { signal: own.signal })).rejects.toMatchObject({ name: 'AbortError' });
+
+    limit.mockClear();
+    const open = new AbortController();
+    await apiFetch('/live', { signal: open.signal }, { limitMs: null });
+    expect(limit).not.toHaveBeenCalled();
+    expect(fetchMock.mock.lastCall?.[1]?.signal).toBe(open.signal);
   });
 });
 
@@ -87,6 +128,26 @@ describe('getApiCapabilities', () => {
     expect(first.logos).toBe(true);
     expect(second).toBe(first);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the version question of a sync round', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    resetApiCapabilitiesCache();
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('gets as long as a sync request, while the start of the app still waits three seconds at most', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({ capabilities: {}, protocol: 1, minClientProtocol: 0 }));
+    const limit = vi.spyOn(AbortSignal, 'timeout');
+
+    await refreshApiCapabilities();
+    expect(limit).toHaveBeenLastCalledWith(30_000);
+
+    resetApiCapabilitiesCache();
+    await getApiCapabilities();
+    expect(limit).toHaveBeenLastCalledWith(3000);
   });
 });
 

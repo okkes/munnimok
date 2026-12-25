@@ -64,6 +64,29 @@ public sealed class ReconciliationTests
         Assert.Equal(receipt.Items.Count, stamped.Items.Count);
     }
 
+    // the derived line keeps the total the merchant's while showing the gap; it is an estimate, so the lines still did not add up
+    [Fact]
+    public void A_gap_closed_by_a_derived_line_still_reads_as_not_reconciled()
+    {
+        var receipt = Make.Rcp(46_300, Make.Item("Testmerk Koelkast", 39_900))
+            .WithUnattributedLine("receipt.line.unattributed");
+
+        var remainder = receipt.Items[^1];
+        Assert.Equal(ReceiptLineKind.Unattributed, remainder.Kind);
+        Assert.Equal(6_400, remainder.Total?.Value);
+        Assert.Equal(46_300, receipt.Total?.Value);
+        Assert.False(receipt.Reconciled);
+    }
+
+    [Fact]
+    public void Lines_that_add_up_get_no_derived_line_and_read_as_reconciled()
+    {
+        var receipt = Make.Rcp(1_000, Make.Item("Kaas", 1_000)).WithUnattributedLine("receipt.line.unattributed");
+
+        Assert.Single(receipt.Items);
+        Assert.True(receipt.Reconciled);
+    }
+
     [Fact]
     public void A_receipt_that_reconciles_is_stamped_true()
     {
@@ -72,10 +95,64 @@ public sealed class ReconciliationTests
         Assert.True(stamped.Reconciled);
     }
 
+    // nothing checked yet is no verdict either way: the platform stamps it (ResultService), an adapter through its factory
     [Fact]
-    public void Reconciled_defaults_to_true_so_a_summary_record_is_not_born_suspect()
+    public void A_receipt_that_was_never_checked_states_no_verdict()
     {
-        Assert.True(Make.Rcp(4_231).Reconciled);
+        Assert.Null(Make.Rcp(4_231).Reconciled);
+    }
+
+    // an estimated or missing figure leaves nothing a stated total could be checked against: not passed, not failed
+    [Fact]
+    public void A_worked_out_total_is_not_checked()
+    {
+        var receipt = Make.Rcp(1_000, Make.Item("Kaas", 1_000)) with { TotalIsDerived = true };
+
+        Assert.Null(Reconciliation.ItemsReconcile(receipt));
+        Assert.Null(receipt.WithReconciliation().Reconciled);
+    }
+
+    [Fact]
+    public void A_missing_total_is_not_checked()
+    {
+        var receipt = Make.Rcp(1_000, Make.Item("Kaas", 1_000)) with { Total = null, Currency = "EUR" };
+
+        Assert.Null(receipt.WithReconciliation().Reconciled);
+    }
+
+    [Fact]
+    public void A_line_without_a_price_leaves_the_stated_total_unchecked()
+    {
+        var receipt = Make.Rcp(1_000, Make.Item("Kaas", 600), Make.Item("Melk", 0) with { Total = null });
+
+        Assert.Null(receipt.WithReconciliation().Reconciled);
+    }
+
+    // a worked-out line total is the shop's own unit price times its quantity, so a stated total is still checked against it
+    [Fact]
+    public void A_worked_out_line_total_still_takes_part_in_the_check()
+    {
+        var receipt = Make.Rcp(1_000, Make.Item("Kaas", 990) with { TotalIsDerived = true });
+
+        Assert.False(Reconciliation.ItemsReconcile(receipt));
+    }
+
+    // a remainder line would put a figure where none is known: the gap of a sum with an unknown part is unknown
+    [Fact]
+    public void No_remainder_line_is_made_up_when_a_figure_is_missing_or_worked_out()
+    {
+        var missingLine = Make.Rcp(46_300, Make.Item("Testmerk Koelkast", 39_900), Make.Item("Bezorging", 0) with { Total = null });
+        var workedOut = Make.Rcp(46_300, Make.Item("Testmerk Koelkast", 39_900)) with { TotalIsDerived = true };
+        var missingTotal = Make.Rcp(0, Make.Item("Testmerk Koelkast", 39_900)) with { Total = null };
+
+        foreach (var receipt in new[] { missingLine, workedOut, missingTotal })
+        {
+            var closed = receipt.WithUnattributedLine("receipt.line.unattributed");
+
+            Assert.Equal(receipt.Items.Count, closed.Items.Count);
+            Assert.Equal(0, Reconciliation.Unattributed(receipt));
+            Assert.Null(closed.Reconciled);
+        }
     }
 
     [Fact]

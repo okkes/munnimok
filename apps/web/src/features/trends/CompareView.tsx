@@ -3,9 +3,9 @@ import { useLang } from '@/i18n';
 import type { TxView } from '@/db/types';
 import type { Period } from '@/domain/periods';
 import { addDays } from '@/domain/recurring';
-import { cumulativeByDay, dayIndexOf, periodDays, reachedBy } from '@/domain/trends';
-import type { InSpaceCurrency } from '@/domain/trends';
-import { useCategories } from '@/features/categories/useCategories';
+import { cumulativeByDay, dayIndexOf, estimatedSinceDay, periodDays, reachedBy } from '@/domain/trends';
+import type { EstimateLens } from '@/domain/trends';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import { MultiLine } from '@/ui/charts/MultiLine';
 import type { ChartScrubTip } from '@/ui/charts/MultiLine';
 import { fmtDay } from './format';
@@ -14,12 +14,16 @@ const dayLabels = (days: number): string[] => Array.from({ length: days }, (_, i
 
 type Translate = ReturnType<typeof useLang>['t'];
 
-function calloutText(t: Translate, fmt: (cents: number) => string, now: number | null, before: number | null, day: number): string {
-  if (now === null) return before === null ? '' : t('trends.prevOnly', { amount: fmt(before), day });
-  if (before === null) return t('trends.thisOnly', { amount: fmt(now), day });
-  const diff = now - before;
-  if (diff < 0) return t('trends.aheadBy', { amount: fmt(-diff), day });
-  if (diff > 0) return t('trends.behindBy', { amount: fmt(diff), day });
+type Reached = Readonly<{ cents: number | null; estimated: boolean }>;
+
+function calloutText(t: Translate, fmt: (cents: number) => string, now: Reached, before: Reached, day: number): string {
+  if (now.cents === null) return before.cents === null ? '' : t('trends.prevOnly', { amount: markEstimated(fmt(before.cents), before.estimated), day });
+  if (before.cents === null) return t('trends.thisOnly', { amount: markEstimated(fmt(now.cents), now.estimated), day });
+  const diff = now.cents - before.cents;
+  // a difference worked out with a converted amount is an estimate itself
+  const amount = (cents: number): string => markEstimated(fmt(cents), now.estimated || before.estimated);
+  if (diff < 0) return t('trends.aheadBy', { amount: amount(-diff), day });
+  if (diff > 0) return t('trends.behindBy', { amount: amount(diff), day });
   return t('trends.levelWith', { day });
 }
 
@@ -28,24 +32,23 @@ export function CompareView({
   periods,
   selected,
   txs,
-  catIds,
+  ids,
   today,
   color,
   fmt,
-  inSpace,
+  lens,
 }: Readonly<{
   graphId: string;
   periods: readonly Period[];
   selected: number;
   txs: readonly TxView[];
-  catIds: string[] | null;
+  ids: ReadonlySet<string> | null;
   today: string;
   color: string;
   fmt: (cents: number) => string;
-  inSpace: InSpaceCurrency;
+  lens: EstimateLens;
 }>) {
   const { t, lang } = useLang();
-  const cats = useCategories();
   const [scrubDay, setScrubDay] = useState<number | null>(null);
   const period = periods[selected];
   const previous = periods[selected - 1];
@@ -56,19 +59,26 @@ export function CompareView({
     if (!previous) return null;
     const window = periods.slice(Math.max(0, selected - 3), selected + 1);
     // every period of the list walked once — a scrub only looks values up
-    const cumulatives = window.map((p) => cumulativeByDay(txs, p, catIds, cats, inSpace));
+    const cumulatives = window.map((p) => cumulativeByDay(txs, p, ids, lens.inSpace));
+    // a figure says "≈" from the day a converted payment went into its period's running sum
+    const since = window.map((p) => estimatedSinceDay(txs, p, ids, lens));
+    const estimatedAt = (i: number, day: number): boolean => {
+      const from = since.at(i) ?? null;
+      return from !== null && from <= day;
+    };
     const current = cumulatives.at(-1) ?? [];
     const before = cumulatives.at(-2) ?? [];
     const days = Math.max(current.length, before.length);
     return {
       window,
       cumulatives,
+      estimatedAt,
       currentValues: Array.from({ length: days }, (_, i) => (i <= cut && i < current.length ? current[i] : null)),
       previousValues: Array.from({ length: days }, (_, i) => (i < before.length ? before[i] : null)),
       days,
       at: Math.max(0, Math.min(cut, current.length - 1, before.length - 1)),
     };
-  }, [previous, txs, period, catIds, cats, cut, periods, selected, inSpace]);
+  }, [previous, txs, period, ids, cut, periods, selected, lens]);
 
   if (!model) {
     return (
@@ -80,20 +90,22 @@ export function CompareView({
   const day = scrubDay ?? model.at;
   const now = model.currentValues[day] ?? null;
   const before = model.previousValues[day] ?? null;
-  const callout = calloutText(t, fmt, now, before, day + 1);
+  const callout = calloutText(t, fmt, { cents: now, estimated: model.estimatedAt(-1, day) }, { cents: before, estimated: model.estimatedAt(-2, day) }, day + 1);
   // the running period has not reached a later day yet: its row stands at today
-  const rows = model.window.map((p, i) => ({
-    period: p,
-    cents: reachedBy(model.cumulatives[i], i === model.window.length - 1 ? Math.min(day, cut) : day),
-  }));
+  const rows = model.window.map((p, i) => {
+    const at = i === model.window.length - 1 ? Math.min(day, cut) : day;
+    return { period: p, cents: reachedBy(model.cumulatives[i], at), estimated: model.estimatedAt(i, at) };
+  });
   const max = Math.max(1, ...rows.map((row) => row.cents));
   const tip = (index: number): ChartScrubTip => {
     const rowsAt = [
-      { values: model.currentValues, start: period.start, color, dashed: false },
-      { values: model.previousValues, start: previous.start, color: 'var(--m-ink-4)', dashed: true },
+      { values: model.currentValues, start: period.start, color, dashed: false, at: -1 },
+      { values: model.previousValues, start: previous.start, color: 'var(--m-ink-4)', dashed: true, at: -2 },
     ].flatMap((line) => {
       const cents = line.values[index];
-      return cents === null || cents === undefined ? [] : [{ color: line.color, dashed: line.dashed, text: `${fmtDay(addDays(line.start, index), lang)} · ${fmt(cents)}` }];
+      if (cents === null || cents === undefined) return [];
+      const figure = markEstimated(fmt(cents), model.estimatedAt(line.at, index));
+      return [{ color: line.color, dashed: line.dashed, text: `${fmtDay(addDays(line.start, index), lang)} · ${figure}` }];
     });
     return { title: t('trends.dayN', { day: index + 1 }), rows: rowsAt };
   };
@@ -138,7 +150,7 @@ export function CompareView({
                     style={{ width: `${(row.cents / max) * 100}%`, background: current ? color : 'var(--m-ink-4)' }}
                   />
                 </span>
-                <span className={`m-num w-20 shrink-0 text-right ${current ? 'font-semibold text-ink' : 'text-ink-3'}`}>{fmt(row.cents)}</span>
+                <span className={`m-num w-20 shrink-0 text-right ${current ? 'font-semibold text-ink' : 'text-ink-3'}`}>{markEstimated(fmt(row.cents), row.estimated)}</span>
               </div>
             );
           })}

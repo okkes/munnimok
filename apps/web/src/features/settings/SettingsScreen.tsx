@@ -4,6 +4,7 @@ import { config } from '@/app/config';
 import { isNativeApp } from '@/lib/platform';
 import { nativeSignedOutUri } from '@/features/auth/nativeAuth';
 import { LOCALES, useLang } from '@/i18n';
+import type { TFunc } from '@/i18n';
 import { destroyIdentityData, useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { applyHistoryMove, historyMoveImpact } from '@/application/historyStart';
@@ -15,52 +16,67 @@ import { useSession } from '@/app/session';
 import { AppBar } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
-import { Chip, Row } from '@/ui/primitives';
+import { Row } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { useQuery } from '@/db/useQuery';
+import type { StorageBackend } from '@/db/backend';
 import { SpacePicture } from '@/features/spaces/SpacePicture';
 import { useMyRole } from '@/features/spaces/SpaceSharing';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { PERIOD_KEYS } from '@/features/spaces/PeriodSettingsScreen';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDefaults';
-import { CURRENCIES } from '@/domain/countries';
+import { LedgerCurrencySheet } from '@/features/spaces/LedgerCurrencySheet';
 import { LAST_SYNC_KEY } from '@/sync/engine';
 import type { SyncStatus } from '@/sync/engine';
+import { readRefusedChanges } from '@/sync/refused';
 import type { SpaceRow } from '@/db/types';
 import { SpaceNotificationsCard } from './SpaceNotificationsCard';
+import { SYNC_STATUS_KEYS } from './syncStatusKeys';
 import { disablePush } from '@/lib/push';
 
-const SYNC_STATUS_KEYS = {
-  idle: 'sync.synced',
-  syncing: 'sync.syncing',
-  offline: 'sync.offline',
-  error: 'sync.error',
-} as const;
+interface SyncFacts {
+  lastSyncLabel: string;
+  offlineReason: ReturnType<typeof useOfflineReason>;
+  pending: number;
+  refused: number;
+}
 
-function SyncStatusRow() {
+// exactly two lines always: a row that grew and shrank made the settings list jump
+function syncSubLine(t: TFunc, { lastSyncLabel, offlineReason, pending, refused }: SyncFacts): { text: string; id: string } {
+  // a refused change needs the person; what merely waits goes out by itself
+  if (refused > 0) return { text: t('sync.refusedShort', { n: refused }), id: 'settings-sync-refused' };
+  if (pending > 0) return { text: t(offlineReason ? 'sync.pendingOffline' : 'sync.pendingOnline', { n: pending }), id: 'settings-sync-pending' };
+  if (offlineReason) return { text: t(OFFLINE_REASON_KEYS[offlineReason]), id: 'settings-sync-reason' };
+  return { text: `${t('sync.lastSync')}: ${lastSyncLabel}`, id: 'settings-sync-last' };
+}
+
+function SyncStatusRow({ onOpen }: Readonly<{ onOpen: () => void }>) {
   const { t, lang } = useLang();
   const { store, engine } = useData();
   const [status, setStatus] = useState<SyncStatus>(engine?.getStatus() ?? 'idle');
   useEffect(() => engine?.onStatus(setStatus), [engine]);
   const lastSync = useQuery(store, async () => (await store.metaGet(LAST_SYNC_KEY))?.value as number | undefined, []);
+  const refused = useQuery(store, async () => (engine ? (await readRefusedChanges(store)).length : 0), [engine], 0);
   const offlineReason = useOfflineReason();
   const pending = usePendingSync();
 
-  if (!engine) return null;
-  const healthy = status === 'idle' || status === 'syncing';
-  // exactly two lines always: a row that grew and shrank made the settings list jump
+  if (!engine) {
+    // offline and demo profiles have no server: the page says so, no fault is shown
+    return <Row testId="settings-sync-row" icon="cellphone" title={t('sync.status')} sub={t('sync.localOnlyShort')} onClick={onOpen} />;
+  }
+  const healthy = (status === 'idle' || status === 'syncing') && refused === 0;
   const lastSyncLabel = lastSync
     ? new Date(lastSync).toLocaleString(LOCALES[lang], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
     : t('sync.never');
-  let subLine = offlineReason ? t(OFFLINE_REASON_KEYS[offlineReason]) : `${t('sync.lastSync')}: ${lastSyncLabel}`;
-  let subId = offlineReason ? 'settings-sync-reason' : 'settings-sync-last';
-  if (pending > 0) {
-    subLine = t(offlineReason ? 'sync.pendingOffline' : 'sync.pendingOnline', { n: pending });
-    subId = 'settings-sync-pending';
-  }
+  const { text: subLine, id: subId } = syncSubLine(t, { lastSyncLabel, offlineReason, pending, refused });
   return (
-    <div className="flex w-full items-center gap-3 px-4 py-3.5 text-left text-[15px] text-ink" data-testid="settings-sync-row">
+    <button
+      type="button"
+      onClick={onOpen}
+      className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-4 py-3.5 text-left text-[15px] text-ink"
+      data-testid="settings-sync-row"
+    >
       <Icon
         name={healthy ? 'cloud-check-outline' : 'cloud-alert-outline'}
         size={20}
@@ -72,13 +88,14 @@ function SyncStatusRow() {
         </span>
         <span
           className="block truncate text-[11px]"
-          style={{ color: offlineReason ? 'var(--m-warning)' : 'var(--m-ink-4)' }}
+          style={{ color: offlineReason || refused > 0 ? 'var(--m-warning)' : 'var(--m-ink-4)' }}
           data-testid={subId}
         >
           {subLine}
         </span>
       </span>
-    </div>
+      <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
+    </button>
   );
 }
 
@@ -118,6 +135,15 @@ function SpaceHeaderRow({ space, onClick }: Readonly<{ space: SpaceRow | undefin
   );
 }
 
+/** budgets, goals, recurring costs and plans hold amounts in the space's currency and name none of their own: once the
+ *  space keeps any, a new currency would read every one of them in another money, so it stays as it is */
+async function spaceKeepsAmounts(store: StorageBackend, spaceId: string): Promise<boolean> {
+  for (const entity of ['budget', 'goal', 'goalContribution', 'recurring', 'plan', 'planSubject'] as const) {
+    if ((await store.bySpace(entity, spaceId)).some((row) => row.deleted === 0)) return true;
+  }
+  return false;
+}
+
 export function SettingsScreen() {
   const { t, lang } = useLang();
   const { store, repo, spaceId } = useData();
@@ -131,6 +157,8 @@ export function SettingsScreen() {
   const [historyImpact, setHistoryImpact] = useState<HistoryMoveImpact | null>(null);
   const myRole = useMyRole(spaceId, identity?.kind === 'user');
   const readOnly = myRole === 'reader';
+
+  const currencyFixed = useQuery(store, async () => spaceKeepsAmounts(store, spaceId), [spaceId]);
 
   const updateSpace = async (changes: Partial<Pick<SpaceRow, 'currency' | 'historyStartDate'>>) => {
     if (!activeSpace || readOnly) return;
@@ -214,11 +242,9 @@ export function SettingsScreen() {
             "Everywhere" caption belongs to THIS space (user request — the
             old "This space · x" text + Settings row collapsed into it) */}
         <SpaceHeaderRow space={activeSpace} onClick={() => void navigate({ to: '/spaces/$spaceId', params: { spaceId } })} />
-        {identity?.kind === 'user' && (
-          <div className="mb-4 overflow-hidden rounded-card border border-line bg-surface">
-            <SyncStatusRow />
-          </div>
-        )}
+        <div className="mb-4 overflow-hidden rounded-card border border-line bg-surface">
+          <SyncStatusRow onOpen={() => void navigate({ to: '/settings/sync' })} />
+        </div>
         {/* the feature doors group by intent (redesign ruling):
             Plan / Track / Learn / Setup. */}
         {(
@@ -331,30 +357,24 @@ export function SettingsScreen() {
       </div>
 
       {/* picking a value applies immediately (LWW makes it safe) */}
-      <Sheet open={currencyOpen} onOpenChange={setCurrencyOpen} title={t('space.ledgerCurrency')} size="form" dragHandle>
-        <div className="flex flex-col gap-3 pt-1">
-          {/* "ledger" is deliberate: it anchors budgets, goals and period totals for every member; display currency is on Profile */}
-          <p className="text-[12px] text-ink-3">{t('space.ledgerCurrencyInfo')}</p>
-          <ReadOnlyNote testId="space-currency-readonly-note" />
-          <div className="flex flex-wrap gap-2">
-            {CURRENCIES.map((c) => (
-              <Chip
-                key={c}
-                className="font-mono"
-                testId={`space-currency-${c}`}
-                disabled={readOnly}
-                selected={activeSpace?.currency === c}
-                onClick={() => {
-                  void updateSpace({ currency: c });
-                  setCurrencyOpen(false);
-                }}
-              >
-                {c}
-              </Chip>
-            ))}
-          </div>
-        </div>
-      </Sheet>
+      <LedgerCurrencySheet
+        open={currencyOpen}
+        onOpenChange={setCurrencyOpen}
+        value={activeSpace?.currency}
+        onPick={(c) => void updateSpace({ currency: c })}
+        testIdPrefix="space-currency"
+        disabled={readOnly || currencyFixed !== false}
+        note={
+          <>
+            <ReadOnlyNote testId="space-currency-readonly-note" />
+            {currencyFixed && (
+              <p className="px-1 pb-2 text-[12px] leading-snug text-ink-3" data-testid="space-currency-fixed">
+                {t('space.currencyFixed')}
+              </p>
+            )}
+          </>
+        }
+      />
 
       <Sheet open={historyOpen} onOpenChange={closeHistory} title={t('space.historyStart')} size="form">
         <div className="flex flex-col gap-3 pt-1">

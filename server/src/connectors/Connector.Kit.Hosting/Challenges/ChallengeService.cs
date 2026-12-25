@@ -89,7 +89,7 @@ public sealed class ChallengeService(
     public async Task<ChallengeRow?> FindAsync(string challengeId, string jobId, CancellationToken ct) =>
         await db.Challenges.FirstOrDefaultAsync(c => c.Id == challengeId && c.JobId == jobId, ct);
 
-    /// null includes an answered or expired challenge: the bytes are gone by then
+    /// null once the bytes are purged: at the answer, or a grace window after expiry, so an expired picture is still served until then
     public async Task<byte[]?> ImageAsync(string challengeId, string jobId, CancellationToken ct)
     {
         var row = await FindAsync(challengeId, jobId, ct);
@@ -123,10 +123,21 @@ public sealed class ChallengeService(
             throw new ConnectorException(ErrorCode.ChallengeExpired, $"challenge '{challengeId}' expired");
         }
 
+        // the WHERE holds the rule, not the copy read above: two taps read the question before either answer is saved
+        var sealedAnswer = secrets.SealAnswer(row, value);
+        var answered = await db.Challenges
+            .Where(c => c.Id == challengeId && c.JobId == jobId && c.AnsweredAt == null)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(c => c.AnsweredAt, now)
+                    .SetProperty(c => c.AnswerValue, sealedAnswer)
+                    .SetProperty(c => c.ImageBytes, (byte[]?)null),
+                ct);
+        if (answered == 0) throw ConnectorHttpException.Conflict("challenge_already_answered");
+
         row.AnsweredAt = now;
-        row.AnswerValue = secrets.SealAnswer(row, value);
+        row.AnswerValue = sealedAnswer;
         row.ImageBytes = null;
-        await db.SaveChangesAsync(ct);
+        db.Entry(row).State = EntityState.Unchanged;
 
         // conditional updates, never a copy read earlier: an adapter that sees the approval itself (ING's page moves on)
         // can finish while this answer is on its way, and a copy saved after its result put the finished job and its

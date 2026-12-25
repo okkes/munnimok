@@ -68,7 +68,7 @@ public sealed class SyncWriter(AppDbContext db)
                 Entity = op.Entity,
                 EntityId = op.EntityId,
                 Hlc = op.Hlc,
-                PayloadJson = JsonSerializer.Serialize(op.Fields),
+                PayloadJson = JsonSerializer.Serialize(LwwMerge.Fields(op)),
                 Deleted = op.Deleted,
             });
             accepted++;
@@ -114,7 +114,32 @@ public static class ServerHlc
 {
     public const string DeviceId = "server";
 
-    public static string Now(int counter = 0) => Encode(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), counter);
+    private const int CounterRoom = 36 * 36 * 36 * 36;
+    private static readonly Lock Gate = new();
+    private static long lastWallMs;
+    private static int lastCounter;
+
+    /// Each stamp outranks every one this process gave before: a tie keeps the older value, so two writes of one field
+    /// inside a millisecond (or across a clock set back) would otherwise lose the later one. <paramref name="counter"/>
+    /// orders a batch's own writes and is the least the stamp's counter will be
+    public static string Now(int counter = 0)
+    {
+        var wallMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        lock (Gate)
+        {
+            if (wallMs > lastWallMs)
+            {
+                (lastWallMs, lastCounter) = (wallMs, counter);
+            }
+            else
+            {
+                lastCounter = Math.Max(lastCounter + 1, counter);
+            }
+            // the counter has four places: past them the stamp would sort wrong, so the wall moves on instead
+            if (lastCounter >= CounterRoom) (lastWallMs, lastCounter) = (lastWallMs + 1, 0);
+            return Encode(lastWallMs, lastCounter);
+        }
+    }
 
     /// the stamp that loses to every other: fills a field nobody set yet and never outranks an opinion
     /// a device holds or forms later
@@ -122,6 +147,23 @@ public static class ServerHlc
 
     public static string Encode(long wallMs, int counter) =>
         $"{ToBase36(wallMs).PadLeft(9, '0')}-{ToBase36(counter).PadLeft(4, '0')}-{DeviceId}";
+
+    /// <paramref name="stamp"/>, moved past every stamp in <paramref name="held"/> when it does not outrank them yet:
+    /// two writes of one field inside the same millisecond tie, and a tie keeps the older value
+    public static string After(string stamp, IEnumerable<string?> held)
+    {
+        var top = held.OfType<string>().Select(h => h.TrimEnd('~')).Max(StringComparer.Ordinal);
+        if (top is null || string.CompareOrdinal(stamp, top) > 0) return stamp;
+        var parts = top.Split('-');
+        return Encode(FromBase36(parts[0]), (int)FromBase36(parts[1]) + 1);
+    }
+
+    private static long FromBase36(string text)
+    {
+        long value = 0;
+        foreach (var c in text) value = value * 36 + (char.IsDigit(c) ? c - '0' : c - 'a' + 10);
+        return value;
+    }
 
     private static string ToBase36(long value)
     {

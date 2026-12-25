@@ -24,7 +24,7 @@ for (const [p, cfg] of Object.entries(PLATFORM_FILES)) {
 }
 writeFileSync(join(PLATFORMS, 'lcl', 'envs', 'prod.json'), JSON.stringify({ env: 'prod', slot: 0, channel: 'dev', features: { android: true, banking: ['gocardless'], signin: ['google'] } }));
 
-const { createApp, OPERATOR_NAMES, toolFor, LCL_STACKS, lanCandidates, caListingHasFingerprint, staleCaddyRoots } = await import('../setup/serve.mjs');
+const { createApp, OPERATOR_NAMES, toolFor, LCL_STACKS, lanCandidates, caListingHasFingerprint, staleCaddyRoots, allRequisitions } = await import('../setup/serve.mjs');
 const { loadLocalValues, saveLocalValues, loadWizardStore, forgetWizardValues } = await import('../modules/localstore.mjs');
 const { loadStack, loadEnv, platformEnvs, removeEnv, saveEnv, loadPlatform } = await import('../modules/stack.mjs');
 const { fakeGh } = await import('./fixture.mjs');
@@ -56,10 +56,12 @@ const fakeReq = ({ method = 'GET', url = '/', host = '127.0.0.1:8377', token = '
 };
 const settle = async (res) => { for (let i = 0; i < 200 && !res.ended; i++) await new Promise((r) => setTimeout(r, 10)); };
 const scriptedSpawn = (spawned, outputFor = () => 'ok\n', codeFor = () => 0) => (cmd, args, opts) => {
-  spawned.push({ cmd, args, opts });
+  const record = { cmd, args, opts, input: undefined };
+  spawned.push(record);
   const child = new EventEmitter();
   child.stdout = new EventEmitter();
   child.stderr = new EventEmitter();
+  child.stdin = { end: (data) => { record.input = data; } };
   queueMicrotask(() => {
     child.stdout.emit('data', outputFor(spawned.length, args, cmd));
     child.emit('close', codeFor(spawned.length, args, cmd));
@@ -93,6 +95,8 @@ test('guards: no token 401, bad host 403, the served page carries the token, non
   const page = await call(app, { url: '/', token: null });
   assert.equal(page.statusCode, 200);
   assert.match(page.text(), /__SETUP_HELPER__=\{token:"tok"\}/);
+  assert.equal(page.headers['content-security-policy'], "frame-ancestors 'none'", 'the page is shown only as a page of its own');
+  assert.equal(page.headers['x-frame-options'], 'DENY');
   assert.equal((await call(app, { url: '/etc/passwd', token: null })).statusCode, 404);
   assert.equal((await call(app, { url: '/api/nope' })).statusCode, 404);
 });
@@ -646,9 +650,11 @@ test('logto-setup: no environment → 400; the seed goes into the environment\'s
   assert.ok(psql.args.includes('postgres-test'), 'exec targets the environment\'s own pg service');
   assert.ok(psql.args.join(' ').includes('docker-compose.munni-lcl-test.yml'));
   assert.deepEqual(psql.args.slice(psql.args.indexOf('-d'), psql.args.indexOf('-d') + 2), ['-d', 'logto']);
-  const sql = psql.args.join(' ');
+  const sql = String(psql.input ?? '');
   const test = loadStack('munni-lcl-test');
   const v = loadLocalValues(test);
+  assert.ok(sql.includes(v.LOGTO_INFRA_M2M_SECRET) && sql.includes(v.LOGTO_ADMIN_M2M_SECRET), 'the statements travel on psql\'s standard input');
+  assert.ok(!psql.args.some((a) => a.includes(v.LOGTO_INFRA_M2M_SECRET) || a.includes(v.LOGTO_ADMIN_M2M_SECRET)), 'no secret on the command line');
   assert.match(v.LOGTO_INFRA_M2M_ID, /^infra[a-f0-9]{16}$/, 'the credential is minted into the stack store');
   assert.ok(sql.includes(v.LOGTO_INFRA_M2M_ID) && sql.includes(v.LOGTO_ADMIN_M2M_ID));
   assert.match(sql, /Logto Management API access/);
@@ -1056,4 +1062,34 @@ test('helper state: /api/status says when the helper’s code moved on disk; the
   assert.equal(restarted, 1, 'the hook ran once, after the answer went out');
   const bare = await post(createApp({ token: 'tok', probeImpl: async () => false }), '/api/helper/restart', {});
   assert.equal(bare.json().restarting, false);
+});
+
+test('allRequisitions: the clean-up reads every page of the bank consents GoCardless holds, not only the first', async () => {
+  const held = Array.from({ length: 230 }, (_, i) => ({ id: `r${i}` }));
+  const asked = [];
+  const gc = async (path) => {
+    asked.push(path);
+    const q = new URL(path, 'https://gc.test').searchParams;
+    const limit = Number(q.get('limit') ?? 100);
+    const offset = Number(q.get('offset') ?? 0);
+    const results = held.slice(offset, offset + limit);
+    const next = offset + limit < held.length ? `https://gc.test/api/v2/requisitions/?limit=${limit}&offset=${offset + limit}` : null;
+    return { json: async () => ({ count: held.length, next, previous: null, results }) };
+  };
+  const rows = await allRequisitions(gc);
+  assert.equal(rows.length, 230);
+  assert.deepEqual(rows.map((r) => r.id), held.map((r) => r.id));
+  assert.equal(asked.length, 3);
+});
+
+test('mint-keystore: the new keystore password reaches the container through its environment, never its command line', async () => {
+  const spawned = [];
+  const app2 = createApp({ token: 'tok', spawnImpl: scriptedSpawn(spawned, () => 'KEYSTORE_B64:a2V5c3RvcmU=\n') });
+  const mint = await post(app2, '/api/local/mint-keystore', { platform: 'nas' });
+  assert.match(mint.text(), /\[exit 0\]/);
+  const pass = loadWizardStore().platforms.nas.ANDROID_KEYSTORE_PASSWORD;
+  assert.match(pass, /^[a-f0-9]{48}$/);
+  assert.equal(spawned.length, 1);
+  assert.ok(!spawned[0].args.some((a) => a.includes(pass)), 'the password is not an argument');
+  assert.equal(spawned[0].opts.env.KS_PASS, pass);
 });

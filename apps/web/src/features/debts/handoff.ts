@@ -5,6 +5,8 @@ import type { RecurringEvery } from '@/db/types';
 export interface DebtHandoff {
   name?: string;
   paymentCents?: number;
+  /** the currency the payment is in: the loan starts in it */
+  currency?: string;
   paymentEvery?: RecurringEvery;
   /** #190: the recurring's due day becomes the plan's due day */
   paymentDay?: number;

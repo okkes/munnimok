@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useLang } from '@/i18n';
 import { Button } from './Button';
 import { Sheet } from './Sheet';
@@ -31,6 +32,7 @@ export function DangerConfirmSheet({
   onConfirm,
   testId,
   cooldown,
+  children,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -45,6 +47,8 @@ export function DangerConfirmSheet({
   testId: string;
   /** seconds before Confirm arms; 0 for low-stakes deletes (a single transaction never warrants the wait) */
   cooldown?: number;
+  /** a choice the confirm is about, above the body that explains it */
+  children?: ReactNode;
 }>) {
   const { t } = useLang();
   const left = useArmDelay(open, cooldown);
@@ -55,6 +59,7 @@ export function DangerConfirmSheet({
     // instead of closing over it (the delete kept running invisibly)
     <Sheet open={open} onOpenChange={onOpenChange} title={title} size="form" busyNote={busy ? (busyText ?? t('sheet.stillRunning')) : null}>
       <div className="flex flex-col gap-4 pt-1">
+        {children}
         <p className="text-[14px] leading-relaxed text-ink-2" data-testid={`${testId}-body`}>
           {body}
         </p>

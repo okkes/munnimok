@@ -163,8 +163,12 @@ describe('making a standby the primary by hand', () => {
     expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('unverified');
     apiFetch.mockResolvedValueOnce(answer(409, { error: 'source_not_live' }));
     expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('notLive');
+    apiFetch.mockResolvedValueOnce(answer(403, {}));
+    expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('refused');
     apiFetch.mockResolvedValueOnce(answer(404, {}));
-    expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('offline');
+    expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('refused');
+    apiFetch.mockResolvedValueOnce(answer(500, {}));
+    expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('serverError');
     apiFetch.mockRejectedValueOnce(new TypeError('offline'));
     expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('offline');
     expect(await linesOf(a.store, SPACE)).toEqual([]);

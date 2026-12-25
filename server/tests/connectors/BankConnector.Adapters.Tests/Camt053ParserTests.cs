@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using BankConnector.Adapters.Parsing;
 using Connector.Kit.Normalization;
 using Xunit;
@@ -6,8 +7,11 @@ namespace BankConnector.Adapters.Tests;
 
 // two dialect fixtures: their differences are fixture problems, not code branches (namespace version, missing
 // currency, entry reference, proprietary codes, batched entry)
-public sealed class Camt053ParserTests
+public sealed partial class Camt053ParserTests
 {
+    [GeneratedRegex(@"<BookgDt>\s*<Dt>2026-06-02</Dt>")]
+    private static partial Regex BookedOnTheSecond();
+
     private const string SessionId = "ses_0123456789abcdef0123456789abcdef";
 
     private static Camt053Options Options(AccountType type = AccountType.Unknown, string? displayName = null) => new()
@@ -39,6 +43,29 @@ public sealed class Camt053ParserTests
         // CAMT.053 has no notion of "savings": the standard identifies an
         // account but never says what kind it is, so the adapter declares it.
         Assert.Equal(AccountType.Savings, statement.Account.Type);
+    }
+
+    // a statement in another currency is read in that currency's minor units: a yen has no decimals and a dinar three
+    [Theory]
+    [InlineData("JPY", 1L, 0)]
+    [InlineData("EUR", 100L, null)]
+    [InlineData("KWD", 1_000L, 3)]
+    public void Amounts_are_read_in_the_minor_units_of_the_statement_s_own_currency(string currency, long factor, int? decimals)
+    {
+        var xml = BankFixtures.Read(BankFixtures.Camt053IngSavings)
+            .Replace(">12500.45<", ">12500<", StringComparison.Ordinal)
+            .Replace(">13254.62<", ">13254<", StringComparison.Ordinal)
+            .Replace(">4.17<", ">4<", StringComparison.Ordinal)
+            .Replace("EUR", currency, StringComparison.Ordinal);
+
+        var statement = Assert.Single(Camt053Parser.Parse(xml, Options(AccountType.Savings)));
+
+        Assert.Equal(new Money(12_500 * factor, currency, decimals), statement.Opening?.Amount);
+        Assert.Equal(new Money(13_254 * factor, currency, decimals), statement.Closing?.Amount);
+        Assert.Equal(
+            new[] { 4 * factor, 250 * factor, 500 * factor, 500 * factor },
+            statement.Transactions.Select(t => Math.Abs(t.Amount.Value)).Order());
+        Assert.All(statement.Transactions, t => Assert.Equal(decimals, t.Amount.MinorUnits));
     }
 
     [Fact]
@@ -96,6 +123,23 @@ public sealed class Camt053ParserTests
         Assert.Equal(new DateOnly(2026, 6, 3), first.BookedAt);
         Assert.Equal(new DateOnly(2026, 6, 3), first.ValueAt);
         Assert.Equal(new DateOnly(2026, 6, 30), statement.Transactions[3].BookedAt);
+    }
+
+    // a stamp is booked on the day it names where it was written: half past midnight in Amsterdam is still the
+    // day before in UTC
+    [Theory]
+    [InlineData("2026-06-02T00:30:00+02:00")]
+    [InlineData("2026-06-02T23:30:00-05:00")]
+    [InlineData("2026-06-02T00:30:00")]
+    public void A_booking_stamp_is_read_on_the_day_it_names(string stamp)
+    {
+        var xml = BankFixtures.Read(BankFixtures.Camt053AsnCurrent);
+        var stamped = BookedOnTheSecond().Replace(xml, $"<BookgDt><DtTm>{stamp}</DtTm>", 1);
+        Assert.NotEqual(xml, stamped);
+
+        var statement = Assert.Single(Camt053Parser.Parse(stamped, Options(AccountType.Current)));
+
+        Assert.Equal(new DateOnly(2026, 6, 2), statement.Transactions[0].BookedAt);
     }
 
     [Fact]
@@ -289,6 +333,63 @@ public sealed class Camt053ParserTests
         Assert.Equal(
             ["0000006-001", "0000006-002", "0000006-003", "0000006-004", "0000006-005"],
             statement.Transactions.Select(t => t.ExternalId));
+    }
+
+    private static Transaction CardEntry(string parties) => Assert.Single(Assert.Single(Camt053Parser.Parse($"""
+        <Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02"><BkToCstmrStmt><Stmt><Id>T-1</Id>
+          <Acct><Id><IBAN>NL00TEST0000000001</IBAN></Id><Ccy>EUR</Ccy></Acct>
+          <Ntry><NtryRef>T-1-001</NtryRef><Amt Ccy="EUR">4.20</Amt><CdtDbtInd>DBIT</CdtDbtInd><BookgDt><Dt>2026-01-05</Dt></BookgDt>
+            {parties}<AddtlNtryInf>Test Grocery 0042 &gt;TESTCITY 05.01.26</AddtlNtryInf></Ntry>
+        </Stmt></BkToCstmrStmt></Document>
+        """, Options())).Transactions);
+
+    [Fact]
+    public void A_card_payment_names_the_shop_written_before_the_column_mark()
+    {
+        var entry = CardEntry(parties: "");
+
+        Assert.Equal("Test Grocery 0042", entry.Counterparty?.Name);
+        Assert.Equal("Test Grocery 0042 >TESTCITY 05.01.26", entry.Description);
+    }
+
+    [Fact]
+    public void A_named_party_outranks_the_shop_text()
+    {
+        var entry = CardEntry(parties:
+            "<NtryDtls><TxDtls><RltdPties><Cdtr><Nm>Test Payee</Nm></Cdtr></RltdPties></TxDtls></NtryDtls>");
+
+        Assert.Equal("Test Payee", entry.Counterparty?.Name);
+    }
+
+    private static string Shared(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Camt053Fixtures", name));
+
+    // the reading all three CAMT.053 readers are held to: docs/connectors/camt053.md; "syn-*" is an id built from content
+    [Fact]
+    public void The_shared_fixtures_read_as_the_specification_says_kept_exceptions_included()
+    {
+        using var expected = System.Text.Json.JsonDocument.Parse(Shared("entries.expected.json"));
+        var root = expected.RootElement;
+        var statement = Assert.Single(Camt053Parser.Parse(Shared("entries.xml"), Options()));
+
+        Assert.True(statement.Reconciled);
+        Assert.Equal(root.GetProperty("iban").GetString(), statement.Account.Iban);
+        Assert.Equal(root.GetProperty("closingBalanceCents").GetInt64(), statement.Closing?.Amount.Value);
+        var wanted = root.GetProperty("entries").EnumerateArray().ToList();
+        Assert.Equal(wanted.Count, statement.Transactions.Count);
+        foreach (var (want, tx) in wanted.Zip(statement.Transactions))
+        {
+            Assert.Equal(want.GetProperty("amountCents").GetInt64(), tx.Amount.Value);
+            Assert.Equal(want.GetProperty("currency").GetString(), tx.Amount.Currency);
+            Assert.Equal(want.GetProperty("date").GetString(), tx.BookedAt.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Equal(want.GetProperty("counterpartyName").GetString(), tx.Counterparty?.Name);
+            Assert.Equal(want.GetProperty("counterpartyIban").GetString(), tx.Counterparty?.Iban);
+            Assert.Equal(want.GetProperty("description").GetString(), tx.Description);
+
+            var id = want.GetProperty("ref").GetProperty("connector").GetString()!;
+            if (id == "syn-*") Assert.StartsWith("syn-", tx.ExternalId, StringComparison.Ordinal);
+            else Assert.Equal(id, tx.ExternalId);
+            Assert.Equal(id == "syn-*", tx.IdIsDerived);
+        }
     }
 
     [Fact]

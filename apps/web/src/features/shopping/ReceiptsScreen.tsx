@@ -78,7 +78,6 @@ export function ReceiptsScreen() {
         <ReceiptList
           items={items}
           linkState
-          fallbackCurrency={currency}
           onOpen={(receipt) => void navigate({ to: '/receipts/$receiptId', params: { receiptId: receipt.id } })}
           empty={
             <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="receipts-empty">
@@ -94,32 +93,35 @@ export function ReceiptsScreen() {
             <div className="mt-3" data-testid="receipts-to-check">
               <div className="m-cap mb-1 px-1">{t('receipts.toCheckTitle')}</div>
               <p className="mb-2 px-1 text-[11px] leading-snug text-ink-4">{t('receipts.toCheckSub')}</p>
-              {toCheck.map(({ item: link, leaving }, index) => (
-                <ExitRow key={link.id} leaving={leaving}>
-                  <ReceiptProposalCard
-                    link={link}
-                    tx={txs?.find((tx) => tx.id === link.proposedTxId)}
-                    currency={currency}
-                    ids={{
-                      card: `receipt-proposal-${link.id}`,
-                      open: `receipt-proposal-open-${link.id}`,
-                      tx: `receipt-proposal-tx-${link.id}`,
-                      accept: `receipt-proposal-accept-${link.id}`,
-                      reject: `receipt-proposal-reject-${link.id}`,
-                    }}
-                    busy={leaving}
-                    onOpenReceipt={() => void navigate({ to: '/receipts/$receiptId', params: { receiptId: link.receiptId } })}
-                    onOpenTx={(txId) => void navigate({ to: '/transactions/$txId', params: { txId } })}
-                    onAccept={(answered) =>
-                      leave(answered, index, async () => {
-                        await receiptOps.acceptMatch(answered);
-                        if (answered.proposedTxId) await fileByReceipt(answered.proposedTxId);
-                      })
-                    }
-                    onReject={(answered) => leave(answered, index, () => receiptOps.rejectMatch(answered))}
-                  />
-                </ExitRow>
-              ))}
+              {toCheck.map(({ item: link, leaving }, index) => {
+                const proposed = txs?.find((tx) => tx.id === link.proposedTxId);
+                return (
+                  <ExitRow key={link.id} leaving={leaving}>
+                    <ReceiptProposalCard
+                      link={link}
+                      tx={proposed}
+                      currency={proposed?.currency ?? currency}
+                      ids={{
+                        card: `receipt-proposal-${link.id}`,
+                        open: `receipt-proposal-open-${link.id}`,
+                        tx: `receipt-proposal-tx-${link.id}`,
+                        accept: `receipt-proposal-accept-${link.id}`,
+                        reject: `receipt-proposal-reject-${link.id}`,
+                      }}
+                      busy={leaving}
+                      onOpenReceipt={() => void navigate({ to: '/receipts/$receiptId', params: { receiptId: link.receiptId } })}
+                      onOpenTx={(txId) => void navigate({ to: '/transactions/$txId', params: { txId } })}
+                      onAccept={(answered) =>
+                        leave(answered, index, async () => {
+                          await receiptOps.acceptMatch(answered);
+                          if (answered.proposedTxId) await fileByReceipt(answered.proposedTxId);
+                        })
+                      }
+                      onReject={(answered) => leave(answered, index, () => receiptOps.rejectMatch(answered))}
+                    />
+                  </ExitRow>
+                );
+              })}
             </div>
           )}
         </ReceiptList>

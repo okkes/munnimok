@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
+using Munni.Currency;
 
 namespace BankConnector.Adapters.Parsing;
 
@@ -19,6 +20,10 @@ public sealed record BankStatementCsvOptions
     public string Currency { get; init; } = "EUR";
 
     public CsvDateOrder DateOrder { get; init; } = CsvDateOrder.DayFirst;
+
+    // one schema reads many banks' exports and the decimal mark is the bank's: the adapter states it, an export from an
+    // unnamed source refuses an amount that reads two ways
+    public MoneyFormat AmountFormat { get; init; } = MoneyFormat.Unstated;
 }
 
 // the alias lists are the accumulated knowledge of how banks spell columns; extending one is the normal repair
@@ -41,10 +46,12 @@ public static class BankStatementCsv
 
     public const string ColumnCurrency = "currency";
 
-    public static CsvSchema Schema(CsvDateOrder dateOrder = CsvDateOrder.DayFirst) => new()
+    public static CsvSchema Schema(
+        CsvDateOrder dateOrder = CsvDateOrder.DayFirst, MoneyFormat amountFormat = MoneyFormat.Unstated) => new()
     {
         Name = "bank-statement-csv",
         DateOrder = dateOrder,
+        AmountFormat = amountFormat,
         Columns =
         [
             new CsvColumnSpec
@@ -133,7 +140,7 @@ public static class BankStatementCsv
     {
         ArgumentNullException.ThrowIfNull(options);
 
-        var schema = Schema(options.DateOrder);
+        var schema = Schema(options.DateOrder, options.AmountFormat);
         var table = LocaleTolerantCsv.Read(text, schema);
 
         var signed = !table.HasColumn(ColumnDirection);
@@ -155,7 +162,9 @@ public static class BankStatementCsv
                 : options.Currency;
 
             var amount = new Money(
-                signed ? row.MinorUnits(ColumnAmount) : row.SignedMinorUnits(ColumnAmount, ColumnDirection),
+                signed
+                    ? row.MinorUnits(ColumnAmount, currency: currency)
+                    : row.SignedMinorUnits(ColumnAmount, ColumnDirection, currency: currency),
                 currency);
 
             var name = row.Text(ColumnCounterpartyName);
@@ -176,7 +185,7 @@ public static class BankStatementCsv
                 Description = description,
                 Kind = Kind(row.Text(ColumnCode)),
                 ResultingBalance = hasBalance
-                    ? new Money(row.MinorUnits(ColumnBalanceAfter), currency)
+                    ? new Money(row.MinorUnits(ColumnBalanceAfter, currency: currency), currency)
                     : null,
             }));
         }
@@ -192,8 +201,9 @@ public static class BankStatementCsv
         string? description,
         Dictionary<string, int> seen)
     {
+        // hundredths in every currency, as before amounts were scaled by theirs: an export read again keeps its ids
         var seed = string.Create(CultureInfo.InvariantCulture,
-            $"{accountExternalId}|{bookedAt:yyyy-MM-dd}|{amount.Value}|{counterparty}|{description}");
+            $"{accountExternalId}|{bookedAt:yyyy-MM-dd}|{CurrencyMinorUnits.LegacyHundredths(amount.Value, amount.Currency)}|{counterparty}|{description}");
 
         seen.TryGetValue(seed, out var occurrence);
         seen[seed] = occurrence + 1;

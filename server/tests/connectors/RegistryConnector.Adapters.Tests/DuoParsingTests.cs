@@ -637,6 +637,23 @@ public sealed class DuoParsingTests
         Assert.NotEmpty(debt.Ledger);
     }
 
+    // a total taken from the ledger compared with that same ledger proves nothing
+    [Fact]
+    public void A_total_taken_from_the_ledger_claims_no_reconciliation()
+    {
+        var debt = DuoDebtReader.Read(
+            new DuoPayloads(
+                NothingOwed, Positions, Holiday,
+                Fixture.Read("duo/schuldhistorie.json"),
+                Fixture.Read("duo/grondslaggegevens.json"),
+                Fixture.Read("duo/klantbeeld-reduced.json")),
+            Today, Options, Session);
+
+        Assert.NotEmpty(debt.Ledger);
+        Assert.Equal(debt.Ledger.Sum(e => e.Amount.Value), debt.Total.Value);
+        Assert.Null(debt.LedgerReconciled);
+    }
+
     [Fact]
     public void Without_a_ledger_no_reconciliation_is_claimed()
     {

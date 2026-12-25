@@ -1,8 +1,9 @@
 import type { AccountRow, RecurringRow, SpaceRow, TxView } from '@/db/types';
 import type { Cat, Catalog } from './catalog';
+import { fromMinor } from './currency';
 import { periodHistory } from './periods';
 import { cleanBankText } from '@/lib/text';
-import { givenCents, netAmountCents, netCreditCents } from './reimbursement';
+import { currencyIndex, givenCents, netCentsOf, netCreditCents } from './reimbursement';
 
 // munni reads your banks, so it must let you leave; splits expand to one row per part so spreadsheet pivots work
 
@@ -47,8 +48,6 @@ export function exportWindow(
   const period = periodHistory(space.periodType ?? 'month', space.periodDay ?? 1, 1)[0];
   return { from: period.start, to: period.end };
 }
-
-const cents = (value: number): string => (value / 100).toFixed(2);
 
 const statusOf = (tx: TxView): string => {
   if (tx.pending === 1) return 'pending';
@@ -102,11 +101,12 @@ export function toCsvRows(txs: readonly TxView[], ctx: ExportContext): string[][
   const header = [...spaceColumn, ...CSV_COLUMNS];
   const rows: string[][] = [header];
 
+  const currencyOf = currencyIndex(txs);
   const sorted = [...txs].sort((a, b) => a.date.localeCompare(b.date) || (a.time ?? '').localeCompare(b.time ?? ''));
   for (const tx of sorted) {
     const cat = ctx.catalog.byId(tx.catId);
     const main = cat.parentId ? ctx.catalog.byId(cat.parentId) : cat;
-    const net = tx.amountCents > 0 ? netCreditCents(tx, givenCents(txs, tx.id)) : netAmountCents(tx);
+    const net = tx.amountCents > 0 ? netCreditCents(tx, givenCents(txs, tx.id)) : netCentsOf(tx, currencyOf);
     const base = (split: string, catOf: Cat, mainOf: Cat, amount: number, typeOf = tx.txType, eventOf = tx.eventId): string[] => [
       ...(ctx.spaceName === undefined ? [] : [ctx.spaceName]),
       tx.date,
@@ -114,9 +114,9 @@ export function toCsvRows(txs: readonly TxView[], ctx: ExportContext): string[][
       accountById.get(tx.accountId)?.name ?? '',
       cleanBankText(tx.merchant),
       cleanBankText(tx.description),
-      cents(amount),
+      fromMinor(amount, tx.currency),
       tx.currency,
-      cents(net),
+      fromMinor(net, tx.currency),
       ctx.catName(catOf),
       ctx.catName(mainOf),
       ctx.typeName(typeOf),
@@ -138,10 +138,16 @@ export function toCsvRows(txs: readonly TxView[], ctx: ExportContext): string[][
   return rows;
 }
 
+/** a spreadsheet runs a cell that starts like this as a formula, and a payer chooses the text of a payment; an amount the app wrote stays a number */
+const asText = (field: string): string =>
+  /^[=+\-@\t\r]/.test(field) && !/^-?\d+(\.\d+)?$/.test(field) ? `'${field}` : field;
+
 /** RFC 4180 quoting; BOM so Excel reads UTF-8 (€, ş, ğ) correctly */
 export function serializeCsv(rows: readonly string[][], delimiter: ',' | ';'): string {
-  const quote = (field: string): string =>
-    /[",;\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
+  const quote = (cell: string): string => {
+    const field = asText(cell);
+    return /[",;\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field;
+  };
   return `﻿${rows.map((row) => row.map(quote).join(delimiter)).join('\r\n')}\r\n`;
 }
 

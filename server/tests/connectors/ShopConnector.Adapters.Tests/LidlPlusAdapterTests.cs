@@ -58,7 +58,7 @@ public sealed class LidlPlusAdapterTests
         Assert.Equal("lidl", receipt.Merchant.Id);
         // the branch NAME from the detail's store object, not its code: reading `store` as a string gave "NL0263"
         Assert.Equal("Testdorp", receipt.Merchant.StoreName);
-        Assert.Equal(376, receipt.Total.Value);
+        Assert.Equal(376, receipt.Total?.Value);
 
         // the detail's wall-clock date in the store's country zone; the list's date put every receipt two hours late
         Assert.Equal(TimeSpan.FromHours(2), receipt.PurchasedAt.Offset);
@@ -68,6 +68,24 @@ public sealed class LidlPlusAdapterTests
         // discount on one of them rather than a fourth item.
         Assert.Equal(3, receipt.Items.Count);
         Assert.True(receipt.Reconciled);
+    }
+
+    // the detail's total only repeats the list's: one that cannot be read leaves the list's standing and the receipt imports
+    [Fact]
+    public async Task A_detail_total_that_cannot_be_read_leaves_the_list_total_standing()
+    {
+        var handler = new StubHttpHandler((request, attempt) => request.Path.StartsWith("/api/v3/", StringComparison.Ordinal)
+            ? Stub.Json(FixtureCatalog.Read("lidl/ticket-detail.json")
+                .Replace("\"totalAmount\": 3.76", "\"totalAmount\": \"3.76\"", StringComparison.Ordinal))
+            : Route(request, attempt));
+        using var ctx = Context(handler);
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(since: Requests.Day(2026, 7, 10)), CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+        Assert.Equal(1427, receipt.Total?.Value);
+        Assert.Equal(3, receipt.Items.Count);
         Assert.Equal("4321", receipt.Payment?.CardLast4);
         Assert.True(result.Complete);
         Assert.Equal("tickets-v2", result.Via);
@@ -76,6 +94,36 @@ public sealed class LidlPlusAdapterTests
         Assert.Equal(
             ["/api/v2/NL/tickets", "/api/v2/NL/tickets", "/api/v3/NL/tickets/lidl-2026-07-18-8801"],
             handler.Requests.Select(r => r.Path));
+    }
+
+    [Fact]
+    public async Task A_ticket_with_no_readable_total_in_list_or_detail_is_kept_with_the_sum_of_its_lines_and_noted()
+    {
+        var handler = new StubHttpHandler((request, attempt) =>
+        {
+            if (request.Path.StartsWith("/api/v3/", StringComparison.Ordinal))
+            {
+                return Stub.Json(FixtureCatalog.Read("lidl/ticket-detail.json")
+                    .Replace("\"totalAmount\": 3.76", "\"totalAmount\": \"3.7.6\"", StringComparison.Ordinal));
+            }
+
+            return request.Query.Contains("pageNumber=1", StringComparison.Ordinal)
+                ? Stub.Json(FixtureCatalog.Read("lidl/tickets-page-1.json")
+                    .Replace("\"14,27\"", "\"14,2,7\"", StringComparison.Ordinal))
+                : Route(request, attempt);
+        });
+        using var ctx = Context(handler);
+
+        var result = await Adapter().FetchAsync(
+            ctx, Requests.Receipts(since: Requests.Day(2026, 7, 10)), CancellationToken.None);
+
+        var receipt = Assert.Single(result.Receipts);
+        Assert.Equal(3, receipt.Items.Count);
+
+        // our own sum of the lines net of their discounts: an estimate, which can never be checked against itself
+        Assert.Equal(376, receipt.Total?.Value);
+        Assert.True(receipt.TotalIsDerived);
+        Assert.Contains(ctx.Notes, note => note.Contains("lidl-2026-07-18-8801", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -238,6 +286,25 @@ public sealed class LidlPlusAdapterTests
           "storeName":"Lidl Testdorp","isFavorite":false,"hasReturnedItems":false}],
          "page":{{page}},"size":1,"totalCount":99}
         """);
+    }
+
+    [Fact]
+    public async Task A_ticket_without_an_id_is_counted_and_leaves_the_pass_partial()
+    {
+        var handler = new StubHttpHandler((request, _) => request.Query.Contains("pageNumber=1", StringComparison.Ordinal)
+            ? Stub.Json("""
+              {"tickets":[{"id":"lidl-made-up-0001","date":"2026-07-18T18:04:00","totalAmount":"14,27","storeName":"Lidl Testdorp"},
+                          {"date":"2026-07-17T10:00:00","totalAmount":"3,10","storeName":"Lidl Testdorp"}],
+               "page":1,"size":2,"totalCount":2}
+              """)
+            : Stub.Json("""{"tickets":[],"page":2,"size":2,"totalCount":2}"""));
+        using var ctx = Context(handler);
+
+        var result = await Adapter().FetchAsync(ctx, Requests.Receipts(items: false), CancellationToken.None);
+
+        Assert.Single(result.Receipts);
+        Assert.False(result.Complete);
+        Assert.Contains(ctx.Notes, n => n.Contains("1 ticket(s)", StringComparison.Ordinal));
     }
 
     // a history longer than MaxPages is not complete: it once came back truncated and labelled complete, invisible downstream

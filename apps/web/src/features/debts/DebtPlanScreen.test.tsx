@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
@@ -11,15 +11,16 @@ import { HlcClock } from '@/sync/hlc';
 const demoRepo = (db: MunniDB) => new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
 
 /** two loans the three orders disagree on: the card carries the higher rate, the car the smaller balance */
-async function seedLoans() {
+/** the loans in the space's currency: a plan walks one currency, and the demo profile holds no rate */
+async function seedLoans(currency = 'EUR') {
   const db = new MunniDB('munni_demo');
   const repo = demoRepo(db);
   await repo.upsert('account', 'demo_space', 'loan-car', {
-    name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -400_000,
+    name: 'Car loan', type: 'loan', source: 'manual', currency, balanceCents: -400_000,
     interestPctYear: 5, paymentCents: 20_000, paymentEvery: 'month',
   });
   await repo.upsert('account', 'demo_space', 'loan-card', {
-    name: 'Credit card', type: 'credit', source: 'manual', currency: 'EUR', balanceCents: -600_000,
+    name: 'Credit card', type: 'credit', source: 'manual', currency, balanceCents: -600_000,
     interestPctYear: 12, paymentCents: 15_000, paymentEvery: 'month', trackAsDebt: 1,
   });
   db.close();
@@ -64,6 +65,45 @@ describe('Payoff planner (#413)', () => {
     expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe('125');
   }, 20_000);
 
+  it('the extra per month is written in whole units of the plan’s currency, and a preset is whole units of it: 100 yen, 100 dinar', async () => {
+    for (const [currency, chip, shown] of [['JPY', '100', '100'], ['KWD', '100000', '100']]) {
+      indexedDB.deleteDatabase('munni_demo');
+      renderApp('/debts/plan');
+      await screen.findByTestId('screen-debtplan');
+      const db = new MunniDB('munni_demo');
+      await demoRepo(db).upsert('space', 'demo_space', 'demo_space', { currency });
+      db.close();
+      await seedLoans(currency);
+      fireEvent.click(await screen.findByTestId(`debtplan-extra-chip-${chip}`));
+      await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe(shown));
+      expect(screen.getByTestId('debtplan-extra').getAttribute('aria-label')).toBe(`Extra per month (${currency})`);
+      // the code a person sees beside each amount field of the plan
+      expect(screen.getByTestId('currency-of-debtplan-extra').textContent).toBe(currency);
+      expect(screen.getByTestId('currency-of-debtplan-lump').textContent).toBe(currency);
+      expect(screen.queryByTestId('switched-debtplan-extra')).toBeNull();
+      cleanup();
+      // opened again, the kept extra is written once the space has said its currency
+      renderApp('/debts/plan');
+      await screen.findByTestId('debtplan-hero');
+      await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe(shown));
+      cleanup();
+    }
+  }, 30_000);
+
+  it('a loan in another currency than the space\'s, with no rate known, is left out of the plan and named as not counted', async () => {
+    renderApp('/debts/plan');
+    await screen.findByTestId('screen-debtplan');
+    await seedLoans();
+    const db = new MunniDB('munni_demo');
+    await demoRepo(db).upsert('account', 'demo_space', 'loan-usd', {
+      name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -300_000, interestPctYear: 7, paymentCents: 10_000, paymentEvery: 'month',
+    });
+    db.close();
+    await waitFor(() => expect(screen.getByTestId('debtplan-not-counted')).toBeTruthy(), { timeout: 5000 });
+    await waitFor(() => expect(orderNames()).toHaveLength(2));
+    expect(orderNames().join(' ')).not.toMatch(/Dollar loan/);
+  });
+
   it('tsunami: the weight chips write to the loan and the heaviest goes first', async () => {
     renderApp('/debts/plan');
     await screen.findByTestId('screen-debtplan');
@@ -71,8 +111,9 @@ describe('Payoff planner (#413)', () => {
     await screen.findByTestId('debtplan-hero');
     fireEvent.click(screen.getByTestId('debtplan-strategy-tsunami'));
     await screen.findByTestId('debtplan-stress-loan-car-5');
-    // unranked: both sit in the middle, the rate decides — the card first
-    expect(orderNames()[0]).toMatch(/Credit card/);
+    // unranked: both sit in the middle, the rate decides — the card first. Waited for: the car loan's chips can stand
+    // before the card's row is read
+    await waitFor(() => expect(orderNames()[0]).toMatch(/Credit card/));
     fireEvent.click(screen.getByTestId('debtplan-stress-loan-car-5'));
     await waitFor(() => expect(orderNames()[0]).toMatch(/Car loan/));
     expect(screen.getByTestId('debtplan-stress-loan-car-5').getAttribute('aria-pressed')).toBe('true');
@@ -143,6 +184,7 @@ describe('Payoff planner (#413)', () => {
     expect(new Set(labels).size).toBe(labels.length);
     const endBefore = screen.getByTestId('debtplan-debt-end-loan-car').textContent;
     const heroBefore = screen.getByTestId('debtplan-hero').textContent;
+    expect(screen.getByTestId('currency-of-debtplan-debt-extra-loan-car').textContent).toBe('EUR');
     fireEvent.change(screen.getByTestId('debtplan-debt-extra-loan-car'), { target: { value: '100' } });
     await waitFor(() => expect(screen.getByTestId('debtplan-debt-end-loan-car').textContent).not.toBe(endBefore));
     expect(screen.getByTestId('debtplan-hero').textContent).not.toBe(heroBefore);
@@ -226,7 +268,13 @@ describe('Payoff planner (#413)', () => {
     const db = new MunniDB('munni_demo');
     try {
       await waitFor(async () => expect((await db.accounts.get('loan-card'))?.paymentCents).toBe(35_000));
-      await waitFor(async () => expect((await db.activities.toArray()).some((row) => row.kind === 'accountEdit' && row.detail === 'Credit card')).toBe(true));
+      await waitFor(async () =>
+        expect(await db.activities.filter((row) => row.kind === 'debtPayment').first()).toMatchObject({
+          detail: 'Credit card',
+          fromCents: 15_000,
+          amountCents: 35_000,
+        }),
+      );
     } finally {
       db.close();
     }
@@ -248,6 +296,33 @@ describe('Payoff planner (#413)', () => {
       expect((await after.accounts.get('loan-week'))?.paymentEvery).toBe('week');
     } finally {
       after.close();
+    }
+  }, 20_000);
+
+  it('a raised payment the device cannot store says so on the card and keeps the extra for another try', async () => {
+    renderApp('/debts/plan');
+    await screen.findByTestId('screen-debtplan');
+    await seedLoans();
+    await screen.findByTestId('debtplan-order-loan-card');
+    const upsert = Repo.prototype.upsert;
+    const refused = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<Repo['upsert']>) {
+      if (args[0] === 'account' && 'paymentCents' in args[3]) return Promise.reject(new Error('storage full'));
+      return upsert.apply(this, args);
+    } as Repo['upsert']);
+    fireEvent.change(screen.getByTestId('debtplan-debt-slider-loan-card'), { target: { value: '20000' } });
+    await waitFor(() => expect((screen.getByTestId('debtplan-debt-apply-loan-card') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('debtplan-debt-apply-loan-card'));
+    fireEvent.click(await screen.findByTestId('debtplan-apply-loan-card-confirm'));
+
+    expect(await screen.findByTestId('debtplan-apply-failed-loan-card')).toBeTruthy();
+    refused.mockRestore();
+    expect((screen.getByTestId('debtplan-debt-slider-loan-card') as HTMLInputElement).value).toBe('20000');
+    const db = new MunniDB('munni_demo');
+    try {
+      expect((await db.accounts.get('loan-card'))?.paymentCents).toBe(15_000);
+      expect(await db.activities.filter((row) => row.kind === 'debtPayment').count()).toBe(0);
+    } finally {
+      db.close();
     }
   }, 20_000);
 

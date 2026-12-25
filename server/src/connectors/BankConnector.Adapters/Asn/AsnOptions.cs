@@ -26,28 +26,6 @@ public sealed record AsnOptions
     /// OBSERVED: three button.ap-button told apart only by label (provider product names; nothing else to match on).
     public string AppMethodLabel { get; init; } = "ASN Bank app";
 
-    public string PasswordMethodLabel { get; init; } = "Wachtwoord + Beveiligingscode";
-
-    // no Digipass label: ASN has stopped issuing the devices
-
-    public IReadOnlyList<string> MethodSelectors { get; init; } = ["button.ap-button"];
-
-    /// OBSERVED. Every input is input[data-testid='input'] (it names the component, not the field),
-    /// so only the type tells them apart.
-    public IReadOnlyList<string> UsernameSelectors { get; init; } =
-        ["input[type='text'][data-testid='input']"];
-
-    public IReadOnlyList<string> PasswordSelectors { get; init; } =
-        ["input[type='password'][data-testid='input']"];
-
-    /// <summary>Submitting the sign-in form. OBSERVED.</summary>
-    public string SubmitLabel { get; init; } = "Inloggen";
-
-    /// The QR is an id-less svg found by geometry. OBSERVED 205x205 against the 158x30 logo: "the square one, bigger than this".
-    public int QrMinimumPixels { get; init; } = 150;
-
-    public int QrSquareTolerance { get; init; } = 8;
-
     /// What proves the sign-in landed: a path, not a word (a translated site would fail every login on "Uitloggen"). OBSERVED.
     public string SignedInPathMarker { get; init; } = "/online/web/onlinebankieren/";
 
@@ -114,10 +92,6 @@ public sealed record AsnOptions
     /// ASN assembles the statement before sending it (eight months, half a megabyte): a bank doing work, not a page loading.
     public int DownloadSeconds { get; init; } = 120;
 
-    /// OBSERVED: the export is a zip by default (one xml inside); the unzipped option is taken via the no-zip checkbox.
-    /// A real export: 390 entries, camt.053.001.02, distinct external ids, value dates, both balances, entries sum exactly.
-    public bool PreferUnzippedExport { get; init; } = true;
-
     /// Three radios: Pdf, CSV, CAMT.053. OBSERVED. Chosen by index (2), not label: labels sit in sibling markup a selector
     /// cannot reach, and an index fails loudly when the list changes.
     public IReadOnlyList<string> FormatRadioSelectors { get; init; } =
@@ -136,12 +110,6 @@ public sealed record AsnOptions
     /// Where a sign-out lands: /asn-app-en-asn-online-bankieren/uitgelogd.html, a path not a word. OBSERVED.
     public string SignedOutPathMarker { get; init; } = "/uitgelogd.html";
 
-    /// The hamburger menu (the agent emulates a phone, so navigation is collapsed). OBSERVED.
-    /// The sign-out is NOT in it (only Overzicht, Zelf regelen, Contact): it is in the user menu, see SignOutMenuSelectors.
-    public IReadOnlyList<string> MenuSelectors { get; init; } =
-        ["button[data-testid='header-hamburger-button']"];
-
-    /// Header controls that might open the user menu: two unnamed button[data-testid='button']. PURPOSE unverified.
     // trusted browser (OBSERVED 2026-08-26): /online/browser-aanmelden/ registers one (five-digit browsercode, e-mail code,
     // SMS code, debit card); its sign-in page then shows "Je logt in als <name>" and one box. Only a BYO agent keeps the profile
 
@@ -152,9 +120,6 @@ public sealed record AsnOptions
     /// an unregistered one has three method buttons. OBSERVED.
     public IReadOnlyList<string> BrowserCodeSelectors { get; init; } =
         ["input[type='password'][maxlength='5'][data-testid='input']"];
-
-    /// <summary>How many digits ASN's browsercode has. OBSERVED: five.</summary>
-    public int BrowserCodeLength { get; init; } = 5;
 
     /// <summary>The button beside it. OBSERVED.</summary>
     public string BrowserCodeSubmitLabel { get; init; } = "Inloggen";

@@ -16,6 +16,7 @@ import {
 } from './eventClaims';
 import type { ClaimFacts, FollowInput, FollowUnit } from './eventClaims';
 import { eventScopeId, eventSpaceId, eventTxId } from './eventIds';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 const E = 'ev-lake';
 const SCOPE = eventScopeId(E);
@@ -72,8 +73,8 @@ const kinds = (writes: ReturnType<typeof planFollow>) => writes.map(kindOf);
 
 describe('units: what can be attached', () => {
   it('an unsplit payment is one unit of its whole amount; a split payment is its parts, numbered among the parts of the same amount', () => {
-    expect(unitsOf({ amountCents: -10_000, eventId: E })).toEqual([{ key: '10000#0', absCents: 10_000, eventId: E }]);
-    const split = { amountCents: -10_000, eventId: '', splits: [
+    expect(unitsOf({ currency: 'EUR', amountCents: -10_000, eventId: E })).toEqual([{ key: '10000#0', absCents: 10_000, eventId: E }]);
+    const split = { currency: 'EUR', amountCents: -10_000, eventId: '', splits: [
       { id: 'a', catId: 'restaurants', amountCents: 3_000, eventId: E },
       { id: 'b', catId: 'groceries', amountCents: 4_000 },
       { id: 'c', catId: 'transport', amountCents: 3_000 },
@@ -87,9 +88,9 @@ describe('units: what can be attached', () => {
   });
 
   it('attaching and detaching write only the unit: a part its own event, an unsplit payment its event or none', () => {
-    expect(withUnitEvent({ amountCents: -10_000 }, '10000#0', E)).toEqual({ eventId: E });
-    expect(withUnitEvent({ amountCents: -10_000, eventId: E }, '10000#0', null)).toEqual({ eventId: '' });
-    const split = { amountCents: -10_000, splits: [{ id: 'a', catId: 'restaurants', amountCents: 6_000 }, { id: 'b', catId: 'groceries', amountCents: 4_000, eventId: E }] };
+    expect(withUnitEvent({ currency: 'EUR', amountCents: -10_000 }, '10000#0', E)).toEqual({ eventId: E });
+    expect(withUnitEvent({ currency: 'EUR', amountCents: -10_000, eventId: E }, '10000#0', null)).toEqual({ eventId: '' });
+    const split = { currency: 'EUR', amountCents: -10_000, splits: [{ id: 'a', catId: 'restaurants', amountCents: 6_000 }, { id: 'b', catId: 'groceries', amountCents: 4_000, eventId: E }] };
     expect(withUnitEvent(split, '6000#0', E).splits?.map((part) => part.eventId)).toEqual([E, E]);
     expect(withUnitEvent(split, '4000#0', null).splits?.map((part) => part.eventId)).toEqual([undefined, undefined]);
     // a part that takes the payment's event says "none" of its own
@@ -102,11 +103,33 @@ describe('units: what can be attached', () => {
 
   it('the units a space holds in an event', () => {
     const txs = [
-      { id: 't1', deleted: 0 as const, amountCents: -500, eventId: E },
-      { id: 't2', deleted: 0 as const, amountCents: -500, eventId: 'other' },
-      { id: 't3', deleted: 1 as const, amountCents: -500, eventId: E },
+      { id: 't1', deleted: 0 as const, currency: 'EUR', amountCents: -500, eventId: E },
+      { id: 't2', deleted: 0 as const, currency: 'EUR', amountCents: -500, eventId: 'other' },
+      { id: 't3', deleted: 1 as const, currency: 'EUR', amountCents: -500, eventId: E },
     ];
     expect([...unitRefsIn(txs, E)]).toEqual(['t1|500#0']);
+  });
+
+  it('a unit’s key holds its amount in hundredths of the major unit, whatever the decimals of its currency', () => {
+    // two decimals: the keys are what they always were
+    expect(unitsOf({ amountCents: -10_000, currency: 'EUR' })[0].key).toBe('10000#0');
+    expect(unitsOf({ amountCents: 1_250, currency: 'GBP' })[0].key).toBe('1250#0');
+    const usd = { amountCents: -6_000, currency: 'USD', splits: [{ id: 'a', catId: 'restaurants', amountCents: 3_000 }, { id: 'b', catId: 'groceries', amountCents: 3_000 }] };
+    expect(unitsOf(usd).map((one) => one.key)).toEqual(['3000#0', '3000#1']);
+    // 1234 yen: the key its claims were made of when yen were kept in hundredths
+    expect(unitsOf({ amountCents: -1_234, currency: 'JPY', eventId: E })).toEqual([{ key: '123400#0', absCents: 1_234, eventId: E }]);
+    expect(withUnitEvent({ amountCents: -1_234, currency: 'JPY' }, '123400#0', E)).toEqual({ eventId: E });
+    // 1.234 dinar
+    expect(unitsOf({ amountCents: -1_234, currency: 'KWD' })).toEqual([{ key: '123#0', absCents: 1_234 }]);
+  });
+
+  it('parts that differ only in the third decimal share the key’s amount and are told apart by the count', () => {
+    const tx = { amountCents: -2_465, currency: 'KWD', splits: [{ id: 'a', catId: 'restaurants', amountCents: 1_231 }, { id: 'b', catId: 'groceries', amountCents: 1_234 }] };
+    expect(unitsOf(tx)).toEqual([
+      { key: '123#0', absCents: 1_231, partIndex: 0 },
+      { key: '123#1', absCents: 1_234, partIndex: 1 },
+    ]);
+    expect(withUnitEvent(tx, '123#1', E).splits?.map((part) => part.eventId)).toEqual([undefined, E]);
   });
 });
 
@@ -218,6 +241,16 @@ describe('the follow plan of one space in one shared event', () => {
     const theirs = claim('family', 'tx-boat', '10000#0', 2);
     expect(planFollow(input({ units: [unit('10000#0', E, 1)], claims: [mine, theirs] }))).toEqual([]);
   });
+
+  it('a claim of 1234 yen made when its key was 123400 still backs its unit: nothing is ended or written anew', () => {
+    const yen = { absCents: 1_234, txAbsCents: 1_234, amountCents: -1_234, spentCents: 1_234, currency: 'JPY' };
+    const units = unitsOf({ amountCents: -1_234, currency: 'JPY', eventId: E }).map((one): FollowUnit => ({
+      ...one, txId: 'tx-ramen', stamp: at(1, 'own'), facts: { ...facts('tx-ramen', one.absCents), ...yen },
+    }));
+    const mine = claim('home', 'tx-ramen', '123400#0', 1, yen);
+    const theirs = claim('family', 'tx-ramen', '123400#0', 2, yen);
+    expect(planFollow(input({ units, claims: [mine, theirs] }))).toEqual([]);
+  });
 });
 
 describe('P6: the card and the pictures of a claim this space keeps', () => {
@@ -259,16 +292,27 @@ describe('P6: the card and the pictures of a claim this space keeps', () => {
 describe('the event from one space', () => {
   const own = { spentCents: 2_500, receivedCents: 0, netCents: 2_500 };
 
+  it('#804: another space’s payment in another currency counts at the rate of its own day, marked; with no rate it is listed and not counted', () => {
+    const pounds = claim('family', 'tx-pub', '1200#0', 3, { txAbsCents: 1_200, currency: 'GBP', date: '2026-07-02' });
+    const book = datedBook({ '2026-07-01': { GBP: 0.8 }, '2026-07-20': { GBP: 0.5 } });
+    const counted = wholeEvent(own, new Set(), [pounds], 'home', { currency: 'EUR', book });
+    expect(counted.totals).toEqual({ spentCents: 4_000, receivedCents: 0, netCents: 4_000 });
+    expect([counted.estimated, counted.uncounted, counted.others[0].counted]).toEqual([true, 0, true]);
+    expect(counted.fromSpaces).toEqual([{ spaceId: 'family', spentCents: 1_500 }]);
+    const without = wholeEvent(own, new Set(), [pounds], 'home', { currency: 'EUR', book: NO_RATES });
+    expect([without.totals.spentCents, without.estimated, without.uncounted]).toEqual([2_500, false, 1]);
+  });
+
   it('a payment both spaces hold counts once, this space’s own; another space’s counts beside it; another currency is listed and not counted', () => {
     const shared = claim('family', 'tx-boat', '10000#0', 1);
     const theirs = claim('family', 'tx-fuel', '4000#0', 2, { txAbsCents: 4_000, date: '2026-07-03' });
     const pounds = claim('family', 'tx-pub', '1200#0', 3, { txAbsCents: 1_200, currency: 'GBP', date: '2026-07-02' });
-    const whole = wholeEvent(own, new Set(['tx-boat|10000#0']), [shared, theirs, pounds, ended(claim('family', 'tx-gone', '900#0', 1, { txAbsCents: 900 }), 2)], 'home', 'EUR');
+    const whole = wholeEvent(own, new Set(['tx-boat|10000#0']), [shared, theirs, pounds, ended(claim('family', 'tx-gone', '900#0', 1, { txAbsCents: 900 }), 2)], 'home', { currency: 'EUR', book: NO_RATES });
     expect(whole.others.map((other) => [other.claim.txId, other.counted])).toEqual([['tx-fuel', true], ['tx-pub', false]]);
     expect(whole.totals).toEqual({ spentCents: 6_500, receivedCents: 0, netCents: 6_500 });
     expect(whole.uncounted).toBe(1);
     expect(whole.fromSpaces).toEqual([{ spaceId: 'family', spentCents: 4_000 }]);
-    expect(wholeEvent(own, new Set(), undefined, 'home', 'EUR').totals).toEqual(own);
+    expect(wholeEvent(own, new Set(), undefined, 'home', { currency: 'EUR', book: NO_RATES }).totals).toEqual(own);
   });
 
   it('a unit another space’s different split leaves no room for says which space holds it; the same split or room enough does not', () => {

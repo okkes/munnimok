@@ -132,6 +132,7 @@ public class ReaderCatalogTests
         admin.DefaultRequestHeaders.Add("X-User-Scope", "admin");
         var publish = await admin.PutAsJsonAsync("/admin/catalog", new
         {
+            expectedVersion = 0,
             categories = new[] { new { id = "groceryBaby", parentId = "grocery", names = new { en = "Baby food", nl = "Babyvoeding", tr = "Bebek maması" }, icon = "baby-bottle-outline" } },
             keywords = Array.Empty<object>(),
             stores = Array.Empty<object>(),

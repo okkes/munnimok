@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { useSpaceAccounts, useSpaceHistoryTransactions } from '@/application/transactions';
 import { localToday, useDismissedKeys, useRecurringOps, useRecurrings } from '@/application/recurring';
@@ -13,14 +14,11 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Tile } from '@/ui/primitives';
-import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
-import { useQuery } from '@/db/useQuery';
 
 export function RecurringSuggestionsScreen() {
   const { t, lang } = useLang();
-  const { store, spaceId } = useData();
   const recs = useRecurrings();
   const accounts = useSpaceAccounts();
   const dismissed = useDismissedKeys();
@@ -28,18 +26,15 @@ export function RecurringSuggestionsScreen() {
   const txs = useSpaceHistoryTransactions();
   const ops = useRecurringOps();
   const canEdit = useCanEdit(); // #505
-  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const [formInitial, setFormInitial] = useState<FormState | null>(null);
   // #257: the accepted suggestion hands its saved id to the occurrence review, where the user picks which charges belong
   const [matchRecId, setMatchRecId] = useState<string | null>(null);
 
   const today = localToday();
-  const currency = space?.currency ?? 'EUR';
   const { fmt } = useDisplayMoney();
-  const money = (cents: number) => fmt(cents, currency);
   const accountName = (id?: string) => (id ? (accounts ?? []).find((a) => a.id === id)?.name : undefined);
   const fmtDate = (iso: string) =>
-    new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+    localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
   const suggestions = useMemo(() => {
     if (!txs || !recs || !dismissed) return [];
@@ -86,7 +81,7 @@ export function RecurringSuggestionsScreen() {
                   {accountName(s.accountId) ? ` · ${accountName(s.accountId)}` : ''}
                 </span>
               </span>
-              <span className="font-mono text-[15px] font-semibold text-ink">{money(s.amountCents)}</span>
+              <span className="font-mono text-[15px] font-semibold text-ink">{fmt(s.amountCents, s.currency)}</span>
             </div>
 
             <div className="mt-3 border-t border-line-2 px-4 py-2" data-testid={`recsuggest-evidence-${s.merchantKey}`}>
@@ -94,7 +89,7 @@ export function RecurringSuggestionsScreen() {
               {evidenceFor(s).map((tx) => (
                 <div key={tx.id} data-testid={`recsuggest-tx-${tx.id}`} className="flex items-baseline justify-between py-1 text-[13px]">
                   <span className="text-ink-2">{fmtDate(tx.date)}</span>
-                  <span className="font-mono text-ink">{money(Math.abs(tx.amountCents))}</span>
+                  <span className="font-mono text-ink">{fmt(Math.abs(tx.amountCents), tx.currency)}</span>
                 </div>
               ))}
             </div>

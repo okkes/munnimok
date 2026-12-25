@@ -17,16 +17,16 @@ export const SPACE_SCOPED = [
 
 /** every local row, queued op and sync mark of one space — the eviction tombstone stays */
 export async function purgeSpaceData(store: StorageBackend, spaceId: string): Promise<void> {
-  await store.transact(['space', ...SPACE_SCOPED, 'outbox', 'meta'], async () => {
-    await store.deleteRow('space', spaceId);
+  await store.transact(['space', ...SPACE_SCOPED, 'outbox', 'meta'], async (tx) => {
+    await tx.deleteRow('space', spaceId);
     for (const entity of SPACE_SCOPED) {
-      await store.deleteBySpace(entity, spaceId);
+      await tx.deleteBySpace(entity, spaceId);
     }
-    await store.outboxDeleteBySpace(spaceId);
-    await store.metaDelete(cursorKey(spaceId));
-    await store.metaDelete(snapshotKey(spaceId));
+    await tx.outboxDeleteBySpace(spaceId);
+    await tx.metaDelete(cursorKey(spaceId));
+    await tx.metaDelete(snapshotKey(spaceId));
     // parked ops die with the space (re-offered, they cost a 403 POST per boot)
-    await store.metaDelete(parkedKey(spaceId));
-    await store.metaDelete(undoKey(spaceId));
+    await tx.metaDelete(parkedKey(spaceId));
+    await tx.metaDelete(undoKey(spaceId));
   });
 }

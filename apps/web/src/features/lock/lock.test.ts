@@ -9,6 +9,7 @@ import {
   randomSalt,
   readLockConfig,
   registerBiometric,
+  setUpLock,
   shouldLock,
   useLock,
   validPin,
@@ -82,6 +83,15 @@ describe('lock config + pin (identity-scoped)', () => {
     expect(a).toBe(await hashPin('1234', salt));
     expect(a).not.toBe(await hashPin('1234', randomSalt()));
     expect(a).not.toBe(await hashPin('4321', salt));
+  });
+
+  it('setUpLock stores a lock the chosen PIN opens, PIN only when no biometric is tried', async () => {
+    signIn();
+    await setUpLock('2468', { tryBiometric: false, timeoutSec: 300 });
+    const stored = readLockConfig();
+    expect(stored).toMatchObject({ enabled: true, timeoutSec: 300 });
+    expect(stored?.biometricKind).toBeUndefined();
+    expect(stored?.pinHash).toBe(await hashPin('2468', stored?.pinSalt ?? ''));
   });
 });
 

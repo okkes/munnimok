@@ -482,11 +482,14 @@ describe('TrendsScreen (demo identity)', () => {
 
     renderApp('/trends');
     fireEvent.click(await screen.findByTestId('trends-view-cashflow'));
-    // €3,420.55 + €8,150.00 and $1,000.00 at two dollars to the euro
-    await waitFor(() => expect(screen.getByTestId('trends-flow-scrub').textContent).toMatch(/^Now €12,070\.55/), { timeout: 5000 });
-    expect(screen.getByTestId('trends-flow-scrub-g_usd').textContent).toMatch(/^Now €500\.00/);
+    // €3,420.55 + €8,150.00 and $1,000.00 at two dollars to the euro: a figure that holds the dollars is an estimate,
+    // though no payment in the window was converted
+    await waitFor(() => expect(screen.getByTestId('trends-flow-scrub').textContent).toMatch(/^Now ≈ €12,070\.55/), { timeout: 5000 });
+    expect(screen.getByTestId('trends-flow-scrub-g_usd').textContent).toMatch(/^Now ≈ €500\.00/);
+    // the period's payments are all in euros: their sum is no estimate
+    expect(screen.getByTestId('trends-flow-net').textContent).not.toContain('≈');
     fireEvent.click(screen.getByTestId('trends-view-networth'));
-    await waitFor(() => expect(screen.getByTestId('trends-worth-now').textContent).toBe('€12,070.55'));
+    await waitFor(() => expect(screen.getByTestId('trends-worth-now').textContent).toBe('≈ €12,070.55'));
   }, 20_000);
 });
 
@@ -498,7 +501,7 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
   });
 
   /** rent with no category, a luxury meal box and a coffee club, both filed under Eating out */
-  async function withCosts() {
+  async function withCosts(more?: (cost: (id: string, fields: Record<string, unknown>) => Promise<unknown>) => Promise<unknown>) {
     const first = renderApp('/trends');
     await screen.findByTestId('screen-trends');
     // the boot chain settles before the seed opens its own connection
@@ -509,6 +512,7 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
     await cost('r_rent', { name: 'Rent', kind: 'fixed', amountCents: 90_000 });
     await cost('r_box', { name: 'Meal box', kind: 'subscription', amountCents: 6_000, luxury: 1, catId: 'restaurants' });
     await cost('r_club', { name: 'Coffee club', kind: 'subscription', amountCents: 1_500, catId: 'coffee' });
+    await more?.(cost);
     db.close();
     first.unmount();
     renderApp('/trends');
@@ -522,6 +526,18 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
     fireEvent.click(await screen.findByTestId(`recurring-chart-${graphId}-dot-0-0`));
     return (await screen.findByTestId(`recurring-chart-value-${graphId}`)).textContent ?? '';
   }
+
+  it('a cost in dollars without a rate is left out of the chart, and the card says one amount is not counted', async () => {
+    await withCosts((cost) => cost('r_usd', { name: 'Streaming', kind: 'subscription', amountCents: 12_50, currency: 'USD', catId: 'coffee' }));
+    await waitFor(() => expect(screen.getByTestId('trends-rec-not-counted-all').textContent).toMatch(/1 amount without an exchange rate/));
+    expect(await januaryOf('all')).toContain('€975.00');
+  }, 20_000);
+
+  it('costs all in euro leave no note on the card', async () => {
+    await withCosts();
+    expect(await januaryOf('all')).toContain('€975.00');
+    expect(screen.queryByTestId('trends-rec-not-counted-all')).toBeNull();
+  }, 20_000);
 
   it('the built-in card charts every cost; a graph of your own reads the kinds, the luxury side and the categories you leave in', async () => {
     await withCosts();
@@ -605,6 +621,13 @@ describe('trends format helpers', () => {
     expect(compactMoney(193_800, 'XXX', 'en')).toBe('1.9K'); // #254: a wallet without a currency
   });
 
+  it('compactMoney reads the amount in its currency’s own decimals', () => {
+    expect(compactMoney(80_800, 'JPY', 'en')).toBe('¥81K');
+    expect(compactMoney(1_938, 'JPY', 'en')).toBe('¥1.9K');
+    expect(compactMoney(80_800, 'KWD', 'en').replaceAll(/\s/g, ' ')).toBe('KWD 81');
+    expect(compactMoney(1_938_500, 'KWD', 'en').replaceAll(/\s/g, ' ')).toBe('KWD 1.9K');
+  });
+
   it('truncateLabel keeps short names and ellipsises long ones; the view memory survives a bad store', () => {
     expect(truncateLabel('Demo Corp')).toBe('Demo Corp');
     expect(truncateLabel('Demo Corp BV Salaris')).toBe('Demo Corp…');
@@ -657,5 +680,106 @@ describe('Trends in a space this member only reads (#505)', () => {
     const chart = screen.getByTestId('trends-cat-chart');
     expect(chart.getAttribute('viewBox')).toBe('0 0 320 52');
     expect(screen.getByTestId('trends-cat-chart-selected').getAttribute('height')).toBe('2');
+  }, 20_000);
+});
+
+describe('Trends in the space currency', () => {
+  const SPACE = 's-fx';
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  type Wallet = { id: string; currency: string; cents: number; type: 'checking' | 'savings' | 'loan' };
+  type SeedRow = { id: string; currency: string; cents: number; accountId?: string; date?: string; catId?: string };
+  const seed = async (rows: readonly SeedRow[], perEur: Record<string, string> | null, wallets: readonly Wallet[] = []) => {
+    const { localToday } = await import('@/application/recurring');
+    const today = localToday();
+    const db = new MunniDB(USER_TEST_DB);
+    await db.meta.put({ key: 'activeSpaceId', value: SPACE });
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx'), { trackOutbox: false });
+    await repo.upsert('space', SPACE, SPACE, { name: 'Travel', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    for (const wallet of wallets) {
+      await repo.upsert('account', SPACE, wallet.id, { name: `Wallet ${wallet.id}`, type: wallet.type, source: 'manual', currency: wallet.currency, balanceCents: wallet.cents });
+    }
+    for (const row of rows) {
+      await repo.upsert('transaction', SPACE, `t-${row.id}`, { accountId: row.accountId ?? 'a1', date: row.date ?? today, amountCents: row.cents, currency: row.currency, merchant: 'Corner shop', catId: row.catId ?? 'groceries', needsReview: 0 });
+    }
+    if (perEur) await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [today]: perEur }, asked: {} } });
+    db.close();
+    renderAppAsUser('/trends', { spaces: [{ id: SPACE, name: 'Travel', kind: 'shared', role: 'owner' }] });
+  };
+
+  it('a row in dollars counts at its rate and the figures say ≈; a row with no rate is left out and the screen says so', async () => {
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'usd', currency: 'USD', cents: -1250 }, { id: 'chf', currency: 'CHF', cents: -5000 }], { USD: '1.25' });
+    await waitFor(() => expect(screen.getByTestId('trends-cat-current').textContent).toContain('≈ €20.00'), { timeout: 8000 });
+    expect(screen.getByTestId('trends-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+  }, 20_000);
+
+  it('only a figure that holds a converted payment says ≈: an earlier period in Compare and another category in Breakdown stay bare', async () => {
+    const { localToday } = await import('@/application/recurring');
+    const [year, month] = localToday().split('-').map(Number);
+    const lastPeriod = month === 1 ? `${year - 1}-12-01` : `${year}-${String(month - 1).padStart(2, '0')}-01`;
+    await seed(
+      [
+        { id: 'before', currency: 'EUR', cents: -1000, date: lastPeriod },
+        { id: 'eur', currency: 'EUR', cents: -1000 },
+        { id: 'usd', currency: 'USD', cents: -1250, catId: 'coffee' },
+      ],
+      { USD: '1.25' },
+    );
+    await waitFor(() => expect(screen.getByTestId('trends-cat-current').textContent).toContain('≈ €20.00'), { timeout: 8000 });
+
+    fireEvent.click(screen.getByTestId('trends-graph-view-compare-all'));
+    const rows = within(await screen.findByTestId('trends-compare-rows-all')).getAllByTestId(/trends-compare-row-all-/);
+    expect(rows.at(-1)?.textContent).toContain('≈ €20.00');
+    expect(rows.at(-2)?.textContent).toContain('€10.00');
+    expect(rows.at(-2)?.textContent).not.toContain('≈');
+    expect(rows[0].textContent).not.toContain('≈');
+    // the difference is worked out with the converted amount
+    expect(screen.getByTestId('trends-compare-callout-all').textContent).toContain('≈ €10.00');
+
+    fireEvent.click(screen.getByTestId('trends-graph-view-breakdown-all'));
+    const breakdown = await screen.findByTestId('trends-breakdown-all');
+    expect(within(breakdown).getByTestId('trends-breakdown-row-all-coffee').textContent).toContain('≈ €10.00');
+    expect(within(breakdown).getByTestId('trends-breakdown-row-all-groceries').textContent).toContain('€10.00');
+    expect(within(breakdown).getByTestId('trends-breakdown-row-all-groceries').textContent).not.toContain('≈');
+  }, 20_000);
+
+  it('a space whose rows are all in its own currency shows its figures as before, with no mark and no note', async () => {
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'eur2', currency: 'EUR', cents: -500 }], null);
+    await waitFor(() => expect(screen.getByTestId('trends-cat-current').textContent).toContain('€15.00'), { timeout: 8000 });
+    expect(screen.getByTestId('trends-cat-current').textContent).not.toContain('≈');
+    expect(screen.queryByTestId('trends-not-counted')).toBeNull();
+    fireEvent.click(screen.getByTestId('trends-view-networth'));
+    await screen.findByTestId('trends-worth-now');
+    expect(screen.queryByTestId('trends-worth-not-counted')).toBeNull();
+    fireEvent.click(screen.getByTestId('trends-view-cashflow'));
+    await screen.findByTestId('trends-flow-scrub');
+    expect(screen.queryByTestId('trends-flow-not-counted')).toBeNull();
+  }, 20_000);
+
+  it('each tab counts what its own figure left out: payments for spending, balances for net worth and the cash-flow line', async () => {
+    const wallets: Wallet[] = [
+      { id: 'w-eur', currency: 'EUR', cents: 1000_00, type: 'checking' },
+      { id: 'w-usd', currency: 'USD', cents: 300_00, type: 'checking' },
+      { id: 'w-usd-loan', currency: 'USD', cents: -900_00, type: 'loan' },
+    ];
+    const dollars = (id: string) => ({ id, currency: 'USD', cents: -10_00, accountId: 'w-usd' });
+    await seed([{ id: 'eur', currency: 'EUR', cents: -1000, accountId: 'w-eur' }, dollars('u1'), dollars('u2'), dollars('u3')], null, wallets);
+    await waitFor(() => expect(screen.getByTestId('trends-not-counted').textContent).toBe('3 amounts without an exchange rate are not counted'), { timeout: 8000 });
+
+    // the net worth adds balances: the two dollar accounts are what it leaves out
+    fireEvent.click(screen.getByTestId('trends-view-networth'));
+    await waitFor(() => expect(screen.getByTestId('trends-worth-not-counted').textContent).toBe('2 amounts without an exchange rate are not counted'));
+    expect(screen.queryByTestId('trends-not-counted')).toBeNull();
+
+    // the cash-flow line adds the cash accounts' balances: the dollar loan is no part of it
+    fireEvent.click(screen.getByTestId('trends-view-cashflow'));
+    await waitFor(() => expect(screen.getByTestId('trends-flow-not-counted').textContent).toBe('1 amount without an exchange rate is not counted'));
+    expect(screen.queryByTestId('trends-not-counted')).toBeNull();
   }, 20_000);
 });

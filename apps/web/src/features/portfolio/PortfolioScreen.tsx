@@ -1,3 +1,4 @@
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { ScrollRow } from '@/ui/ScrollRow';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
@@ -9,8 +10,10 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { AssetClass, HoldingRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
-import { fmtSignedPct, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fieldCents, fmtSignedPct } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
+import type { HoldingView } from '@/domain/portfolio';
 import { MASK } from '@/features/privacy/sensitive';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -20,7 +23,7 @@ import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { SearchField } from '@/ui/SearchField';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 import { usePortfolioOpen } from './portfolioGate';
 
 export const ASSET_CLASSES: { id: AssetClass; labelKey: TranslationKey; icon: string }[] = [
@@ -44,7 +47,17 @@ interface SearchHits {
   coins: { id: string; name: string; symbol: string }[];
 }
 
-export function HoldingFormSheet({ initial, onClose }: Readonly<{ initial: HoldingRow | 'new' | null; onClose: () => void }>) {
+/** a holding's value in its own currency, marked when converted; without a rate to it, the worth in the price's currency */
+export function holdingValueText(view: HoldingView, format: (cents: number, currency: string) => string): string | null {
+  if (view.valueCents !== null) return markEstimated(format(view.valueCents, view.holding.currency), view.valueEstimated);
+  return view.worth ? format(view.worth.cents, view.worth.currency) : null;
+}
+
+export function HoldingFormSheet({
+  initial,
+  currency,
+  onClose,
+}: Readonly<{ initial: HoldingRow | 'new' | null; currency: string; onClose: () => void }>) {
   const { t } = useLang();
   const ops = usePortfolioOps();
   const editing = initial !== 'new' && initial !== null ? initial : null;
@@ -57,6 +70,7 @@ export function HoldingFormSheet({ initial, onClose }: Readonly<{ initial: Holdi
   const [confirmDelete, setConfirmDelete] = useState(false);
   // #195: tappable — an invalid tap names the blocker
   const [attempted, setAttempted] = useState(false);
+  const once = useSingleFlight();
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
@@ -67,7 +81,7 @@ export function HoldingFormSheet({ initial, onClose }: Readonly<{ initial: Holdi
       liveKey = { source: editing.priceSource, key: editing.priceKey };
     }
     setPriceKey(liveKey);
-    setManualPrice(editing?.manualPriceCents === undefined ? '' : (editing.manualPriceCents / 100).toFixed(2));
+    setManualPrice(editing?.manualPriceCents === undefined ? '' : centsToInput(editing.manualPriceCents, '.', editing.currency));
     setQuery('');
     setHits(null);
     setConfirmDelete(false);
@@ -89,13 +103,14 @@ export function HoldingFormSheet({ initial, onClose }: Readonly<{ initial: Holdi
     return () => clearTimeout(searchTimer.current);
   }, [query]);
 
-  const save = async () => {
+  const save = () => once(async () => {
     if (!name.trim()) return;
-    const manualCents = parseCents(manualPrice);
+    // a price is kept in its holding's currency, which a new holding takes from the portfolio
+    const manualCents = fieldCents(manualPrice, editing?.currency ?? currency);
     await ops.saveHolding(editing?.id ?? null, {
       name: name.trim(),
       assetClass,
-      currency: 'EUR',
+      currency: editing?.currency ?? currency,
       symbol: priceKey?.source === 'yahoo' ? priceKey.key : editing?.symbol,
       priceSource: priceKey?.source ?? 'manual',
       priceKey: priceKey?.key,
@@ -103,7 +118,7 @@ export function HoldingFormSheet({ initial, onClose }: Readonly<{ initial: Holdi
       archived: editing?.archived ?? 0,
     });
     onClose();
-  };
+  });
 
   const removeHolding = async () => {
     if (!editing) return;
@@ -201,12 +216,16 @@ export function HoldingFormSheet({ initial, onClose }: Readonly<{ initial: Holdi
         ) : (
           <label className="text-[12px] text-ink-3">
             {t('pf.manualPrice')}
-            <DecimalInput
-              data-testid="pf-manual-price"
+            <AmountInput
+              testId="pf-manual-price"
+              entry="decimal"
+              currency={editing?.currency ?? currency}
+              label={t('pf.manualPrice')}
               value={manualPrice}
               onValue={setManualPrice}
-              placeholder="0.00"
-              className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+              placeholder={amountPlaceholder(editing?.currency ?? currency, '.')}
+              wrapClassName="mt-1"
+              className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
             />
           </label>
         )}
@@ -263,7 +282,11 @@ function PortfolioWorkspace() {
 
   // #530: what the holdings are worth — totals, gains, each position and its size — hides with the sensitive figures
   const { fmtSensitive, hideSensitive } = useDisplayMoney();
-  const money = (cents: number, opts?: { sign?: boolean }) => fmtSensitive(cents, 'EUR', { ...opts, asRecorded: true });
+  const currency = model?.currency ?? 'EUR';
+  const estimated = model?.totals.estimated ?? false;
+  // the totals are in the space's currency; each holding's own figures are in the holding's
+  const money = (cents: number, opts?: { sign?: boolean }) => markEstimated(fmtSensitive(cents, currency, { ...opts, asRecorded: true }), estimated);
+  const own = (cents: number, inCurrency: string) => fmtSensitive(cents, inCurrency, { asRecorded: true });
 
   const onImport = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -302,7 +325,7 @@ function PortfolioWorkspace() {
                   {money(model.totals.dayChangeCents, { sign: true })} {t('pf.today')}
                 </span>
               )}
-              <span className="m-num text-ink-3">
+              <span className="m-num text-ink-3" data-testid="pf-gain">
                 {money(model.totals.gainCents, { sign: true })} {t('pf.total')}
               </span>
             </div>
@@ -318,6 +341,7 @@ function PortfolioWorkspace() {
                 {t('pf.concentrated', { name: model.totals.concentrated })}
               </p>
             )}
+            <NotCountedNote count={model.totals.notCounted} testId="pf-not-counted" className="mt-1" />
             {model.totals.unpricedCount > 0 && (
               <p className="mt-1 text-[11px] text-ink-4" data-testid="pf-unpriced">
                 {t('pf.unpriced', { n: model.totals.unpricedCount })}
@@ -346,8 +370,8 @@ function PortfolioWorkspace() {
                 </span>
               </span>
               <span className="text-right">
-                <span className="m-num block text-[14px] font-semibold text-ink">
-                  {view.valueCents === null ? '—' : money(view.valueCents)}
+                <span className="m-num block text-[14px] font-semibold text-ink" data-testid={`pf-value-${view.holding.id}`}>
+                  {holdingValueText(view, own) ?? '—'}
                 </span>
                 {view.gainPct !== null && (
                   <span className="m-num block text-[11px]" style={{ color: view.gainCents! >= 0 ? 'var(--m-accent-deep)' : 'var(--m-negative)' }}>
@@ -387,8 +411,13 @@ function PortfolioWorkspace() {
             {t('pf.importResult', { holdings: importResult.holdings, lots: importResult.lots })}
           </p>
         )}
+        {importResult && importResult.skipped > 0 && (
+          <p className="px-1 text-[12px] text-warning" data-testid="pf-import-skipped">
+            {importResult.skipped === 1 ? t('pf.importSkippedOne') : t('pf.importSkipped', { n: importResult.skipped })}
+          </p>
+        )}
       </div>
-      <HoldingFormSheet initial={formInitial} onClose={() => setFormInitial(null)} />
+      <HoldingFormSheet initial={formInitial} currency={currency} onClose={() => setFormInitial(null)} />
     </div>
   );
 }

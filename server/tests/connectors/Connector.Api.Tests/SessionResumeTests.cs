@@ -1,4 +1,6 @@
 using System.Net;
+using Connector.Kit.Jobs;
+using Connector.Kit.Sessions;
 using ShopConnector.Adapters.Mock;
 using Connector.Api.Tests.Infrastructure;
 
@@ -94,5 +96,32 @@ public sealed class SessionResumeTests(ShopApiFactory factory)
 
         using var response = await http.SendAsync(request);
         await ErrorEnvelope.AssertAsync(response, HttpStatusCode.Unauthorized, "session_expired");
+    }
+
+    // a ticket outlives the run that ended its session; every later fetch with it would be another refused call upstream
+    [Theory]
+    [InlineData("needs_reauth")]
+    [InlineData("blocked")]
+    [InlineData("past_its_end")]
+    public async Task A_ticket_whose_session_is_no_longer_usable_starts_no_fetch(string ended)
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var connection = await Flows.ConnectAsync(http, Provider, Flows.NewSubject("ended"), Credentials);
+        var ticket = await Flows.ResumeAsync(http, Provider, connection);
+
+        Db.Write(factory, db =>
+        {
+            var session = db.Sessions.Single(s => s.Id == connection.SessionId);
+            switch (ended)
+            {
+                case "needs_reauth": session.State = SessionState.NeedsReauth; break;
+                case "blocked": session.State = SessionState.Blocked; break;
+                default: session.ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1); break;
+            }
+        });
+
+        using var fetch = await Flows.FetchAsync(http, $"/v1/{Provider}/receipts?since=2026-01-01", ticket);
+        await ErrorEnvelope.AssertAsync(fetch, HttpStatusCode.Unauthorized, "session_expired");
+        Assert.False(Db.Read(factory, db => db.Jobs.Any(j => j.SessionId == connection.SessionId && j.Kind == JobKind.Fetch)));
     }
 }

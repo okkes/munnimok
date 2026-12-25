@@ -9,6 +9,9 @@ public sealed record AggregatorTransaction
     /// <summary>The bank's own reference (GoCardless <c>transactionId</c>, Enable Banking <c>entry_reference</c>).</summary>
     public string? Reference { get; init; }
 
+    /// <summary>True when <see cref="Reference"/> was derived from the row's facts because the bank stated none.</summary>
+    public bool ReferenceIsDerived { get; init; }
+
     /// <summary>GoCardless's fallback when the bank gives no reference.</summary>
     public string? InternalReference { get; init; }
 
@@ -53,7 +56,8 @@ internal static partial class OpenBankingRecords
         var booked = ParseDay(tx.BookingDate) ?? ParseDay(tx.ValueDate);
         // no identity or no day: cannot be keyed or placed; dropped and counted, as the old ingest did
         if (externalId is null || booked is null) return null;
-        var amount = new Money(MoneyParser.ToMinor(tx.Amount, MoneyUnit.MajorString), tx.Currency.ToUpperInvariant());
+        var currency = tx.Currency.ToUpperInvariant();
+        var amount = new Money(MoneyParser.ToMinor(tx.Amount, MoneyUnit.MajorString, format: MoneyFormat.Machine, currency: currency), currency);
         var outgoing = amount.Value < 0;
         var counterName = outgoing ? tx.CreditorName : tx.DebtorName;
         var counterIban = outgoing ? tx.CreditorIban : tx.DebtorIban;
@@ -61,6 +65,8 @@ internal static partial class OpenBankingRecords
         return new TransactionDraft
         {
             ExternalId = externalId,
+            // only when the derived reference is the one the id was taken from, not a fallback behind it
+            IdIsDerived = tx.ReferenceIsDerived && !string.IsNullOrWhiteSpace(tx.Reference),
             BookedAt = booked.Value,
             ValueAt = ParseDay(tx.ValueDate),
             Amount = amount,
@@ -92,14 +98,24 @@ internal static partial class OpenBankingRecords
         };
     }
 
+    private static readonly string[] BalanceOrder = ["closingBooked", "interimBooked", "expected", "interimAvailable", "closingAvailable"];
+
+    private static readonly HashSet<string> NeverTheBalance = new(StringComparer.Ordinal)
+    {
+        "openingBooked", "openingAvailable", "previouslyClosedBooked", "forwardAvailable", "nonInvoiced",
+    };
+
     public static Balance? PickBalance(IReadOnlyList<(string Type, string Amount, string Currency, string? Date)> balances, DateOnly today)
     {
         ArgumentNullException.ThrowIfNull(balances);
-        if (balances.Count == 0) return null;
-        var picked = balances.FirstOrDefault(b => b.Type == "closingBooked");
-        if (picked == default) picked = balances.FirstOrDefault(b => b.Type == "interimBooked");
-        if (picked == default) picked = balances[0];
-        var money = new Money(MoneyParser.ToMinor(picked.Amount, MoneyUnit.MajorString, "balance"), picked.Currency.ToUpperInvariant());
+        // what is booked, else what the bank expects, else what can be spent (which may hold a credit line), else a
+        // kind this reader does not know. Never what the day opened with or what is still to come: no balance is
+        // better than another day's
+        var picked = BalanceOrder.Select(type => balances.FirstOrDefault(b => b.Type == type)).FirstOrDefault(b => b != default);
+        if (picked == default) picked = balances.FirstOrDefault(b => !NeverTheBalance.Contains(b.Type));
+        if (picked == default) return null;
+        var currency = picked.Currency.ToUpperInvariant();
+        var money = new Money(MoneyParser.ToMinor(picked.Amount, MoneyUnit.MajorString, "balance", MoneyFormat.Machine, currency: currency), currency);
         return BankRecords.BalanceOn(money, ParseDay(picked.Date) ?? today);
     }
 

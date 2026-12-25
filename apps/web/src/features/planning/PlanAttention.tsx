@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
-import { useData } from '@/app/data';
+import { useData, usePulledRounds } from '@/app/data';
 import { usePlanningDot } from '@/application/planning';
 import { settleInbox } from '@/application/inboxResolve';
 import { osNotifyAllowed } from '@/application/spaceNotifications';
@@ -20,8 +20,9 @@ export const usePlanDot = create<PlanDotState>((set) => ({
 }));
 
 export function PlanAttention() {
-  const { store, spaceId } = useData();
+  const { store, spaceId, engine } = useData();
   const { lang } = useLang();
+  const pulled = usePulledRounds(engine);
   const dot = usePlanningDot();
   const publish = usePlanDot((s) => s.set);
   useEffect(() => {
@@ -52,6 +53,6 @@ export function PlanAttention() {
         });
       }
     })().catch(() => undefined); // best-effort; a closing db must not throw
-  }, [store, spaceId, lang]);
+  }, [store, spaceId, lang, pulled]);
   return null;
 }

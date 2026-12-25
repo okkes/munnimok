@@ -3,7 +3,7 @@ import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { useData } from '@/app/data';
 import type { GlobalAccount } from '@/application/accounts';
 import { useLiveConnectionIds } from '@/application/connections';
-import { MergeNeedsConnection, applyAccountMerge, deleteOldData, overlapOfAccounts, planMerge, replacedPairs, stayingSide, takePairApart } from '@/application/accountMerge';
+import { applyAccountMerge, deleteOldData, overlapOfAccounts, planMerge, replacedPairs, stayingSide, takePairApart } from '@/application/accountMerge';
 import type { MergeOutcome, MergePair, MergePlan, MergeSide, Overlap, SourceKind } from '@/application/accountMerge';
 import type { OldDataRemoved } from '@/application/rowReplace';
 import type { AccountRow, TransactionRow } from '@/db/types';
@@ -14,12 +14,11 @@ import { isOpenBanking } from '@/features/connectors/BankPickerSheet';
 import { useCatalogue } from '@/features/connectors/useCatalogue';
 import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import { fmtCents } from '@/lib/money';
-import { cleanBankText } from '@/lib/text';
 import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { AccountSideCard, TxLine } from './AccountCards';
 import { fetchBroughtAccountIds } from './feedGateway';
 
 // "Merge into…": pick the twin, see which account stays and how the two overlap, choose the cut-over day, and
@@ -91,19 +90,6 @@ function namesOf(old: AccountRow, stay: AccountRow): { oldName: string; stayName
   return { oldName, stayName };
 }
 
-function TxLine({ tx }: Readonly<{ tx: TransactionRow }>) {
-  const { lang } = useLang();
-  return (
-    <span className="flex min-w-0 flex-1 items-baseline gap-2">
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] text-ink">{cleanBankText(tx.merchant)}</span>
-        <span className="block text-[11px] text-ink-4">{tx.date}</span>
-      </span>
-      <span className="m-num shrink-0 text-[13px] font-semibold text-ink">{fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}</span>
-    </span>
-  );
-}
-
 function OverlapLine({ overlap, testId }: Readonly<{ overlap: Overlap | null | undefined; testId: string }>) {
   const { t } = useLang();
   if (!overlap) return null;
@@ -138,7 +124,7 @@ function PickSheet({ start, held, sideOf }: Readonly<{ start: GlobalAccount | un
     [open, start?.account.id, candidates.map((c) => c.account.id).join('|')],
   );
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && back()} title={t('merge.pickTitle', { name: start?.account.name ?? '' })} size="tall">
+    <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && back()} title={t('merge.pickTitle', { name: start?.account.name ?? '' })} size="tall">
       <div className="flex flex-col gap-3 pt-1" data-testid="merge-pick">
         <p className="px-1 text-[13px] leading-relaxed text-ink-3">{t('merge.pickBody')}</p>
         {candidates.length === 0 && (
@@ -177,34 +163,33 @@ function PickSheet({ start, held, sideOf }: Readonly<{ start: GlobalAccount | un
 function SideCard({ side, label, testId }: Readonly<{ side: MergeSide; label: string; testId: string }>) {
   const { t } = useLang();
   return (
-    <div className="min-w-0 flex-1 rounded-card border border-line bg-surface px-4 py-3" data-testid={testId}>
-      <span className="m-cap block text-[10px] text-ink-4">{label}</span>
-      <span className="block truncate text-[14px] font-semibold text-ink">{side.account.name}</span>
-      <span className="block truncate text-[11px] text-ink-3">
-        {t(KIND_KEYS[side.kind])}
-        {numberLine(side.account)}
-      </span>
-    </div>
+    <AccountSideCard
+      label={label}
+      name={side.account.name}
+      kind={t(KIND_KEYS[side.kind])}
+      number={side.account.iban ?? side.account.maskedNumber}
+      testId={testId}
+    />
   );
 }
 
 interface Run {
   busy: boolean;
-  failed: 'server' | 'other' | null;
+  failed: boolean;
   outcome: MergeOutcome | null;
 }
 
 function useMergeRun(): [Run, (request: Parameters<typeof applyAccountMerge>[2]) => Promise<void>] {
   const { store, repo, engine } = useData();
-  const [run, setRun] = useState<Run>({ busy: false, failed: null, outcome: null });
+  const [run, setRun] = useState<Run>({ busy: false, failed: false, outcome: null });
   const start = async (request: Parameters<typeof applyAccountMerge>[2]) => {
     if (run.busy) return;
-    setRun({ busy: true, failed: null, outcome: null });
+    setRun({ busy: true, failed: false, outcome: null });
     try {
       const outcome = await repo.batch(() => applyAccountMerge(store, repo, request, { syncing: !!engine }));
-      setRun({ busy: false, failed: null, outcome });
-    } catch (err) {
-      setRun({ busy: false, failed: err instanceof MergeNeedsConnection ? 'server' : 'other', outcome: null });
+      setRun({ busy: false, failed: false, outcome });
+    } catch {
+      setRun({ busy: false, failed: true, outcome: null });
     }
   };
   return [run, start];
@@ -219,6 +204,16 @@ function RunNotes({ run, plan }: Readonly<{ run: Run; plan: MergePlan }>) {
       <div className="flex flex-col items-center gap-3 pt-4 text-center" data-testid="merge-done">
         <Icon name="check-circle-outline" size={40} color="var(--m-accent)" />
         <p className="text-[14px] text-ink-2">{t('merge.done', { stayName, replaced: run.outcome.replaced, kept: run.outcome.kept })}</p>
+        {run.outcome.serverWaiting > 0 && (
+          <p className="rounded-card bg-warning-soft px-3 py-2 text-[12px] text-ink" data-testid="merge-server-waiting">
+            {t('merge.serverWaiting', { stayName, n: run.outcome.serverWaiting })}
+          </p>
+        )}
+        {run.outcome.serverFailed > 0 && (
+          <p className="rounded-card bg-warning-soft px-3 py-2 text-[12px] text-ink" data-testid="merge-server-failed">
+            {t('merge.serverFailed', { n: run.outcome.serverFailed })}
+          </p>
+        )}
         <p className="text-[12px] text-ink-3">{t('merge.doneHint')}</p>
         <Button variant="outline" data-testid="merge-close" onClick={leave}>
           {t('action.done')}
@@ -229,7 +224,7 @@ function RunNotes({ run, plan }: Readonly<{ run: Run; plan: MergePlan }>) {
   if (!run.failed) return null;
   return (
     <p className="rounded-card bg-negative-soft px-3 py-2 text-[12px] text-ink" data-testid="merge-failed">
-      {run.failed === 'server' ? t('merge.needsServer', { stayName }) : t('reconcile.failed')}
+      {t('reconcile.failed')}
     </p>
   );
 }
@@ -348,7 +343,7 @@ function PlanSheet({ choices }: Readonly<{ choices: Choices }>) {
   const open = !!staying && !search.diff;
   const ready = !!staying && !!plan;
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && back()} title={t('merge.title')} size="tall" busyNote={run.busy ? t('merge.busy') : null}>
+    <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && back()} title={t('merge.title')} size="tall" busyNote={run.busy ? t('merge.busy') : null}>
       {ready && (
         <div className="flex flex-col gap-3 pt-1" data-testid="merge-plan">
           {!run.outcome && <PlanDetails plan={plan} staying={staying} setFrom={setFrom} />}
@@ -430,7 +425,7 @@ function DiffSheet({ choices }: Readonly<{ choices: Choices }>) {
   const open = !!staying && !!search.diff;
   const names = plan ? namesOf(plan.old, plan.stay) : { oldName: '', stayName: '' };
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && back()} title={t('merge.diffTitle')} size="tall" wide busyNote={run.busy ? t('merge.busy') : null}>
+    <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && back()} title={t('merge.diffTitle')} size="tall" wide busyNote={run.busy ? t('merge.busy') : null}>
       {plan?.overlap && (
         <div className="flex flex-col gap-3 pt-1" data-testid="merge-diff">
           {!run.outcome && (
@@ -562,7 +557,7 @@ function MergedSheet({ accountId, myFeedIds }: Readonly<{ accountId: string; myF
 
   return (
     <>
-      <Sheet open={!!account} onOpenChange={(next) => !next && back()} title={t('merge.viewTitle', names)} size="tall" wide>
+      <Sheet historyEntry={false} open={!!account} onOpenChange={(next) => !next && back()} title={t('merge.viewTitle', names)} size="tall" wide>
         {account && (
           <div className="flex flex-col gap-3 pt-1" data-testid="merge-view">
             <p className="px-1 text-[13px] leading-relaxed text-ink-2">

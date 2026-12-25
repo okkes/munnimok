@@ -186,14 +186,22 @@ public sealed class MediaMarktAdapter : IProviderAdapter
                 break;
             }
 
+            IReadOnlyList<ReceiptItem> items = request.WantsItems ? order.Items : [];
+
+            if (order.Total is null)
+            {
+                // the purchase is still proved by its id and its day: kept, its total worked out from the lines or missing
+                ctx.Note($"{ProviderId}: order '{order.Id}' states no readable total");
+            }
+
             receipts.Add(ReceiptFactory.Build(
                 ctx.SessionId,
                 order.Id,
                 Merchant(),
                 order.PurchasedAt,
-                order.Total,
+                new ReceiptAmount(ReceiptFactory.Worked(order.Total, items), order.Currency),
                 order.Payment,
-                request.WantsItems ? order.Items : []));
+                items));
 
             if (order.Raw is { } payload) raw[order.Id] = payload;
         }
@@ -203,7 +211,7 @@ public sealed class MediaMarktAdapter : IProviderAdapter
             receipts = await WithInvoicesAsync(ctx, portal, receipts, ct).ConfigureAwait(false);
         }
 
-        var unreconciled = receipts.Count(receipt => !receipt.Reconciled);
+        var unreconciled = receipts.Count(receipt => receipt.Reconciled == false);
 
         if (unreconciled > 0)
         {
@@ -316,6 +324,7 @@ public sealed class MediaMarktAdapter : IProviderAdapter
         var orders = new List<MediaMarktOrder>();
         var page = 0;
         var call = opening;
+        var complete = true;
 
         while (true)
         {
@@ -330,6 +339,16 @@ public sealed class MediaMarktAdapter : IProviderAdapter
             orders.AddRange(read);
             ctx.Found(orders.Count);
             page++;
+
+            // an order kept out for want of an id or a date is a purchase this pass did not deliver
+            var unread = MediaMarktOrders.Stated(document, _options) - read.Count;
+            if (unread > 0)
+            {
+                ctx.Note(
+                    $"{ProviderId}: page {page} held {unread} order(s) without a readable id or date; " +
+                    "they are not in this pass, so it is partial");
+                complete = false;
+            }
 
             // a short page is the only end MediaMarkt states: the payload has no total count
             // measured on what MediaMarkt SENT, not on what Read() kept: Read drops unreadable orders,
@@ -356,7 +375,7 @@ public sealed class MediaMarktAdapter : IProviderAdapter
                 .ConfigureAwait(false);
         }
 
-        return (orders, true);
+        return (orders, complete);
     }
 
     /// no StoreName: an order names only an outletId number, and a name would be invented or an internal id shown

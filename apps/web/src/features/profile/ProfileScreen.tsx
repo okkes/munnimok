@@ -7,6 +7,7 @@ import { Row } from '@/ui/primitives';
 import { useSession } from '@/app/session';
 import { deleteOfflineProfile, getOfflineProfile, updateOfflineProfile } from '@/features/auth/offlineProfiles';
 import { forgetLastAccount } from '@/features/auth/lastAccount';
+import { markPendingWipe, settlePendingWipe } from '@/features/auth/pendingWipe';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { useLang } from '@/i18n';
 import { apiFetch } from '@/lib/api';
@@ -15,7 +16,10 @@ import { downscaleImage, isDataImage } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
 import { COUNTRIES, CURRENCIES } from '@/domain/countries';
 import { setPredictionCountry } from '@/domain/predictCategory';
-import { MANUAL_RATES_META_KEY, readManualRates } from '@/lib/rates';
+import { MANUAL_RATES_META_KEY, readFxCache, readManualRates, unpublished, withTypedRate } from '@/lib/rates';
+import { currenciesHeld, typedRatePairs } from '@/application/fxBook';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
+import { PROFILE_META_KEY, adoptServerProfile, saveProfile, type LocalProfile, type MeAnswer, type ProfileSaveState } from '@/application/profileSync';
 import { useQuery } from '@/db/useQuery';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
@@ -59,40 +63,13 @@ export function Avatar({ picture, size = 40 }: { picture?: string | null; size?:
   );
 }
 
-const PROFILE_META_KEY = 'profile';
-
-/** the Settings-header copy of a /me payload; null when there is nothing worth storing */
-function profileMetaCopy(me: {
-  displayName: string | null;
-  picture: string | null;
-  country?: string | null;
-  displayCurrency?: string | null;
-}): LocalProfile | null {
-  if (!me.displayName && !me.picture) return null;
-  return {
-    name: me.displayName ?? '',
-    picture: me.picture ?? undefined,
-    // country and display currency ride along: the refresh once overwrote the copy without them
-    country: me.country ?? undefined,
-    displayCurrency: me.displayCurrency ?? undefined,
-  };
-}
-
 async function fetchUserProfile(
   store: ReturnType<typeof useData>['store'],
 ): Promise<{ name: string; picture: string | null; userId: string; country: string | null; displayCurrency: string | null } | null> {
   const res = await apiFetch('/me').catch(() => null);
   if (!res?.ok) return null;
-  const me = (await res.json()) as {
-    userId: string;
-    displayName: string | null;
-    picture: string | null;
-    country: string | null;
-    displayCurrency: string | null;
-  };
-  // keeps the local copy in step with the server: an avatar changed elsewhere lands here
-  const copy = profileMetaCopy(me);
-  if (copy) await store.metaPut(PROFILE_META_KEY, copy);
+  // keeps the local copy in step with the server (an avatar changed elsewhere lands here), an unsent edit of this device excepted
+  const me = await adoptServerProfile(store, (await res.json()) as MeAnswer);
   return {
     name: me.displayName ?? '',
     picture: me.picture,
@@ -100,15 +77,6 @@ async function fetchUserProfile(
     country: me.country ?? null,
     displayCurrency: me.displayCurrency ?? null,
   };
-}
-
-interface LocalProfile {
-  name?: string;
-  picture?: string;
-  /** ISO country of use — tunes category prediction */
-  country?: string;
-  /** ISO 4217 display currency (currency plan CD3); absent = as recorded */
-  displayCurrency?: string;
 }
 
 interface LoadedProfileState {
@@ -147,6 +115,8 @@ async function loadProfileState(
 }
 
 // signed-in: name + avatar are shared with friends/space members; demo and offline identities stay on the device
+const savedLabel = (state: ProfileSaveState | null) => (state === 'local' ? 'profile.savedLocally' : 'profile.saved');
+
 export function ProfileScreen() {
   const { t, lang } = useLang();
   const { store } = useData();
@@ -160,8 +130,8 @@ export function ProfileScreen() {
   // null = "as recorded" (the default: no conversion anywhere)
   const [displayCurrency, setDisplayCurrency] = useState<string | null>(null);
   const [displayCurrencyOpen, setDisplayCurrencyOpen] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [refused, setRefused] = useState(false);
+  const [saveState, setSaveState] = useState<ProfileSaveState | null>(null);
+  const [justSaved, setJustSaved] = useState(false);
   const [copied, setCopied] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -196,16 +166,9 @@ export function ProfileScreen() {
     forgetLastAccount();
     // the server erased the account with its devices: only this device's own registration is left to end
     void disablePush({ server: false }).catch(() => undefined);
-    try {
-      await destroyIdentityData(current);
-    } catch (err) {
-      // #363: the server side is gone but the device copy is not: say so (the next sign-in's binding check wipes it)
-      console.error('local wipe failed', err);
-      setDeleteBusy(false);
-      setDeletePhase(null);
-      setDeleteError(true);
-      return;
-    }
+    // #363: the server side is gone and this screen with it: a copy that stays is cleared again by the sign-in screen
+    markPendingWipe(current);
+    await settlePendingWipe(destroyIdentityData);
     await navigate({ to: '/login' });
   };
 
@@ -253,38 +216,26 @@ export function ProfileScreen() {
   const baselineRef = useRef<string | null>(null);
   const draftPrint = JSON.stringify([name, picture ?? null, country ?? null, displayCurrency ?? null]);
   const profileDirty = baselineRef.current !== null && draftPrint !== baselineRef.current;
-  const { guardedBack, sheet: discardSheet } = useDiscardGuard(profileDirty, () => window.history.back());
+  const { guardedBack, sheet: discardSheet } = useDiscardGuard(profileDirty);
 
   const save = async () => {
     if (!name.trim()) return;
-    setRefused(false);
-    if (identity?.kind === 'user') {
-      // displayCurrency '' = the server's explicit "clear back to as recorded"
-      const res = await apiFetch('/me', {
-        method: 'PUT',
-        body: JSON.stringify({ displayName: name.trim(), picture, country, displayCurrency: displayCurrency ?? '' }),
-      }).catch(
-        () => null, // offline is fine — retried on next profile save
-      );
-      // an answer that is not a yes: the device copy stays what the server has, or the next load would silently take the edit back
-      if (res && !res.ok) {
-        setRefused(true);
-        return;
-      }
-    } else if (identity?.kind === 'offline') {
-      updateOfflineProfile(identity.profileId, { name: name.trim(), picture });
-    }
-    await store.metaPut(PROFILE_META_KEY, {
-      name: name.trim(),
-      picture,
-      country,
-      displayCurrency: displayCurrency ?? undefined,
-    } satisfies LocalProfile);
+    setSaveState(null);
+    if (identity?.kind === 'offline') updateOfflineProfile(identity.profileId, { name: name.trim(), picture });
+    // displayCurrency '' = the server's explicit "clear back to as recorded"
+    const state = await saveProfile(
+      store,
+      { displayName: name.trim(), picture, country, displayCurrency: displayCurrency ?? '' },
+      { send: identity?.kind === 'user' },
+    );
+    setSaveState(state);
+    // refused or not kept: the form stays a draft
+    if (state === 'refused' || state === 'failed') return;
     setPredictionCountry(country);
     baselineRef.current = JSON.stringify([name, picture ?? null, country ?? null, displayCurrency ?? null]);
     setAttempted(false);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 1500);
+    setJustSaved(true);
+    setTimeout(() => setJustSaved(false), 1500);
   };
 
   const copyId = () => {
@@ -412,7 +363,7 @@ export function ProfileScreen() {
           <Icon name="chevron-down" size={18} color="var(--m-ink-4)" />
         </button>
         <p className="mt-1 px-1 text-[12px] leading-snug text-ink-4">{t('profile.displayCurrencyInfo')}</p>
-        {identity?.kind !== 'user' && displayCurrency && <ManualRatesEditor display={displayCurrency} />}
+        <ManualRatesEditor display={displayCurrency} />
 
         <Sheet open={displayCurrencyOpen} onOpenChange={setDisplayCurrencyOpen} title={t('profile.displayCurrency')} size="form" dragHandle>
           <div className="flex flex-col pt-1">
@@ -455,9 +406,15 @@ export function ProfileScreen() {
             void save();
           }}
         >
-          {saved ? t('profile.saved') : t('action.save')}
+          {t(justSaved ? savedLabel(saveState) : 'action.save')}
         </Button>
-        <FormBlockerNote show={refused} text={t('profile.saveRefused')} testId="profile-save-refused" className="mt-2 px-1" />
+        {saveState === 'local' && (
+          <p className="mt-2 px-1 text-[12px] text-ink-3" data-testid="profile-save-local">
+            {t('profile.savedLocallyNote')}
+          </p>
+        )}
+        <FormBlockerNote show={saveState === 'failed'} text={t('profile.saveFailed')} testId="profile-save-failed" className="mt-2 px-1" />
+        <FormBlockerNote show={saveState === 'refused'} text={t('profile.saveRefused')} testId="profile-save-refused" className="mt-2 px-1" />
 
         {identity?.kind === 'user' && (
           <div className="mt-6 overflow-hidden rounded-card border border-line bg-surface">
@@ -576,7 +533,7 @@ export function ProfileScreen() {
             data-testid="delete-account-confirm"
             disabled={deleteBusy || deleteTyped.trim().toUpperCase() !== t('settings.deleteTypeWord')}
             onClick={() => void deleteAccount()}
-            className="m-tap h-12 rounded-input border-none bg-negative font-semibold text-white disabled:opacity-40"
+            className="m-tap h-12 rounded-input border-none bg-negative font-semibold text-on-negative disabled:opacity-40"
           >
             {deleteBusy ? '…' : t('settings.deleteAccountConfirm')}
           </button>
@@ -586,42 +543,48 @@ export function ProfileScreen() {
   );
 }
 
-// offline profiles have no rate feed (zero network by design): they pin a manual rate per currency pair
-function ManualRatesEditor({ display }: Readonly<{ display: string }>) {
+// an offline profile never fetches a rate, and the ECB publishes none for some currencies: there a typed pair is the
+// only source, kept on the device because it only ever gives an estimate
+function ManualRatesEditor({ display }: Readonly<{ display: string | null }>) {
   const { t } = useLang();
   const { store } = useData();
-  const accounts = useQuery(store, async () => (await store.allRows('account')).filter((a) => a.deleted === 0), []);
-  const manual = useQuery(store, async () => readManualRates(store), []);
-  const froms = [...new Set((accounts ?? []).map((a) => a.currency))].filter((c) => c && c !== display).sort((a, b) => a.localeCompare(b));
-  if (froms.length === 0 || !manual) return null;
+  const online = useSession((s) => s.identity?.kind === 'user');
+  const held = useQuery(store, async () => currenciesHeld(store), []);
+  const cache = useQuery(store, async () => readFxCache(store), [], undefined, 'rates:fx');
+  const manual = useQuery(store, async () => readManualRates(store), [], undefined, 'rates:manual');
+  const { failed, run } = useWriteFailure('manual-rates');
+  if (!held || !cache || !manual) return null;
+  const pairs = typedRatePairs(held, display, online ? (code) => unpublished(cache, code) : () => true);
+  if (pairs.length === 0) return null;
 
-  const saveRate = async (from: string, raw: string) => {
-    const next = { ...manual };
-    const value = Number(raw.trim().replace(',', '.'));
-    if (raw.trim() && Number.isFinite(value) && value > 0) next[`${from}>${display}`] = value;
-    else delete next[`${from}>${display}`];
-    await store.metaPut(MANUAL_RATES_META_KEY, next);
+  const saveRate = (from: string, to: string, raw: string) => {
+    const next = withTypedRate(manual, `${from}>${to}`, raw);
+    if (!next) return;
+    // one pair, one direction: a value typed here replaces one kept the other way round
+    if (raw.trim()) delete next[`${to}>${from}`];
+    void run(() => store.metaPut(MANUAL_RATES_META_KEY, next));
   };
 
   return (
     <div className="mt-3 flex flex-col gap-2">
       <div className="m-cap px-1">{t('profile.manualRates')}</div>
-      <p className="-mt-1 px-1 text-[12px] leading-snug text-ink-4">{t('profile.manualRatesInfo', { currency: display })}</p>
-      {froms.map((from) => (
-        <label key={from} className="flex items-center gap-3 text-[13px] text-ink-2">
+      <p className="-mt-1 px-1 text-[12px] leading-snug text-ink-4">{t(online ? 'profile.manualRatesInfoUnpublished' : 'profile.manualRatesInfo')}</p>
+      {pairs.map(([from, to]) => (
+        <label key={`${from}>${to}`} className="flex items-center gap-3 text-[13px] text-ink-2">
           <span className="w-24 font-mono">1 {from} =</span>
           <input
-            data-testid={`manual-rate-${from}`}
+            data-testid={to === display ? `manual-rate-${from}` : `manual-rate-${from}-${to}`}
             type="text"
             inputMode="decimal"
-            defaultValue={manual[`${from}>${display}`] ?? ''}
-            onBlur={(e) => void saveRate(from, e.target.value)}
+            defaultValue={manual[`${from}>${to}`] ?? ''}
+            onBlur={(e) => saveRate(from, to, e.target.value)}
             placeholder="0,00"
             className="h-10 w-28 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
           />
-          <span className="font-mono text-ink-3">{display}</span>
+          <span className="font-mono text-ink-3">{to}</span>
         </label>
       ))}
+      <WriteFailedNote show={failed} testId="manual-rates-failed" />
     </div>
   );
 }

@@ -157,6 +157,14 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         return parsed;
     }
 
+    public int? Listed(string body)
+    {
+        using var document = JsonDocument.Parse(body);
+        var orders = document.RootElement.Child("data").Child("me").Child("orders");
+
+        return orders.ValueKind == JsonValueKind.Array ? orders.GetArrayLength() : null;
+    }
+
     private static BolOrder? Read(JsonElement order, BolOptions options, TimeZoneInfo zone, bool keepRaw)
     {
         var reference = JsonAccess.StrOf(order, "reference");
@@ -165,15 +173,18 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         if (string.IsNullOrWhiteSpace(reference)) return null;
 
         var items = new List<ReceiptItem>();
-        var total = 0L;
+        var unread = 0;
         string? seller = null;
 
         foreach (var line in order.Items("items"))
         {
-            if (!Read(line, options, out var item, out var lineSeller)) continue;
+            if (!Read(line, options, out var item, out var lineSeller))
+            {
+                unread++;
+                continue;
+            }
 
             items.Add(item);
-            total += item.Total.Value;
 
             // bol is a marketplace and the seller is per LINE: naming the first never claims to be the only one
             seller ??= lineSeller;
@@ -183,9 +194,13 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         {
             Id = reference,
             PlacedAt = BolDate.Parse(JsonAccess.StrOf(order, "creationDateTime"), zone, "creationDateTime"),
-            Total = new Money(total, options.Currency),
+            // the answer holds no delivery charge, coupon or order discount to add: the sum is the lines at their list price,
+            // and the derived mark, never reconciled, is what tells a consumer a charge may be missing. A line without a price,
+            // or one left out, leaves the sum unknown: missing, never short
+            Total = unread == 0 ? ReceiptFigures.SumOfLines(items) : null,
             SellerName = seller,
             Items = items,
+            UnreadLines = unread,
 
             Raw = keepRaw ? order.GetRawText() : null,
         };
@@ -201,13 +216,13 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         var name = JsonAccess.StrOf(offer, "productTitle");
         if (string.IsNullOrWhiteSpace(name)) return false;
 
-        // a nullable GraphQL field arrives as JSON null: a line without a stated price is skipped, not an internal failure
+        // a nullable GraphQL field arrives as JSON null: a line without a stated or readable price is kept with its price
+        // missing, not an internal failure. Major units, declared not sniffed: BolOptions.ItemUnit exists so a unit is never
+        // inferred from a value
         var incl = offer.Child("listPrice").Child("priceInclVat");
-
-        if (incl.ValueKind != JsonValueKind.Object) return false;
-
-        // major units, declared not sniffed: BolOptions.ItemUnit exists so a unit is never inferred from a value
-        var unit = MoneyReader.Require(incl, options.GraphQlAmountUnit, options.Currency, "listPrice.priceInclVat", "amount");
+        var unit = incl.ValueKind == JsonValueKind.Object
+            ? MoneyReader.IfReadable(incl, options.GraphQlAmountUnit, options.GraphQlAmountFormat, options.Currency, "listPrice.priceInclVat", "amount")
+            : null;
 
         var quantity = line.Int32("quantity") ?? 1;
         if (quantity < 1) quantity = 1;
@@ -215,12 +230,16 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
         var named = JsonAccess.StrOf(offer.Child("retailer"), "name");
         if (!string.IsNullOrWhiteSpace(named)) seller = named;
 
+        var total = LineTotal.Times(unit, quantity);
+
         item = new ReceiptItem
         {
             Name = name,
             Quantity = quantity,
             UnitPrice = unit,
-            Total = new Money(unit.Value * quantity, unit.Currency),
+            Total = total,
+            // the list price times the count: worked out where the line counts more than one
+            TotalIsDerived = total is not null && quantity > 1,
         };
 
         return true;

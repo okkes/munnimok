@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { Span } from '@sentry/react';
 import { LOCALES, useLang } from '@/i18n';
@@ -33,7 +33,9 @@ import { StoreTroubleScreen } from './StoreTroubleScreen';
 import { clearStaleLogtoState } from '@/lib/authState';
 import { clearQueryCache } from '@/db/useQuery';
 import { forgetNavCache } from '@/features/navigation/navCache';
+import { forgetReceiptSettings } from '@/features/shopping/receiptConsent';
 import { adoptedStoreKeys } from '@/features/auth/offlineProfiles';
+import { pendingConversion } from '@/features/auth/goOfflineProgress';
 import { markDeviceDisconnected } from '@/features/auth/deviceDisconnected';
 import { watchDeviceStanding } from './deviceStanding';
 import { identityKey, signOutToLogin, useSession } from './session';
@@ -143,6 +145,14 @@ export function firstRoundOf(engine: SyncEngine): { finished: Promise<boolean>; 
 }
 
 /** an identity that never syncs holds the only copy there is: confirmed at once */
+/** a fully local profile gets the same Mina flow as an online one, no auto-created space; a tour that was left goes
+ *  on by itself */
+async function askFirstRun(store: StorageBackend): Promise<void> {
+  if ((await liveSpaces(store)).length > 0 || (await minaTourRuns(store))) return;
+  await store.metaPut('needsOnboarding', true);
+  await store.metaPut('minaTutorialPending', true);
+}
+
 function copyConfirmedBy(engine: SyncEngine | null): { finished: Promise<boolean>; release: () => void } {
   return engine ? firstRoundOf(engine) : { finished: Promise.resolve(true), release: () => undefined };
 }
@@ -166,6 +176,16 @@ async function followNow(store: StorageBackend, upkeep: Repo): Promise<boolean> 
   return followEventsNow(store, upkeep);
 }
 
+async function foldMinor(store: StorageBackend, repo: Repo): Promise<number> {
+  const { foldMinorUnits } = await loadCode(() => import('@/application/minorUnitFold'), 'minorUnitFold');
+  return foldMinorUnits(store, repo);
+}
+
+async function moveOpenings(store: StorageBackend, repo: Repo, unseen: 'wait' | 'write'): Promise<number> {
+  const { moveManualOpenings } = await loadCode(() => import('@/application/manualOpenings'), 'manualOpenings');
+  return moveManualOpenings(store, repo, { unseen });
+}
+
 async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number> {
   const { moveEventScopes } = await loadCode(() => import('@/application/eventMove'), 'eventMove');
   return moveEventScopes(store, repo);
@@ -173,6 +193,15 @@ async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number>
 
 /** the every-boot heals, in order; the one-way folds only on a copy the server confirmed in this boot */
 async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean): Promise<void> {
+  // an account the boot held back gets its opening from the copy the server confirmed, where the server wrote none
+  if (confirmed) await moveOpenings(store, upkeep, 'write').catch((err: unknown) => reportError('manualOpenings', err));
+  // #820: a counter entry its payment no longer names ends, and an old one that lives on beside the entry that took
+  // its place; a half-pulled copy would judge an entry by a word that is still on its way
+  const { settleCounterEntries } = await import('@/application/mintUpkeep');
+  if (confirmed) await settleCounterEntries(store, upkeep).catch((err: unknown) => reportError('mintUpkeep', err));
+  // #804: an account another device gave its currency, or whose bank came to state one, has payments that still say none
+  const { nameRowCurrencies } = await import('@/application/accountCurrency');
+  if (confirmed) await nameRowCurrencies(store, upkeep).catch((err: unknown) => reportError('accountCurrency', err));
   // #228: reimbursement on a split transaction stays on the split
   const { normalizeReimbursements } = await import('@/application/catalogMaintenance');
   await normalizeReimbursements(store, upkeep);
@@ -203,8 +232,9 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // the recurring owns the category: a linked row a fetch's overlay re-filed takes it back every boot
   const { realignRecurringCategories, unlinkIncomeFromRecurrings } = await import('@/application/recurring');
   // first: a refund still linked would be re-filed under its recurring's category by the pass after it
-  await unlinkIncomeFromRecurrings(store, upkeep);
-  await realignRecurringCategories(store, upkeep);
+  // a pass that fails is reported, and the heals after it still run
+  await unlinkIncomeFromRecurrings(store, upkeep).catch((err: unknown) => reportError('recurring-unlink', err));
+  await realignRecurringCategories(store, upkeep).catch((err: unknown) => reportError('recurring-realign', err));
   // transfers are one event with two legs: paired within each space's books, never across (funding covers that)
   const { linkTransferPairs } = await import('@/application/transferMatch');
   await linkTransferPairs(store, upkeep);
@@ -248,6 +278,9 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // what an ended claim or picture held leaves the device, on any copy: nothing is written, only emptied here
   const { stripGone } = await import('@/application/eventCard');
   await stripGone(store).catch((err: unknown) => reportError('eventStrip', err));
+  // the device's own rate cache takes the per-day shape once; no sync change, so any copy may do it
+  const { moveRatesCache } = await import('@/lib/rates');
+  await moveRatesCache(store).catch((err: unknown) => reportError('ratesMove', err));
 }
 
 async function startFirstSync(
@@ -376,6 +409,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     let openedStore: StorageBackend | null = null;
     let releaseHeals: () => void = () => undefined;
     let stopStanding: () => void = () => undefined;
+    let stopMergeRetries: () => void = () => undefined;
     // a write that changes what a shared event holds reaches its other spaces at once, not at the next start or round
     let follow: FollowTrigger | null = null;
     // #363: the remount cache is per identity; a sign-in after a wipe must never seed a screen with the last user's rows
@@ -429,7 +463,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
       follow = followTrigger(() => followNow(store, upkeep));
       // events live in scopes of their own: a store still in the old shape moves before the first screen, offline too
       await measure('app.boot.events', () => moveOldEvents(store, repo), undefined, { parent: boot }).catch((err: unknown) => reportError('eventMove', err));
-      if (syncing) {
+      // before the first round and every pass that reads an amount: a change an older build queued in hundredths must
+      // leave with the one that outranks it
+      await measure('app.boot.minorUnits', () => foldMinor(store, upkeep), undefined, { parent: boot }).catch((err: unknown) => reportError('minorUnitFold', err));
+      // before the first round, the first screen and every heal, on any copy: a row added to a hand-kept account before
+      // its opening is written would vanish into the old total
+      // where a server writes the openings too, an account with an entry this copy does not hold waits for the server's
+      await measure('app.boot.openings', () => moveOpenings(store, upkeep, syncing ? 'wait' : 'write'), undefined, { parent: boot }).catch((err: unknown) => reportError('manualOpenings', err));
+      // a conversion to an offline profile left half-way: no round and no account check may run before it is finished
+      if (syncing && !pendingConversion(identity)) {
         // neither holds the first screen
         void refreshOperatorCatalog(store, upkeep).catch(() => undefined);
         void hydrateProfile(store).catch(() => undefined);
@@ -468,12 +510,14 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (import.meta.env.VITEST) (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain = bootChain;
       void bootChain;
       // bank-connect completions attach server-side from an anonymous page: mirror any link no device saw being made
-      if (identity.kind === 'user') void mirrorSpaceLinks(store, upkeep).catch(() => undefined);
-      if (identity.kind === 'offline' && (await liveSpaces(store)).length === 0 && !(await minaTourRuns(store))) {
-        // fully local profile: the same Mina flow as online, no auto-created space. A tour that was left goes on by itself
-        await store.metaPut('needsOnboarding', true);
-        await store.metaPut('minaTutorialPending', true);
+      if (identity.kind === 'user') {
+        const watching = (stop: () => void) => {
+          if (cancelled) stop();
+          else stopMergeRetries = stop;
+        };
+        void mirrorSpaceLinks(store, upkeep, watching).catch(() => undefined);
       }
+      if (identity.kind === 'offline') await askFirstRun(store);
       {
         const profile = (await store.metaGet('profile'))?.value as { country?: string } | undefined;
         setPredictionCountry(profile?.country);
@@ -499,6 +543,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       follow?.close();
       releaseHeals();
       stopStanding();
+      stopMergeRetries();
       engine?.stop();
       openedStore?.close();
       if (liveStore === openedStore) liveStore = null;
@@ -553,11 +598,10 @@ async function hydrateProfile(store: StorageBackend): Promise<void> {
   await hydrateProfileMeta(store);
 }
 
-async function mirrorSpaceLinks(store: StorageBackend, repo: Repo): Promise<void> {
-  const { reconcileSpaceLinks } = await loadCode(() => import('@/application/accountAttach'), 'accountAttach');
-  for (const space of await liveSpaces(store)) {
-    await reconcileSpaceLinks(store, repo, space.id).catch(() => undefined);
-  }
+async function mirrorSpaceLinks(store: StorageBackend, repo: Repo, watching: (stop: () => void) => void): Promise<void> {
+  const { finishMergesThenMirror, watchMergeRetries } = await loadCode(() => import('@/application/accountMerge'), 'accountMerge');
+  watching(watchMergeRetries(store, repo));
+  await finishMergesThenMirror(store, repo, (await liveSpaces(store)).map((space) => space.id));
 }
 
 // the connecting screen names a broken API/proxy after repeated failed rounds
@@ -736,6 +780,13 @@ export function useData(): DataContextValue {
   return ctx;
 }
 
+/** counts the rounds that brought rows: an effect that reads synced rows names it, so it looks again after each */
+export function usePulledRounds(engine: Pick<SyncEngine, 'onPulled'> | null): number {
+  const [rounds, counted] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => engine?.onPulled(counted), [engine]);
+  return rounds;
+}
+
 /** a part of a screen that lists another of the person's spaces reads it as that space does: its categories, events and
  *  account names; the active space itself does not change */
 export function SpaceLens({ spaceId, children }: Readonly<{ spaceId: string; children: ReactNode }>) {
@@ -801,4 +852,5 @@ export async function destroyIdentityData(identity: Identity): Promise<void> {
     // storage may be unavailable mid-wipe; the stale key is harmless
   }
   forgetNavCache(identityKey(identity));
+  forgetReceiptSettings(identity);
 }

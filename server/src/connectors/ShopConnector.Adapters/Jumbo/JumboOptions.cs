@@ -183,12 +183,11 @@ public sealed record JumboOptions
     // major units, as the order total
     public MoneyUnit OrderLineUnit { get; init; } = MoneyUnit.MajorString;
 
+    // orders and their lines write euros as an API does ("29.83"), unlike the store receipt's Dutch "0,94"
+    public MoneyFormat OrderAmountFormat { get; init; } = MoneyFormat.Machine;
+
     // major units written Dutch-style with a comma ("0,94"): a rendering of a paper receipt
     public MoneyUnit StoreReceiptUnit { get; init; } = MoneyUnit.MajorString;
-
-    // MINOR units, recorded though never read: the two conventions sit one field apart
-    // writing both stops a "correction" of the order unit to Minor
-    public MoneyUnit CataloguePriceUnit { get; init; } = MoneyUnit.Minor;
 
     public string Currency { get; init; } = "EUR";
 
@@ -217,8 +216,8 @@ public sealed record JumboOptions
     // newest first: the oldest are cut and the pass reports itself incomplete
     public int StoreReceiptDetailBudget { get; init; } = 400;
 
-    // false: an unparseable shape is provider_changed, since silently dropping a purchase reads as a shop never visited
-    // true lets an operator keep syncing past a legacy image-only receipt while the parser is fixed
+    // false: a till receipt without a readable total is kept with the total worked out from its lines or missing, and
+    // noted, since silently dropping a purchase reads as a shop never visited; true leaves such a receipt out
     public bool SkipUnreadableStoreReceipts { get; init; }
 
     // receiptSource ONLINE is the till record of an online order, its transaction id begins with that order's id

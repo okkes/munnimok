@@ -12,6 +12,57 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.45.0',
+    date: '2026-12-25',
+    items: [
+      {
+        en: 'Every amount now keeps its own currency. Home, Trends, budgets, goals, events and Safe to spend convert an amount in another currency at the rate of its own day before they add it. A figure that holds a converted amount shows “≈”; an amount without an exchange rate is left out, and a line under the figure says so.',
+        nl: 'Elk bedrag houdt nu zijn eigen valuta. Thuis, Trends, budgetten, doelen, evenementen en Vrij te besteden rekenen een bedrag in een andere valuta eerst om tegen de koers van zijn eigen dag en tellen het dan pas mee. Een cijfer waarin een omgerekend bedrag zit, toont “≈”; een bedrag zonder wisselkoers telt niet mee, en een regel onder het cijfer zegt dat.',
+        tr: 'Her tutar artık kendi para birimini koruyor. Ana sayfa, Eğilimler, bütçeler, hedefler, etkinlikler ve Harcanabilir, başka para birimindeki bir tutarı toplamadan önce kendi gününün kuruyla çevirir. İçinde çevrilmiş tutar olan bir rakam “≈” gösterir; döviz kuru olmayan bir tutar hesaba katılmaz ve rakamın altındaki bir satır bunu söyler.',
+      },
+      {
+        en: 'An account has one currency of its own, the same in every space that shows it. An account that came without one says “Currency not chosen yet”: choose it once under Edit account. After that it stays.',
+        nl: 'Een rekening heeft één eigen valuta, dezelfde in elke ruimte die haar toont. Bij een rekening die zonder valuta binnenkwam staat “Valuta nog niet gekozen”: kies haar één keer onder Rekening bewerken. Daarna ligt ze vast.',
+        tr: 'Bir hesabın tek bir kendi para birimi var; hesabı gösteren her alanda aynıdır. Para birimi olmadan gelen bir hesapta “Para birimi henüz seçilmedi” yazar: Hesabı düzenle altında bir kez seç. Sonra değişmez.',
+      },
+      {
+        en: 'A payment can hold several receipts. Mark them together when you attach a receipt, also in the review. The payment’s page shows a card for each, and “Categorise by receipt” reads all their lines in one list. Receipts of one shop that only together make up a payment are suggested together.',
+        nl: 'Een betaling kan meerdere bonnen hebben. Vink ze samen aan wanneer je een bon koppelt, ook in de beoordeling. De pagina van de betaling toont voor elke bon een kaart, en “Categoriseer per bonregel” leest al hun regels in één lijst. Bonnen van één winkel die pas samen een betaling vormen, worden samen voorgesteld.',
+        tr: 'Bir ödemenin birden çok fişi olabilir. Fiş eklerken, incelemede de, hepsini birlikte işaretle. Ödemenin sayfası her fiş için bir kart gösterir ve “Fişe göre kategorile” hepsinin satırlarını tek listede okur. Aynı mağazanın ancak birlikte bir ödemeyi oluşturan fişleri birlikte önerilir.',
+      },
+      {
+        en: 'A receipt now tells which of its figures were stated, which were worked out (“≈”) and which are missing (a dash). A receipt whose total or a price cannot be read is kept instead of left out.',
+        nl: 'Een bon zegt nu welke cijfers erop stonden, welke zijn uitgerekend (“≈”) en welke ontbreken (een streepje). Een bon waarvan het totaal of een prijs niet te lezen is, blijft bewaard in plaats van weg te vallen.',
+        tr: 'Bir fiş artık hangi rakamlarının üzerinde yazdığını, hangilerinin hesaplandığını (“≈”) ve hangilerinin eksik olduğunu (bir çizgi) söylüyor. Toplamı ya da bir fiyatı okunamayan fiş atılmak yerine saklanır.',
+      },
+      {
+        en: 'A reimbursement in another currency can now be linked to its payment, with an amount of its own on each side. In the review, reimbursements that match are filed together and linked one by one.',
+        nl: 'Een terugbetaling in een andere valuta kun je nu aan haar betaling koppelen, met aan elke kant een eigen bedrag. In de beoordeling worden terugbetalingen die bij elkaar passen samen verwerkt en één voor één gekoppeld.',
+        tr: 'Başka para birimindeki bir geri ödeme artık ödemesine bağlanabiliyor; her iki tarafta kendi tutarıyla. İncelemede birbirine uyan geri ödemeler birlikte işlenir ve tek tek bağlanır.',
+      },
+      {
+        en: 'A manual account shows its opening balance plus its own transactions, so its balance always adds up. When two spaces each link the same bank payment to a manual account of their own, each account now gets its transaction. A transfer can also name an account outside its space.',
+        nl: 'Een handmatige rekening toont haar beginsaldo plus haar eigen transacties, zodat het saldo altijd klopt. Koppelen twee ruimtes dezelfde bankbetaling elk aan een eigen handmatige rekening, dan krijgt elke rekening nu haar transactie. Een overboeking kan ook een rekening buiten de ruimte noemen.',
+        tr: 'Manuel bir hesap başlangıç bakiyesini ve kendi işlemlerini gösterir; böylece bakiyesi her zaman tutar. İki alan aynı banka ödemesini kendi manuel hesabına bağladığında, artık her hesap kendi işlemini alır. Bir transfer, alanın dışındaki bir hesabı da gösterebilir.',
+      },
+      {
+        en: 'With notifications on, new payments that arrive while the app is closed are already filled in when you open the review. The back button closes an open sheet first. Under Settings, Sync shows how this device stands with the server, and a change that could not be saved says so where you made it.',
+        nl: 'Met meldingen aan zijn nieuwe betalingen die binnenkomen terwijl de app dicht is, al ingevuld als je de beoordeling opent. De terugknop sluit eerst een open venster. Onder Instellingen laat Synchronisatie zien hoe dit apparaat ervoor staat bij de server, en een wijziging die niet kon worden opgeslagen, zegt dat op de plek waar je haar deed.',
+        tr: 'Bildirimler açıkken, uygulama kapalıyken gelen yeni ödemeler incelemeyi açtığında doldurulmuş olur. Geri düğmesi önce açık pencereyi kapatır. Ayarlar altında Senkronizasyon bu cihazın sunucuyla durumunu gösterir; kaydedilemeyen bir değişiklik bunu yaptığın yerde söyler.',
+      },
+      {
+        en: 'A few figures read differently after this update. In Trends, a part of a payment that is a transfer, a loan or saving no longer counts as spending. A yearly figure on Recurring counts each cost by its own rhythm. A loan read from a registry shows as a debt, with a minus.',
+        nl: 'Een paar cijfers lezen anders na deze update. In Trends telt een deel van een betaling dat een overboeking, een lening of sparen is niet meer als uitgave. Een jaarcijfer bij Terugkerend telt elke last in zijn eigen ritme. Een lening die uit een register komt, staat er als schuld, met een min.',
+        tr: 'Bu güncellemeden sonra birkaç rakam farklı okunur. Eğilimler’de bir ödemenin transfer, kredi ya da birikim olan parçası artık harcama sayılmaz. Düzenli ödemeler’deki bir yıllık rakam her gideri kendi sıklığıyla sayar. Bir kayıt kurumundan okunan kredi, eksi işaretiyle borç olarak görünür.',
+      },
+      {
+        en: 'This update is needed on every device: an app from before asks you to update once before it syncs again. On a phone, install the new version from the store.',
+        nl: 'Deze update is op elk apparaat nodig: een app van daarvoor vraagt je één keer bij te werken voordat hij weer synchroniseert. Installeer op een telefoon de nieuwe versie uit de winkel.',
+        tr: 'Bu güncelleme her cihazda gerekli: önceki bir uygulama yeniden senkronize olmadan önce senden bir kez güncelleme ister. Telefonda yeni sürümü mağazadan yükle.',
+      },
+    ],
+  },
+  {
     version: '5.44.0',
     date: '2026-12-21',
     items: [

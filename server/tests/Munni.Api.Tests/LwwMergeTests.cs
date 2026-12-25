@@ -5,6 +5,39 @@ namespace Munni.Api.Tests;
 
 public class LwwMergeTests
 {
+    [Fact]
+    public void Server_stamps_taken_inside_one_millisecond_each_outrank_the_one_before()
+    {
+        // a batch restarts its counter: two batches inside one millisecond once made the same stamps
+        var stamps = Enumerable.Range(0, 2000).Select(i => ServerHlc.Now(i % 3)).ToList();
+
+        for (var i = 1; i < stamps.Count; i++)
+        {
+            Assert.True(string.CompareOrdinal(stamps[i], stamps[i - 1]) > 0, $"{stamps[i]} does not outrank {stamps[i - 1]}");
+        }
+        Assert.All(stamps, stamp => Assert.Equal(ServerHlc.Floor.Length, stamp.Length));
+    }
+
+    [Fact]
+    public void A_server_stamp_made_in_the_same_millisecond_passes_the_one_it_replaces()
+    {
+        var held = ServerHlc.Encode(1_000, 3);
+
+        var later = ServerHlc.After(ServerHlc.Encode(1_000, 0), [held, null, ServerHlc.Encode(900, 9)]);
+
+        Assert.True(string.CompareOrdinal(later, held) > 0);
+        Assert.True(string.CompareOrdinal(later, held + "~") > 0);
+    }
+
+    [Fact]
+    public void A_server_stamp_already_later_than_what_it_replaces_is_kept()
+    {
+        var stamp = ServerHlc.Encode(2_000, 0);
+
+        Assert.Equal(stamp, ServerHlc.After(stamp, [ServerHlc.Encode(1_000, 7), null]));
+        Assert.Equal(stamp, ServerHlc.After(stamp, []));
+    }
+
     private static JsonElement J(string s) => JsonSerializer.SerializeToElement(s);
 
     private static string Hlc(long wallMs, string device = "a", int counter = 0) =>
@@ -72,6 +105,17 @@ public class LwwMergeTests
         var (state, changed) = LwwMerge.Apply(baseState, Op(Hlc(100, "z"), new() { ["name"] = J("Old") }));
         Assert.False(changed);
         Assert.Equal("Food", state.Data["name"].GetString());
+    }
+
+    [Fact]
+    public void AFieldWithTheTombstonesNameIsNotAField()
+    {
+        var baseState = ApplyAll(null, new[] { Op(Hlc(100), new() { ["name"] = J("Food") }) });
+        var (state, changed) = LwwMerge.Apply(baseState, Op(Hlc(200), new() { [LwwMerge.DeletedField] = J("x") }));
+        Assert.False(changed);
+        Assert.False(state.Deleted);
+        Assert.DoesNotContain(LwwMerge.DeletedField, state.FieldVersions.Keys);
+        Assert.DoesNotContain(LwwMerge.DeletedField, state.Data.Keys);
     }
 
     [Fact]

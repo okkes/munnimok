@@ -34,8 +34,8 @@ public class ConnectorRetentionTests(ConnectorApiFactory factory) : IClassFixtur
         var afterSignIn = await again.Content.ReadFromJsonAsync<JsonObject>();
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
         var steps = afterSignIn!["steps"]!.AsArray();
-        Assert.Single(steps);
-        Assert.Equal("pass", steps[0]!["state"]!.GetValue<string>());
+        var signIn = Assert.Single(steps);
+        Assert.Equal("pass", signIn!["state"]!.GetValue<string>());
         Assert.Equal("ses_r1", afterSignIn["sessionId"]!.GetValue<string>());
 
         using var fetch = await operatorClient.PostAsJsonAsync($"/lab/bench/retention/runs/{runId}/steps", new { name = "fetch", state = "fail", detail = "session_expired" });
@@ -66,5 +66,52 @@ public class ConnectorRetentionTests(ConnectorApiFactory factory) : IClassFixtur
         Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await operatorClient.GetAsync($"/lab/bench/retention/runs/{runId}")).StatusCode);
         Assert.Empty(factory.Read(db => db.LabRetentionRuns.Where(r => r.Id == runId).ToList()));
+    }
+
+    [Fact]
+    public async Task A_test_release_wipes_a_free_slot_and_is_refused_on_a_slot_a_person_holds()
+    {
+        using var operatorClient = factory.ClientFor("retention-release-operator", scope: Admin);
+        using var holder = factory.ClientFor("retention-slot-holder");
+
+        var freeSlot = await factory.ControlPlane.EnrollPrivateSlotAsync("munni test retention slot 1");
+        var freeRun = await StartRunAsync(operatorClient, freeSlot);
+        using var wiped = await operatorClient.PostAsync($"/lab/bench/retention/runs/{freeRun}/release", null);
+        Assert.Equal(HttpStatusCode.NoContent, wiped.StatusCode);
+        var afterWipe = (await operatorClient.GetFromJsonAsync<JsonObject>("/lab/private-agents"))!["slots"]!.AsArray()
+            .Single(s => s!["agent"]!["id"]!.GetValue<string>() == freeSlot)!;
+        Assert.True(afterWipe["agent"]!["resetting"]!.GetValue<bool>());
+
+        var heldSlot = await factory.ControlPlane.EnrollPrivateSlotAsync("munni test retention slot 2");
+        using var asked = await holder.PostAsync("/connectors/private-agents/requests", null);
+        var requestId = (await asked.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<string>();
+        using var approved = await operatorClient.PostAsync($"/lab/private-agents/requests/{requestId}/approve", null);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        Assert.Equal(heldSlot, (await holder.GetFromJsonAsync<JsonObject>("/connectors/private-agents/mine"))!["agent"]!["id"]!.GetValue<string>());
+
+        var heldRun = await StartRunAsync(operatorClient, heldSlot);
+        using var refused = await operatorClient.PostAsync($"/lab/bench/retention/runs/{heldRun}/release", null);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("held by a person: a test may not release it", (await refused.Content.ReadFromJsonAsync<JsonObject>())!["error"]!.GetValue<string>());
+        Assert.Equal(heldSlot, (await holder.GetFromJsonAsync<JsonObject>("/connectors/private-agents/mine"))!["agent"]!["id"]!.GetValue<string>());
+
+        using var unpinned = await operatorClient.PostAsJsonAsync("/lab/bench/retention/runs", new { provider = "mock-store-persistent", resource = "receipts" });
+        var unpinnedRun = (await unpinned.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<string>();
+        Assert.Equal(HttpStatusCode.BadRequest, (await operatorClient.PostAsync($"/lab/bench/retention/runs/{unpinnedRun}/release", null)).StatusCode);
+
+        using var other = factory.ClientFor("retention-release-other", scope: Admin);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.PostAsync($"/lab/bench/retention/runs/{heldRun}/release", null)).StatusCode);
+
+        // the management action stays: the operator may still take a held slot back on purpose
+        using var taken = await operatorClient.PostAsync($"/lab/private-agents/{heldSlot}/release", null);
+        Assert.Equal(HttpStatusCode.NoContent, taken.StatusCode);
+        Assert.Null((await holder.GetFromJsonAsync<JsonObject>("/connectors/private-agents/mine"))!["agent"]);
+    }
+
+    private static async Task<string> StartRunAsync(HttpClient operatorClient, string agentId)
+    {
+        using var created = await operatorClient.PostAsJsonAsync("/lab/bench/retention/runs", new { provider = "mock-store-persistent", resource = "receipts", agentId, agentName = "a test slot" });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        return (await created.Content.ReadFromJsonAsync<JsonObject>())!["id"]!.GetValue<string>();
     }
 }

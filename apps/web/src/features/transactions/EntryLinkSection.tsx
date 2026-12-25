@@ -16,6 +16,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 function useBankRows(entryId: string | undefined, active: boolean) {
   const { store, spaceId } = useData();
@@ -43,43 +44,49 @@ export function EntryReviewRow({ tx }: Readonly<{ tx: SpaceTx }>) {
   const { store, repo, spaceId } = useData();
   const { fmt } = useDisplayMoney();
   const [busy, setBusy] = useState(false);
+  const unlinkFailure = useWriteFailure('entry-unlink');
   const linked = tx.entry;
   if (!linked) return null;
   const takeApart = async () => {
     if (busy) return;
     setBusy(true);
     try {
-      const entry = await store.get('transaction', linked.id);
-      if (!entry?.bankTxId) return;
-      const raw = await store.get('transaction', entry.bankTxId);
-      await unlinkEntry(store, repo, spaceId, entry, raw ? { raw, feedSpaceId: raw.spaceId === spaceId ? undefined : raw.spaceId } : undefined);
-      void logActivity(store, repo, spaceId, 'entryUnlink', linked.title);
+      const done = await unlinkFailure.run(async () => {
+        const entry = await store.get('transaction', linked.id);
+        if (!entry?.bankTxId) return;
+        const raw = await store.get('transaction', entry.bankTxId);
+        await unlinkEntry(repo, spaceId, entry, raw ? { raw, feedSpaceId: raw.spaceId === spaceId ? undefined : raw.spaceId } : undefined);
+      });
+      if (done) void logActivity(store, repo, spaceId, 'entryUnlink', linked.title);
     } finally {
       setBusy(false);
     }
   };
   const day = parseLocalDate(linked.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   return (
-    <div className="flex items-center" data-testid="review-entry-row">
-      <button
-        type="button"
-        data-testid="review-entry-open"
-        onClick={() => void navigate({ to: '/transactions/$txId', params: { txId: tx.id } })}
-        className="m-tap flex min-w-0 flex-1 items-center gap-2.5 border-none bg-transparent py-2.5 pr-1 pl-4 text-left text-[14px] text-ink"
-      >
-        <Icon name="link-variant" size={18} color="var(--m-accent-deep)" />
-        <span className="min-w-0 flex-1 truncate">{t('review.linkedEntry', { date: day, amount: fmt(linked.amountCents, tx.currency) })}</span>
-      </button>
-      <button
-        type="button"
-        data-testid="review-entry-unlink"
-        disabled={busy}
-        onClick={() => void takeApart()}
-        className="m-tap mr-3 shrink-0 border-none bg-transparent text-[12px] font-semibold text-accent-deep"
-      >
-        {t('entry.unlink')}
-      </button>
-    </div>
+    <>
+      <div className="flex items-center" data-testid="review-entry-row">
+        <button
+          type="button"
+          data-testid="review-entry-open"
+          onClick={() => void navigate({ to: '/transactions/$txId', params: { txId: tx.id } })}
+          className="m-tap flex min-w-0 flex-1 items-center gap-2.5 border-none bg-transparent py-2.5 pr-1 pl-4 text-left text-[14px] text-ink"
+        >
+          <Icon name="link-variant" size={18} color="var(--m-accent-deep)" />
+          <span className="min-w-0 flex-1 truncate">{t('review.linkedEntry', { date: day, amount: fmt(linked.amountCents, tx.currency) })}</span>
+        </button>
+        <button
+          type="button"
+          data-testid="review-entry-unlink"
+          disabled={busy}
+          onClick={() => void takeApart()}
+          className="m-tap mr-3 shrink-0 border-none bg-transparent text-[12px] font-semibold text-accent-deep"
+        >
+          {t('entry.unlink')}
+        </button>
+      </div>
+      <WriteFailedNote show={unlinkFailure.failed} testId="review-entry-failed" className="px-4 pb-2" />
+    </>
   );
 }
 
@@ -90,6 +97,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
   const { fmt } = useDisplayMoney();
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const linkFailure = useWriteFailure('entry-link');
   const waiting = !tx.entry && !tx.feedSpaceId && isEntry(tx, account);
   const entryId = tx.entry?.id ?? (waiting ? tx.id : undefined);
   const bank = useBankRows(entryId, picking);
@@ -116,7 +124,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
     run(async () => {
       const entry = await storedEntry();
       if (!entry?.bankTxId) return;
-      await unlinkEntry(store, repo, spaceId, entry, await bankRefOf(entry.bankTxId));
+      await unlinkEntry(repo, spaceId, entry, await bankRefOf(entry.bankTxId));
       void logActivity(store, repo, spaceId, 'entryUnlink', tx.entry?.title ?? entry.merchant);
     });
 
@@ -125,10 +133,14 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
       const entry = await storedEntry();
       if (!entry) return;
       setPicking(false);
-      // picking another first hands the story back, so it moves on to the new row whole
-      if (entry.bankTxId) await unlinkEntry(store, repo, spaceId, entry, await bankRefOf(entry.bankTxId));
-      const fresh = (await store.get('transaction', entry.id)) ?? entry;
-      await linkEntry(store, repo, spaceId, fresh, target, false);
+      const current = entry.bankTxId ? await bankRefOf(entry.bankTxId) : undefined;
+      // picking another first hands the story back, so it moves on to the new row whole; one set, so a pick cut short
+      // leaves the old link standing
+      await repo.atomic(async (set) => {
+        if (entry.bankTxId) await unlinkEntry(set, spaceId, entry, current);
+        const fresh = (await set.store.get('transaction', entry.id)) ?? entry;
+        await linkEntry(set.store, set, spaceId, fresh, target, false);
+      });
       void logActivity(store, repo, spaceId, 'entryLink', entry.titleOverride || entry.merchant);
       // the entry is behind the bank's row from here on: that row is the page to be on
       if (target.raw.id !== tx.id) void navigate({ to: '/transactions/$txId', params: { txId: target.raw.id }, replace: true });
@@ -177,6 +189,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
             </Button>
           </div>
         )}
+        <WriteFailedNote show={linkFailure.failed} testId="tx-entry-failed" className="mt-2" />
       </div>
 
       <Sheet open={picking} onOpenChange={setPicking} title={t('entry.pickTitle')} size="tall">
@@ -188,7 +201,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
                 showDate
                 onClick={() => {
                   const target = bank?.rows.get(row.id);
-                  if (target) void linkTo(target);
+                  if (target) void linkFailure.run(() => linkTo(target));
                 }}
               />
             </div>

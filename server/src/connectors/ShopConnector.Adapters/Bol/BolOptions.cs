@@ -222,6 +222,8 @@ public sealed record BolOptions
     /// downstream: declared minor, every receipt would be a hundredth of the truth and still reconcile.
     public MoneyUnit GraphQlAmountUnit { get; init; } = MoneyUnit.MajorDecimal;
 
+    public MoneyFormat GraphQlAmountFormat { get; init; } = MoneyFormat.Machine;
+
     /// bol's edge requires the operation named in a HEADER as well as the body, else HTTP 400 InvalidRequest before GraphQL
     /// sees it. Verified on three operations, signed out: a property of the endpoint.
     public string OperationNameHeader { get; init; } = "bol-app-operation-name";
@@ -385,6 +387,9 @@ public sealed record BolOptions
     /// "12,50", "12.50" and 12.50 alike, wrong only for JSON in minor units (1250 becomes €1250,00), silently.
     /// First live-run check: compare one order's number against the page.
     public MoneyUnit JsonAmountUnit { get; init; } = MoneyUnit.MajorString;
+
+    /// the JSON shape carries the page's own text ("32,94"), so it is read as the page is
+    public MoneyFormat JsonAmountFormat { get; init; } = MoneyFormat.DecimalComma;
 
     /// <summary>Declared, never inferred from a symbol: "$" is at least four currencies.</summary>
     public string Currency { get; init; } = "EUR";

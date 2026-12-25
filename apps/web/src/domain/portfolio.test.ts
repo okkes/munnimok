@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { holdingView, portfolioTotals, positionOf, quoteKey } from './portfolio';
-import { parseDegiroPortfolio, parseDegiroTransactions, parseDegiroNumber } from './degiro';
+import { holdingPrice, holdingView, portfolioTotals, positionOf, quoteKey } from './portfolio';
+import type { RateBook } from './fx';
 import type { HoldingRow, LotRow, QuoteCacheRow } from '@/db/types';
 
 const lot = (partial: Partial<LotRow>): LotRow =>
@@ -8,6 +8,12 @@ const lot = (partial: Partial<LotRow>): LotRow =>
 
 const holding = (partial: Partial<HoldingRow>): HoldingRow =>
   ({ id: 'h1', spaceId: 's1', name: 'ASML', assetClass: 'stock', currency: 'EUR', deleted: 0, ...partial }) as HoldingRow;
+
+/** made-up rates: units of the second currency one of the first buys */
+const book = (rates: Record<string, number>): RateBook => ({
+  between: (from, to) => (rates[`${from}>${to}`] ? { rate: rates[`${from}>${to}`], on: '2026-12-01', source: 'ECB' } : null),
+});
+const NO_RATES = book({});
 
 describe('position math (average cost)', () => {
   it('sells release cost proportionally and realize the difference', () => {
@@ -25,48 +31,104 @@ describe('position math (average cost)', () => {
     expect(position.feeCents).toBe(400);
   });
 
-  it('view + totals: quotes in the space currency, USD via the rate, manual as fallback', () => {
+  it('all holdings in the space’s currency: the figures as they always were, nothing marked', () => {
     const quotes = new Map<string, QuoteCacheRow>([
       ['yahoo:ASML.AS', { key: 'yahoo:ASML.AS', price: 650, currency: 'EUR', dayChangePct: 2, at: 'now' }],
-      ['yahoo:AAPL', { key: 'yahoo:AAPL', price: 200, currency: 'USD', dayChangePct: -1, at: 'now' }],
     ]);
-    const asml = holdingView(
-      holding({ id: 'h1', priceSource: 'yahoo', priceKey: 'ASML.AS' }),
-      [lot({ holdingId: 'h1', quantity: 2, totalCents: 120_000 })],
-      quotes,
-      'EUR',
-      0.9,
-    );
+    const asml = holdingView(holding({ id: 'h1', priceSource: 'yahoo', priceKey: 'ASML.AS' }), [lot({ holdingId: 'h1', quantity: 2, totalCents: 120_000 })], quotes, NO_RATES);
     expect(asml.valueCents).toBe(130_000);
+    expect(asml.valueEstimated).toBe(false);
     expect(asml.gainCents).toBe(10_000);
     // day change backs out of the +2% move
     expect(asml.dayChangeCents).toBe(130_000 - Math.round(130_000 / 1.02));
 
-    const apple = holdingView(
-      holding({ id: 'h2', name: 'Apple', priceSource: 'yahoo', priceKey: 'AAPL' }),
-      [lot({ holdingId: 'h2', quantity: 1, totalCents: 15_000 })],
-      quotes,
-      'EUR',
-      0.9,
-    );
-    expect(apple.valueCents).toBe(18_000); // 200 USD × 0.9 × 100
-
-    const manual = holdingView(
-      holding({ id: 'h3', name: 'Garage fund', manualPriceCents: 5_000 }),
-      [lot({ holdingId: 'h3', quantity: 3, totalCents: 12_000 })],
-      quotes,
-      'EUR',
-    );
+    const manual = holdingView(holding({ id: 'h3', name: 'Garage fund', manualPriceCents: 5_000 }), [lot({ holdingId: 'h3', quantity: 3, totalCents: 12_000 })], quotes, NO_RATES);
     expect(manual.valueCents).toBe(15_000);
-
-    const unpriced = holdingView(holding({ id: 'h4', name: 'Mystery' }), [lot({ holdingId: 'h4', quantity: 1, totalCents: 1_000 })], quotes, 'EUR');
+    const unpriced = holdingView(holding({ id: 'h4', name: 'Mystery' }), [lot({ holdingId: 'h4', quantity: 1, totalCents: 1_000 })], quotes, NO_RATES);
     expect(unpriced.valueCents).toBeNull();
 
-    const totals = portfolioTotals([asml, apple, manual, unpriced]);
-    expect(totals.totalCents).toBe(163_000);
-    expect(totals.unpricedCount).toBe(1);
-    expect(totals.concentrated).toBe('ASML'); // 130k of 163k
+    const totals = portfolioTotals([asml, manual, unpriced], 'EUR', NO_RATES);
+    expect(totals).toMatchObject({ totalCents: 145_000, gainCents: 13_000, dayChangeCents: asml.dayChangeCents, estimated: false, notCounted: 0, unpricedCount: 1 });
+    expect(totals.concentrated).toBe('ASML'); // 130k of 145k
     expect(totals.allocation[0].assetClass).toBe('stock');
+  });
+
+  it('a dollar stock in a euro space: its row and gain in dollars, the total in euro and marked as converted', () => {
+    const quotes = new Map<string, QuoteCacheRow>([['yahoo:XMPL', { key: 'yahoo:XMPL', price: 200, currency: 'USD', dayChangePct: 1, at: 'now' }]]);
+    const dollar = holdingView(
+      holding({ id: 'h2', name: 'Example Tech', currency: 'USD', priceSource: 'yahoo', priceKey: 'XMPL' }),
+      [lot({ holdingId: 'h2', quantity: 10, totalCents: -150_000 })],
+      quotes,
+      NO_RATES,
+    );
+    expect(dollar.price).toEqual({ cents: 20_000, currency: 'USD' });
+    expect(dollar.valueCents).toBe(200_000); // $2,000
+    expect(dollar.valueEstimated).toBe(false);
+    expect(dollar.gainCents).toBe(50_000); // $500 over a $1,500 cost
+    const euro = holdingView(holding({ id: 'h1', manualPriceCents: 1_000 }), [lot({ holdingId: 'h1', quantity: 10, totalCents: -5_000 })], quotes, NO_RATES);
+
+    const withRate = portfolioTotals([dollar, euro], 'EUR', book({ 'USD>EUR': 0.9 }));
+    expect(withRate).toMatchObject({ totalCents: 180_000 + 10_000, gainCents: 45_000 + 5_000, estimated: true, notCounted: 0 });
+    expect(withRate.dayChangeCents).toBe(Math.round((200_000 - 200_000 / 1.01) * 0.9));
+
+    // no rate: the dollar holding is left out and counted as such, never added as if it were euro
+    const without = portfolioTotals([dollar, euro], 'EUR', NO_RATES);
+    expect(without).toMatchObject({ totalCents: 10_000, gainCents: 5_000, estimated: false, notCounted: 1, unpricedCount: 0, dayChangeCents: null });
+    expect(without.concentrated).toBe('ASML');
+  });
+
+  it('a stock quoted in dollars but bought from a euro account: value and gain in euro, converted at the latest rate', () => {
+    const quotes = new Map<string, QuoteCacheRow>([['yahoo:XMPL', { key: 'yahoo:XMPL', price: 200, currency: 'USD', at: 'now' }]]);
+    const row = holding({ id: 'h5', currency: 'EUR', priceSource: 'yahoo', priceKey: 'XMPL' });
+    const lots = [lot({ holdingId: 'h5', quantity: 10, totalCents: -150_000 })];
+    const converted = holdingView(row, lots, quotes, book({ 'USD>EUR': 0.9 }));
+    expect(converted).toMatchObject({ worth: { cents: 200_000, currency: 'USD' }, valueCents: 180_000, valueEstimated: true, gainCents: 30_000 });
+    expect(portfolioTotals([converted], 'EUR', book({ 'USD>EUR': 0.9 }))).toMatchObject({ totalCents: 180_000, gainCents: 30_000, estimated: true });
+
+    // without a rate the row has no figure in its own currency and no gain, and the total leaves it out
+    const stranded = holdingView(row, lots, quotes, NO_RATES);
+    expect(stranded).toMatchObject({ worth: { cents: 200_000, currency: 'USD' }, valueCents: null, gainCents: null });
+    expect(portfolioTotals([stranded], 'EUR', NO_RATES)).toMatchObject({ totalCents: 0, notCounted: 1, unpricedCount: 0 });
+  });
+
+  it('a yen holding is valued in whole yen and converted into the space’s currency', () => {
+    const yen = holdingView(holding({ id: 'h6', currency: 'JPY', manualPriceCents: 2_500 }), [lot({ holdingId: 'h6', quantity: 100, totalCents: -200_000 })], new Map(), NO_RATES);
+    expect(yen).toMatchObject({ price: { cents: 2_500, currency: 'JPY' }, valueCents: 250_000, gainCents: 50_000 });
+    // ¥250,000 at 0.0062 is €1,550.00; the gain ¥50,000 is €310.00
+    expect(portfolioTotals([yen], 'EUR', book({ 'JPY>EUR': 0.0062 }))).toMatchObject({ totalCents: 155_000, gainCents: 31_000, estimated: true });
+  });
+
+  it('a hand-typed price is in the holding’s currency, not the space’s', () => {
+    const typed = holdingView(holding({ id: 'h7', currency: 'USD', manualPriceCents: 5_000 }), [lot({ holdingId: 'h7', quantity: 3, totalCents: -12_000 })], new Map(), NO_RATES);
+    expect(holdingPrice(typed.holding, new Map())).toEqual({ price: { cents: 5_000, currency: 'USD' } });
+    expect(typed).toMatchObject({ valueCents: 15_000, gainCents: 3_000 });
+    expect(portfolioTotals([typed], 'EUR', NO_RATES)).toMatchObject({ totalCents: 0, notCounted: 1 });
+    expect(portfolioTotals([typed], 'USD', NO_RATES)).toMatchObject({ totalCents: 15_000, gainCents: 3_000, estimated: false });
+  });
+
+  it('a holding sold out in another currency is worth nothing and asks no rate', () => {
+    const lots = [lot({ holdingId: 'h8', quantity: 2, totalCents: -1_000, date: '2026-01-01' }), lot({ holdingId: 'h8', kind: 'sell', quantity: 2, totalCents: 1_400, date: '2026-02-01' })];
+    const soldOut = holdingView(holding({ id: 'h8', currency: 'USD', manualPriceCents: 700 }), lots, new Map(), NO_RATES);
+    expect(soldOut).toMatchObject({ valueCents: 0, gainCents: null });
+    expect(portfolioTotals([soldOut], 'EUR', NO_RATES)).toMatchObject({ totalCents: 0, notCounted: 0, unpricedCount: 0 });
+  });
+
+  it('a quoted price is in minor units of the quote’s own currency; a quote naming no plain currency is not used', () => {
+    const quote = (key: string, price: number, currency: string): [string, QuoteCacheRow] => [`yahoo:${key}`, { key: `yahoo:${key}`, price, currency, at: 'now' }];
+    const quotes = new Map<string, QuoteCacheRow>([quote('Y', 1234.5, 'JPY'), quote('E', 12.34, 'EUR'), quote('K', 1.2345, 'KWD'), quote('P', 1234, 'GBp')]);
+    const priced = (key: string, extra: Partial<HoldingRow> = {}) => holding({ priceSource: 'yahoo', priceKey: key, ...extra });
+
+    expect(holdingPrice(priced('Y'), quotes)?.price).toEqual({ cents: 1235, currency: 'JPY' });
+    expect(holdingPrice(priced('E'), quotes)?.price).toEqual({ cents: 1234, currency: 'EUR' });
+    expect(holdingPrice(priced('K'), quotes)?.price).toEqual({ cents: 1235, currency: 'KWD' });
+    // a price in pence is no price in pounds: the hand-typed price stands in, or nothing
+    expect(holdingPrice(priced('P'), quotes)).toBeNull();
+    expect(holdingPrice(priced('P', { manualPriceCents: 900 }), quotes)?.price).toEqual({ cents: 900, currency: 'EUR' });
+
+    const valueOf = (key: string, currency: string) => holdingView(priced(key, { currency }), [lot({ quantity: 1.5, totalCents: 0 })], quotes, NO_RATES).valueCents;
+    expect(valueOf('Y', 'JPY')).toBe(1853);
+    expect(valueOf('E', 'EUR')).toBe(1851);
+    expect(valueOf('K', 'KWD')).toBe(1853);
   });
 
   it('quoteKey only exists for live sources', () => {
@@ -76,39 +138,3 @@ describe('position math (average cost)', () => {
   });
 });
 
-describe('DEGIRO parsing', () => {
-  it('numbers arrive in NL or EN notation', () => {
-    expect(parseDegiroNumber('1.234,56'.replace('.', ''))).toBe(1234.56);
-    expect(parseDegiroNumber('12,5')).toBe(12.5);
-    expect(parseDegiroNumber('1,234.56')).toBe(1234.56);
-    expect(parseDegiroNumber('')).toBeNull();
-  });
-
-  it('Portfolio.csv becomes holdings; cash rows stay out', () => {
-    const csv = [
-      'Product,Symbool/ISIN,Aantal,Slotkoers,Lokale waarde,Waarde in EUR',
-      'VANGUARD FTSE AW,IE00B3RBWM25,12,105.2,1262.4,1262.40',
-      '"ASML HOLDING",NL0010273215,3,650,1950,1950.00',
-      'CASH & CASH FUND & FTX CASH (EUR),,,,,"123.45"',
-    ].join('\n');
-    const holdings = parseDegiroPortfolio(csv);
-    expect(holdings).toHaveLength(2);
-    expect(holdings[0]).toMatchObject({ key: 'hold:IE00B3RBWM25', assetClass: 'etf', quantity: 12 });
-    expect(holdings[1]).toMatchObject({ key: 'hold:NL0010273215', name: 'ASML HOLDING', assetClass: 'stock' });
-  });
-
-  it('Transactions.csv becomes buy/sell lots with fee lots; re-parse is stable', () => {
-    const csv = [
-      'Datum,Tijd,Product,ISIN,Beurs,Uitvoeringsplaats,Aantal,Koers,,Lokale waarde,,Waarde,,Wisselkoers,Transactiekosten en/of,,Totaal,Order ID',
-      '02-06-2026,09:15,ASML HOLDING,NL0010273215,EAM,,2,640,,-1280,,-1280.00,,,-2.00,,-1282.00,abc-123',
-      '15-06-2026,14:30,ASML HOLDING,NL0010273215,EAM,,-1,660,,660,,660.00,,,,,660.00,def-456',
-    ].join('\n');
-    const first = parseDegiroTransactions(csv);
-    expect(first.holdings).toHaveLength(1);
-    expect(first.lots).toHaveLength(3); // buy + its fee + sell
-    expect(first.lots[0]).toMatchObject({ key: 'deg:abc-123', kind: 'buy', date: '2026-06-02', quantity: 2, totalCents: -128_000 });
-    expect(first.lots[1]).toMatchObject({ key: 'deg:abc-123:fee', kind: 'fee', totalCents: -200 });
-    expect(first.lots[2]).toMatchObject({ key: 'deg:def-456', kind: 'sell', quantity: 1, totalCents: 66_000 });
-    expect(parseDegiroTransactions(csv).lots.map((l) => l.key)).toEqual(first.lots.map((l) => l.key));
-  });
-});

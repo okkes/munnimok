@@ -134,13 +134,10 @@ public static class CategoryMoves
                 row.Entity,
                 row.EntityId,
                 new Dictionary<string, JsonElement> { [field] = JsonSerializer.SerializeToElement(after) },
-                Behind(stamp)));
+                ReceiptFeeds.Behind(stamp)));
         }
         return ops;
     }
-
-    /// the stamp right behind another: it replaces exactly the value that stamp wrote and loses to every later write
-    private static string Behind(string stamp) => stamp + "~";
 
     /// (1) a merged id is replaced: as a "catId" value anywhere in the field, and as an entry of a list of ids
     private static void Merge(string field, ref JsonNode node)

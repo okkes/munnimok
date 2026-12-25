@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { ScrollRow } from '@/ui/ScrollRow';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MoreRows, PAGE_ROWS } from '@/ui/MoreRows';
@@ -11,7 +12,7 @@ import { EMPTY_FILTERS, FilterSheet, countActive } from './FilterSheet';
 import type { SheetFilters } from './FilterSheet';
 import { useLang } from '@/i18n';
 import { filterTxs, matchingPartIndexes } from '@/domain/txFilter';
-import { hasUnsettledReimbursement, partNetCents } from '@/domain/reimbursement';
+import { givenByCredit as givenByCreditOf, hasUnsettledReimbursement, partNetCents } from '@/domain/reimbursement';
 import { kindOf } from '@/domain/txKind';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -309,16 +310,8 @@ export function TransactionsScreen() {
   const { spaceId } = useData();
   const canEdit = useCanEdit(); // #505
   const accountNames = useMemo(() => new Map((accounts ?? []).map((a) => [a.id, a.name])), [accounts]);
-  // credits net out what they refunded: one pass over the links for the whole list
-  const givenByCredit = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const item of allTxs ?? []) {
-      for (const link of item.reimbursements ?? []) {
-        map.set(link.txId, (map.get(link.txId) ?? 0) + link.amountCents);
-      }
-    }
-    return map;
-  }, [allTxs]);
+  // credits net out what they refunded, each link's credit side in the credit's currency: one pass for the whole list
+  const givenByCredit = useMemo(() => givenByCreditOf(allTxs ?? []), [allTxs]);
   // when embedded as a master pane (§4.2) the open detail's row lights up
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const openTxId = /^\/transactions\/([^/]+)$/.exec(pathname)?.[1];
@@ -342,7 +335,7 @@ export function TransactionsScreen() {
 
   const fmtDay = (iso: string) =>
     new Intl.DateTimeFormat(DATE_FMT[lang], { weekday: 'short', day: 'numeric', month: 'short' }).format(
-      new Date(iso),
+      localDate(iso),
     );
 
   const catIds = useMemo(() => {
@@ -365,6 +358,7 @@ export function TransactionsScreen() {
       to: filters.to,
       minCents: filters.minCents,
       maxCents: filters.maxCents,
+      boundsCurrency: filters.boundsCurrency,
     });
     if (unsettledOnly) matched = matched.filter(hasUnsettledReimbursement);
     if (newOnly) matched = matched.filter((item) => newIds.has(item.id));
@@ -394,11 +388,7 @@ export function TransactionsScreen() {
     return map;
   }, [shownTxs, allTxs, accountNames, filters.accountIds]);
 
-  // rows convert at their own day's fixing: warm the rate cache for every date shown
-  const { fmt, ensureDates } = useDisplayMoney();
-  useEffect(() => {
-    ensureDates([...new Set((shownTxs ?? []).map((tx) => tx.date))]);
-  }, [shownTxs, ensureDates]);
+  const { fmt } = useDisplayMoney();
 
   const groups = groupByDate(shownTxs ?? []);
   const remainingRows = (txs?.length ?? 0) - (shownTxs?.length ?? 0);
@@ -424,7 +414,7 @@ export function TransactionsScreen() {
       />
       <div className="shrink-0 px-5 pb-1">
         <SearchField testId="tx-search" value={query} onChange={setQuery} placeholder={t('tx.searchPlaceholder')} />
-        <ScrollRow className="mt-2">
+        <ScrollRow className="mt-2" pressedFirst>
           {/* accounts/types/categories/dates live in the filter sheet —
               chips per account stopped scaling once feeds multiplied */}
           <Chip testId="tx-filter-open" selected={activeCount > 0} onClick={() => setFilterOpen(true)}>

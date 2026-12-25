@@ -54,6 +54,7 @@ export function moveWrites(spaceId: string, entity: EntityName, entityId: string
         fields: Object.fromEntries(names.map((name) => [name, fields[name]])),
         hlc: behind(stamp),
         opId: importOpId(`move:${spaceId}:${entity}:${entityId}:${stamp}:${names.join(',')}`),
+        asWritten: true,
       };
     });
 }

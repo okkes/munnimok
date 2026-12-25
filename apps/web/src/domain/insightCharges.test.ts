@@ -3,6 +3,7 @@ import type { RecurringRow, TxView } from '@/db/types';
 import { billChanged, chargeMoment, duplicateCharge, missedCharge, salaryLate } from './insightCharges';
 import type { InsightInputs } from './insightModel';
 import { periodHistory } from './periods';
+import { NO_RATES } from '@/test/rateBooks';
 
 let seq = 0;
 const tx = (partial: Partial<TxView>): TxView =>
@@ -41,6 +42,7 @@ const inputs = (partial: Partial<InsightInputs>, today = '2026-07-12'): InsightI
     periods: periodHistory('month', 1, 7, new Date(y, m - 1, d, 12)),
     today,
     currency: 'EUR',
+    book: NO_RATES,
     ...partial,
   };
 };
@@ -81,6 +83,43 @@ describe('a bill that grew', () => {
     expect(billChanged(inputs({ recurrings: [energy], txs: history.slice(0, 2) }))).toHaveLength(0);
     // a subscription answers to the sustained rule (priceCreep)
     expect(billChanged(inputs({ recurrings: [{ ...energy, kind: 'subscription' }], txs: [...history, bill('2026-07-05', 18_400)] }))).toHaveLength(0);
+  });
+});
+
+describe.each([
+  ['JPY', 1],
+  ['EUR', 100],
+  ['KWD', 1000],
+])('charge floors in %s', (currency, perUnit) => {
+  const minor = (major: number) => Math.round(major * perUnit);
+  const inCur = (partial: Partial<InsightInputs>, today?: string) => inputs({ currency, ...partial }, today);
+
+  it('a bill grows by five units at least', () => {
+    const energy = rec({ id: 'energy', name: 'Demo Energy', kind: 'fixed', catId: 'housingUtility', amountCents: minor(10), dueDay: 5 });
+    const bill = (date: string, major: number) =>
+      tx({ date, currency, amountCents: -minor(major), merchant: 'Demo Energy', catId: 'housingUtility', recurringId: 'energy' });
+    const history = [bill('2026-05-05', 10), bill('2026-06-05', 10)];
+    expect(billChanged(inCur({ recurrings: [energy], txs: [...history, bill('2026-07-05', 15)] }))).toHaveLength(1);
+    expect(billChanged(inCur({ recurrings: [energy], txs: [...history, bill('2026-07-05', 14)] }))).toHaveLength(0);
+  });
+
+  it('twice the same charge: five units by the clock, twenty on one day', () => {
+    const buy = (major: number, description?: string) =>
+      tx({ date: '2026-07-03', currency, amountCents: -minor(major), merchant: 'Demo Store', catId: 'electronics', description });
+    const clocked = (major: number) => [buy(major, 'DEMO 03.07.2026 14U02 KV1'), buy(major, 'DEMO 03.07.2026 14U06 KV1')];
+    expect(duplicateCharge(inCur({ txs: clocked(5) }))).toHaveLength(1);
+    expect(duplicateCharge(inCur({ txs: clocked(4) }))).toHaveLength(0);
+    expect(duplicateCharge(inCur({ txs: [buy(20), buy(20)] }))).toHaveLength(1);
+    expect(duplicateCharge(inCur({ txs: [buy(19), buy(19)] }))).toHaveLength(0);
+  });
+
+  it('pay is three hundred units a month at least', () => {
+    const months = ['2026-01-23', '2026-02-24', '2026-03-24', '2026-04-24', '2026-05-23', '2026-06-25'];
+    const pay = (major: number) =>
+      months.map((date) => tx({ date, currency, amountCents: minor(major), merchant: 'Demo Employer', catId: 'salary', txType: 'income' }));
+    const after = tx({ date: '2026-07-27', currency, amountCents: -minor(6) });
+    expect(salaryLate(inCur({ txs: [...pay(300), after] }, '2026-07-29'))).toHaveLength(1);
+    expect(salaryLate(inCur({ txs: [...pay(299), after] }, '2026-07-29'))).toHaveLength(0);
   });
 });
 

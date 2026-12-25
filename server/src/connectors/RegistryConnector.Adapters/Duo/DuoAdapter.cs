@@ -455,7 +455,7 @@ public sealed class DuoAdapter : IProviderAdapter
         const bool SessionConfirmed = true;
 
         // one clock reading for the whole fetch: the holiday date and the interest-rate date must be the same day across midnight
-        var today = DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
+        var today = DutchClock.Today(_time);
 
         var amounts = await DuoCalls
             .ReadAsync(

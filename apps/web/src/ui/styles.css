@@ -5,6 +5,8 @@
 
 /* semantic tokens: components use these, never raw hex values */
 :root {
+  /* the browser draws its own controls (tick boxes, scroll bars, date pickers) by this, not by the tokens */
+  color-scheme: light;
   /* the sides a phone keeps for itself: a notch in landscape, or the status strip that stands at the right edge of an
      almost square iPhone. Named once, so what pins itself to the window leaves them free as #root does */
   --safe-left: env(safe-area-inset-left, 0px);
@@ -30,6 +32,7 @@
   --m-accent-soft: #dde6da;
 
   --m-negative: #b5503a; /* clay */
+  --m-on-negative: #ffffff;
   --m-negative-soft: #f2ddd3;
   --m-warning: #a8782b; /* ochre */
   --m-warning-soft: #f0e2c2;
@@ -44,6 +47,7 @@
 }
 
 [data-theme='dark'] {
+  color-scheme: dark;
   --m-bg: #191714;
   --m-bg-2: #201e1a;
   --m-surface: #262420;
@@ -63,6 +67,8 @@
   --m-accent-soft: #27352a;
 
   --m-negative: #d4715a;
+  /* the lighter clay of the dark theme leaves white at 3.3:1 */
+  --m-on-negative: #2b1610;
   --m-negative-soft: #3c2620;
   --m-warning: #c99b4e;
   --m-warning-soft: #3a2f1b;
@@ -89,6 +95,7 @@
   --color-accent-deep: var(--m-accent-deep);
   --color-accent-soft: var(--m-accent-soft);
   --color-negative: var(--m-negative);
+  --color-on-negative: var(--m-on-negative);
   --color-negative-soft: var(--m-negative-soft);
   --color-warning: var(--m-warning);
   --color-warning-soft: var(--m-warning-soft);
@@ -431,3 +438,6 @@
   100% { background-color: transparent; }
 }
 [data-flash='1'] { animation: m-row-flash 1.6s ease-out; }
+
+/* #811: in a strip of filters that hides part of itself, what is pressed stands first (ScrollRow sets the mark) */
+[data-pressed-first='1'] > [aria-pressed='true'] { order: -1; }

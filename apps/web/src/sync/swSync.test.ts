@@ -136,6 +136,31 @@ describe('service-worker background sync', () => {
     db.close();
   });
 
+  it('a push-woken pull of a space also brings the feeds it reads, a feed linked in that very pull included', async () => {
+    const link = (id: string, feedSpaceId: string): Op => ({
+      opId: `op-${id}`,
+      spaceId: 'sp1',
+      entity: 'accountLink',
+      entityId: id,
+      fields: { feedSpaceId, accountId: `acc-${feedSpaceId}` },
+      hlc: '000000100-0000-srv',
+    });
+    const backend = new FakeBackend();
+    backend.ops.sp1 = [spaceOp('sp1', 'Home'), link('l1', 'feed-1'), link('l2', 'feed-gone')];
+    backend.ops.sp1.push({ ...link('l2', 'feed-gone'), opId: 'op-l2-off', fields: {}, deleted: true, hlc: '000000200-0000-srv' });
+    backend.ops['feed-1'] = [categoryOp('feed-1', 1)];
+    backend.ops['feed-gone'] = [categoryOp('feed-gone', 1)];
+    backend.ops.sp2 = [spaceOp('sp2', 'Work')];
+
+    await backgroundPull('sp1', { backend, session: SESSION });
+
+    const db = new MunniDB(identityDbName(SESSION.identityKey));
+    expect((await db.meta.get('syncCursor_feed-1'))?.value).toBe(1);
+    expect(await db.meta.get('syncCursor_feed-gone')).toBeUndefined();
+    expect(await db.meta.get('syncCursor_sp2')).toBeUndefined();
+    db.close();
+  });
+
   it('a missing session is a quiet no-op, never a throw', async () => {
     expect(await backgroundPull(undefined, { session: null })).toBe(0);
     expect(await flushOutbox({ session: null })).toBe(0);
@@ -160,6 +185,28 @@ describe('service-worker background sync', () => {
     expect(await flushOutbox({ backend, session: SESSION })).toBe(0);
   });
 
+  it('the background flush pushes in the app’s chunk sizes and leaves a change the server turns down for the app', async () => {
+    const db = new MunniDB(identityDbName(SESSION.identityKey));
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('dev'), { trackOutbox: true });
+    await repo.upsertMany('category', Array.from({ length: 650 }, (_, i) => ({ spaceId: 'sp1', entityId: `c${i}`, fields: { name: `Category ${i}` } })));
+    await repo.upsert('space', 'sp2', 'sp2', { name: 'Work', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    db.close();
+
+    const backend = new FakeBackend();
+    const push = backend.push.bind(backend);
+    backend.push = async (spaceId, clientId, ops) => {
+      if (ops.some((o) => o.entityId === 'c400')) throw new SyncHttpError(400);
+      return push(spaceId, clientId, ops);
+    };
+    expect(await flushOutbox({ backend, session: SESSION })).toBe(301);
+    expect(backend.pushed.map((p) => [p.spaceId, p.ops.length])).toEqual([['sp1', 300], ['sp2', 1]]);
+    const reopened = new MunniDB(identityDbName(SESSION.identityKey));
+    expect(await reopened.outbox.where('spaceId').equals('sp1').count()).toBe(350);
+    reopened.close();
+  });
+
   it('an event’s scope goes after the spaces; one the server cannot take yet keeps its ops for the app and holds up nothing', async () => {
     const db = new MunniDB(identityDbName(SESSION.identityKey));
     const { Repo } = await import('@/db/repo');
@@ -180,6 +227,24 @@ describe('service-worker background sync', () => {
     expect(backend.pushed.map((p) => p.spaceId)).toEqual(['sp1', 'ev-trip']);
     const reopened = new MunniDB(identityDbName(SESSION.identityKey));
     expect((await reopened.outbox.toArray()).map((o) => o.spaceId)).toEqual(['ev-fair']);
+    reopened.close();
+  });
+
+  it('a limit of the server that means later leaves the queue to the app and ends the flush without a failure', async () => {
+    const db = new MunniDB(identityDbName(SESSION.identityKey));
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('dev'), { trackOutbox: true });
+    await repo.upsert('space', 'sp1', 'sp1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    db.close();
+
+    const backend = new FakeBackend();
+    backend.push = async () => {
+      throw new SyncHttpError(429, 3_600_000, undefined, { code: 'push-bytes-per-day', max: 10, used: 10 });
+    };
+    expect(await flushOutbox({ backend, session: SESSION })).toBe(0);
+    const reopened = new MunniDB(identityDbName(SESSION.identityKey));
+    expect(await reopened.outbox.count()).toBe(1);
     reopened.close();
   });
 

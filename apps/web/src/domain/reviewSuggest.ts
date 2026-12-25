@@ -96,7 +96,7 @@ export function resolveTransferPrediction(
   return { ...withType({ ...draft, linkedAccountId: undefined }, standardTypeFor(tx.amountCents), cats), catId: UNCATEGORIZED_ID };
 }
 
-type LoanAccount = ClueAccount & Pick<AccountRow, 'merchantKey' | 'paymentCents' | 'paymentEvery' | 'paymentEveryN' | 'trackAsDebt'>;
+type LoanAccount = ClueAccount & Pick<AccountRow, 'currency' | 'merchantKey' | 'paymentCents' | 'paymentEvery' | 'paymentEveryN' | 'trackAsDebt'>;
 
 const isDebtAccount = (a: LoanAccount): boolean =>
   a.type === 'loan' || a.type === 'mortgage' || (a.type === 'credit' && a.trackAsDebt === 1);
@@ -126,10 +126,11 @@ function loanFor<A extends LoanAccount>(
 ): A | undefined {
   const loans = accounts.filter((a) => a.id !== tx.accountId && a.archived !== 1 && !a.defaultFor && isDebtAccount(a));
   const key = merchantKey(tx.merchant);
-  // a loan with a payment plan takes only the payments that fit it
+  // a loan with a payment plan takes only the payments that fit it; one in another currency is not compared here
+  const paidIn = accounts.find((a) => a.id === tx.accountId)?.currency ?? '';
   const fits = (a: A): boolean | undefined => {
-    const plan = counterPlanOf(a, []);
-    return plan ? planFits(plan, tx.amountCents) : undefined;
+    const plan = counterPlanOf(a, [], a.currency);
+    return plan ? planFits(plan, { amountCents: tx.amountCents, currency: paidIn, date: '' }, null) : undefined;
   };
   const taught = loans.filter((a) => !!a.merchantKey && a.merchantKey === key && fits(a) !== false);
   if (taught.length === 0 && !debtFiled) return undefined;

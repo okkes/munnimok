@@ -6,6 +6,9 @@ import { SpaceLens, useData } from '@/app/data';
 import { useCanEdit, useSpaceRoles } from '@/app/useCanEdit';
 import { sharedClaimsOf, useEventSpaces, useEvents, useSharedClaims } from '@/application/events';
 import type { EventSpaceName } from '@/application/events';
+import { nameState, spaceNameIn } from '@/application/spaceNames';
+import type { SpaceName } from '@/application/spaceNames';
+import { SpaceNameText, SpaceSentence } from '@/features/spaces/SpaceNameText';
 import { eventsOfSpace } from '@/application/eventStore';
 import { logActivity } from '@/application/activity';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
@@ -196,12 +199,11 @@ function useLookedSpace(from: string): LookedSpace | undefined {
 
 /** the event's spaces whose payments may be added, as the app's pressed-button picks: a filter of the list, not a step */
 function SpaceChips({ spaces, current, onPick }: Readonly<{ spaces: readonly EventSpaceName[]; current: string; onPick: (spaceId: string) => void }>) {
-  const { t } = useLang();
   return (
-    <ScrollRow testId="eventpick-spaces" className="mb-2">
+    <ScrollRow testId="eventpick-spaces" className="mb-2" pressedFirst>
       {spaces.map((space) => (
         <Chip key={space.spaceId} selected={space.spaceId === current} onClick={() => onPick(space.spaceId)} testId={`eventpick-space-${space.spaceId}`}>
-          {space.name ?? t('events.share.anotherSpace')}
+          <SpaceNameText name={nameState(space.name)} />
         </Chip>
       ))}
     </ScrollRow>
@@ -217,7 +219,7 @@ interface PickListProps {
   /** the events of the space the rows are listed from */
   events: readonly EventRow[];
   money: (cents: number) => string;
-  spaceNameOf: (spaceId: string) => string;
+  spaceNameOf: (spaceId: string) => SpaceName;
   filtered: boolean;
   onToggle: (tx: SpaceTx, key: string) => void;
   onPeek: (peek: { tx: SpaceTx; key: string; part?: TxSplit }) => void;
@@ -261,7 +263,7 @@ function PickList({ rows, eventId, mode, picked, held, events, money, spaceNameO
                 )}
                 {heldBy && (
                   <span className="-mt-1.5 block pb-1.5 pl-[3.25rem] text-[11px] leading-snug text-ink-3" data-testid={`eventpick-held-${key}`}>
-                    {t('events.other.heldPick', { space: spaceNameOf(heldBy) })}
+                    <SpaceSentence k="events.other.heldPick" name={spaceNameOf(heldBy)} />
                   </span>
                 )}
               </div>
@@ -284,11 +286,10 @@ interface PickerSpaces {
   /** the space whose payments are listed */
   from: string;
   choose: (spaceId: string) => void;
-  nameOf: (spaceId: string) => string;
+  nameOf: (spaceId: string) => SpaceName;
 }
 
 function usePickerSpaces(eventId: string): PickerSpaces {
-  const { t } = useLang();
   const { store, repo, spaceId } = useData();
   const eventSpaces = useEventSpaces(eventId);
   // the roles as the server last named them: a role named anew takes a chip away, or gives one, at once
@@ -296,7 +297,7 @@ function usePickerSpaces(eventId: string): PickerSpaces {
   const held = useQuery(store, async () => new Set((await store.allRows('space')).filter((row) => row.deleted === 0).map((row) => row.id)), []);
   const [chosen, setChosen] = useState(spaceId);
   const chips = pickerSpaces(eventSpaces ?? [], held ?? new Set(), (id) => roles[id] !== 'reader' && repo.canWrite(id), spaceId);
-  const nameOf = (id: string): string => eventSpaces?.find((one) => one.spaceId === id)?.name ?? t('events.share.anotherSpace');
+  const nameOf = (id: string): SpaceName => spaceNameIn(store, eventSpaces, id);
   return { chips, from: chips.some((chip) => chip.spaceId === chosen) ? chosen : spaceId, choose: setChosen, nameOf };
 }
 
@@ -425,7 +426,7 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
         {chips.length > 1 && <SpaceChips spaces={chips} current={from} onPick={pickSpace} />}
         {from !== spaceId && (
           <p className="mb-2 px-1 text-[12px] leading-snug text-ink-3" data-testid="eventpick-from-line">
-            {t('events.pickFrom', { space: nameOf(from) })}
+            <SpaceSentence k="events.pickFrom" name={nameOf(from)} />
           </p>
         )}
         {mode === 'all' ? (

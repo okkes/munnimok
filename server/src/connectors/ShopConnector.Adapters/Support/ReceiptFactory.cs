@@ -7,6 +7,9 @@ namespace ShopConnector.Adapters.Support;
 /// a derived total is our sum of the lines, which can never be reconciled against itself
 internal readonly record struct ReceiptTotal(Money Amount, bool IsDerived = false);
 
+/// the total, or with none the currency alone: a missing total is never a zero, and the receipt then names its currency
+internal readonly record struct ReceiptAmount(ReceiptTotal? Total, string Currency);
+
 /// the single construction point: no adapter can forget the reconciliation verdict and the content hash
 internal static class ReceiptFactory
 {
@@ -27,8 +30,19 @@ internal static class ReceiptFactory
         DateTimeOffset purchasedAt,
         ReceiptTotal total,
         ReceiptPayment payment,
+        IReadOnlyList<ReceiptItem> items) =>
+        Build(sessionId, externalId, merchant, purchasedAt, new ReceiptAmount(total, total.Amount.Currency), payment, items);
+
+    public static Receipt Build(
+        string sessionId,
+        string externalId,
+        Merchant merchant,
+        DateTimeOffset purchasedAt,
+        ReceiptAmount amount,
+        ReceiptPayment payment,
         IReadOnlyList<ReceiptItem> items)
     {
+        var total = amount.Total;
         // derivation travels WITH the total: the verdict is computed from it, and `with { TotalIsDerived = true }`
         // on a finished receipt would leave Reconciled lying
         var receipt = new Receipt
@@ -37,13 +51,21 @@ internal static class ReceiptFactory
             ExternalId = externalId,
             Merchant = merchant,
             PurchasedAt = purchasedAt,
-            Total = total.Amount,
+            Total = total?.Amount,
+            Currency = total is null ? amount.Currency : null,
             Payment = payment,
             Items = items,
-            TotalIsDerived = total.IsDerived,
+            TotalIsDerived = total?.IsDerived ?? false,
         }.WithReconciliation();
 
         return receipt with { ContentHash = ContentHash.Of(receipt) };
+    }
+
+    // the party's total, else the sum of lines that all have a price, as an estimate; else none
+    public static ReceiptTotal? Worked(Money? stated, IReadOnlyList<ReceiptItem> items)
+    {
+        if (stated is { } total) return new ReceiptTotal(total);
+        return ReceiptFigures.SumOfLines(items) is { } sum ? new ReceiptTotal(sum, IsDerived: true) : null;
     }
 
     /// every field stated, nulls included: the consumer matches on the payment tail,

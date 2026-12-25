@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
-import type { ReactNode } from 'react';
+import { fromMinor, minorOfMajor, roundToMajor } from '@/domain/currency';
+import { localDate } from '@/domain/periods';
+import { fieldCents } from '@/lib/money';
+import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import { LOCALES, useLang } from '@/i18n';
@@ -28,7 +31,7 @@ import {
   simulateBaseline,
   simulateDebtAlone,
   simulatePlan,
-  toPlanDebts,
+  planDebtsIn,
 } from '@/domain/debtPlan';
 import type {
   AloneResult,
@@ -44,6 +47,8 @@ import type {
 } from '@/domain/debtPlan';
 import type { AccountRow, RecurringEvery } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
+import { useRateBook } from '@/application/fxBook';
 import { compactMoney } from '@/features/trends/format';
 import { HelpButton } from '@/features/help/HelpButton';
 import { LoanTile } from './DebtsScreen';
@@ -54,8 +59,9 @@ import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Chip, HeroCard, Tile } from '@/ui/primitives';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 import { MonthField } from '@/ui/MonthField';
+import { Switch } from '@/ui/Switch';
 
 type Translate = ReturnType<typeof useLang>['t'];
 type Money = (cents: number) => string;
@@ -108,11 +114,14 @@ function writeInputs(spaceId: string, inputs: PlanInputs) {
   }
 }
 
-const EXTRA_CHIPS = [2_500, 5_000, 10_000, 25_000];
-const DEBT_EXTRA_CHIPS = [2_500, 5_000, 10_000];
-const LADDER = [2_500, 5_000, 10_000, 25_000];
-const SLIDER_STEP = 500;
-const DEBT_SLIDER_REACH = 50_000;
+// whole units of the plan's currency, in minor units only once that currency is known
+const EXTRA_CHIPS = [25, 50, 100, 250];
+const DEBT_EXTRA_CHIPS = [25, 50, 100];
+const LADDER = [25, 50, 100, 250];
+const SLIDER_STEP = 5;
+const DEBT_SLIDER_REACH = 500;
+const PLAN_SLIDER_REACH = 1000;
+const inMinor = (majors: readonly number[], currency: string): number[] => majors.map((major) => minorOfMajor(major, currency));
 const STRATEGY_COPY: Record<PayoffStrategy, { name: TranslationKey; sub: TranslationKey }> = {
   avalanche: { name: 'debtplan.avalanche', sub: 'debtplan.avalancheSub' },
   snowball: { name: 'debtplan.snowball', sub: 'debtplan.snowballSub' },
@@ -131,18 +140,30 @@ const CADENCE_COPY: Record<RecurringEvery, { one: TranslationKey; many: Translat
   year: { one: 'recurring.everyYear', many: 'recurring.everyNYears' },
 };
 
-const parseEuros = (text: string): number => {
-  const n = Number.parseFloat(text.replace(',', '.'));
-  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) : 0;
+const parseEuros = (text: string, currency: string): number => {
+  const cents = fieldCents(text, currency);
+  return cents !== null && cents >= 0 ? cents : 0;
 };
-const eurosText = (amount: number): string => (amount ? String(Math.round(amount / 100)) : '');
+/** the extra fields take whole units of the plan's currency */
+const wholeText = (amount: number, currency: string): string => (amount ? fromMinor(roundToMajor(amount, currency), currency).split('.')[0] : '');
+
+/** the space row arrives after the first render: a kept amount is written again once its currency is known */
+function useWholeText(amount: number, currency: string): [string, Dispatch<SetStateAction<string>>] {
+  const [text, setText] = useState(() => wholeText(amount, currency));
+  const [shownIn, setShownIn] = useState(currency);
+  if (shownIn !== currency) {
+    setShownIn(currency);
+    setText(wholeText(amount, currency));
+  }
+  return [text, setText];
+}
 
 const sumExtras = (extras: Record<string, number>, debts: readonly PlanDebt[]): number => debts.reduce((sum, d) => sum + (extras[d.id] ?? 0), 0);
 
 const monthName = (lang: Lang, today: string, months: number): string =>
-  new Date(`${monthAfter(today, months)}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' });
+  localDate(`${monthAfter(today, months)}-01`).toLocaleDateString(LOCALES[lang], { month: 'short', year: 'numeric' });
 const wordMonth = (lang: Lang, yyyymm: string): string => {
-  const month = new Date(`${yyyymm}-01`).toLocaleDateString(LOCALES[lang], { month: 'short' });
+  const month = localDate(`${yyyymm}-01`).toLocaleDateString(LOCALES[lang], { month: 'short' });
   return `${month} ’${yyyymm.slice(2, 4)}`;
 };
 
@@ -209,23 +230,7 @@ function Fact({ label, value, sub, testId }: Readonly<{ label: string; value: st
   );
 }
 
-function Switch({ on, label, testId, onToggle }: Readonly<{ on: boolean; label: string; testId: string; onToggle: () => void }>) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      data-testid={testId}
-      onClick={onToggle}
-      className={`flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-none p-0.5 transition-colors ${on ? 'justify-end bg-accent' : 'justify-start bg-bg-2'}`}
-    >
-      <span className="h-4 w-4 rounded-full bg-surface shadow" />
-    </button>
-  );
-}
-
-const INPUT_CLASS = 'mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4';
+const INPUT_CLASS = 'h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4';
 
 function aloneEnd(t: Translate, debt: PlanDebt, r: AloneResult, date: MonthName): string {
   if (r.stuck) return t('debtplan.neverPaid');
@@ -336,12 +341,15 @@ interface DebtCardProps {
   debt: PlanDebt;
   extraCents: number;
   onExtra: (cents: number) => void;
-  /** write the raised payment to the loan — absent where the space is read-only (#505) */
-  onApply?: (paymentCents: number) => void;
+  /** write the raised payment to the loan, false when the device could not store it — absent where the space is
+   *  read-only (#505) */
+  onApply?: (paymentCents: number) => Promise<boolean>;
   today: string;
   money: Money;
   /** the chart scale's short amounts */
   short: Money;
+  /** the plan's, which is the space's */
+  currency: string;
   stress?: ReactNode;
   /** stands where Apply would: the loan is another member's to change */
   ownerNote?: ReactNode;
@@ -349,21 +357,22 @@ interface DebtCardProps {
 
 // walked alone (minimum + its own extra) so no other card moves this one
 // the combined plan lives on the overall card
-function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today, money, short, stress, ownerNote }: Readonly<DebtCardProps>) {
+function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today, money, short, currency, stress, ownerNote }: Readonly<DebtCardProps>) {
   const { t, lang } = useLang();
   // #530: the balance and the chart's scale hide with the sensitive figures
   const { sensitive } = useDisplayMoney();
   const owed = sensitive(money);
-  const [text, setText] = useState(() => eurosText(extraCents));
+  const [text, setText] = useWholeText(extraCents, currency);
   const [confirming, setConfirming] = useState(false);
+  const [applyFailed, setApplyFailed] = useState(false);
   const alone = useMemo(() => simulateDebtAlone(debt, extraCents), [debt, extraCents]);
   const minimum = useMemo(() => simulateDebtAlone(debt, 0), [debt]);
   const chart = useMemo(() => chartModel(alone.balances, alone.months, minimum.balances, minimum.months, today, lang), [alone, minimum, today, lang]);
   const date: MonthName = (months) => monthName(lang, today, months);
-  const sliderMax = Math.max(DEBT_SLIDER_REACH, debt.minMonthlyCents * 2);
+  const sliderMax = Math.max(minorOfMajor(DEBT_SLIDER_REACH, currency), debt.minMonthlyCents * 2);
   const [byDate, setByDate] = useState<ByDate | null>(null);
   const setAmount = (amount: number) => {
-    setText(eurosText(amount));
+    setText(wholeText(amount, currency));
     onExtra(amount);
   };
   // an amount picked by hand is no longer the end month's answer
@@ -381,9 +390,16 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
     if (extra !== null) setAmount(extra);
   };
   const raised = raisedPayment(account, extraCents);
-  const apply = () => {
-    onApply?.(raised.paymentCents);
+  const apply = async () => {
+    if (!onApply) return;
+    setApplyFailed(false);
+    const stored = await onApply(raised.paymentCents);
     setConfirming(false);
+    // not stored, the extra stays for another try
+    if (!stored) {
+      setApplyFailed(true);
+      return;
+    }
     // the extra IS the payment now: the card starts over from the raised minimum
     pick(0);
   };
@@ -428,7 +444,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
         type="range"
         min={0}
         max={sliderMax}
-        step={SLIDER_STEP}
+        step={minorOfMajor(SLIDER_STEP, currency)}
         value={Math.min(extraCents, sliderMax)}
         onChange={(e) => pick(Number(e.target.value))}
         aria-label={t('debtplan.slider')}
@@ -436,20 +452,26 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
       />
       <label className="mt-2 block text-[12px] text-ink-3">
         {t('debtplan.extraFor')}
-        <DecimalInput
-          data-testid={`debtplan-debt-extra-${outcome.id}`}
+        {/* the plan's currency arrives with the space row: a load, never a change the person made */}
+        <AmountInput
+          key={currency}
+          testId={`debtplan-debt-extra-${outcome.id}`}
+          entry="decimal"
+          currency={currency}
+          label={t('debtplan.extraFor')}
           value={text}
           onValue={(typed) => {
             setByDate(null);
             setText(typed);
-            onExtra(parseEuros(typed));
+            onExtra(parseEuros(typed, currency));
           }}
           placeholder="0"
+          wrapClassName="mt-1"
           className={INPUT_CLASS}
         />
       </label>
       <div className="mt-2 flex flex-wrap gap-2">
-        {DEBT_EXTRA_CHIPS.map((amount) => (
+        {inMinor(DEBT_EXTRA_CHIPS, currency).map((amount) => (
           <Chip key={amount} selected={extraCents === amount} onClick={() => pick(amount)} testId={`debtplan-debt-extra-chip-${outcome.id}-${amount}`}>
             +{money(amount)}
           </Chip>
@@ -468,6 +490,11 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
           {t('debtplan.apply')}
         </Button>
       )}
+      {applyFailed && (
+        <p className="mt-1 px-1 text-[12px] leading-snug text-negative" role="alert" data-testid={`debtplan-apply-failed-${outcome.id}`}>
+          {t('acct.saveFailed')}
+        </p>
+      )}
       {ownerNote}
       {stress}
       {/* a raised payment is undone on the loan's edit sheet: no cooldown, the sheet is the pause */}
@@ -477,7 +504,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
         title={t('debtplan.applyTitle', { name: account.name })}
         body={applyBody(t, account, extraCents, raised, money)}
         confirmLabel={t('debtplan.applyConfirm')}
-        onConfirm={apply}
+        onConfirm={() => void apply()}
         testId={`debtplan-apply-${outcome.id}`}
         cooldown={0}
       />
@@ -493,16 +520,17 @@ interface PayoffOrderProps {
   extraByDebt: Record<string, number>;
   onExtra: (id: string, cents: number) => void;
   /** #505: Apply and the weights write the loan — both absent where the space is read-only */
-  onApply?: (id: string, paymentCents: number) => void;
+  onApply?: (id: string, paymentCents: number) => Promise<boolean>;
   onStress?: (id: string, level: DebtStress) => void;
   /** false for a loan whose own row is another member's to change */
   writable: (account: AccountRow) => boolean;
   today: string;
   money: Money;
   short: Money;
+  currency: string;
 }
 
-function PayoffOrder({ plan, debts, statuses, strategy, extraByDebt, onExtra, onApply, onStress, writable, today, money, short }: Readonly<PayoffOrderProps>) {
+function PayoffOrder({ plan, debts, statuses, strategy, extraByDebt, onExtra, onApply, onStress, writable, today, money, short, currency }: Readonly<PayoffOrderProps>) {
   const { t } = useLang();
   const stressChips = (account: AccountRow, open: boolean) => (
     <div className="mt-3 flex items-center gap-1.5" inert={onStress && open ? undefined : true}>
@@ -542,6 +570,7 @@ function PayoffOrder({ plan, debts, statuses, strategy, extraByDebt, onExtra, on
               today={today}
               money={money}
               short={short}
+              currency={currency}
               stress={strategy === 'tsunami' ? stressChips(status.account, open) : undefined}
               ownerNote={onApply && !open ? <OthersLoanNote account={status.account} testId={`debtplan-owner-${outcome.id}`} className="mt-2" /> : undefined}
             />
@@ -635,15 +664,18 @@ export function DebtPlanScreen() {
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const currency = space?.currency ?? 'EUR';
   const { fmt } = useDisplayMoney();
-  const money: Money = (amount) => fmt(amount, currency);
+  const rates = useRateBook();
+  // loans in other currencies are walked in the space's, converted at the latest rate; one without a rate is left out
+  const planned = useMemo(() => planDebtsIn(statuses ?? [], currency, rates), [statuses, currency, rates]);
+  const money: Money = (amount) => markEstimated(fmt(amount, currency), planned.estimated);
   const short: Money = (amount) => compactMoney(amount, currency, lang);
   const today = localToday();
   // #505: the plan stays a what-if for a reader — what it writes to the loans does not
   const canEdit = useCanEdit();
   const loanWritable = useLoanWritable();
   const [inputs, setInputs] = useState<PlanInputs>(() => readInputs(spaceId));
-  const [extraText, setExtraText] = useState(() => eurosText(inputs.extraCents));
-  const [lumpText, setLumpText] = useState(() => eurosText(inputs.lumpCents));
+  const [extraText, setExtraText] = useWholeText(inputs.extraCents, currency);
+  const [lumpText, setLumpText] = useWholeText(inputs.lumpCents, currency);
   const update = (patch: Partial<PlanInputs>) => {
     setInputs((prev) => {
       const next = { ...prev, ...patch };
@@ -654,7 +686,7 @@ export function DebtPlanScreen() {
   const [freeBy, setFreeBy] = useState<ByDate | null>(null);
   const applyExtra = (amount: number) => {
     update({ extraCents: amount });
-    setExtraText(eurosText(amount));
+    setExtraText(wholeText(amount, currency));
   };
   // an amount picked by hand is no longer the end month's answer
   const setExtra = (amount: number) => {
@@ -677,7 +709,7 @@ export function DebtPlanScreen() {
     });
   };
 
-  const debts: PlanDebt[] = useMemo(() => toPlanDebts(statuses ?? []), [statuses]);
+  const debts: PlanDebt[] = planned.debts;
   const options = useMemo(
     () => ({ extraMonthlyCents: inputs.extraCents, lumpSumCents: inputs.lumpCents, extraByDebtCents: inputs.extraByDebt, rollover: inputs.rollover }),
     [inputs.extraCents, inputs.lumpCents, inputs.extraByDebt, inputs.rollover],
@@ -685,7 +717,10 @@ export function DebtPlanScreen() {
   const plan = useMemo(() => simulatePlan(debts, { ...options, strategy: inputs.strategy }), [debts, options, inputs.strategy]);
   const baseline = useMemo(() => simulateBaseline(debts), [debts]);
   const compared = useMemo(() => compareStrategies(debts, options), [debts, options]);
-  const ladder = useMemo(() => extraLadder(debts, { ...options, strategy: inputs.strategy }, LADDER), [debts, options, inputs.strategy]);
+  const ladder = useMemo(
+    () => extraLadder(debts, { ...options, strategy: inputs.strategy }, inMinor(LADDER, currency)),
+    [debts, options, inputs.strategy, currency],
+  );
 
   const date: MonthName = (months) => monthName(lang, today, months);
   const freeLabel = (r: PlanResult) => (r.months === null ? t('debtplan.freeNever') : t('debtplan.freeIn', { date: date(r.months) }));
@@ -694,7 +729,7 @@ export function DebtPlanScreen() {
     if (earlier <= 0 && less <= 0) return t('debtplan.ladderNone');
     return t('debtplan.ladderGain', { months: earlier, interest: money(Math.max(0, less)) });
   };
-  const sliderMax = Math.max(100_000, plan.minimumsCents * 2);
+  const sliderMax = Math.max(minorOfMajor(PLAN_SLIDER_REACH, currency), plan.minimumsCents * 2);
   const budget = plan.minimumsCents + inputs.extraCents + sumExtras(inputs.extraByDebt, debts);
   const overall = chartModel(plan.balances, plan.months, baseline.balances, baseline.months, today, lang);
   /** #514: a debt-free month instead of an amount — the plan's own order, per-debt extras and one-off stay as they are */
@@ -709,18 +744,31 @@ export function DebtPlanScreen() {
   };
 
   const accountOf = (debtId: string) => statuses?.find((s) => s.account.id === debtId)?.account;
-  const setStress = (debtId: string, value: DebtStress) => {
+  const setStress = async (debtId: string, value: DebtStress) => {
     const account = accountOf(debtId);
     if (!account) return;
-    // un-ticking writes null: JSON drops an undefined field, so the clear would never sync
-    void repo.upsert('account', account.spaceId, account.id, { debtStress: account.debtStress === value ? (null as never) : value });
+    try {
+      // un-ticking writes null: JSON drops an undefined field, so the clear would never sync
+      await repo.upsert('account', account.spaceId, account.id, { debtStress: account.debtStress === value ? (null as never) : value });
+    } catch {
+      // the weights read from the loan's row: one that was not stored simply stays as it was, and no history line claims it
+      return;
+    }
     void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
   };
-  const applyPayment = (debtId: string, paymentCents: number) => {
+  const applyPayment = async (debtId: string, paymentCents: number): Promise<boolean> => {
     const account = accountOf(debtId);
-    if (!account) return;
-    void repo.upsert('account', account.spaceId, account.id, { paymentCents });
-    void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
+    if (!account) return false;
+    try {
+      await repo.upsert('account', account.spaceId, account.id, { paymentCents });
+    } catch {
+      return false;
+    }
+    void logActivity(store, repo, account.spaceId, 'debtPayment', account.name, {
+      fromCents: account.paymentCents ?? 0,
+      amountCents: paymentCents,
+    });
+    return true;
   };
 
   return (
@@ -736,6 +784,7 @@ export function DebtPlanScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
         <ReadOnlyNote className="mb-3" testId="debtplan-readonly-note" />
+        <NotCountedNote count={planned.missing.length} testId="debtplan-not-counted" className="mb-3" />
         {statuses && debts.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="debtplan-empty">
             <Icon name="hand-coin-outline" size={34} color="var(--m-ink-4)" />
@@ -791,29 +840,39 @@ export function DebtPlanScreen() {
               <div className="flex items-end gap-3">
                 <label className="min-w-0 flex-1 text-[12px] text-ink-3">
                   {t('debtplan.extra')}
-                  <DecimalInput
-                    data-testid="debtplan-extra"
+                  <AmountInput
+                    key={currency}
+                    testId="debtplan-extra"
+                    entry="decimal"
+                    currency={currency}
+                    label={t('debtplan.extra')}
                     value={extraText}
                     onValue={(typed) => {
                       setFreeBy(null);
                       setExtraText(typed);
-                      update({ extraCents: parseEuros(typed) });
+                      update({ extraCents: parseEuros(typed, currency) });
                     }}
                     placeholder="0"
+                    wrapClassName="mt-1"
                     className={INPUT_CLASS}
                   />
                 </label>
                 <label className="min-w-0 flex-1 text-[12px] text-ink-3">
                   {t('debtplan.lump')}
-                  <DecimalInput
-                    data-testid="debtplan-lump"
+                  <AmountInput
+                    key={currency}
+                    testId="debtplan-lump"
+                    entry="decimal"
+                    currency={currency}
+                    label={t('debtplan.lump')}
                     value={lumpText}
                     onValue={(typed) => {
                       setFreeBy(null);
                       setLumpText(typed);
-                      update({ lumpCents: parseEuros(typed) });
+                      update({ lumpCents: parseEuros(typed, currency) });
                     }}
                     placeholder="0"
+                    wrapClassName="mt-1"
                     className={INPUT_CLASS}
                   />
                 </label>
@@ -823,14 +882,14 @@ export function DebtPlanScreen() {
                 type="range"
                 min={0}
                 max={sliderMax}
-                step={SLIDER_STEP}
+                step={minorOfMajor(SLIDER_STEP, currency)}
                 value={Math.min(inputs.extraCents, sliderMax)}
                 onChange={(e) => setExtra(Number(e.target.value))}
                 aria-label={t('debtplan.extra')}
                 className="mt-3 w-full accent-[var(--m-accent)]"
               />
               <div className="mt-2 flex flex-wrap gap-2">
-                {EXTRA_CHIPS.map((amount) => (
+                {inMinor(EXTRA_CHIPS, currency).map((amount) => (
                   <Chip key={amount} selected={inputs.extraCents === amount} onClick={() => setExtra(amount)} testId={`debtplan-extra-chip-${amount}`}>
                     +{money(amount)}
                   </Chip>
@@ -891,11 +950,12 @@ export function DebtPlanScreen() {
               extraByDebt={inputs.extraByDebt}
               onExtra={setDebtExtra}
               onApply={canEdit ? applyPayment : undefined}
-              onStress={canEdit ? setStress : undefined}
+              onStress={canEdit ? (id, level) => void setStress(id, level) : undefined}
               writable={loanWritable}
               today={today}
               money={money}
               short={short}
+              currency={currency}
             />
           </>
         )}

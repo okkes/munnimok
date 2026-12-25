@@ -25,11 +25,14 @@ if [ -n "$FAKE_HANG" ]; then
 fi
 case "$*" in
   *"select count(*) from roles"*) echo $FAKE_READY ;;
+  *" ps -aq") [ -f "$FAKE_STATES" ] && awk '{ print $1 }' "$FAKE_STATES" ;;
+  inspect*) [ -f "$FAKE_STATES" ] && for last in "$@"; do :; done && awk -v id="$last" '$1 == id { print $2 " " $3 " " $4 }' "$FAKE_STATES" ;;
 esac
 [ -n "$GT_ADMIN_EMAIL" ] && [ -n "$GT_ADMIN_PASSWORD" ] && [ -n "$GT_TOKEN" ] && printf 'its environment holds the GlitchTip values\\n' >> "$FAKE_LOG"
 exit 0
 `);
-  writeFileSync(join(bin, 'sleep'), ticking ? '#!/bin/sh\nexec "$FAKE_REAL_SLEEP" 0.05\n' : '#!/bin/sh\nexit 0\n');
+  // a sleep is where time passes: what the containers say next is swapped in there
+  writeFileSync(join(bin, 'sleep'), ticking ? '#!/bin/sh\nexec "$FAKE_REAL_SLEEP" 0.05\n' : '#!/bin/sh\n[ -f "$FAKE_STATES.next" ] && mv "$FAKE_STATES.next" "$FAKE_STATES"\nexit 0\n');
   writeFileSync(join(bin, 'flock'), '#!/bin/sh\nexit 0\n');
   for (const f of ['docker', 'sleep', 'flock']) chmodSync(join(bin, f), 0o755);
   const log = join(dir, 'docker.log');
@@ -38,7 +41,7 @@ exit 0
   writeFileSync(pids, '');
   return {
     log,
-    env: (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_READY: '1', FAKE_HANG: '', FAKE_PIDS: pids, FAKE_REAL_SLEEP: REAL_SLEEP, ...extra }),
+    env: (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_READY: '1', FAKE_HANG: '', FAKE_PIDS: pids, FAKE_REAL_SLEEP: REAL_SLEEP, FAKE_STATES: join(dir, 'states'), ...extra }),
     calls: () => readFileSync(log, 'utf8').split('\n').filter(Boolean),
     pids: () => readFileSync(pids, 'utf8').split('\n').filter(Boolean).map(Number),
     clear: () => writeFileSync(log, ''),
@@ -48,13 +51,13 @@ exit 0
 const ENV_COMPOSE = 'services:\n  postgres-prod:\n    image: postgres\n  web-prod:\n    image: web\n  logto-prod:\n    image: svhd/logto\n';
 const SHARED_COMPOSE = 'services:\n  glitchtip-db:\n    image: postgres\n  glitchtip:\n    image: glitchtip/glitchtip\n';
 
-function apply({ token = '', hang = '', shared = false } = {}) {
+function apply({ token = '', hang = '', shared = false, user = 'okkes' } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'munni-apply-'));
   copyFileSync(UPDATE, join(dir, 'update.sh'));
   const compose = shared ? 'docker-compose.munni-nas-shared.yml' : 'docker-compose.munni-nas-prod.yml';
   writeFileSync(join(dir, compose), shared ? SHARED_COMPOSE : ENV_COMPOSE);
   writeFileSync(join(dir, '.env'), [
-    'GHCR_USER=okkes', `GHCR_PAT=${token}`, 'LOGTO_SEED_INFRA_ID=infra0123456789abcdef', 'LOGTO_SEED_INFRA_SECRET=s3cr3t',
+    `GHCR_USER=${user}`, `GHCR_PAT=${token}`, 'LOGTO_SEED_INFRA_ID=infra0123456789abcdef', 'LOGTO_SEED_INFRA_SECRET=s3cr3t',
     'GLITCHTIP_SEED_EMAIL=admin@munni.nas', 'GLITCHTIP_SEED_PASSWORD=gt-pw', 'GLITCHTIP_SEED_TOKEN=0123456789abcdef0123456789abcdef01234567', '',
   ].join('\n'));
   const fake = fakeBin(dir, { ticking: hang !== '' });
@@ -88,6 +91,60 @@ test('update.sh apply: without a registry token the stored ghcr login is DROPPED
   assert.ok(withToken.calls.some((c) => c === 'login ghcr.io -u okkes --password-stdin'), 'a token logs in');
   assert.ok(!withToken.calls.some((c) => c === 'logout ghcr.io'), 'a working login is kept');
   assert.ok(withToken.calls.some((c) => c.endsWith(' up -d --remove-orphans')), 'then the stack comes up, and what left it goes');
+});
+
+test('update.sh apply: a token without a registry user pulls anonymously instead of logging in under a name the stack never gave', () => {
+  const run = apply({ token: 'ghp_fresh', user: '' });
+  assert.ok(!run.calls.some((c) => c.startsWith('login ')), 'no login without a user');
+  assert.ok(run.calls.some((c) => c === 'logout ghcr.io'), 'the stored credential is dropped as without a token');
+  assert.ok(run.calls.some((c) => c.endsWith(' up -d --remove-orphans')), 'the stack still comes up');
+});
+
+const CHECKED_COMPOSE = [
+  'services:', '  postgres-prod:', '    image: postgres', '    healthcheck:', '      test: ["CMD-SHELL", "pg_isready"]',
+  '  api-prod:', '    image: api', '    healthcheck:', '      test: ["CMD-SHELL", "wget"]',
+  '  logto-prod:', '    image: svhd/logto', '',
+].join('\n');
+
+// states: one "id service state health" line per container, as docker inspect is asked for them
+function applyChecked({ states, next, limit = '15' }) {
+  const dir = mkdtempSync(join(tmpdir(), 'munni-well-'));
+  copyFileSync(UPDATE, join(dir, 'update.sh'));
+  const compose = 'docker-compose.munni-nas-prod.yml';
+  writeFileSync(join(dir, compose), CHECKED_COMPOSE);
+  writeFileSync(join(dir, '.env'), 'GHCR_USER=okkes\nGHCR_PAT=\n');
+  writeFileSync(join(dir, 'states'), states.join('\n') + '\n');
+  if (next) writeFileSync(join(dir, 'states.next'), next.join('\n') + '\n');
+  const fake = fakeBin(dir);
+  let code = 0;
+  let out = '';
+  try {
+    out = execFileSync('sh', ['./update.sh', compose], { cwd: dir, env: fake.env({ MUNNI_HEALTH_LIMIT: limit }), encoding: 'utf8' });
+  } catch (e) {
+    code = e.status;
+    out = String(e.stdout);
+  }
+  return { dir, code, out, status: readFileSync(join(dir, 'status-docker-compose.munni-nas-prod.log'), 'utf8'), calls: fake.calls() };
+}
+
+test('update.sh apply: a deploy counts as applied only once the services with a check of their own are well — an api that never turns healthy fails it and its log lines are kept', () => {
+  const crashing = applyChecked({ states: ['c1 postgres-prod running healthy', 'c2 api-prod restarting starting', 'c3 logto-prod running -'] });
+  assert.equal(crashing.code, 1, 'the poller writes no marker for this stamp');
+  assert.match(crashing.out, /not well 15s after the start: api-prod\(restarting\/starting\) — this deploy does not count as applied/);
+  assert.match(crashing.status, /--- api-prod\(restarting\/starting\) is not well, last 60 log lines ---/);
+  assert.ok(crashing.calls.some((c) => c.endsWith(' logs --tail=60 api-prod')), 'what the api said is in the status file');
+});
+
+test('update.sh apply: a service still starting is waited for, one without a check of its own is not asked, and a missing container of a checked service is named', () => {
+  const slow = applyChecked({
+    states: ['c1 postgres-prod running healthy', 'c2 api-prod running starting', 'c3 logto-prod restarting -'],
+    next: ['c1 postgres-prod running healthy', 'c2 api-prod running healthy', 'c3 logto-prod restarting -'],
+  });
+  assert.equal(slow.code, 0, 'well after the wait');
+  assert.doesNotMatch(slow.out, /not well/);
+  const absent = applyChecked({ states: ['c1 postgres-prod running healthy'] });
+  assert.equal(absent.code, 1);
+  assert.match(absent.out, /api-prod\(absent\)/);
 });
 
 test('logto seed (an environment): waits for Logto\'s roles in the environment\'s OWN postgres service, then upserts the infra app + its Management API role and the admin-tenant app with m-admin\'s roles — idempotent statements only', () => {

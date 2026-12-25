@@ -7,9 +7,11 @@ import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { cashWalletId } from '@/domain/defaultAccounts';
+import type { SafeToSpend } from '@/domain/safeToSpend';
 import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
+import { safeToSpendColor } from './useSafeToSpend';
 
 /**
  * Safe to spend (#541) on the lean demo: checking €3,420.55, savings
@@ -32,9 +34,11 @@ async function seed(write: (repo: Repo) => Promise<void>) {
   first.unmount();
 }
 
-async function openBreakdown(): Promise<string | null> {
+/** `settled`: the figure Home's block reads once the stored rates are in; an amount in another currency joins only then */
+async function openBreakdown(settled?: string): Promise<string | null> {
   renderApp('/home');
   const block = await screen.findByTestId('home-cashflow', {}, { timeout: 5000 });
+  if (settled) await waitFor(() => expect(screen.getByTestId('home-cashflow-amount').textContent).toBe(settled), { timeout: 5000 });
   const onHome = screen.queryByTestId('home-cashflow-amount')?.textContent ?? null;
   fireEvent.click(block);
   await screen.findByTestId('screen-safe-to-spend', {}, { timeout: 5000 });
@@ -65,6 +69,21 @@ describe('safe to spend (#541)', () => {
     expect(screen.getByTestId('cashflow-accounts-total').textContent).toContain('3,420.55');
     expect(screen.getByTestId('cashflow-dues-total').textContent).toContain('20.55');
     expect(screen.getByTestId('cashflow-noplan')).toBeTruthy();
+  }, 20_000);
+
+  it('an account in dollars counts at the newest rate marked ≈; one with no rate stays out and the screen says so', async () => {
+    const { localToday } = await import('@/application/recurring');
+    await seed(async (repo) => {
+      await repo.upsert('account', DEMO_SPACE_ID, 'usd_cash', { name: 'Dollar cash', type: 'cash', source: 'camt053', currency: 'USD', balanceCents: 12_500 });
+      await repo.upsert('account', DEMO_SPACE_ID, 'chf_main', { name: 'Franc account', type: 'checking', source: 'camt053', currency: 'CHF', balanceCents: 40_000 });
+      await repo.store.metaPut('fxRates', { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} });
+    });
+    const onHome = await openBreakdown('≈ €3,520.55');
+    await waitFor(() => expect(screen.getByTestId('cashflow-headline').textContent).toBe(onHome));
+    expect(screen.getByTestId('cashflow-account-usd_cash').textContent).toContain('≈ €100.00');
+    expect(screen.queryByTestId('cashflow-account-chf_main')).toBeNull();
+    expect(screen.getByTestId('cashflow-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+    expect(screen.getByTestId('cashflow-accounts-total').textContent).toContain('≈ €3,520.55');
   }, 20_000);
 
   it('the picked accounts make the sum, and the balance band highlights them under Safe to spend', async () => {
@@ -113,4 +132,15 @@ describe('safe to spend (#541)', () => {
     expect(screen.getByTestId('cashflow-setaside-goals').getAttribute('aria-checked')).toBe('true');
     expect(screen.getByTestId('cashflow-setasides-total').textContent).toMatch(/€[1-9]/);
   }, 20_000);
+
+  it('the figure turns amber under ten a day in the space’s own currency', () => {
+    const perDay = (perDayCents: number) => ({ accounts: [{ id: 'a1' }], cents: perDayCents * 10, perDayCents }) as unknown as SafeToSpend;
+    const amber = 'var(--m-warning)';
+    expect(safeToSpendColor(perDay(999), false, 'EUR')).toBe(amber);
+    expect(safeToSpendColor(perDay(1000), false, 'EUR')).not.toBe(amber);
+    expect(safeToSpendColor(perDay(9), false, 'JPY')).toBe(amber);
+    expect(safeToSpendColor(perDay(10), false, 'JPY')).not.toBe(amber);
+    expect(safeToSpendColor(perDay(9_999), false, 'KWD')).toBe(amber);
+    expect(safeToSpendColor(perDay(10_000), false, 'KWD')).not.toBe(amber);
+  });
 });

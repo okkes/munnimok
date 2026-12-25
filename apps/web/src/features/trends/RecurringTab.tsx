@@ -5,7 +5,9 @@ import type { Lang, TFunc } from '@/i18n';
 import { useCanEdit } from '@/app/useCanEdit';
 import type { SpaceTx } from '@/application/transactions';
 import type { RecurringRow, SpaceRow } from '@/db/types';
-import { recurringsInScope } from '@/domain/recurring';
+import { costsTotal, recurringsInScope } from '@/domain/recurring';
+import { useRateBook } from '@/application/fxBook';
+import { NotCountedNote } from '@/features/currency/NotCountedNote';
 import type { RecurringScope } from '@/domain/recurring';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Catalog } from '@/features/categories/useCategories';
@@ -74,6 +76,12 @@ function RecurringCard({ graphId, recs, header, linkedByRec, today, floor, curre
   const thisYear = Number(today.slice(0, 4));
   const [year, setYear] = useState(thisYear);
   const tid = (base: string) => `${base}-${graphId}`;
+  const book = useRateBook();
+  // the chart leaves out a cost whose currency has no rate: the card says how many
+  const leftOut = useMemo(
+    () => costsTotal(recs.filter((rec) => rec.active === 1).map((rec) => ({ rec, cents: rec.amountCents })), { currency, book }).missing.length,
+    [recs, currency, book],
+  );
   return (
     <section className="mt-4 rounded-card border border-line bg-surface p-4" data-testid={`trends-rec-graph-${graphId}`}>
       {header}
@@ -105,11 +113,13 @@ function RecurringCard({ graphId, recs, header, linkedByRec, today, floor, curre
             floor={floor}
             money={fmt}
             scale={(cents) => compactMoney(cents, currency, lang)}
+            currency={currency}
             tid={tid}
             txRoute="/transactions/$txId"
           />
         )}
       </SlideSwitch>
+      <NotCountedNote count={leftOut} testId={tid('trends-rec-not-counted')} className="mt-2" />
     </section>
   );
 }
@@ -134,7 +144,7 @@ export function RecurringTab({
   const { t, lang } = useLang();
   const cats = useCategories();
   const canEdit = useCanEdit(); // #505: the graphs are the space's
-  const ops = useRecurringGraphOps(space);
+  const ops = useRecurringGraphOps();
   const [editor, setEditor] = useState<{ open: boolean; graph: RecurringGraph | null }>({ open: false, graph: null });
   const linkedByRec = useMemo(() => linkedPayments(txs), [txs]);
   const options = useMemo(() => recurringCatOptions(recurrings, cats, t), [recurrings, cats, t]);

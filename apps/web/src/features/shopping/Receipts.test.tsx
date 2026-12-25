@@ -1,16 +1,21 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, renderWithData } from '@/test/harness';
+import { useSession } from '@/app/session';
 import type { SpaceTx } from '@/db/joined';
 import type { LineCat, ReceiptItem, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import { lineMark } from '@/domain/receiptLineCats';
+import { LangProvider } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { dataUrlBytes } from './PdfView';
+import { ReceiptBody } from './ReceiptBody';
+import { ReceiptFacts } from './ReceiptFacts';
 import { ReceiptItems, filedLines, formatQty } from './ReceiptItems';
+import { ReceiptList } from './ReceiptList';
 import { clampZoom } from './ZoomFrame';
 
 // pdf.js is mocked: happy-dom has no canvas, and the viewer's shape is what is under test
@@ -41,6 +46,12 @@ vi.mock('@/application/receiptLinks', async (importOriginal) => {
   return { ...mod, acceptProposal: vi.fn(mod.acceptProposal) };
 });
 import { acceptProposal, shownReceipt } from '@/application/receiptLinks';
+import { RouterProvider } from '@tanstack/react-router';
+import { createAppRouter } from '@/app/router';
+import { ThemeProvider } from '@/app/theme';
+import { clearQueryCache } from '@/db/useQuery';
+import { LogtoAppProvider } from '@/features/auth/logto';
+import { personHistory } from '@/test/personHistory';
 
 async function openFirstTx(): Promise<string> {
   renderApp('/transactions');
@@ -105,7 +116,47 @@ describe('Receipts (demo identity)', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
     indexedDB.deleteDatabase(USER_TEST_DB);
+    // the reader's consent belongs to whoever is signed in: set before the app starts, it is the demo's
+    useSession.setState({ identity: { kind: 'demo' } });
   });
+
+  it('#817: back closes the attach sheet on a payment and leaves the payment’s page in place', async () => {
+    // the person's back, as a browser's button gives it: not the app's own `back()`
+    const { history, personBack } = personHistory(['/transactions']);
+    const router = createAppRouter(history);
+    localStorage.setItem('munni_lang', 'en');
+    clearQueryCache();
+    useSession.getState().login({ kind: 'demo' });
+    render(
+      <LogtoAppProvider>
+        <ThemeProvider>
+          <LangProvider>
+            <RouterProvider router={router} />
+          </LangProvider>
+        </ThemeProvider>
+      </LogtoAppProvider>,
+    );
+    const row = await waitFor(() => {
+      const el = document.querySelector('[data-testid^="tx-row-"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    fireEvent.click(row);
+    await screen.findByTestId('receipt-empty');
+    const page = router.history.location.href;
+    const entry = () => router.history.location.state.__TSR_index;
+    const pageEntry = entry();
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    await screen.findByTestId('receipt-pick-sheet');
+    await waitFor(() => expect(entry()).toBe(pageEntry + 1));
+    act(() => personBack());
+    await waitFor(() => expect(entry()).toBe(pageEntry));
+    expect(router.history.location.href).toBe(page);
+    expect(screen.getByTestId('receipt-empty')).toBeTruthy();
+    // it really closed: opening it again takes a fresh entry
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    await waitFor(() => expect(entry()).toBe(pageEntry + 1));
+  }, 15_000);
 
   it('a photo attaches to the transaction and the delete two-tap removes it', async () => {
     await openFirstTx();
@@ -114,6 +165,10 @@ describe('Receipts (demo identity)', () => {
     // #630: the picture is a file of its own, read once the card stands
     expect((await screen.findByTestId('receipt-card-picture')).getAttribute('src')).toBe(FAKE_PHOTO);
     expect(card.textContent).toMatch(/€[0-9]/);
+    // the amount it starts with is the payment's, so it says the payment's currency
+    const kept = await demoRepo();
+    const photos = (await kept.db.receipts.where('spaceId').equals('demo_space').toArray()).filter((r) => r.source === 'photo' && r.deleted === 0);
+    expect(photos.map((r) => r.currency)).toEqual(['EUR']);
 
     fireEvent.click(card);
     fireEvent.click(await screen.findByTestId('receipt-delete'));
@@ -147,7 +202,7 @@ describe('Receipts (demo identity)', () => {
     expect(ah.textContent).toContain('Albert Heijn');
     expect((await screen.findByTestId('conn-state-demo_conn_ah')).textContent).toMatch(/Synced/);
     expect((await screen.findByTestId('conn-state-demo_conn_jumbo')).textContent).toMatch(/Reconnect needed/);
-    expect(screen.getByTestId('conn-usedin-demo_conn_ah').textContent).toContain('Demo');
+    await waitFor(() => expect(screen.getByTestId('conn-usedin-demo_conn_ah').textContent).toContain('Demo'));
     expect(screen.getByTestId('conn-signin-note')).toBeTruthy();
     expect(screen.queryByTestId('conn-add-open')).toBeNull();
     expect(screen.queryByTestId('conn-sync-demo_conn_ah')).toBeNull();
@@ -388,6 +443,26 @@ describe('Receipts (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('receipt-categorise', {}, { timeout: 5000 }));
     expect((await screen.findByTestId('receiptcats-cat-1')).textContent).toBe('Eating out › Treats');
     expect(screen.getByTestId('receiptcats-placed').textContent).toContain('7.22');
+  }, 20_000);
+
+  it('a scan made on no payment is kept in the space’s currency, so its figures name one from the start', async () => {
+    renderApp('/home');
+    const fab = await screen.findByTestId('home-fab');
+    const { db, repo } = await demoRepo();
+    await repo.upsert('space', 'demo_space', 'demo_space', { currency: 'CHF' });
+    db.close();
+    fireEvent.click(fab);
+    fireEvent.click(await screen.findByTestId('home-quick-receipt'));
+    fireEvent.change(await screen.findByTestId('receipt-quick-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
+    fireEvent.click(await screen.findByTestId('receipt-quick-shots-done'));
+    await screen.findByTestId('screen-receipt', {}, { timeout: 5000 });
+    const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
+    const again = await demoRepo();
+    await waitFor(async () => {
+      const scans = (await again.repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
+      expect(scans.map((r) => r.currency)).toEqual(['CHF']);
+    }, { timeout: 5000 });
+    again.db.close();
   }, 20_000);
 
   it('a receipt kept from Home before its transaction exists (#567): its facts are typed on its own screen, and the payment it fits is asked about it', async () => {
@@ -729,6 +804,48 @@ describe('Receipts (demo identity)', () => {
     check.close();
   }, 30_000);
 
+  it('#806: the bulk walk ticks several receipts and attaches them together, turning down what munni asked about', async () => {
+    await openFirstTx();
+    cleanup();
+    await (globalThis as { __munniSuggestPass?: Promise<unknown> }).__munniSuggestPass;
+    const { db, repo } = await demoRepo();
+    const PART_1 = 'rcp2:ah:demo_conn_ah:x1';
+    const PART_2 = 'rcp2:ah:demo_conn_ah:x2';
+    const ASKED = 'rcp2:ah:demo_conn_ah:x3';
+    await repo.upsert('transaction', 'demo_space', 'walk-a', { accountId: 'demo_main', date: '2026-03-02', amountCents: -1250, currency: 'EUR', merchant: 'AH Walkshop', catId: 'groceries', needsReview: 1 });
+    await repo.upsert('transaction', 'demo_space', 'walk-x', { accountId: 'demo_main', date: '2026-03-09', amountCents: -5000, currency: 'EUR', merchant: 'AH Walkshop', catId: 'groceries', needsReview: 0 });
+    const feed = await seedShopReceipt(repo, 'demo_conn_ah', 'ah', PART_1, { date: '2026-03-09', totalCents: 2000, merchant: 'Albert Heijn' });
+    await seedShopReceipt(repo, 'demo_conn_ah', 'ah', PART_2, { date: '2026-03-09', totalCents: 3000, merchant: 'Albert Heijn' });
+    await seedShopReceipt(repo, 'demo_conn_ah', 'ah', ASKED, { date: '2026-03-09', totalCents: 5100, merchant: 'Albert Heijn' });
+    await seedLink(repo, ASKED, feed, { proposedTxId: 'walk-x' });
+    db.close();
+    renderApp('/transactions/walk-a');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-hobby'));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    await screen.findByTestId('tx-detail-bulk-offer', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('tx-detail-bulk-apply'));
+
+    await screen.findByTestId('receipt-queue-context', {}, { timeout: 5000 });
+    fireEvent.click(await screen.findByTestId(`receipt-queue-pick-${PART_1}`, {}, { timeout: 5000 }));
+    fireEvent.click(screen.getByTestId(`receipt-queue-pick-${PART_2}`));
+    expect(screen.getByTestId('receipt-queue-marked').textContent).toBe('2 receipts · €50.00, as paid');
+    expect(screen.getByTestId('receipt-queue-confirm').textContent).toBe('Attach 2 receipts');
+    fireEvent.click(screen.getByTestId('receipt-queue-confirm'));
+    await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
+    const { db: check } = await demoRepo();
+    await waitFor(async () => {
+      const links = await check.receiptLinks.toArray();
+      expect(links.find((l) => l.receiptId === PART_1)?.txId).toBe('walk-x');
+      expect(links.find((l) => l.receiptId === PART_2)?.txId).toBe('walk-x');
+      const asked = links.find((l) => l.receiptId === ASKED);
+      expect(asked?.proposedTxId ?? null).toBeNull();
+      expect(asked?.rejectedTxIds).toEqual(['walk-x']);
+    }, { timeout: 5000 });
+    check.close();
+  }, 30_000);
+
   it('the picker’s rules (#496, #542): suggestions skip receipts attached elsewhere or turned down here, three at most, an attached one first with one more; the bulk walk asks only where a review card would have (#495)', async () => {
     const { candidatesFor, suggestionsFor, receiptFilter } = await import('./receiptPick');
     const { receiptsToVerify } = await import('./receiptWalk');
@@ -740,9 +857,11 @@ describe('Receipts (demo identity)', () => {
     expect(candidatesFor(tx, inventory).map((x) => x.id)).toEqual(['a', 'c', 'e']);
     expect(candidatesFor(tx, inventory, 'a').map((x) => x.id)).toEqual(['c', 'e']);
     expect(candidatesFor(tx, undefined)).toEqual([]);
-    expect(suggestionsFor(null, rows).map((x) => x.id)).toEqual(['a', 'b', 'c']);
-    expect(suggestionsFor(r('z', 1), rows).map((x) => x.id)).toEqual(['z', 'a']);
-    expect(suggestionsFor(rows[1], rows).map((x) => x.id)).toEqual(['b', 'a']);
+    expect(suggestionsFor([], rows).map((x) => x.id)).toEqual(['a', 'b', 'c']);
+    expect(suggestionsFor([r('z', 1)], rows).map((x) => x.id)).toEqual(['z', 'a']);
+    expect(suggestionsFor([rows[1]], rows).map((x) => x.id)).toEqual(['b', 'a']);
+    // #806: every receipt the payment holds leads, with one more beside them
+    expect(suggestionsFor([rows[1], rows[2]], rows).map((x) => x.id)).toEqual(['b', 'c', 'a']);
     expect(rows.filter(receiptFilter('', 'bol')).map((x) => x.id)).toEqual(['e']);
     expect(rows.filter(receiptFilter('50,00', null)).map((x) => x.id)).toEqual(['d']);
 
@@ -751,6 +870,19 @@ describe('Receipts (demo identity)', () => {
     const walk = receiptsToVerify([sibling('fresh', 1), sibling('reviewed', 0), sibling('asked', 0), sibling('held', 1), sibling('nofit', 1, -7777)], inventory, proposals);
     expect(walk.map((x) => x.id)).toEqual(['fresh', 'asked']);
     expect(receiptsToVerify([sibling('fresh', 1)], undefined, proposals)).toEqual([]);
+  });
+
+  it('a photographed receipt goes by its shop, or by the word for a photo in the language shown; the photos’ filter chip always says that word', async () => {
+    const { receiptName, receiptParties } = await import('./receiptPick');
+    const r = (id: string, source: string, merchant?: string) => ({ id, spaceId: 'feed', source, merchant, date: '2026-03-01', totalCents: 100, deleted: 0 }) as ReceiptRow;
+    expect(receiptName(r('a', 'photo'), 'Foto')).toBe('Foto');
+    expect(receiptName(r('b', 'photo', 'Corner bakery'), 'Foto')).toBe('Corner bakery');
+    expect(receiptName(r('c', 'bol'), 'Foto')).toBe('Bol');
+    // one photo's shop is not the name of every photo
+    expect(receiptParties([r('b', 'photo', 'Corner bakery'), r('a', 'photo'), r('c', 'bol')], 'Foto')).toEqual([
+      { source: 'bol', label: 'Bol' },
+      { source: 'photo', label: 'Foto' },
+    ]);
   });
 
   it('the viewer\'s helpers: zoom never goes under the width nor past 4×; a data URL yields its bytes', () => {
@@ -794,6 +926,64 @@ describe('Receipts (demo identity)', () => {
     fireEvent.click(screen.getByTestId('receipt-proposal-accept'));
     await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
     expect(screen.getByTestId('receipt-card-total').textContent).toBe('£24.00');
+  }, 20_000);
+
+  it('a receipt that names no currency reads in the payment it is on everywhere, and one on no payment in the space’s', async () => {
+    renderApp('/receipts');
+    await screen.findByTestId('screen-receipts');
+    const { db, repo } = await demoRepo();
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    await repo.upsert('transaction', 'demo_space', 'usd-pay', { accountId: 'demo_main', date: '2026-07-03', amountCents: -1250, currency: 'USD', merchant: 'Corner Diner', catId: 'groceries', needsReview: 0 });
+    await repo.upsert('receipt', 'demo_space', 'bare-on', { source: 'photo', date: '2026-07-03', totalCents: 1250 });
+    await repo.upsert('receiptLink', 'demo_space', receiptLinkId('demo_space', 'bare-on'), { receiptId: 'bare-on', feedSpaceId: 'demo_space', txId: 'usd-pay', auto: 0 });
+    await repo.upsert('receipt', 'demo_space', 'bare-alone', { source: 'photo', date: '2026-07-04', totalCents: 800 });
+    db.close();
+    await waitFor(() => expect(screen.getByTestId('receipt-total-bare-on').textContent).toBe('$12.50'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('receipt-total-bare-alone').textContent).toBe('€8.00'));
+    cleanup();
+    renderApp('/transactions/usd-pay');
+    await waitFor(() => expect(screen.getByTestId('receipt-card-total').textContent).toBe('$12.50'), { timeout: 5000 });
+    cleanup();
+    renderApp('/receipts/bare-on');
+    await waitFor(() => expect(screen.getByTestId('receipt-view-total').textContent).toContain('$12.50'), { timeout: 5000 });
+  }, 20_000);
+
+  it('#804: a receipt in lira on a euro payment is offered and kept in lira, and the payment keeps its euros', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    const LIRA = 'rcp2:bazaar:demo_conn_bazaar:t1';
+    const feed = await seedShopReceipt(repo, 'demo_conn_bazaar', 'bazaar', LIRA, { totalCents: 45_000, currency: 'TRY', merchant: 'Harbour Bazaar' });
+    await seedLink(repo, LIRA, feed, { proposedTxId: txId });
+    const before = (await repo.store.get('transaction', txId))?.amountCents;
+    db.close();
+    await screen.findByTestId('receipt-proposal', {}, { timeout: 5000 });
+    expect(screen.getByTestId('receipt-proposal-open').textContent).toMatch(/450[.,]00/);
+    expect(screen.getByTestId('receipt-proposal-open').textContent).not.toContain('€');
+    fireEvent.click(screen.getByTestId('receipt-proposal-accept'));
+    await waitFor(() => expect(screen.getByTestId('receipt-card-total').textContent).toMatch(/450[.,]00/), { timeout: 5000 });
+    expect(screen.getByTestId('receipt-card-total').textContent).not.toContain('€');
+    const after = await demoRepo();
+    expect((await after.repo.store.get('transaction', txId))?.amountCents).toBe(before);
+    after.db.close();
+  }, 20_000);
+
+  it('#804: a receipt whose total is not known is still attached by hand, and its total reads as not known', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    await repo.upsert('receipt', 'demo_space', 'no-total', { source: 'photo', date: new Date().toISOString().slice(0, 10), totalCents: null, currency: 'EUR', merchant: 'Corner Kiosk' });
+    db.close();
+    cleanup();
+    renderApp(`/transactions/${txId}`);
+    fireEvent.click(await screen.findByTestId('receipt-empty', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('receipt-pick-no-total', {}, { timeout: 5000 }));
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+    await waitFor(() => expect(screen.getByTestId('receipt-card-total').getAttribute('data-figure')).toBe('missing'), { timeout: 5000 });
+    const check = await demoRepo();
+    await waitFor(async () => {
+      const links = await check.db.receiptLinks.toArray();
+      expect(links.find((l) => l.receiptId === 'no-total')?.txId).toBe(txId);
+    }, { timeout: 5000 });
+    check.db.close();
   }, 20_000);
 
   it('a match to check opens the receipt and the transaction it fits, so the answer is not a guess (user ss 2026-10-05)', async () => {
@@ -896,7 +1086,8 @@ describe('Receipts (demo identity)', () => {
     // the camera and the upload wait behind New receipt
     expect(screen.queryByTestId('receipt-upload')).toBeNull();
     fireEvent.click(screen.getByTestId('receipt-pick-new'));
-    const order = ['receipt-pick-search', 'receipt-pick-parties', 'receipt-upload', 'receipt-pick-list', 'receipt-pick-count', 'receipt-pick-confirm'].map((id) => screen.getByTestId(id));
+    // #810: the jump has a place of its own beside the search, ahead of the shops and not one of their chips
+    const order = ['receipt-pick-search', 'receipt-pick-jump', 'receipt-pick-parties', 'receipt-upload', 'receipt-pick-list', 'receipt-pick-count', 'receipt-pick-confirm'].map((id) => screen.getByTestId(id));
     for (let i = 1; i < order.length; i++) expect(order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.click(screen.getByTestId('receipt-pick-new'));
     expect(screen.queryByTestId('receipt-upload')).toBeNull();
@@ -906,6 +1097,12 @@ describe('Receipts (demo identity)', () => {
     expect(screen.queryByTestId('receipt-pick-all-list')).toBeNull();
     expect(screen.getByTestId('receipt-pick-count').textContent).toBe('2 in library');
     expect((screen.getByTestId('receipt-pick-confirm') as HTMLButtonElement).disabled).toBe(true);
+    // #811: with more shops than fit, the pressed one leads the row
+    const shops = screen.getByTestId('receipt-pick-parties');
+    Object.defineProperty(shops, 'scrollWidth', { value: 900, configurable: true });
+    Object.defineProperty(shops, 'clientWidth', { value: 300, configurable: true });
+    fireEvent.scroll(shops);
+    expect(shops.dataset.pressedFirst).toBe('1');
     fireEvent.click(screen.getByTestId('receipt-pick-party-coolblue'));
     expect(screen.queryByTestId(`receipt-pick-${AMAZON}`)).toBeNull();
     fireEvent.change(screen.getByTestId('receipt-pick-search'), { target: { value: '57,98' } });
@@ -936,7 +1133,11 @@ describe('Receipts (demo identity)', () => {
     expect(screen.queryByTestId('receipt-pick-newer')).toBeNull();
     expect(screen.getByTestId('receipt-pick-older')).toBeTruthy();
 
-    fireEvent.click(screen.getByTestId('receipt-pick-jump'));
+    // #810: a tap of its own, named by the payment's day with its year, and no pressed-button among the shop filters
+    const toDay = screen.getByTestId('receipt-pick-jump');
+    expect(toDay.hasAttribute('aria-pressed')).toBe(false);
+    expect(toDay.textContent).toMatch(/^Jump to \d{1,2} \w{3,4} \d{4}$/);
+    fireEvent.click(toDay);
     const lit = await waitFor(() => {
       const row = list().querySelector('[data-peeked="1"]');
       expect(row).toBeTruthy();
@@ -978,6 +1179,8 @@ describe('Receipts (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('receipt-pick-peek-head').textContent).toContain('Amazon.nl'));
     expect(screen.queryByTestId('receipt-pick-peek-attach')).toBeNull();
     fireEvent.keyDown(window, { key: 'Escape' });
+    // #806: the rows are ticks: a swap unticks one and ticks the other
+    fireEvent.click(screen.getByTestId(`receipt-pick-${AMAZON}`));
     fireEvent.click(screen.getByTestId(`receipt-pick-${COOLBLUE}`));
     fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
     await waitFor(() => expect(screen.getByTestId('receipt-card').textContent).toContain('Coolblue'), { timeout: 5000 });
@@ -1005,6 +1208,215 @@ describe('Receipts (demo identity)', () => {
     await screen.findByTestId(`receipt-row-${AMAZON}`, {}, { timeout: 5000 });
     expect(screen.getAllByTestId(`receipt-row-${AMAZON}`)).toHaveLength(1);
     expect(screen.getAllByTestId(`receipt-row-${COOLBLUE}`)).toHaveLength(1);
+  }, 30_000);
+
+  it('#806: the attach sheet marks several receipts; one press attaches them all; reopened they lead ticked, one taken off keeps the other and its picks, No receipt lets both go', async () => {
+    const txId = await openFirstTx();
+    await seedTwoShopReceipts();
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    fireEvent.click(await screen.findByTestId(`receipt-pick-${AMAZON}`));
+    fireEvent.click(screen.getByTestId(`receipt-pick-${COOLBLUE}`));
+    expect(screen.getByTestId(`receipt-pick-${AMAZON}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId(`receipt-pick-${COOLBLUE}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('receipt-pick-marked').textContent).toMatch(/^2 receipts · €117\.54/);
+    expect(screen.getByTestId('receipt-pick-confirm').textContent).toBe('Attach 2 receipts');
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+
+    const kept = [{ line: 0, catId: 'groceries', amountCents: 5798 }];
+    {
+      const { db, repo } = await demoRepo();
+      await waitFor(async () => {
+        const links = await db.receiptLinks.toArray();
+        expect(links.find((l) => l.receiptId === AMAZON)?.txId).toBe(txId);
+        expect(links.find((l) => l.receiptId === COOLBLUE)?.txId).toBe(txId);
+      }, { timeout: 5000 });
+      const { receiptLinkId } = await import('@/domain/feedIds');
+      await repo.upsert('receiptLink', 'demo_space', receiptLinkId('demo_space', COOLBLUE), { picks: { [txId]: kept } });
+      db.close();
+    }
+
+    fireEvent.click(await screen.findByTestId('receipt-change', {}, { timeout: 5000 }));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${AMAZON}`).getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.getByTestId(`receipt-pick-${COOLBLUE}`).getAttribute('aria-pressed')).toBe('true');
+    expect((screen.getByTestId('receipt-pick-confirm') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId(`receipt-pick-${AMAZON}`));
+    expect(screen.getByTestId('receipt-pick-confirm').textContent).toBe('Attach receipt');
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+    {
+      const { db } = await demoRepo();
+      await waitFor(async () => {
+        const links = await db.receiptLinks.toArray();
+        const amazon = links.find((l) => l.receiptId === AMAZON);
+        expect(amazon?.txId ?? null).toBeNull();
+        expect(amazon?.rejectedTxIds).toEqual([txId]);
+        expect(links.find((l) => l.receiptId === COOLBLUE)).toMatchObject({ txId, picks: { [txId]: kept } });
+      }, { timeout: 5000 });
+      db.close();
+    }
+
+    fireEvent.click(await screen.findByTestId('receipt-change'));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${COOLBLUE}`).getAttribute('aria-pressed')).toBe('true'));
+    fireEvent.click(screen.getByTestId('receipt-pick-none'));
+    await screen.findByTestId('receipt-empty', {}, { timeout: 5000 });
+    const { db } = await demoRepo();
+    await waitFor(async () => {
+      const coolblue = (await db.receiptLinks.toArray()).find((l) => l.receiptId === COOLBLUE);
+      expect(coolblue?.txId ?? null).toBeNull();
+      expect(coolblue?.rejectedTxIds).toEqual([txId]);
+    }, { timeout: 5000 });
+    db.close();
+  }, 30_000);
+
+  const ORDER_A = 'rcp2:amazon-nl:demo_conn_amz:o1';
+  const ORDER_B = 'rcp2:amazon-nl:demo_conn_amz:o2';
+  const ORDER_C = 'rcp2:amazon-nl:demo_conn_amz:o3';
+
+  /** a payment the shop charged once for two of its invoices, and a third invoice of the shop that is no part of it */
+  async function seedOrderInParts(): Promise<string> {
+    const { db, repo } = await demoRepo();
+    const feed = await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_A, { date: '2026-05-27', totalCents: 4000, merchant: 'Amazon.nl' });
+    await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_B, { date: '2026-05-28', totalCents: 6000, merchant: 'Amazon.nl' });
+    await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', ORDER_C, { date: '2026-05-26', totalCents: 2500, merchant: 'Amazon.nl' });
+    await repo.upsert('transaction', 'demo_space', 'pay-order', { accountId: 'demo_main', date: '2026-05-29', amountCents: -10000, currency: 'EUR', merchant: 'AMZN Mktp NL', catId: 'shopping', needsReview: 0 });
+    db.close();
+    return feed;
+  }
+
+  it('#806: a payment holding two receipts shows a card for each, oldest first, then one door to add or change them', async () => {
+    await openFirstTx();
+    const feed = await seedOrderInParts();
+    {
+      const { db, repo } = await demoRepo();
+      // the second as the receipt's own screen attaches it: a link of its own naming the same payment
+      await seedLink(repo, ORDER_B, feed, { txId: 'pay-order' });
+      await seedLink(repo, ORDER_A, feed, { txId: 'pay-order' });
+      db.close();
+    }
+    cleanup();
+    renderApp('/transactions/pay-order');
+    await waitFor(() => expect(screen.getAllByTestId('receipt-card')).toHaveLength(2), { timeout: 5000 });
+    expect(screen.getAllByTestId('receipt-card').map((card) => card.getAttribute('data-receipt'))).toEqual([ORDER_A, ORDER_B]);
+    expect(screen.getAllByTestId('receipt-change')).toHaveLength(1);
+    expect(screen.getByTestId('receipt-change').textContent).toBe('Add or change');
+    expect(screen.queryByTestId('receipt-empty')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('receipt-change'));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${ORDER_A}`).getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.getByTestId(`receipt-pick-${ORDER_B}`).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(screen.getAllByTestId('receipt-card')[1]);
+    await screen.findByTestId('screen-receipt');
+    // the card opens its own receipt, which is on this one payment
+    expect((await screen.findByTestId('receipt-delete')).textContent).toBe('Unlink receipt');
+  }, 30_000);
+
+  it('#806: the payment reached from one of its receipts on the receipt’s own screen shows every receipt it holds', async () => {
+    await openFirstTx();
+    const feed = await seedOrderInParts();
+    {
+      const { db, repo } = await demoRepo();
+      await seedLink(repo, ORDER_A, feed, { txId: 'pay-order' });
+      await seedLink(repo, ORDER_B, feed, { txId: 'pay-order' });
+      db.close();
+    }
+    cleanup();
+    renderApp('/receipts');
+    fireEvent.click(await screen.findByTestId(`receipt-row-${ORDER_B}`, {}, { timeout: 5000 }));
+    await screen.findByTestId('screen-receipt');
+    const row = await screen.findByTestId('receipt-linked-pay-order', {}, { timeout: 5000 });
+    fireEvent.click(row.querySelector('button') ?? row);
+    await waitFor(() => expect(screen.getAllByTestId('receipt-card')).toHaveLength(2), { timeout: 5000 });
+  }, 30_000);
+
+  it('#806: Categorise by receipt files the payment by the lines of both its receipts and keeps the picks on each', async () => {
+    await openFirstTx();
+    const feed = await seedOrderInParts();
+    {
+      const { db, repo } = await demoRepo();
+      await repo.upsert('receipt', feed, ORDER_A, { items: [{ name: 'Made-up lamp', totalCents: 4000 }] });
+      await repo.upsert('receipt', feed, ORDER_B, { items: [{ name: 'Made-up mug', totalCents: 2500 }, { name: 'Made-up pen', totalCents: 3500 }] });
+      await seedLink(repo, ORDER_A, feed, { txId: 'pay-order' });
+      await seedLink(repo, ORDER_B, feed, { txId: 'pay-order' });
+      db.close();
+    }
+    cleanup();
+    renderApp('/transactions/pay-order');
+    fireEvent.click(await screen.findByTestId('receipt-categorise', {}, { timeout: 5000 }));
+    await screen.findByTestId('receiptcats-sheet');
+    expect(screen.getAllByTestId('receiptcats-group')).toHaveLength(2);
+    expect(screen.getByTestId('receiptcats-name-2').textContent).toBe('Made-up pen');
+    fireEvent.click(screen.getByTestId('receiptcats-select-all'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click(await screen.findByTestId('catpicker-sweets'));
+    expect(screen.getByTestId('receiptcats-left').textContent).toBe('Fully categorised');
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+
+    await waitFor(() => expect(screen.getByTestId('tx-detail-categories').textContent).toMatch(/Treats/), { timeout: 5000 });
+    const { db, repo } = await demoRepo();
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    await waitFor(async () => {
+      expect((await repo.store.get('receiptLink', receiptLinkId('demo_space', ORDER_A)))?.picks).toEqual({ 'pay-order': [{ line: 0, catId: 'sweets', amountCents: 4000 }] });
+      expect((await repo.store.get('receiptLink', receiptLinkId('demo_space', ORDER_B)))?.picks).toEqual({
+        'pay-order': [
+          { line: 0, catId: 'sweets', amountCents: 2500 },
+          { line: 1, catId: 'sweets', amountCents: 3500 },
+        ],
+      });
+    }, { timeout: 5000 });
+    db.close();
+  }, 30_000);
+
+  it('#806: marked receipts that cannot be summed say why: a receipt without a total, or one in a currency without a rate', async () => {
+    await openFirstTx();
+    await seedOrderInParts();
+    {
+      const { db, repo } = await demoRepo();
+      await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', 'rcp2:amazon-nl:demo_conn_amz:usd1', { date: '2026-05-28', totalCents: 3000, currency: 'USD', merchant: 'Dollar shop' });
+      await seedShopReceipt(repo, 'demo_conn_amz', 'amazon-nl', 'rcp2:amazon-nl:demo_conn_amz:bare1', { date: '2026-05-28', totalCents: null, merchant: 'Bare shop' });
+      db.close();
+    }
+    cleanup();
+    renderApp('/transactions/pay-order');
+    await waitFor(() => expect(screen.getByTestId('receipt-candidate-count')).toBeTruthy(), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${ORDER_A}`).getAttribute('aria-pressed')).toBe('true'));
+    // every total is printed on its receipt: what is missing for a sum is the dollar's rate
+    fireEvent.change(screen.getByTestId('receipt-pick-search'), { target: { value: 'Dollar shop' } });
+    fireEvent.click(await screen.findByTestId('receipt-pick-all-rcp2:amazon-nl:demo_conn_amz:usd1'));
+    await waitFor(() => expect(screen.getByTestId('receipt-pick-marked').textContent).toBe('3 receipts · no exchange rate for the total'));
+    fireEvent.change(screen.getByTestId('receipt-pick-search'), { target: { value: 'Bare shop' } });
+    fireEvent.click(await screen.findByTestId('receipt-pick-all-rcp2:amazon-nl:demo_conn_amz:bare1'));
+    await waitFor(() => expect(screen.getByTestId('receipt-pick-marked').textContent).toBe('4 receipts · total not known'));
+  }, 30_000);
+
+  it('#806: two receipts of the shop that only together are the payment are suggested together and marked; one press attaches both', async () => {
+    await openFirstTx();
+    await seedOrderInParts();
+    cleanup();
+    renderApp('/transactions/pay-order');
+    await waitFor(() => expect(screen.getByTestId('receipt-candidate-count').textContent).toBe('3'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    await waitFor(() => expect(screen.getByTestId(`receipt-pick-${ORDER_A}`).getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.getByTestId(`receipt-pick-${ORDER_B}`).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId(`receipt-pick-${ORDER_C}`).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByTestId('receipt-pick-together').textContent).toBe('Together these 2 receipts add up to the payment.');
+    const rows = [...screen.getByTestId('receipt-pick-list').querySelectorAll('[data-testid$="-row"]')].map((row) => row.getAttribute('data-receipt'));
+    expect(rows.slice(0, 2).sort()).toEqual([ORDER_A, ORDER_B].sort());
+    expect(screen.getByTestId('receipt-pick-marked').textContent).toBe('2 receipts · €100.00, as paid');
+    // nothing is attached before the press
+    {
+      const { db } = await demoRepo();
+      expect((await db.receiptLinks.toArray()).filter((l) => l.txId === 'pay-order')).toHaveLength(0);
+      db.close();
+    }
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+    const { db } = await demoRepo();
+    await waitFor(async () => {
+      const held = (await db.receiptLinks.toArray()).filter((l) => l.txId === 'pay-order').map((l) => l.receiptId);
+      expect(held.sort()).toEqual([ORDER_A, ORDER_B].sort());
+    }, { timeout: 5000 });
+    db.close();
   }, 30_000);
 
   const BOL = 'rcp2:bol:demo_conn_bol:b1';
@@ -1241,7 +1653,8 @@ describe('Receipts (demo identity)', () => {
     const { DEMO_SCANS_FEED_ID } = await import('@/application/storeFeed');
     const scans = (await repo.store.bySpace('receipt', DEMO_SCANS_FEED_ID)).filter((r) => r.deleted === 0);
     expect(scans).toHaveLength(1);
-    expect(scans[0]).toMatchObject({ source: 'photo', totalCents: 0 });
+    // #797: its total is not known until it is typed or read — never a 0
+    expect(scans[0]).toMatchObject({ source: 'photo', totalCents: null });
     // one picture is written as a receipt always was
     expect(scans[0].moreImageIds).toBeUndefined();
     expect((await repo.store.get('receiptFile', scans[0].imageId ?? ''))?.dataUrl).toBe(FAKE_PHOTO);
@@ -1737,6 +2150,41 @@ describe('Receipts (demo identity)', () => {
   }, 30_000);
 });
 
+describe('A kept receipt’s typed total', () => {
+  it('is shown and read in the receipt currency own decimals: yen, euro and dinar', async () => {
+    const cases = [
+      { currency: 'JPY', shown: '1234', typed: '2.500' },
+      { currency: 'EUR', shown: '12,34', typed: '25,00' },
+      { currency: 'KWD', shown: '1,234', typed: '2,5' },
+    ];
+    for (const { currency, shown, typed } of cases) {
+      cleanup();
+      const onSave = vi.fn(async () => undefined);
+      render(
+        <LangProvider>
+          <ReceiptFacts receipt={{ date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency={currency} onSave={onSave} />
+        </LangProvider>,
+      );
+      const amount = screen.getByTestId('receipt-facts-amount') as HTMLInputElement;
+      expect(amount.value, currency).toBe(shown);
+      fireEvent.change(amount, { target: { value: typed } });
+      fireEvent.click(screen.getByTestId('receipt-facts-save'));
+      await waitFor(() => expect(onSave, currency).toHaveBeenCalledWith({ date: '2026-01-05', totalCents: 2500, merchant: 'Corner shop' }));
+    }
+  });
+
+  it('refuses a fraction of a yen', () => {
+    cleanup();
+    render(
+      <LangProvider>
+        <ReceiptFacts receipt={{ date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency="JPY" onSave={vi.fn(async () => undefined)} />
+      </LangProvider>,
+    );
+    fireEvent.change(screen.getByTestId('receipt-facts-amount'), { target: { value: '12,5' } });
+    expect((screen.getByTestId('receipt-facts-save') as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
 describe('A receipt’s lines', () => {
   /** the reader's answer for a line, said of the line as it stands */
   const said = (item: ReceiptItem, rest: Omit<LineCat, 'of' | 'v'>): LineCat => ({ of: lineMark(item), v: 'c1', ...rest });
@@ -1767,6 +2215,23 @@ describe('A receipt’s lines', () => {
     expect(forms('en')).toEqual(['0.75 kg', '250 g', '1.5 l', '330 ml', '1 kg', '1.235 kg', '2×', '', '0.75', '']);
     expect(forms('nl')).toEqual(['0,75 kg', '250 g', '1,5 l', '330 ml', '1 kg', '1,235 kg', '2×', '', '0,75', '']);
     expect(forms('tr')).toEqual(['0,75 kg', '250 g', '1,5 l', '330 ml', '1 kg', '1,235 kg', '2×', '', '0,75', '']);
+  });
+
+  it('a line the connector made itself is named in the app’s language; a shop’s own line keeps its words', async () => {
+    const items: ReceiptItem[] = [
+      { name: 'Desk lamp', totalCents: 2499 },
+      { name: 'receipt.line.shipping', totalCents: 499, kind: 'fee' },
+      { name: 'receipt.line.order_discount', totalCents: -300, kind: 'discount' },
+      { name: 'receipt.line.unattributed', totalCents: 120, kind: 'unattributed' },
+      { name: 'receipt.line.of.the.shop', totalCents: 100 },
+    ];
+    renderWithData(<ReceiptItems items={items} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-item-1')).textContent).toContain('Delivery');
+    expect(screen.getByTestId('receipt-item-2').textContent).toContain('Discount on the order');
+    expect(screen.getByTestId('receipt-item-3').textContent).toContain('Rest of the total');
+    expect(screen.getByTestId('receipt-item-0').textContent).toContain('Desk lamp');
+    expect(screen.getByTestId('receipt-item-4').textContent).toContain('receipt.line.of.the.shop');
+    expect(screen.getByTestId('receipt-item-1').textContent).not.toContain('receipt.line');
   });
 
   it('a line’s category stands on a line of its own under its name — the space’s pick over the reader’s answer — and its quantity beside the amount', async () => {
@@ -1911,6 +2376,106 @@ describe('A receipt’s lines', () => {
     expect((await screen.findByTestId('receipt-item-cat-0', {}, { timeout: 5000 })).textContent).toBe('Groceries › Snacks');
     expect(screen.getByTestId('receipt-item-cat-2').textContent).toBe('Groceries › Snacks');
   }, 30_000);
+});
+
+describe('#797: a receipt’s figures as they are known', () => {
+  const row = (id: string, fields: Partial<ReceiptRow>): ReceiptRow =>
+    ({ id, spaceId: 'demo_space', source: 'mock', date: '2026-07-03', merchant: 'Made-up Market', deleted: 0, hlc: '', fieldVersions: {}, ...fields }) as unknown as ReceiptRow;
+  const lines: ReceiptItem[] = [
+    { name: 'Made-up loaf', totalCents: 250 },
+    { name: 'Made-up olives', totalCents: null },
+    { name: 'Made-up honey', qty: 2, unitCents: 225, totalCents: 450, sure: 'est' },
+  ];
+
+  beforeEach(() => {
+    cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('a stated total as it is; a worked-out one with ≈ and why; one not known as a dash with words, never 0,00', async () => {
+    renderWithData(<ReceiptBody receipt={shownReceipt(row('r-stated', { totalCents: 700 }))} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-view-total')).textContent).toBe('€7.00');
+
+    cleanup();
+    renderWithData(<ReceiptBody receipt={shownReceipt(row('r-est', { totalCents: 700, totalSure: 'est', reconciled: false, items: lines }))} currency="EUR" />);
+    const estimated = await screen.findByTestId('receipt-view-total');
+    expect(estimated.textContent).toMatch(/^≈ €7\.00/);
+    expect(estimated.textContent).toContain('Worked out from the lines');
+    // a total worked out was never checked against the lines: nothing to tell
+    expect(screen.queryByTestId('receipt-unreconciled')).toBeNull();
+
+    cleanup();
+    renderWithData(<ReceiptBody receipt={shownReceipt(row('r-none', { totalCents: null, items: lines }))} currency="EUR" />);
+    const missing = await screen.findByTestId('receipt-view-total');
+    expect(missing.textContent).toContain('—');
+    expect(missing.textContent).toContain('Not known');
+    expect(missing.textContent).not.toMatch(/€/);
+    expect(missing.className).not.toMatch(/danger|warning/);
+  });
+
+  it('a line without its price shows a dash with words; a worked-out price ≈ with why', async () => {
+    renderWithData(<ReceiptItems items={lines} currency="EUR" />);
+    const missing = await screen.findByTestId('receipt-item-amount-1');
+    expect(missing.textContent).toBe('—Not known');
+    expect(screen.getByTestId('receipt-item-amount-2').textContent).toBe('≈ €4.50, Worked out, not stated');
+    expect(screen.getByTestId('receipt-item-amount-0').textContent).toBe('€2.50');
+  });
+
+  it('a reading writes the total it found with its mark, leaves the total alone when it found none, and a typed total is stated', async () => {
+    const { useReceiptOps } = await import('@/application/receipts');
+    const { useData } = await import('@/app/data');
+    let ops: ReceiptOps | undefined;
+    let data: ReturnType<typeof useData> | undefined;
+    function Probe() {
+      ops = useReceiptOps();
+      data = useData();
+      return null;
+    }
+    renderWithData(<Probe />);
+    await waitFor(() => expect(ops && data).toBeTruthy());
+    const at = { id: 'r-photo', spaceId: 'demo_space' };
+    await data!.repo.upsert('receipt', 'demo_space', 'r-photo', { source: 'photo', date: '2026-07-03', totalCents: 1500 });
+    const read = { lineCats: {}, reconciled: false };
+    const stored = () => data!.store.get('receipt', 'r-photo');
+
+    await ops!.setRead(at, { ...read, items: [{ name: 'Made-up figs', totalCents: 1400, sure: 'est' }], totalCents: 1400, totalSure: 'est' });
+    expect(await stored()).toMatchObject({ totalCents: 1400, totalSure: 'est', items: [{ name: 'Made-up figs', totalCents: 1400, sure: 'est' }] });
+    // a check never made is no failed check: the field is cleared
+    expect([undefined, null]).toContain((await stored())?.reconciled);
+
+    await ops!.setRead(at, { ...read, items: [{ name: 'Made-up figs', totalCents: null }], totalCents: null });
+    expect(await stored()).toMatchObject({ totalCents: 1400, items: [{ name: 'Made-up figs', totalCents: null }] });
+
+    await ops!.setRead(at, { lineCats: {}, reconciled: true, items: [{ name: 'Made-up figs', totalCents: 1450 }], totalCents: 1450 });
+    expect(await stored()).toMatchObject({ totalCents: 1450, reconciled: true });
+    expect([undefined, null]).toContain((await stored())?.totalSure);
+
+    await data!.repo.upsert('receipt', 'demo_space', 'r-photo', { totalSure: 'est' });
+    await ops!.setOwnFacts(at, { totalCents: 1475 });
+    expect(await stored()).toMatchObject({ totalCents: 1475 });
+    expect([undefined, null]).toContain((await stored())?.totalSure);
+  });
+
+  it('a scan kept before with 0 for “no amount yet” shows its total as not known, on its page and in the list', async () => {
+    const scan = row('r-scan', { source: 'photo', totalCents: 0 });
+    renderWithData(<ReceiptBody receipt={shownReceipt(scan)} currency="EUR" />);
+    expect((await screen.findByTestId('receipt-view-total')).textContent).toContain('Not known');
+    cleanup();
+    renderWithData(<ReceiptList items={[{ receipt: scan }]} onOpen={() => undefined} empty={null} />);
+    expect((await screen.findByTestId('receipt-total-r-scan')).textContent).toBe('—Not known');
+  });
+
+  it('in the list a total not known is a dash, and a search by an amount’s digits leaves it out', async () => {
+    const items = [{ receipt: row('r-a', { totalCents: null }) }, { receipt: row('r-b', { totalCents: 1250, totalSure: 'est', date: '2026-07-02' }) }];
+    renderWithData(<ReceiptList items={items} onOpen={() => undefined} empty={null} />);
+    expect((await screen.findByTestId('receipt-total-r-a')).textContent).toContain('Not known');
+    expect(screen.getByTestId('receipt-total-r-b').textContent).toMatch(/^≈ €12\.50/);
+    fireEvent.change(screen.getByTestId('receipts-search'), { target: { value: '1250' } });
+    await waitFor(() => expect(screen.queryByTestId('receipt-total-r-a')).toBeNull());
+    expect(screen.getByTestId('receipt-total-r-b')).toBeTruthy();
+  });
 });
 
 describe('Receipts (signed-in user, #648)', () => {

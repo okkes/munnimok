@@ -1,19 +1,21 @@
 import { useMemo, useRef, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import { useAttachableReceipts } from '@/application/connections';
-import { useProposedMatches, useTxReceiptEntry } from '@/application/receiptLinks';
+import { useProposedMatches, useTxReceiptEntries } from '@/application/receiptLinks';
 import { isTwin, useReceiptOps } from '@/application/receipts';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/db/joined';
 import type { ReceiptRow } from '@/db/types';
-import { autoReceiptFor } from '@/features/review/reviewReceipt';
+import { receiptSetFor } from '@/domain/storeReceipts';
+import { AUTO_DAYS, autoReceiptFor } from '@/features/review/reviewReceipt';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
 import { InfoHint } from '@/ui/InfoHint';
 import { TwinNote } from './ReceiptDuplicate';
 import { ReceiptPickSheet } from './ReceiptPickSheet';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
-import { applyPick, attachedElsewhere, candidatesFor, describeTxFor, suggestionsFor } from './receiptPick';
+import { attachedElsewhere, candidatesFor, describeTxFor, suggestionsFor } from './receiptPick';
 
 function ReceiptQueueStep({
   tx,
@@ -25,7 +27,7 @@ function ReceiptQueueStep({
   const { t, lang } = useLang();
   const attachable = useAttachableReceipts();
   const proposals = useProposedMatches();
-  const entry = useTxReceiptEntry(tx.id);
+  const entries = useTxReceiptEntries(tx.id);
   const txs = useSpaceTransactions();
   const ops = useReceiptOps();
   const [busy, setBusy] = useState(false);
@@ -38,8 +40,17 @@ function ReceiptQueueStep({
   const candidates = useMemo(() => candidatesFor(tx, attachable, proposal?.receiptId), [tx, attachable, proposal?.receiptId]);
   const elsewhere = useMemo(() => attachedElsewhere(attachable?.attachedTo, tx.id), [attachable, tx.id]);
   const describeTx = useMemo(() => describeTxFor(txs, lang, tx.currency), [txs, lang, tx.currency]);
-  const attached = entry?.data ?? null;
-  const auto = proposal || attached ? null : autoReceiptFor(tx, candidates);
+  const held = useMemo(() => (entries ?? []).map((one) => one.data), [entries]);
+  const heldIds = held.map((row) => row.id);
+  const auto = proposal || held.length > 0 ? null : autoReceiptFor(tx, candidates);
+  // #806: suggested together only where nothing else is: none held, nothing asked, no one receipt that fits
+  const together = proposal || held.length > 0 || auto ? [] : (receiptSetFor(tx, candidates, AUTO_DAYS) ?? []);
+  const leading = held.length > 0 ? held : candidates.filter((row) => together.includes(row.id));
+  let marked = together;
+  if (held.length > 0) marked = heldIds;
+  else if (auto) marked = [auto.id];
+  // the sheet reads its marks once, as it opens: opened before these have landed, a receipt the payment holds stood unmarked
+  const ready = entries !== undefined && attachable !== undefined && proposals !== undefined;
 
   /** `work` answers false when this turn is not over after all */
   const answer = async (work: () => Promise<boolean | void>) => {
@@ -63,14 +74,15 @@ function ReceiptQueueStep({
       setTwin(kept.twinOf);
       return false;
     });
-  const pick = (row: ReceiptRow | null) =>
+  /** #806: the payment holds exactly the receipts marked; what munni asked about and the person passed over is turned down */
+  const pick = (rows: ReceiptRow[]) =>
     answer(async () => {
-      if (row && proposal?.receiptId === row.id) {
+      if (rows.length === 1 && proposal?.receiptId === rows[0].id) {
         await ops.acceptMatch(proposal);
         return;
       }
-      if (proposal) await ops.rejectMatch(proposal);
-      await applyPick(ops, tx.id, entry ?? null, row);
+      if (proposal && !rows.some((row) => row.id === proposal.receiptId)) await ops.rejectMatch(proposal);
+      await ops.holdReceipts(tx.id, (entries ?? []).flatMap((one) => (one.linkId ? [one.linkId] : [])), rows);
     });
 
   const context = (
@@ -91,7 +103,7 @@ function ReceiptQueueStep({
       </div>
       <p className="truncate text-[13px] font-medium text-ink">{txTitle(tx)}</p>
       <p className="text-[12px] text-ink-3">
-        {new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}
+        {localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}
         {' · '}
         {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
       </p>
@@ -100,33 +112,39 @@ function ReceiptQueueStep({
 
   return (
     <ReceiptPickSheet
-      open
+      open={ready}
       onOpenChange={(next) => {
         if (!next) onStop();
       }}
       title={t('receipt.attach')}
       testIdPrefix="receipt-queue"
+      // with a receipt on the payment None takes it off, and says so; leaving it as it is has a button of its own
+      noneLabel={held.length > 0 ? t('review.receiptNoneOption') : undefined}
+      keepLabel={held.length > 1 ? t('receipt.keepN', { n: held.length }) : t('receipt.keepPick')}
       jumpDate={tx.date}
       proposal={proposal}
       proposalTx={proposal ? tx : undefined}
-      candidates={suggestionsFor(attached, candidates)}
+      candidates={suggestionsFor(leading, candidates)}
       all={attachable?.rows ?? []}
-      selectedId={attached?.id ?? auto?.id ?? null}
-      attachedId={attached?.id ?? null}
+      selectedIds={marked}
+      attachedIds={heldIds}
+      several
+      together={together}
+      paymentCents={Math.abs(tx.amountCents)}
       currency={tx.currency}
       attachedTo={elsewhere}
       describeTx={describeTx}
       onAccept={(link) => void answer(() => ops.acceptMatch(link))}
       // a "no" to the proposal keeps this turn open: another pick, No receipt or Skip follows
       onReject={(link) => void ops.rejectMatch(link)}
-      onPick={(row) => void pick(row)}
+      onPick={(rows) => void pick(rows)}
       context={context}
     >
       {twin && (
         <TwinNote
           twin={twin}
           testIdPrefix="receipt-queue"
-          onUse={twin.id !== attached?.id && (attachable?.rows ?? []).some((row) => row.id === twin.id) ? () => void pick(twin) : undefined}
+          onUse={!heldIds.includes(twin.id) && (attachable?.rows ?? []).some((row) => row.id === twin.id) ? () => void pick([...held, twin]) : undefined}
         />
       )}
       <ReceiptShotsStep testIdPrefix="receipt-queue" shots={shots} busy={busy} doneLabel={doneLabel} onDone={(files) => void keepPictures(files)} />

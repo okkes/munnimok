@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
@@ -9,6 +9,9 @@ import { byBirth, mirroredSubjectId, planId } from '@/domain/planning';
 import { buildOps } from './planning';
 import { buildPlanning, loadPlanningData } from './planningModel';
 import { saveEvent } from '@/application/eventStore';
+import { NO_RATES } from '@/test/rateBooks';
+
+const LENS = { currency: 'EUR', book: NO_RATES };
 
 const SPACE = 's1';
 const TODAY = '2026-03-15';
@@ -25,12 +28,75 @@ async function fixture() {
   return { store, repo, ops: buildOps(store, repo, SPACE, TODAY) };
 }
 
-const modelOf = async (store: DexieBackend) => buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+const modelOf = async (store: DexieBackend) => buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
+// a command's history line lands on its own after the command: only the plan's own queued changes are counted
+const planOpsQueued = async (store: DexieBackend) => (await store.outboxAll()).filter((op) => op.entity !== 'activity').length;
 
 describe('planning ops (#128)', () => {
   const stores: DexieBackend[] = [];
   afterEach(async () => {
     for (const s of stores.splice(0)) await s.destroy();
+  });
+
+  it('making the sandbox the plan stands or falls whole: a write failing half-way leaves the plan, the sandbox and the queue as they were', async () => {
+    const { store } = await fixture();
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('ops-queued'), { trackOutbox: true });
+    const ops = buildOps(store, repo, SPACE, TODAY);
+    await ops.startPlan(MARCH, { kind: 'empty' });
+    const rent = await ops.addMirrored(march, 'recurring', { id: 'rent', name: 'Rent' });
+    await ops.createSandbox();
+    const before = await modelOf(store);
+    const queued = (await store.outboxAll()).length;
+
+    const failing = vi.spyOn(Repo.prototype, 'remove').mockImplementation(async (entity) => {
+      if (entity === 'plan') throw new Error('storage full');
+    });
+    await expect(ops.finalizeSandbox()).rejects.toThrow('storage full');
+    failing.mockRestore();
+    const after = await modelOf(store);
+    expect(after.sandbox?.id).toBe(before.sandbox!.id);
+    expect(after.subjectsOf(after.plan!).map((row) => row.id)).toEqual([rent]);
+    expect(after.subjectsOf(after.sandbox!).map((row) => row.id)).toEqual(before.subjectsOf(before.sandbox!).map((row) => row.id));
+    expect(await store.outboxAll()).toHaveLength(queued);
+  });
+
+  it('starting a plan stands or falls whole: a write failing half-way leaves the period without a plan and nothing queued', async () => {
+    const { store } = await fixture();
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('ops-queued'), { trackOutbox: true });
+    const ops = buildOps(store, repo, SPACE, TODAY);
+    const queued = await planOpsQueued(store);
+
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(async (entity) => {
+      if (entity === 'plan') throw new Error('storage full');
+    });
+    await expect(ops.startPlan(MARCH, { kind: 'empty' })).rejects.toThrow('storage full');
+    failing.mockRestore();
+    expect(await store.get('plan', march)).toBeUndefined();
+    expect((await modelOf(store)).plan).toBeNull();
+    expect(await planOpsQueued(store)).toBe(queued);
+  });
+
+  it('starting over stands or falls whole: a write failing half-way leaves the plan with its subjects and nothing queued', async () => {
+    const { store } = await fixture();
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('ops-queued'), { trackOutbox: true });
+    const ops = buildOps(store, repo, SPACE, TODAY);
+    await ops.startPlan(MARCH, { kind: 'empty' });
+    const rent = await ops.addMirrored(march, 'recurring', { id: 'rent', name: 'Rent' });
+    const queued = await planOpsQueued(store);
+
+    const remove = Repo.prototype.remove;
+    const failing = vi.spyOn(Repo.prototype, 'remove').mockImplementation(function (this: Repo, ...args: Parameters<typeof remove>) {
+      return args[0] === 'plan' ? Promise.reject(new Error('storage full')) : remove.apply(this, args);
+    });
+    await expect(ops.clearPlan((await modelOf(store)).plan!)).rejects.toThrow('storage full');
+    failing.mockRestore();
+    const after = await modelOf(store);
+    expect(after.plan?.id).toBe(march);
+    expect(after.subjectsOf(after.plan!).map((row) => row.id)).toEqual([rent]);
+    expect(await planOpsQueued(store)).toBe(queued);
   });
 
   it('a mirrored subject removed by Start over and added again starts clean: not skipped, nothing funded (user 2026-10-09)', async () => {
@@ -64,7 +130,7 @@ describe('planning ops (#128)', () => {
     await ops.startPlan(MARCH, { kind: 'empty' });
     const ins = await ops.addMirrored(march, 'recurring', { id: 'ins', name: 'Insurance' });
     const view = async (today = TODAY) => {
-      const model = buildPlanning(await loadPlanningData(store, SPACE), today);
+      const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, today);
       return model.viewsOf(model.plan!).find((v) => v.subject.sourceId === 'ins')!;
     };
     // nothing set aside yet: the amount over the seven periods left
@@ -104,7 +170,7 @@ describe('planning ops (#128)', () => {
     const APRIL = { start: '2026-04-01', end: '2026-04-30' };
     const aprilId = planId(SPACE, 'actual', APRIL.start);
     const april = buildOps(store, repo, SPACE, '2026-04-15');
-    const aprilModel = async () => buildPlanning(await loadPlanningData(store, SPACE), '2026-04-15');
+    const aprilModel = async () => buildPlanning(await loadPlanningData(store, SPACE), LENS, '2026-04-15');
     const view = async () => {
       const model = await aprilModel();
       return model.viewsOf(model.plan!).find((v) => v.subject.sourceId === 'ins');
@@ -137,7 +203,7 @@ describe('planning ops (#128)', () => {
     await april.fund((await view())!.subject.id, 20_000);
     const may = buildOps(store, repo, SPACE, '2026-05-15');
     expect(await may.continuePlan()).toBe(true);
-    const mayModel = buildPlanning(await loadPlanningData(store, SPACE), '2026-05-15');
+    const mayModel = buildPlanning(await loadPlanningData(store, SPACE), LENS, '2026-05-15');
     expect(mayModel.viewsOf(mayModel.plan!).find((v) => v.subject.sourceId === 'ins')).toMatchObject({ carriedCents: 20_000, fundedCents: 20_000 });
 
     // a period ahead started early is not started over: what rolls into it once it is the current one stays
@@ -154,7 +220,7 @@ describe('planning ops (#128)', () => {
     await ops.fund(await ops.addMirrored(march, 'recurring', { id: 'ins', name: 'Insurance' }), 30_000);
     const APRIL = { start: '2026-04-01', end: '2026-04-30' };
     const april = buildOps(store, repo, SPACE, '2026-04-15');
-    const aprilModel = async () => buildPlanning(await loadPlanningData(store, SPACE), '2026-04-15');
+    const aprilModel = async () => buildPlanning(await loadPlanningData(store, SPACE), LENS, '2026-04-15');
     const insIn = (model: Awaited<ReturnType<typeof aprilModel>>, plan: 'plan' | 'sandbox') => model.viewsOf(model[plan]!).find((v) => v.subject.sourceId === 'ins');
 
     expect(await april.continuePlan()).toBe(true);
@@ -206,7 +272,7 @@ describe('planning ops (#128)', () => {
     await ops.startPlan(MARCH, { kind: 'empty' });
     const car = await ops.addMirrored(march, 'debts', { id: 'car', name: 'Car loan' });
     const view = async (today = TODAY) => {
-      const model = buildPlanning(await loadPlanningData(store, SPACE), today);
+      const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, today);
       return model.viewsOf(model.plan!).find((v) => v.subject.sourceId === 'car')!;
     };
     const first = await view();
@@ -355,7 +421,7 @@ describe('planning ops (#128)', () => {
     await repo.upsert('planSubject', SPACE, 'gro', { planId: feb, segment: 'expenses', order: 0, name: 'Groceries', catIds: ['groceries'], targetCents: 15_000, fundedCents: 9_000 });
     const inApril = buildOps(store, repo, SPACE, '2026-04-15');
     expect(await inApril.continuePlan()).toBe(true);
-    const model = buildPlanning(await loadPlanningData(store, SPACE), '2026-04-15');
+    const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, '2026-04-15');
     expect(model.plan?.id).toBe(april);
     expect(model.subjectsOf(model.plan!).map((s) => [s.id, s.name, s.fundedCents])).toEqual([[`psub:${april}:expenses:gro`, 'Groceries', 0]]);
   });

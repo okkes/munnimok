@@ -13,6 +13,7 @@ import {
 import type { Insight, InsightInputs } from './insights';
 import { simulateDebtAlone, toPlanDebts } from './debtPlan';
 import type { AccountRow, BudgetRow, RecurringRow, TxView } from '@/db/types';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
 
 const tx = (partial: Partial<TxView>): TxView =>
   ({
@@ -50,6 +51,7 @@ const base = (partial: Partial<InsightInputs>): InsightInputs => ({
   ],
   today: '2026-07-10',
   currency: 'EUR',
+  book: NO_RATES,
   ...partial,
 });
 
@@ -121,6 +123,19 @@ describe('insight detectors', () => {
     expect(hits[0].params.names).toBe('Netflix + Disney+');
     expect(hits[0].params.month).toEqual({ money: 1399 + 999 });
     expect(hits[0].impactCents).toBe((1399 + 999) * 12);
+  });
+
+  it('subscription overlap counts a dollar service converted at the newest rate, and leaves one without a rate out', () => {
+    const subs = [rec({ id: 'r1', name: 'Netflix', catId: 'streaming', amountCents: 10_00 }), rec({ id: 'r2', name: 'Hulu', catId: 'streaming', amountCents: 12_50, currency: 'USD' })];
+    const rated = subscriptionOverlap(base({ recurrings: subs, book: datedBook({ '2026-07-01': { USD: 1.25 } }) }));
+    expect(rated).toHaveLength(1);
+    expect(rated[0].params.names).toBe('Netflix + Hulu');
+    expect(rated[0].params.month).toEqual({ money: 20_00 });
+    // without a rate the dollar service is not counted: one service left is no overlap, and no sum mixes the two
+    expect(subscriptionOverlap(base({ recurrings: subs }))).toHaveLength(0);
+    const three = [...subs, rec({ id: 'r3', name: 'Disney+', catId: 'streaming', amountCents: 9_99 })];
+    const unrated = subscriptionOverlap(base({ recurrings: three }));
+    expect(unrated[0].params).toMatchObject({ n: 2, names: 'Netflix + Disney+', month: { money: 10_00 + 9_99 } });
   });
 
   it('small habit needs 8 hits and €20 in the current period', () => {
@@ -209,6 +224,52 @@ describe('insight detectors', () => {
     const plain = debtClear(base({ loans: [big, { ...small, paymentCents: undefined }] }));
     expect(plain[0].detailKey).toBe('ins.debtclear.detailPlain');
     expect(plain[0].params.months).toBeUndefined();
+  });
+});
+
+describe.each([
+  ['JPY', 1],
+  ['EUR', 100],
+  ['KWD', 1000],
+])('the detectors’ amounts in %s', (currency, perUnit) => {
+  const minor = (major: number) => Math.round(major * perUnit);
+  const inCur = (partial: Partial<InsightInputs>) => base({ currency, ...partial });
+  const loan = (partial: Partial<AccountRow>) => loanOf({ currency, ...partial });
+
+  it('price creep: half a unit a month is enough to speak', () => {
+    const charges = (to: number) =>
+      ['2026-03-01', '2026-04-01', '2026-06-01', '2026-07-01'].map((date, i) =>
+        tx({ recurringId: 'r1', currency, amountCents: -(i < 2 ? minor(13) : to), date }),
+      );
+    expect(priceCreep(inCur({ recurrings: [rec({})], txs: charges(minor(13.5)) }))).toHaveLength(1);
+    if (perUnit > 1) expect(priceCreep(inCur({ recurrings: [rec({})], txs: charges(minor(13.5) - 1) }))).toHaveLength(0);
+  });
+
+  it('small habit: items of ten units at most, twenty units in the period', () => {
+    const items = (each: number) => Array.from({ length: 9 }, (_, i) => tx({ merchant: 'Demo Kiosk', currency, amountCents: -each, date: `2026-07-0${i + 1}` }));
+    expect(smallHabit(inCur({ txs: items(minor(3)) }))).toHaveLength(1);
+    expect(smallHabit(inCur({ txs: items(minor(2)) }))).toHaveLength(0);
+    expect(smallHabit(inCur({ txs: items(minor(11)) }))).toHaveLength(0);
+  });
+
+  it('budget reality check suggests a whole unit', () => {
+    const budget = { id: 'b1', spaceId: 's1', name: 'Food', catIds: ['consumption'], amountCents: minor(100), every: 'month', anchor: '2026-01-01', deleted: 0 } as BudgetRow;
+    const spent = ['2026-04-05', '2026-05-05', '2026-06-05'].map((date) => tx({ catId: 'consumption', currency, amountCents: -minor(150.4), date }));
+    expect(budgetRealityCheck(inCur({ budgets: [budget], txs: spent }))[0].params.suggested).toEqual({ money: minor(150) });
+  });
+
+  it('debt acceleration: the round extra steps are units of the loan’s currency', () => {
+    expect(extraFor(minor(30), currency)).toBe(minor(25));
+    expect(extraFor(minor(300), currency)).toBe(minor(50));
+    const hits = debtAcceleration(inCur({ loans: [loan({ balanceCents: -minor(2_500), originalCents: minor(2_500), paymentCents: minor(30) })] }));
+    expect(hits[0].params.extra).toEqual({ money: minor(25), currency });
+  });
+
+  it('a small debt is one of five hundred units at most, or three months of its payment', () => {
+    const big = loan({ id: 'big', name: 'Demo study loan', balanceCents: -minor(25_000), originalCents: minor(25_000) });
+    const small = (owed: number) => loan({ id: 'small', name: 'Demo shop credit', balanceCents: -minor(owed), interestPctYear: 0, paymentCents: minor(100) });
+    expect(debtClear(inCur({ loans: [big, small(400)] }))).toHaveLength(1);
+    expect(debtClear(inCur({ loans: [big, small(600)] }))).toHaveLength(0);
   });
 });
 

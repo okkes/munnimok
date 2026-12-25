@@ -97,6 +97,10 @@ export async function refusalText(res) {
 
 const b64url = (s) => Buffer.from(s, 'utf8').toString('base64url');
 
+// Vaultwarden 1.38+ refuses a sign-in that names no client version
+// below 2026.10.1 on purpose: this client writes only the older key format, so the server keeps it out of an account moved to the newer one
+export const CLIENT_VERSION = '2026.6.0';
+
 export async function vaultLogin(base, email, hash, fetchImpl = insecureFetch) {
   const res = await fetchImpl(`${base}/identity/connect/token`, {
     method: 'POST',
@@ -105,6 +109,7 @@ export async function vaultLogin(base, email, hash, fetchImpl = insecureFetch) {
       // vaultwarden requires the email echoed on token requests
       'auth-email': b64url(email),
       'device-type': '9',
+      'bitwarden-client-version': CLIENT_VERSION,
     },
     body: new URLSearchParams({
       grant_type: 'password',
@@ -121,12 +126,24 @@ export async function vaultLogin(base, email, hash, fetchImpl = insecureFetch) {
   return (await res.json()).access_token;
 }
 
-export const vaultRegister = (base, payload, fetchImpl = insecureFetch) =>
-  fetchImpl(`${base}/identity/accounts/register`, {
+/**
+ * A new account in the server's two steps: a registration token for the e-mail, then the account itself.
+ * A refused step is returned as it came, so a caller reads `.ok` and `.status` of whichever step stopped it.
+ */
+export async function vaultRegister(base, payload, fetchImpl = insecureFetch) {
+  const post = (step, body) => fetchImpl(`${base}/identity/accounts/register/${step}`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(payload),
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(body),
   });
+  const asked = await post('send-verification-email', { email: payload.email, name: payload.name });
+  if (!asked.ok) return asked;
+  // a vault that mails a link answers 204 without a token: nothing a setup run can finish by itself
+  const text = asked.status === 204 ? '' : String(await asked.text()).trim();
+  const token = text.startsWith('"') ? JSON.parse(text) : text;
+  if (!token) return { ok: false, status: asked.status };
+  return post('finish', { ...payload, emailVerificationToken: token });
+}
 
 export const vaultPurge = (base, token, hash, fetchImpl = insecureFetch) =>
   fetchImpl(`${base}/api/ciphers/purge`, {
@@ -145,7 +162,8 @@ export const vaultImport = (base, token, payload, fetchImpl = insecureFetch) => 
 };
 
 export async function vaultSync(base, token, fetchImpl = insecureFetch) {
-  const res = await fetchImpl(`${base}/api/sync?excludeDomains=true`, { headers: { authorization: `Bearer ${token}` } });
+  // named here too: the server logs a fault for every read that leaves it out
+  const res = await fetchImpl(`${base}/api/sync?excludeDomains=true`, { headers: { authorization: `Bearer ${token}`, 'bitwarden-client-version': CLIENT_VERSION } });
   if (!res.ok) throw new Error(`vault sync ${res.status}`);
   return res.json();
 }

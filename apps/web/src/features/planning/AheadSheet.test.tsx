@@ -10,6 +10,9 @@ import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { aheadDiffers } from './AheadSheet';
 import { saveEvent } from '@/application/eventStore';
+import { NO_RATES } from '@/test/rateBooks';
+
+const LENS = { currency: 'EUR', book: NO_RATES };
 
 const SPACE = 's1';
 const TODAY = '2026-03-15';
@@ -27,7 +30,7 @@ describe('the periods ahead against this plan (#128)', () => {
     stores.push(store);
     const repo = new Repo(store, new HlcClock('ahead'), { trackOutbox: false });
     const ops = buildOps(store, repo, SPACE, TODAY);
-    const model = async () => buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    const model = async () => buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     await repo.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
     await repo.upsert('account', SPACE, 'main', { name: 'Main', type: 'checking', currency: 'EUR', balanceCents: 200_000, source: 'manual' });
     await saveEvent(repo, SPACE, 'party', { name: 'Party', from: '2026-03-20', to: '2026-03-21', budgetCents: 5_000 });

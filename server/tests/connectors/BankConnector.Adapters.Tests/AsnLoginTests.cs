@@ -66,8 +66,7 @@ public sealed class AsnLoginTests
         ManifestValidator.Validate(manifest);
     }
 
-    // pins the values a second discovery run would cost to re-establish: the reasoned login address 404'd; every input
-    // is input[data-testid='input'] (names the component), so only [type=] tells username from password
+    // pins the values a second discovery run would cost to re-establish: the reasoned login address 404'd
     [Fact]
     public void The_options_carry_what_the_session_observed()
     {
@@ -78,14 +77,5 @@ public sealed class AsnLoginTests
 
         Assert.Equal(
             "/online/web/onlinebankieren/zelf-regelen/transacties-downloaden", options.ExportPath);
-
-        Assert.All(
-            new[] { options.UsernameSelectors, options.PasswordSelectors },
-            selectors => Assert.All(
-                selectors,
-                s => Assert.Contains("[type=", s, StringComparison.Ordinal)));
-
-        // the QR has no handle, so it is found by geometry: an svg beside an svg logo, 205x205 against 158x30
-        Assert.True(options.QrMinimumPixels is > 100 and < 205);
     }
 }

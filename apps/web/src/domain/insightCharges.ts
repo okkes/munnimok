@@ -1,5 +1,6 @@
 import type { RecurringRow, TxView } from '@/db/types';
 import { txTitle } from '@/lib/text';
+import { minorOfMajor } from './currency';
 import type { CatalogLookup, Insight, InsightInputs } from './insightModel';
 import { dayDiff, inCurrency, mainOf, median, spentCents } from './insightModel';
 import { merchantKey } from './merchantKey';
@@ -55,7 +56,7 @@ export function chargesOf(rec: Pick<RecurringRow, 'id'>, txs: readonly TxView[])
 
 const money = (cents: number, tx: Pick<TxView, 'currency'>) => ({ money: cents, ...(tx.currency ? { currency: tx.currency } : {}) });
 
-// a fixed cost's latest billing cycle against the one before (a bill paid in two goes is one bill): at least €5 and 10% more
+// a fixed cost's latest billing cycle against the one before (a bill paid in two goes is one bill): at least 5 units and 10% more
 // subscriptions keep the sustained-change rule (priceCreep): a one-off proration says nothing about them
 export function billChanged(inputs: InsightInputs): Insight[] {
   const window = inputs.periods.at(-2) ?? inputs.periods.at(-1);
@@ -76,7 +77,7 @@ export function billChanged(inputs: InsightInputs): Insight[] {
     // charges half a cycle apart are two bills in one calendar cycle (the next one paid ahead), not one bill in two goes
     if (dayDiff(latest.first, latest.date) > cycleDays(rec) / 2) continue;
     const delta = latest.cents - previous.cents;
-    if (delta < Math.max(500, Math.round(previous.cents * 0.1))) continue;
+    if (delta < Math.max(minorOfMajor(5, latest.tx.currency ?? inputs.currency), Math.round(previous.cents * 0.1))) continue;
     const yearly = Math.round((delta * 12) / cycleMonths(rec));
     out.push({
       id: `bill:${rec.id}:${latest.date}`,
@@ -192,15 +193,16 @@ const isPurchase = (tx: TxView, from: string, inputs: InsightInputs): boolean =>
   !tx.transferPeerId &&
   spentCents(tx, inputs.catalog) > 0;
 
-function twinGap(a: TxView, b: TxView): number | null {
+function twinGap(a: TxView, b: TxView, spaceCurrency: string): number | null {
   const cents = -a.amountCents;
+  const currency = a.currency ?? spaceCurrency;
   const ma = chargeMoment(a);
   const mb = chargeMoment(b);
   if (ma !== null && mb !== null) {
     const gap = Math.abs(ma - mb);
-    return gap > TWICE_WITHIN || cents < 500 ? null : Math.max(1, gap);
+    return gap > TWICE_WITHIN || cents < minorOfMajor(5, currency) ? null : Math.max(1, gap);
   }
-  return a.date === b.date && cents >= 2_000 ? 0 : null;
+  return a.date === b.date && cents >= minorOfMajor(20, currency) ? 0 : null;
 }
 
 function purchaseGroups(inputs: InsightInputs, from: string): Map<string, TxView[]> {
@@ -252,7 +254,7 @@ export function duplicateCharge(inputs: InsightInputs): Insight[] {
   for (const group of purchaseGroups(inputs, from).values()) {
     if (group.length !== 2) continue;
     const [a, b] = [...group].sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
-    const gap = twinGap(a, b);
+    const gap = twinGap(a, b, inputs.currency);
     if (gap === null || wasRefunded(a, b, inputs.txs)) continue;
     out.push(duplicateInsight(a, b, gap));
   }
@@ -319,12 +321,12 @@ const PAY_GRACE = 3;
 /** pay may come this many days before its window (a weekend, the holidays) */
 const PAY_EARLY = 10;
 
-function payWindow(source: IncomeSource, month: string): { start: string; end: string; typical: number } | null {
+function payWindow(source: IncomeSource, month: string, currency: string): { start: string; end: string; typical: number } | null {
   const before = [1, 2, 3].map((i) => source.months.get(monthShift(month, -i)));
   const paid = before.filter((p): p is { day: number; cents: number } => p !== undefined);
   if (paid.length < 3) return null;
   const typical = median(paid.map((p) => p.cents));
-  if (typical < 30_000 || paid.some((p) => Math.abs(p.cents - typical) > typical * 0.3)) return null;
+  if (typical < minorOfMajor(300, currency) || paid.some((p) => Math.abs(p.cents - typical) > typical * 0.3)) return null;
   const days = [1, 2, 3, 4, 5, 6].map((i) => source.months.get(monthShift(month, -i))?.day).filter((d): d is number => d !== undefined);
   const lo = Math.min(...days);
   const hi = Math.max(...days);
@@ -334,7 +336,7 @@ function payWindow(source: IncomeSource, month: string): { start: string; end: s
 function lateWindow(source: IncomeSource, inputs: InsightInputs): { start: string; end: string; typical: number } | null {
   const thisMonth = inputs.today.slice(0, 7);
   for (const month of [thisMonth, monthShift(thisMonth, -1)]) {
-    const window = payWindow(source, month);
+    const window = payWindow(source, month, inputs.currency);
     if (!window || inputs.today < addDays(window.end, PAY_GRACE)) continue;
     const earliest = addDays(window.start, -PAY_EARLY);
     const came = source.dates.some((date) => date >= earliest);

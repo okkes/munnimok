@@ -57,10 +57,11 @@ public sealed class PolitenessLimiterTests
         });
         using var http = Client(gate, TimeSpan.Zero, inner);
 
+        // the hold counts from the first answer: a watch started after it reads short on a busy machine
+        var watch = Stopwatch.StartNew();
         using var first = await http.GetAsync("https://provider.test/a");
         Assert.Equal(HttpStatusCode.TooManyRequests, first.StatusCode);
 
-        var watch = Stopwatch.StartNew();
         using var second = await http.GetAsync("https://provider.test/b");
         watch.Stop();
 

@@ -282,7 +282,6 @@ export function ConnectionReceiptsScreen() {
         ))}
         <ReceiptList
           items={items}
-          fallbackCurrency="EUR"
           onOpen={(receipt) => void navigate({ to: '/connections/receipts/$receiptId', params: { receiptId: receipt.id } })}
           empty={
             <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="receipts-global-empty">

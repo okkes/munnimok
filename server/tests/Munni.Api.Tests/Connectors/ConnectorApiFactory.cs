@@ -54,6 +54,23 @@ public sealed class ControlPlaneHost : IAsyncDisposable
         return body!["agent_id"]!.GetValue<string>();
     }
 
+    public async Task BindSlotAsync(string agentId, string subject)
+    {
+        using var scope = _app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Connector.Kit.Hosting.Data.ConnectorDbContext>();
+        var slot = await db.Agents.SingleAsync(a => a.Id == agentId);
+        slot.OwnerSubject = subject;
+        slot.BoundAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+    }
+
+    public async Task<string?> SlotOwnerAsync(string agentId)
+    {
+        using var scope = _app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<Connector.Kit.Hosting.Data.ConnectorDbContext>();
+        return (await db.Agents.SingleAsync(a => a.Id == agentId)).OwnerSubject;
+    }
+
     /// <summary>A failed run's pending picture (#441 L1), seeded: the relay under test never writes these,
     /// an agent does.</summary>
     public async Task KeepPendingArtifactsAsync(string jobId, string sessionId, string providerId, byte[] png)
@@ -174,12 +191,13 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
     /// <summary>Runs a bank allows per account and day.</summary>
     protected virtual int BankRunsPerDay => 1000;
 
-    public async Task InitializeAsync() => ControlPlane = await ControlPlaneHost.StartAsync(FetchWaitSeconds, MockRecordCap, MockBankClock);
+    public async ValueTask InitializeAsync() => ControlPlane = await ControlPlaneHost.StartAsync(FetchWaitSeconds, MockRecordCap, MockBankClock);
 
-    async Task IAsyncLifetime.DisposeAsync()
+    async ValueTask IAsyncDisposable.DisposeAsync()
     {
         await base.DisposeAsync();
         await ControlPlane.DisposeAsync();
+        GC.SuppressFinalize(this);
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

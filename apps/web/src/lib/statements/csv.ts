@@ -50,15 +50,6 @@ export function parseCsv(content: string, delimiter: ',' | ';'): string[][] {
   return rows;
 }
 
-/** "1.878,52" / "36,00" / "1234.56" → integer cents */
-export function euAmountToCents(raw: string): number | null {
-  let s = raw.trim();
-  if (!s) return null;
-  if (s.includes(',')) s = s.replaceAll('.', '').replace(',', '.');
-  const value = Number(s);
-  return Number.isFinite(value) ? Math.round(value * 100) : null;
-}
-
 /** "20260701" or "2026-07-01" → "2026-07-01" */
 export function normalizeDate(raw: string): string | null {
   const compact = /^(\d{4})(\d{2})(\d{2})$/.exec(raw.trim());

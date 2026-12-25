@@ -4,7 +4,11 @@ import { LOCALES, useLang } from '@/i18n';
 import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import type { RecurringRow } from '@/db/types';
+import { majorValue, minorOfMajor } from '@/domain/currency';
 import { computeRange, monthlyRecurringSeries } from '@/domain/recurring';
+import { useRateBook } from '@/application/fxBook';
+import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import { Button } from '@/ui/Button';
 import { MultiLine } from '@/ui/charts/MultiLine';
 import { Icon } from '@/ui/Icon';
@@ -16,6 +20,7 @@ export interface ChartTx {
   id: string;
   date: string;
   amountCents: number;
+  currency: string;
 }
 
 interface Dot {
@@ -24,12 +29,12 @@ interface Dot {
 }
 
 /** every payment that names a recurring cost, by the cost — what the year chart and its month sheet read */
-export function linkedPayments(txs: readonly Pick<SpaceTx, 'id' | 'date' | 'amountCents' | 'recurringId'>[]): Map<string, ChartTx[]> {
+export function linkedPayments(txs: readonly Pick<SpaceTx, 'id' | 'date' | 'amountCents' | 'currency' | 'recurringId'>[]): Map<string, ChartTx[]> {
   const map = new Map<string, ChartTx[]>();
   for (const tx of txs) {
     if (!tx.recurringId) continue;
     const list = map.get(tx.recurringId) ?? [];
-    list.push({ id: tx.id, date: tx.date, amountCents: tx.amountCents });
+    list.push({ id: tx.id, date: tx.date, amountCents: tx.amountCents, currency: tx.currency });
     map.set(tx.recurringId, list);
   }
   return map;
@@ -51,6 +56,7 @@ export function RecurringYearChart({
   floor,
   money,
   scale,
+  currency,
   tid = (base) => base,
   txRoute = '/recurring/tx/$txId',
 }: Readonly<{
@@ -63,6 +69,8 @@ export function RecurringYearChart({
   money: (cents: number) => string;
   /** #500: the chart's scale, in the short form its gutter has room for */
   scale: (cents: number) => string;
+  /** the currency of every amount the chart draws */
+  currency: string;
   tid?: (base: string) => string;
   /** where a payment opens: under the Recurring tree (its list stays beside it on desktop) or as a plain transaction */
   txRoute?: '/recurring/tx/$txId' | '/transactions/$txId';
@@ -70,7 +78,11 @@ export function RecurringYearChart({
   const { t, lang } = useLang();
   const [selected, setSelected] = useState<Dot | null>(null);
   const [sheet, setSheet] = useState<{ seriesIndex: number; monthIdx: number } | null>(null);
-  const monthly = useMemo(() => monthlyRecurringSeries(recs, linkedByRec, year, today, floor), [recs, linkedByRec, year, today, floor]);
+  const book = useRateBook();
+  const monthly = useMemo(
+    () => monthlyRecurringSeries(recs, linkedByRec, { year, today, floor }, { currency, book }),
+    [recs, linkedByRec, year, today, floor, currency, book],
+  );
   const thisYear = Number(today.slice(0, 4));
   // the current month splits paid from estimate; a future year is estimate throughout
   const nowIndex = year === thisYear ? Number(today.slice(5, 7)) - 1 : undefined;
@@ -86,20 +98,20 @@ export function RecurringYearChart({
     () => [
       {
         values: monthly.expected.map((c, i) => {
-          if (nowIndex === undefined) return c / 100;
+          if (nowIndex === undefined) return majorValue(c, currency);
           if (i < nowIndex) return null;
-          return (i === nowIndex ? monthly.paid[i] : c) / 100;
+          return majorValue(i === nowIndex ? monthly.paid[i] : c, currency);
         }),
         color: 'var(--m-ink-4)',
         dashed: true,
         skipDotAt: nowIndex,
       },
       {
-        values: monthly.paid.map((c, i) => (nowIndex === undefined || i > nowIndex ? null : c / 100)),
+        values: monthly.paid.map((c, i) => (nowIndex === undefined || i > nowIndex ? null : majorValue(c, currency))),
         color: 'var(--m-accent)',
       },
     ],
-    [monthly, nowIndex],
+    [monthly, nowIndex, currency],
   );
   const toggle = (seriesIndex: number, pointIndex: number) =>
     setSelected((prev) => (prev?.seriesIndex === seriesIndex && prev?.pointIndex === pointIndex ? null : { seriesIndex, pointIndex }));
@@ -134,14 +146,14 @@ export function RecurringYearChart({
         markerIndex={markerIndex}
         onPointClick={toggle}
         selected={selected}
-        scale={(value) => scale(Math.round(value * 100))}
+        scale={(value) => scale(minorOfMajor(value, currency))}
       />
       {selected !== null && selectedCents !== null && (
         <div className="mt-2 flex items-center justify-between gap-2" data-testid={tid('recurring-chart-value')}>
           <span className="text-[12px] text-ink-2">
             {new Date(year, selected.pointIndex, 1).toLocaleDateString(LOCALES[lang], { month: 'long' })}
             <span className="ml-2 font-mono text-[13px] font-semibold" style={{ color: selected.seriesIndex === 0 ? 'var(--m-ink-2)' : 'var(--m-accent-deep)' }}>
-              {money(selectedCents)}
+              {markEstimated(money(selectedCents), monthly.estimated)}
             </span>
           </span>
           <Button
@@ -156,7 +168,7 @@ export function RecurringYearChart({
           </Button>
         </div>
       )}
-      <MonthSheet sel={sheet} year={year} active={active} linkedByRec={linkedByRec} today={today} floor={floor} money={money} tid={tid} txRoute={txRoute} onClose={() => setSheet(null)} />
+      <MonthSheet sel={sheet} year={year} active={active} linkedByRec={linkedByRec} today={today} floor={floor} currency={currency} tid={tid} txRoute={txRoute} onClose={() => setSheet(null)} />
     </>
   );
 }
@@ -169,7 +181,7 @@ function MonthSheet({
   linkedByRec,
   today,
   floor,
-  money,
+  currency,
   tid,
   txRoute,
   onClose,
@@ -180,7 +192,8 @@ function MonthSheet({
   linkedByRec: ReadonlyMap<string, readonly ChartTx[]>;
   today: string;
   floor?: string;
-  money: (cents: number) => string;
+  /** the space's, which a cost that names none is in */
+  currency: string;
   tid: (base: string) => string;
   txRoute: '/recurring/tx/$txId' | '/transactions/$txId';
   onClose: () => void;
@@ -188,6 +201,8 @@ function MonthSheet({
   const { t, lang } = useLang();
   const navigate = useNavigate();
   const txs = useSpaceTransactions();
+  const book = useRateBook();
+  const { fmt } = useDisplayMoney();
   const monthIdx = sel?.monthIdx ?? 0;
   const monthKey = monthKeyOf(year, monthIdx);
 
@@ -218,8 +233,9 @@ function MonthSheet({
   const expectedRows = useMemo(() => {
     if (!futureEstimate) return [];
     const lastDay = String(new Date(year, monthIdx + 1, 0).getDate()).padStart(2, '0');
-    return computeRange(active, linkedByRec, `${monthKey}-01`, `${monthKey}-${lastDay}`, today, floor).filter((c) => c.occurrences > 0);
-  }, [futureEstimate, active, linkedByRec, monthKey, year, monthIdx, today, floor]);
+    const window = { from: `${monthKey}-01`, to: `${monthKey}-${lastDay}`, today, floor };
+    return computeRange(active, linkedByRec, window, { currency, book }).filter((c) => c.occurrences > 0);
+  }, [futureEstimate, active, linkedByRec, monthKey, year, monthIdx, today, floor, currency, book]);
 
   return (
     <Sheet
@@ -248,7 +264,7 @@ function MonthSheet({
               </span>
               <span className="font-mono text-[13px] font-semibold text-ink">
                 {c.occurrences > 1 ? `${c.occurrences}× ` : ''}
-                {money(c.expectedCents)}
+                {fmt(c.expectedCents, c.currency)}
               </span>
               <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />
             </button>

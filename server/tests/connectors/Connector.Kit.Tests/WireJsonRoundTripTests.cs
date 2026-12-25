@@ -3,6 +3,7 @@ using Connector.Kit;
 using Connector.Kit.AgentProtocol;
 using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
+using Connector.Kit.Normalization;
 using Connector.Kit.Security;
 using Xunit;
 
@@ -118,6 +119,47 @@ public sealed class WireJsonRoundTripTests
         Assert.Equal("\"browser_once\"", json);
         Assert.Equal(ProviderRuntime.BrowserOnce,
             JsonSerializer.Deserialize<ProviderRuntime>(json, ConnectorWireJson.Options));
+    }
+
+    // an older agent states a total on every receipt, a verdict on every one, and nothing about worked-out lines
+    [Fact]
+    public void An_older_agent_s_job_result_with_receipts_still_reads()
+    {
+        const string result =
+            """{"receipts":[{"id":"rcp_1","external_id":"r-1","merchant":{"id":"m","name":"Winkel"},"purchased_at":"2026-07-19T17:42:00+02:00","total":{"value":1000,"currency":"EUR"},"reconciled":true,"total_is_derived":false,"items":[{"name":"Kaas","total":{"value":1000,"currency":"EUR"}}]}]}""";
+
+        var back = JsonSerializer.Deserialize<JobResultRequest>(result, ConnectorWireJson.Options);
+
+        var receipt = Assert.Single(back!.Receipts);
+        Assert.Equal(1_000, receipt.Total?.Value);
+        Assert.True(receipt.Reconciled);
+        Assert.Null(receipt.Currency);
+        Assert.False(Assert.Single(receipt.Items).TotalIsDerived);
+    }
+
+    // a receipt whose total is missing still travels: absent on the wire, with the currency the source stated
+    [Fact]
+    public void A_receipt_without_a_total_round_trips_with_its_currency_and_no_verdict()
+    {
+        var receipt = new Receipt
+        {
+            Id = "rcp_1",
+            ExternalId = "r-1",
+            Merchant = new Merchant { Id = "m", Name = "Winkel" },
+            PurchasedAt = new DateTimeOffset(2026, 7, 19, 17, 42, 0, TimeSpan.FromHours(2)),
+            Currency = "EUR",
+            Items = [new ReceiptItem { Name = "Kaas" }],
+        };
+
+        var json = JsonSerializer.Serialize(new JobResultRequest { Receipts = [receipt] }, ConnectorWireJson.Options);
+        var back = Assert.Single(JsonSerializer.Deserialize<JobResultRequest>(json, ConnectorWireJson.Options)!.Receipts);
+
+        Assert.DoesNotContain("\"total\"", json, StringComparison.Ordinal);
+        Assert.DoesNotContain("\"reconciled\"", json, StringComparison.Ordinal);
+        Assert.Contains("\"currency\":\"EUR\"", json, StringComparison.Ordinal);
+        Assert.Null(back.Total);
+        Assert.Equal("EUR", back.Currency);
+        Assert.Null(Assert.Single(back.Items).Total);
     }
 
     // dictionary keys are data (adapter inputs, provider config, provider ids): renaming them would corrupt a payload

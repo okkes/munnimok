@@ -32,7 +32,7 @@ public static class LwwMerge
         var versions = new Dictionary<string, string>(local?.FieldVersions ?? new());
         var applied = 0;
 
-        foreach (var (field, value) in op.Fields)
+        foreach (var (field, value) in Fields(op))
         {
             if (!versions.TryGetValue(field, out var current) || string.CompareOrdinal(op.Hlc, current) > 0)
             {
@@ -53,6 +53,11 @@ public static class LwwMerge
         var state = new EntityState { Data = data, FieldVersions = versions, Deleted = DeriveDeleted(versions) };
         return (state, true);
     }
+
+    /// what an op writes, keeps and passes on: only its own flag deletes (the rules that guard a delete read that flag),
+    /// and a device from before this would read a field of the tombstone's name as a delete
+    public static Dictionary<string, JsonElement> Fields(SyncOpDto op) =>
+        op.Fields.ContainsKey(DeletedField) ? op.Fields.Where(f => f.Key != DeletedField).ToDictionary() : op.Fields;
 
     private static bool DeriveDeleted(Dictionary<string, string> versions)
     {

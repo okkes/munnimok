@@ -11,7 +11,11 @@ internal sealed record LidlTicketSummary
 
     public required DateTimeOffset PurchasedAt { get; init; }
 
-    public required Money Total { get; init; }
+    /// null when this ticket's could not be read: the purchase is kept without one
+    public required Money? Total { get; init; }
+
+    /// the ticket's own, which its total cannot name once that is missing
+    public required string Currency { get; init; }
 
     public string? StoreName { get; init; }
 }
@@ -22,8 +26,11 @@ internal static class LidlPlusTicketParser
 {
     private const string ProviderId = LidlPlusAdapter.ProviderId;
 
+    private const string Amount = "amount";
+
+    /// a row with no id cannot be deduplicated or fetched in detail: kept out, and its position added to unkeyed
     public static IReadOnlyList<LidlTicketSummary> ParseList(
-        JsonElement root, LidlPlusOptions options, TimeZoneInfo zone)
+        JsonElement root, LidlPlusOptions options, TimeZoneInfo zone, ICollection<int>? unkeyed = null)
     {
         var rows = root.ValueKind == JsonValueKind.Array
             ? JsonAccess.AsArray(root)
@@ -36,10 +43,15 @@ internal static class LidlPlusTicketParser
         }
 
         var summaries = new List<LidlTicketSummary>(rows.Count);
-        foreach (var row in rows)
+        for (var index = 0; index < rows.Count; index++)
         {
+            var row = rows[index];
             var id = JsonAccess.StrOf(row, "id", "ticketId", "identifier");
-            if (string.IsNullOrWhiteSpace(id)) continue;
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                unkeyed?.Add(index);
+                continue;
+            }
 
             var moment = JsonAccess.StrOf(row, "date", "ticketDate", "purchaseDate", "dateTime");
             var currency = MoneyReader.Currency(row, options.Currency);
@@ -48,10 +60,18 @@ internal static class LidlPlusTicketParser
             {
                 Id = id,
                 PurchasedAt = ReceiptTime.Parse(moment, zone, ProviderId, "ticket.date"),
-                Total = MoneyReader.Require(row, options.AmountUnit, currency,
-                    "ticket.total", "totalAmount", "total", "amount"),
+                Total = MoneyReader.IfReadable(row, options.AmountUnit, options.AmountFormat, currency,
+                    "ticket.total", "totalAmount", "total", Amount),
+                Currency = currency,
                 StoreName = JsonAccess.StrOf(row, "storeName", "store", "storeCode"),
             });
+        }
+
+        if (ChangedDocument.NoneReadable(summaries, summary => summary.Total is not null))
+        {
+            // several tickets and no total among them is the schema moving, not a history of unknown totals
+            throw ConnectorException.ProviderChanged(
+                $"{ProviderId}: ticket.total: no ticket on the page states a readable amount under any of [totalAmount, total, amount]");
         }
 
         return summaries;
@@ -69,19 +89,25 @@ internal static class LidlPlusTicketParser
             var name = JsonAccess.StrOf(line, "name", "description", "productName");
             if (string.IsNullOrWhiteSpace(name)) continue;
 
-            var total = MoneyReader.Optional(line, options.AmountUnit, currency,
-                $"item[{name}].total", "extendedAmount", "originalAmount", "totalAmount", "amount");
-            if (total is not { } amount) continue;
+            // an amount that cannot be read leaves the line's price missing, never a zero and never a dropped line
+            var total = MoneyReader.IfReadable(line, options.AmountUnit, options.AmountFormat, currency,
+                $"item[{name}].total", "extendedAmount", "originalAmount", "totalAmount", Amount);
 
             items.Add(new ReceiptItem
             {
                 Name = name,
                 Quantity = JsonAccess.Quantity(line, "quantity", "units", "amountOfProducts"),
-                UnitPrice = MoneyReader.Optional(line, options.AmountUnit, currency,
+                UnitPrice = MoneyReader.IfReadable(line, options.AmountUnit, options.AmountFormat, currency,
                     $"item[{name}].unitPrice", "currentUnitPrice", "unitPrice", "pricePerUnit"),
-                Total = amount,
+                Total = total,
                 Discount = ParseDiscount(line, options, currency, name),
             });
+        }
+
+        if (ChangedDocument.NoneReadable(items, item => item.Total is not null))
+        {
+            // several lines and no price among them is the schema moving, not a basket of unknown prices
+            throw ConnectorException.ProviderChanged($"{ProviderId}: no line on the ticket states a readable amount");
         }
 
         return items;
@@ -125,34 +151,21 @@ internal static class LidlPlusTicketParser
 
         foreach (var discount in discounts)
         {
-            var amount = MoneyReader.Optional(discount, options.AmountUnit, currency,
-                $"item[{itemName}].discount", "amount", "discountAmount", "value");
-            if (amount is not { } value) continue;
+            var amount = MoneyReader.IfReadable(discount, options.AmountUnit, options.AmountFormat, currency,
+                $"item[{itemName}].discount", Amount, "discountAmount", "value");
+            if (amount is not { } value)
+            {
+                // an amount that is there and cannot be read: a sum of the others would be a discount nobody stated
+                if (JsonAccess.TryProp(discount, out _, Amount, "discountAmount", "value")) return null;
+                continue;
+            }
 
-            // Providers state a discount as either sign; the schema requires
-            // it negative so that summing is unconditional.
-            total += value.Value > 0 ? value.Negated() : value;
+            total += DiscountSign.Negative(value);
             label ??= JsonAccess.StrOf(discount, "description", "label", "name");
         }
 
         return total.Value == 0 ? null : new ReceiptDiscount { Amount = total, Label = label };
     }
 
-    private static string? Normalize(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return null;
-
-        if (raw.Contains("cash", StringComparison.OrdinalIgnoreCase) ||
-            raw.Contains("bar", StringComparison.OrdinalIgnoreCase))
-        {
-            return "cash";
-        }
-
-        return raw.Contains("card", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("maestro", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("visa", StringComparison.OrdinalIgnoreCase) ||
-               raw.Contains("pin", StringComparison.OrdinalIgnoreCase)
-            ? "card"
-            : "other";
-    }
+    private static string? Normalize(string? raw) => PaymentWords.MethodOrOther(raw);
 }

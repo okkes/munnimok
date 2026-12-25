@@ -9,12 +9,15 @@ import {
   foreignReceiptDays,
   foreignTotal,
   inOtherCurrency,
+  knownTotal,
   matchCandidates,
   parseReceiptText,
   rateDaysOf,
   receiptAsk,
+  receiptCurrency,
   receiptFit,
   receiptParty,
+  receiptSetFor,
   setCatalogStorePatterns,
 } from './storeReceipts';
 import type { ConvertOnDay, MatchableReceipt } from './storeReceipts';
@@ -169,6 +172,9 @@ describe('#712: a receipt in another currency', () => {
     expect(receiptAsk(deli, 'EUR')).toBeNull();
     expect(receiptAsk(deli, 'USD', POUND)).toBeNull();
     expect(receiptAsk(deli, 'GBP', POUND)).toEqual({ cents: 2350, low: 2348, high: 2352, converted: false });
+    // the band in a receipt's own currency is two hundredths of its major unit, and at least one minor unit
+    expect(receiptAsk({ ...deli, currency: 'JPY', totalCents: 1500 }, 'JPY')).toEqual({ cents: 1500, low: 1499, high: 1501, converted: false });
+    expect(receiptAsk({ ...deli, currency: 'KWD', totalCents: 2350 }, 'KWD')).toEqual({ cents: 2350, low: 2330, high: 2370, converted: false });
     expect(receiptAsk({ ...deli, currency: undefined }, 'EUR', POUND)).toMatchObject({ cents: 2350, converted: false });
     expect(inOtherCurrency(deli, 'EUR')).toBe(true);
     expect(inOtherCurrency(deli, '')).toBe(false);
@@ -249,6 +255,104 @@ describe('#712: a receipt in another currency', () => {
   });
 });
 
+describe('#804: a receipt in lira on a euro card payment', () => {
+  // made-up day's rate: 36 lira to the euro, so 450 lira is 12.50 euro
+  const LIRA: ConvertOnDay = (cents, from, to) => (from === 'TRY' && to === 'EUR' ? Math.round(cents / 36) : null);
+  const bazaar: MatchableReceipt = { id: 'r-try', source: 'photo', date: '2026-07-05', totalCents: 45_000, currency: 'TRY', merchant: 'Harbour Bazaar' };
+
+  it('is matched through the rate of its day, never by its own figure, and keeps its lira total', () => {
+    const card = tx({ id: 'card', merchant: 'HARBOUR BAZAAR', amountCents: -1_290 });
+    expect(bestMatch(bazaar, [card], new Set(), undefined, LIRA)).toBe('card');
+    expect(bestMatch(bazaar, [card], new Set())).toBeNull();
+    expect(receiptAsk(bazaar, 'EUR', LIRA)).toMatchObject({ cents: 1_250, converted: true });
+    expect(receiptCurrency(bazaar, 'EUR', 'EUR')).toBe('TRY');
+  });
+});
+
+describe('which currency a receipt is in', () => {
+  it('its own; one that names none is in the payment it is on, else in the space’s', () => {
+    expect(receiptCurrency({ currency: 'TRY' }, 'EUR', 'EUR')).toBe('TRY');
+    expect(receiptCurrency({}, 'USD', 'EUR')).toBe('USD');
+    expect(receiptCurrency({}, undefined, 'EUR')).toBe('EUR');
+  });
+});
+
+describe('#797: a receipt whose total is estimated or not known', () => {
+  const estimated: MatchableReceipt = { ...receipt, id: 'r-est' };
+  const unknown: MatchableReceipt = { ...receipt, id: 'r-none', totalCents: null };
+
+  it('an estimated total is matched as a stated one: it is the best figure there is', () => {
+    const txs = [tx({ id: 'exact' })];
+    expect(matchCandidates(estimated, txs).map((t) => t.id)).toEqual(['exact']);
+    expect(bestMatch(estimated, txs, new Set())).toBe('exact');
+  });
+
+  it('a total not known asks no amount: no candidate by amount, never attached by itself', () => {
+    const txs = [tx({ id: 'same-day' }), tx({ id: 'zero', amountCents: 0 })];
+    expect(receiptAsk(unknown, 'EUR')).toBeNull();
+    expect(matchCandidates(unknown, txs)).toEqual([]);
+    expect(expensesByCost(txs)(unknown)).toEqual([]);
+    expect(bestMatch(unknown, txs, new Set())).toBeNull();
+  });
+
+  it('it still fits by shop and day, as the weakest of its shop, and the picker lists it among the latest payments', () => {
+    const payment = tx({ id: 'p' });
+    const fit = receiptFit(unknown, payment);
+    expect(fit).toMatchObject({ fits: false, party: 'same', days: 0, converted: false });
+    expect(compareFits(receiptFit(receipt, payment), fit)).toBeLessThan(0);
+    expect(compareFits(receiptFit({ ...receipt, totalCents: 9999 }, payment), fit)).toBeLessThan(0);
+    const ladder = candidateLadder(unknown, [payment]);
+    expect(ladder.primary).toEqual([]);
+    expect(ladder.more.map((t) => t.id)).toEqual(['p']);
+  });
+
+  it('a total is known unless it is null, or the 0 a photo of before kept for “nobody gave an amount yet”', () => {
+    expect(knownTotal({ source: 'ah', totalCents: 1200 })).toBe(1200);
+    expect(knownTotal({ source: 'ah', totalCents: null })).toBeNull();
+    expect(knownTotal({ source: 'photo', totalCents: 0 })).toBeNull();
+    expect(knownTotal({ source: 'photo', totalCents: 450 })).toBe(450);
+    // a row that came without the field at all
+    const bare = { id: 'r-bare', source: 'ah', date: '2026-07-05' } as MatchableReceipt;
+    expect(knownTotal(bare)).toBeNull();
+    expect(receiptAsk(bare, 'EUR')).toBeNull();
+  });
+
+  it('in another currency with no total its lines carry over by themselves', () => {
+    expect(foreignTotal({ totalCents: null, currency: 'GBP' }, 'EUR')).toBeNull();
+    expect(foreignTotal({ totalCents: null, currency: 'EUR' }, 'EUR')).toBeUndefined();
+  });
+});
+
+describe('#806: receipts that only together are a payment', () => {
+  const pay = { date: '2026-07-05', amountCents: -5000, currency: 'EUR', merchant: 'AMZN Mktp NL*2K4' };
+  const shop = (id: string, totalCents: number | null, extra: Partial<MatchableReceipt> & { totalSure?: 'est' } = {}) =>
+    ({ id, source: 'amazon-nl', date: '2026-07-03', totalCents, currency: 'EUR', ...extra });
+
+  it('the one set of two to four of the shop’s receipts that adds up to the payment to the cent, while none does alone', () => {
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000), shop('c', 1250)], 14)).toEqual(['a', 'b']);
+    expect(receiptSetFor(pay, [shop('a', 1000), shop('b', 1500), shop('c', 2500), shop('d', 999)], 14)).toEqual(['a', 'b', 'c']);
+    expect(receiptSetFor(pay, [shop('a', 1000), shop('b', 1000), shop('c', 1500), shop('d', 1500)], 14)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('nothing when one receipt alone is the payment, when two sets fit, or when none does', () => {
+    expect(receiptSetFor(pay, [shop('a', 5000), shop('b', 2000), shop('c', 3000)], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000), shop('c', 2000)], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 2999)], 14)).toBeNull();
+    // five would be needed: more than a suggestion goes by
+    expect(receiptSetFor(pay, ['a', 'b', 'c', 'd', 'e'].map((id) => shop(id, 1000)), 14)).toBeNull();
+  });
+
+  it('only the shop’s receipts of the payment’s currency, near its day, with a stated total', () => {
+    const fits = [shop('a', 2000), shop('b', 3000)];
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000, { source: 'bol' })], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000, { currency: 'GBP' })], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000, { date: '2026-06-01' })], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', 3000, { totalSure: 'est' })], 14)).toBeNull();
+    expect(receiptSetFor(pay, [shop('a', 2000), shop('b', null), shop('c', 3000)], 14)).toEqual(['a', 'c']);
+    expect(receiptSetFor(pay, fits, 14)).toEqual(['a', 'b']);
+  });
+});
+
 describe('OCR text parsing', () => {
   it('extracts item lines and skips register noise', () => {
     const items = parseReceiptText(
@@ -260,8 +364,35 @@ describe('OCR text parsing', () => {
     ]);
   });
 
+  it('a line that ends in a minus lowers the receipt: it is a discount, never a product that costs', () => {
+    const items = parseReceiptText(['AH BANANEN 1,89', 'PRIJSVOORDEEL 0,50-', 'ACTIE 2E HALVE PRIJS 1.15 -', 'GRATIS 0,00-'].join('\n'));
+    expect(items).toEqual([
+      { name: 'AH BANANEN', qty: undefined, totalCents: 189 },
+      { name: 'PRIJSVOORDEEL', qty: undefined, totalCents: -50, kind: 'discount' },
+      { name: 'ACTIE 2E HALVE PRIJS', qty: undefined, totalCents: -115, kind: 'discount' },
+    ]);
+  });
+
+  it('reads the prices in the receipt currency: yen, euro and dinar', () => {
+    const text = ['BANANEN 1,89', 'KAAS 7,00'].join('\n');
+    const totals = (currency: string) => parseReceiptText(text, currency).map((item) => item.totalCents);
+    expect(totals('JPY')).toEqual([7]);
+    expect(totals('EUR')).toEqual([189, 700]);
+    expect(totals('KWD')).toEqual([1890, 7000]);
+  });
+
   it('garbage in, nothing out', () => {
     expect(parseReceiptText('')).toEqual([]);
     expect(parseReceiptText('welkom bij albert heijn\nfijne dag')).toEqual([]);
   });
 });
+
+describe('a published catalogue in a shape the app does not expect', () => {
+  it('is skipped rule by rule: the start of the app and the matching of receipts go on', () => {
+    const odd = [{ id: 'no-patterns' }, null, { id: 'not-text', patterns: [7, null] }, { id: 'bad', patterns: ['(('] }, { id: 'good', patterns: [' corner shop '] }];
+    expect(() => setCatalogStorePatterns(odd as never)).not.toThrow();
+    expect(() => setCatalogStorePatterns({ stores: 'none' } as never)).not.toThrow();
+    setCatalogStorePatterns([]);
+  });
+});
+

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSessionIdentity } from '@/app/session';
 import { MunniDB } from '@/db/schema';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { saveProfile } from '@/application/profileSync';
 import { Avatar } from './ProfileScreen';
 
 // demo identity is fully local: profile edits must not touch the network
@@ -16,6 +17,21 @@ vi.mock('@/lib/image', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/image')>()),
   downscaleImage: vi.fn(async () => FAKE_PHOTO),
 }));
+
+const wipe = vi.hoisted(() => ({ fails: false }));
+vi.mock('@/app/data', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/app/data')>();
+  return {
+    ...actual,
+    destroyIdentityData: vi.fn(async (...args: Parameters<typeof actual.destroyIdentityData>) => {
+      if (wipe.fails) {
+        wipe.fails = false;
+        throw new Error('device copy stayed');
+      }
+      return actual.destroyIdentityData(...args);
+    }),
+  };
+});
 
 describe('ProfileScreen (demo identity)', () => {
   beforeEach(() => {
@@ -99,7 +115,8 @@ describe('ProfileScreen (offline identity)', () => {
     fireEvent.click(await screen.findByTestId('settings-delete-profile'));
     fireEvent.click(await screen.findByTestId('offline-delete-confirm'));
     await screen.findByTestId('screen-login');
-    expect(JSON.parse(localStorage.getItem('munni_offline_profiles') ?? '[]')).toHaveLength(0);
+    // the sign-out removes the page under the confirm sheet: the sign-in screen may stand before the store is gone
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('munni_offline_profiles') ?? '[]')).toHaveLength(0));
     expect(localStorage.getItem('munni_session')).toBeNull();
   }, 15_000);
 });
@@ -110,6 +127,26 @@ describe('ProfileScreen (user identity, scripted server)', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase(USER_TEST_DB);
   });
+
+  it('an account the server deleted whose device copy could not be cleared at once is cleared by the sign-in screen', async () => {
+    renderAppAsUser('/profile', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null }),
+        'DELETE /me': () => ({ deleted: true }),
+      },
+    });
+    wipe.fails = true;
+    fireEvent.click(await screen.findByTestId('settings-delete-account'));
+    fireEvent.change(await screen.findByTestId('delete-account-input'), { target: { value: 'delete' } });
+    fireEvent.click(screen.getByTestId('delete-account-confirm'));
+
+    expect(await screen.findByTestId('screen-login')).toBeTruthy();
+    await waitFor(async () => {
+      const dbs = await indexedDB.databases();
+      expect(dbs.some((d) => d.name === USER_TEST_DB)).toBe(false);
+    });
+    expect(wipe.fails).toBe(false);
+  }, 15_000);
 
   it('loads the server profile, shows the copyable id, and PUTs on save', async () => {
     const puts: unknown[] = [];
@@ -170,9 +207,141 @@ describe('ProfileScreen (user identity, scripted server)', () => {
 
     fireEvent.change(name, { target: { value: 'New Name' } });
     fireEvent.click(screen.getByTestId('profile-save'));
-    await screen.findByText('Saved');
+    await screen.findByText('Saved locally');
+    expect(screen.getByTestId('profile-save-local').textContent).toContain('back online');
+    expect(screen.queryByText('Saved')).toBeNull();
     expect(screen.queryByTestId('profile-save-refused')).toBeNull();
   }, 15_000);
+
+  it('an edit the server did not get stays marked to send, and reopening the profile does not bring the old values back', async () => {
+    const first = renderAppAsUser('/profile', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null, country: 'NL', displayCurrency: null }),
+        'PUT /me': () => new Response(null, { status: 503 }),
+      },
+    });
+    const name = await screen.findByTestId('profile-name');
+    await waitFor(() => expect((name as HTMLInputElement).value).toBe('Server Name'));
+    fireEvent.change(name, { target: { value: 'Train Name' } });
+    fireEvent.click(screen.getByTestId('profile-avatar-cat'));
+    fireEvent.click(screen.getByTestId('profile-save'));
+    await screen.findByText('Saved locally');
+
+    const db = new MunniDB(USER_TEST_DB);
+    expect((await db.meta.get('profilePending'))?.value).toMatchObject({ displayName: 'Train Name', picture: 'cat|#E67E22' });
+    db.close();
+    first.unmount();
+    cleanup();
+
+    renderAppAsUser('/profile', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null, country: 'NL', displayCurrency: null }),
+        'PUT /me': () => new Response(null, { status: 503 }),
+      },
+    });
+    const again = await screen.findByTestId('profile-name');
+    await waitFor(() => expect(screen.getByTestId('profile-copy-id').textContent).toContain('uid-123'));
+    expect((again as HTMLInputElement).value).toBe('Train Name');
+    const reopened = new MunniDB(USER_TEST_DB);
+    expect((await reopened.meta.get('profile'))?.value).toMatchObject({ name: 'Train Name', picture: 'cat|#E67E22' });
+    reopened.close();
+  }, 15_000);
+
+  it('the marked edit is sent again when the connection returns, and the mark goes once the server took it', async () => {
+    const seed = new MunniDB(USER_TEST_DB);
+    await seed.meta.put({ key: 'profile', value: { name: 'Train Name', country: 'NL' } });
+    await seed.meta.put({ key: 'profilePending', value: { displayName: 'Train Name', country: 'NL', displayCurrency: '' } });
+    seed.close();
+    const puts: unknown[] = [];
+    renderAppAsUser('/profile', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null }),
+        'PUT /me': (body) => {
+          puts.push(body);
+          if (puts.length === 1) throw new TypeError('Failed to fetch');
+          return { userId: 'uid-123', displayName: 'Train Name', picture: null, country: 'NL', displayCurrency: null };
+        },
+      },
+    });
+    await waitFor(() => expect(puts).toHaveLength(1));
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(puts).toHaveLength(2));
+    expect(puts[1]).toMatchObject({ displayName: 'Train Name', country: 'NL', displayCurrency: '' });
+    const db = new MunniDB(USER_TEST_DB);
+    await waitFor(async () => expect(await db.meta.get('profilePending')).toBeUndefined());
+    expect((await db.meta.get('profile'))?.value).toMatchObject({ name: 'Train Name' });
+    db.close();
+  }, 15_000);
+
+  it('a marked edit the server refuses is not sent for ever: the mark goes and the device takes what the server has', async () => {
+    const seed = new MunniDB(USER_TEST_DB);
+    await seed.meta.put({ key: 'profile', value: { name: 'Way Too Long Name' } });
+    await seed.meta.put({ key: 'profilePending', value: { displayName: 'Way Too Long Name' } });
+    seed.close();
+    const puts: unknown[] = [];
+    renderAppAsUser('/settings/global', {
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null }),
+        'PUT /me': (body) => {
+          puts.push(body);
+          return new Response(JSON.stringify({ errors: { DisplayName: ['too long'] } }), { status: 400 });
+        },
+      },
+    });
+    const db = new MunniDB(USER_TEST_DB);
+    await waitFor(async () => expect(await db.meta.get('profilePending')).toBeUndefined());
+    await waitFor(async () => expect((await db.meta.get('profile'))?.value).toMatchObject({ name: 'Server Name' }));
+    db.close();
+    window.dispatchEvent(new Event('online'));
+    await waitFor(() => expect(screen.getByTestId('settings-profile-row').textContent).toContain('Server Name'));
+    expect(puts).toHaveLength(1);
+  }, 15_000);
+
+  it('offers a rate to type for a currency the ECB does not publish, and keeps it on the device', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    await db.accounts.put({ id: 'acc-peso', spaceId: 'sp-peso', deleted: 0, name: 'Peso wallet', currency: 'ARS' } as never);
+    db.close();
+    const asked: string[] = [];
+    renderAppAsUser('/profile', {
+      spaces: [{ id: 'sp-peso', name: 'Pesos' }],
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null }),
+        // the server answers without the peso: the ECB publishes none
+        'GET /rates/range': (_body, url) => {
+          asked.push(url.searchParams.get('currencies') ?? '');
+          return { source: 'ECB', base: 'EUR', days: [] };
+        },
+      },
+    });
+
+    const rate = await screen.findByTestId('manual-rate-ARS-EUR');
+    expect(asked[0]).toBe('ARS');
+    expect(screen.getByText(/The ECB publishes no rate/)).toBeTruthy();
+    fireEvent.change(rate, { target: { value: '0,001' } });
+    fireEvent.blur(rate);
+    await waitFor(async () => {
+      const kept = new MunniDB(USER_TEST_DB);
+      const value = (await kept.meta.get('fxManualRates'))?.value;
+      kept.close();
+      expect(value).toEqual({ 'ARS>EUR': 0.001 });
+    });
+  }, 15_000);
+});
+
+describe('saveProfile — a device that cannot keep the edit', () => {
+  it('says it could not be saved and sends nothing', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    const store = {
+      metaGet: vi.fn(async () => undefined),
+      metaPut: vi.fn(async () => {
+        throw new Error('QuotaExceededError');
+      }),
+      metaDelete: vi.fn(async () => undefined),
+    };
+    expect(await saveProfile(store, { displayName: 'New Name' }, { send: true })).toBe('failed');
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe('Avatar — a preset another person wrote', () => {

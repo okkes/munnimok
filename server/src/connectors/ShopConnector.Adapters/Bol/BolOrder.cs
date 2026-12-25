@@ -13,7 +13,8 @@ internal sealed record BolOrder
     /// <summary>Carries a real offset. See <see cref="BolDate"/> for why that is not optional.</summary>
     public required DateTimeOffset PlacedAt { get; init; }
 
-    public required Money Total { get; init; }
+    // null where the order states none and its lines cannot be summed: never a zero
+    public required Money? Total { get; init; }
 
     /// <summary>Lands in the receipt's store_name; null when the order page names none (bol ships many itself).</summary>
     public string? SellerName { get; init; }
@@ -21,6 +22,9 @@ internal sealed record BolOrder
     public ReceiptPayment Payment { get; init; } = ReceiptFactory.Payment();
 
     public IReadOnlyList<ReceiptItem> Items { get; init; } = [];
+
+    /// <summary>Lines the order listed without a name: left out, so no summed total is given.</summary>
+    public int UnreadLines { get; init; }
 
     /// <summary>Verbatim payload, null unless requested: a purchase not held cannot leak</summary>
     public string? Raw { get; init; }
@@ -54,6 +58,10 @@ internal interface IBolOrdersShape
     /// <param name="keepRaw">carry each order's verbatim payload on Raw; off by default</param>
     /// <param name="warn">field errors bol reports beside orders it did deliver (prod, 2026-10-07); null drops them</param>
     IReadOnlyList<BolOrder> Parse(string body, BolOptions options, TimeZoneInfo zone, bool keepRaw = false, Action<string>? warn = null);
+
+    /// <summary>How many orders the page listed, readable or not; null where the shape cannot say. Parse keeps out an order it
+    /// cannot key, and the walk counts the difference.</summary>
+    int? Listed(string body) => null;
 }
 
 internal static class BolShapes
@@ -73,22 +81,6 @@ internal static class BolShapes
 internal static partial class BolDate
 {
     private const string ProviderId = BolAdapter.ProviderId;
-
-    private static readonly Dictionary<string, int> Months = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["januari"] = 1, ["jan"] = 1,
-        ["februari"] = 2, ["feb"] = 2,
-        ["maart"] = 3, ["mrt"] = 3, ["mar"] = 3,
-        ["april"] = 4, ["apr"] = 4,
-        ["mei"] = 5,
-        ["juni"] = 6, ["jun"] = 6,
-        ["juli"] = 7, ["jul"] = 7,
-        ["augustus"] = 8, ["aug"] = 8,
-        ["september"] = 9, ["sep"] = 9, ["sept"] = 9,
-        ["oktober"] = 10, ["okt"] = 10, ["oct"] = 10,
-        ["november"] = 11, ["nov"] = 11,
-        ["december"] = 12, ["dec"] = 12,
-    };
 
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}")]
     private static partial Regex Iso { get; }
@@ -116,7 +108,7 @@ internal static partial class BolDate
         if (Spelled.Match(text) is { Success: true } spelled)
         {
             var name = spelled.Groups["month"].Value;
-            if (!Months.TryGetValue(name, out var month))
+            if (MonthNames.Of(name) is not { } month)
             {
                 throw ConnectorException.ProviderChanged(
                     $"{ProviderId}: {field} names a month this adapter does not know ('{name}')");
@@ -135,7 +127,7 @@ internal static partial class BolDate
                 text, zone, field);
         }
 
-        throw ConnectorException.ProviderChanged($"{ProviderId}: cannot parse {field} from '{raw}'");
+        throw ConnectorException.ProviderChanged($"{ProviderId}: cannot parse {field} from a text shaped '{TextShape.Of(raw)}'");
     }
 
     /// A date with no time becomes local midnight: the hour is not given, and inventing one would be worse.
@@ -144,7 +136,7 @@ internal static partial class BolDate
     {
         if (year < 1000 || month is < 1 or > 12 || day is < 1 or > 31)
         {
-            throw ConnectorException.ProviderChanged($"{ProviderId}: {field} '{text}' is not a real date");
+            throw ConnectorException.ProviderChanged($"{ProviderId}: {field}, a text shaped '{TextShape.Of(text)}', is not a real date");
         }
 
         var (hour, minute, second) = TimeOfDay(text);

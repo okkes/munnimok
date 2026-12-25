@@ -87,7 +87,8 @@ internal static class AgentApiEndpoints
             AgentChallengeRequest request,
             ChallengeService challenges,
             ConnectorDbContext db,
-            CancellationToken ct) => RaiseChallengeAsync(http, jobId, request, challenges, db, ct));
+            IOptions<ConnectorOptions> options,
+            CancellationToken ct) => RaiseChallengeAsync(http, jobId, request, challenges, db, options, ct));
 
         agents.MapGet("/jobs/{jobId}/answer", (
             HttpContext http,
@@ -266,10 +267,16 @@ internal static class AgentApiEndpoints
             db.ChangeTracker.Clear();
             await signals.WaitAsync(ConnectorSignals.Queue,
                 remaining < TimeSpan.FromSeconds(2) ? remaining : TimeSpan.FromSeconds(2), ct);
+
+            // the row this poll began with may have been revoked or released meanwhile: the poll ends with it
+            if (!await StillServesAsync(db, agent, ct)) break;
         }
 
         return Results.NoContent();
     }
+
+    private static Task<bool> StillServesAsync(ConnectorDbContext db, AgentRow agent, CancellationToken ct) =>
+        db.Agents.AsNoTracking().AnyAsync(a => a.Id == agent.Id && !a.Revoked && a.OwnerSubject == agent.OwnerSubject, ct);
 
     private static async Task<ConnectorJsonResult<RenewResponse>> RenewAsync(
         HttpContext http,
@@ -305,6 +312,7 @@ internal static class AgentApiEndpoints
         AgentChallengeRequest request,
         ChallengeService challenges,
         ConnectorDbContext db,
+        IOptions<ConnectorOptions> options,
         CancellationToken ct)
     {
         var agent = http.RequireAgent();
@@ -325,7 +333,7 @@ internal static class AgentApiEndpoints
                 Url = request.Url,
                 ReturnPattern = request.ReturnPattern,
             },
-            Image = DecodeImage(request.ImageBase64),
+            Image = DecodeImage(request.ImageBase64, options.Value.MaxArtifactBytes),
         }, ct);
 
         return ConnectorResults.Json(new RaiseChallengeResponse { ChallengeId = row.Id });
@@ -369,6 +377,7 @@ internal static class AgentApiEndpoints
     {
         var agent = http.RequireAgent();
         await RequireLeasedAsync(db, jobId, agent.Id, ct);
+        if (!await traces.WantsAsync(jobId, ct)) return ConnectorResults.Json(new TraceAckResponse { Entries = 0, Bytes = 0 });
 
         var max = options.Value.MaxTraceBytes;
         var raw = await ReadBoundedAsync(http.Request, max, ct);
@@ -484,9 +493,17 @@ internal static class AgentApiEndpoints
         if (!leased) throw ConnectorException.Unsupported($"job '{jobId}' is not leased to this agent");
     }
 
-    private static byte[]? DecodeImage(string? base64)
+    // the picture sits on the challenge row and goes out on the person's every poll: held to a failure screenshot's size
+    private static byte[]? DecodeImage(string? base64, int maxBytes)
     {
         if (string.IsNullOrWhiteSpace(base64)) return null;
+
+        // measured before decoding, so an oversized post is refused without holding its bytes
+        var padding = base64.Length - base64.TrimEnd('=').Length;
+        if ((long)base64.Length / 4 * 3 - padding > maxBytes)
+        {
+            throw ConnectorException.InvalidRequest($"image_base64 is larger than {maxBytes} bytes");
+        }
 
         try
         {

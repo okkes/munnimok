@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { linkEntry } from '@/application/entryLink';
 import { localToday } from '@/application/recurring';
 import { DexieBackend } from '@/db/backend';
@@ -74,6 +74,44 @@ describe('your entry on the transaction page', () => {
     await waitFor(async () => expect(await entryRow()).toMatchObject({ bankTxId: null, noBankTxIds: ['dm102'], catId: 'coffee' }));
   }, 20_000);
 
+  it('picking another bank row moves the link whole: the new link failing leaves the old one standing', async () => {
+    await seed(true);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-other'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'bank-other', {
+      accountId: 'demo_main', date: localToday(), amountCents: -420, currency: 'EUR', merchant: 'COFFEE BAR', catId: 'uncategorized', needsReview: 0,
+    });
+    db.close();
+    renderApp('/transactions/dm102');
+    await screen.findByTestId('tx-entry', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('tx-entry-pick'));
+    const other = (await screen.findByTestId('tx-entry-candidate-bank-other', {}, { timeout: 5000 })).querySelector('button')!;
+
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if ((args[3] as { bankTxId?: string }).bankTxId !== 'bank-other') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    const check = new MunniDB('munni_demo');
+    try {
+      fireEvent.click(other);
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the link's
+      await check.transaction('rw', check.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+      check.close();
+    }
+    expect(await entryRow()).toMatchObject({ bankTxId: 'dm102' });
+    // said on the entry's card; a second pick moves the link and the line goes
+    expect((await screen.findByTestId('tx-entry-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    fireEvent.click(screen.getByTestId('tx-entry-pick'));
+    fireEvent.click((await screen.findByTestId('tx-entry-candidate-bank-other', {}, { timeout: 5000 })).querySelector('button')!);
+    await waitFor(async () => expect(await entryRow()).toMatchObject({ bankTxId: 'bank-other' }), { timeout: 8000 });
+  }, 20_000);
+
   it('linked without asking, the row comes back in the review and says so — taken apart on the spot', async () => {
     await seed('auto');
     renderApp('/review');
@@ -82,6 +120,31 @@ describe('your entry on the transaction page', () => {
     fireEvent.click(screen.getByTestId('review-entry-unlink'));
     await waitFor(async () => expect((await entryRow())?.bankTxId).toBeNull(), { timeout: 5000 });
     await waitFor(() => expect(screen.queryByTestId('review-entry-row')).toBeNull(), { timeout: 5000 });
+  }, 25_000);
+
+  it('taking it apart in the review failing says so on the card and leaves the link standing', async () => {
+    await seed('auto');
+    renderApp('/review');
+    await screen.findByTestId('review-entry-row', {}, { timeout: 8000 });
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if ((args[3] as { bankTxId?: string | null }).bankTxId !== null) return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('review-entry-unlink'));
+      expect((await screen.findByTestId('review-entry-failed', {}, { timeout: 8000 })).textContent).toBe('Not saved: nothing was changed. Try again.');
+    } finally {
+      failing.mockRestore();
+    }
+    expect(refused).toBe(1);
+    expect(await entryRow()).toMatchObject({ bankTxId: 'dm102' });
+    // a second tap takes the pair apart and the line goes with the row
+    fireEvent.click(screen.getByTestId('review-entry-unlink'));
+    await waitFor(async () => expect((await entryRow())?.bankTxId).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByTestId('review-entry-failed')).toBeNull(), { timeout: 5000 });
   }, 25_000);
 
   it('in a list the linked row wears a link mark and the entry stays behind it', async () => {

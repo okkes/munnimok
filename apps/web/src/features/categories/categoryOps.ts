@@ -28,11 +28,6 @@ export interface PendingCommit {
   commit: () => Promise<void>;
 }
 
-/** a custom category belongs to the space it was created in (#387): only that space's transactions can reference it */
-async function visibleSpaceIds(_store: StorageBackend, row: CategoryRow): Promise<string[]> {
-  return [row.spaceId];
-}
-
 /** #389: sub-categories under one main must not share an icon — the icon is the row's face in every list */
 export const iconConflict = (
   candidate: { icon: string; parentId?: string; selfId?: string },
@@ -194,7 +189,8 @@ export function copyFaces(groups: readonly CopyGroup[], wornUnder: (mainId: stri
   return faces;
 }
 
-// own rows and attached feeds, with the view's DERIVED types (a category conflict is view-level; nothing stores a type)
+// own rows and attached feeds, with the view's DERIVED types (a category conflict is view-level; nothing stores a type);
+// a custom category belongs to the space it was created in (#387), so only that space's rows can reference it
 async function txsInSpaces(store: StorageBackend, spaceIds: string[]): Promise<SpaceTx[]> {
   const out: SpaceTx[] = [];
   for (const spaceId of spaceIds) out.push(...(await historyTransactions(store, spaceId)));
@@ -264,7 +260,7 @@ export async function prepareCategoryEdit(
   row: CategoryRow,
   changes: CategoryChanges,
 ): Promise<PendingCommit> {
-  const txs = await txsInSpaces(store, await visibleSpaceIds(store, row));
+  const txs = await txsInSpaces(store, [row.spaceId]);
   const subs = row.isParent === 1 ? await subsOf(store, row) : [];
   const subtree = new Set([row.id, ...subs.map((s) => s.id)]);
 
@@ -275,37 +271,40 @@ export async function prepareCategoryEdit(
 
   return {
     affected: impact.affected,
-    commit: async () => {
-      if (impact.detachIds.size > 0) await detachAll(repo, impact.affected, impact.detachIds);
-      const patch: Partial<CategoryRow> = { ...changes };
-      // #244: a moved sub follows its NEW parent's nature: type and direction both re-derive
-      if (impact.movedType) {
-        patch.txType = impact.movedType;
-        patch.direction = directionForType(impact.movedType);
-      }
-      await repo.upsert('category', row.spaceId, row.id, patch);
-      // keep stored txType on subs consistent with the parent
-      if (row.isParent === 1 && changes.txType && changes.txType !== row.txType) {
-        for (const sub of subs) {
-          await repo.upsert('category', sub.spaceId, sub.id, { txType: changes.txType });
+    commit: () =>
+      repo.atomic(async (tx) => {
+        if (impact.detachIds.size > 0) await detachAll(tx, impact.affected, impact.detachIds);
+        const patch: Partial<CategoryRow> = { ...changes };
+        // #244: a moved sub follows its NEW parent's nature: type and direction both re-derive
+        if (impact.movedType) {
+          patch.txType = impact.movedType;
+          patch.direction = directionForType(impact.movedType);
         }
-      }
-    },
+        await tx.upsert('category', row.spaceId, row.id, patch);
+        // keep stored txType on subs consistent with the parent
+        if (row.isParent === 1 && changes.txType && changes.txType !== row.txType) {
+          for (const sub of subs) {
+            await tx.upsert('category', sub.spaceId, sub.id, { txType: changes.txType });
+          }
+        }
+      }),
   };
 }
 
 export async function prepareCategoryDelete(store: StorageBackend, repo: Repo, row: CategoryRow): Promise<PendingCommit> {
   const subs = row.isParent === 1 ? await subsOf(store, row) : [];
   const subtree = new Set([row.id, ...subs.map((s) => s.id)]);
-  const txs = await txsInSpaces(store, await visibleSpaceIds(store, row));
+  const txs = await txsInSpaces(store, [row.spaceId]);
   const affected = affectedByDelete(txs, subtree);
   return {
     affected,
-    commit: async () => {
-      await detachAll(repo, affected, subtree);
-      for (const sub of subs) await repo.remove('category', sub.spaceId, sub.id);
-      await repo.remove('category', row.spaceId, row.id);
-    },
+    // the rows let go of the category and the category goes as one set: never a category half detached
+    commit: () =>
+      repo.atomic(async (tx) => {
+        await detachAll(tx, affected, subtree);
+        for (const sub of subs) await tx.remove('category', sub.spaceId, sub.id);
+        await tx.remove('category', row.spaceId, row.id);
+      }),
   };
 }
 

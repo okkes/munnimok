@@ -10,6 +10,7 @@ import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 import { impactLine, useFeedSharing } from './FeedSharing';
+import { ReceiptsChoice } from './EndedConnections';
 import { kindIcon } from './logos';
 import type { ProviderKind } from './types';
 
@@ -34,6 +35,9 @@ export function ConnectionSheet({
   const [name, setName] = useState(view.meta.displayName);
   const [iconOpen, setIconOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // #795: a shop's receipts stay unless the person picks otherwise
+  const choosesReceipts = (kind ?? view.meta.kind ?? 'store') === 'store';
+  const [keepReceipts, setKeepReceipts] = useState(true);
   // #648: the connection's receipts go with it, off every transaction they are on — said before it happens
   const [impact, setImpact] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -49,13 +53,14 @@ export function ConnectionSheet({
 
   const askRemove = async () => {
     setImpact(await ops.paymentsOn(view.meta.id));
+    setKeepReceipts(true);
     setConfirmRemove(true);
   };
 
   const remove = async () => {
     setBusy(true);
     try {
-      await ops.remove(view.meta.id);
+      await ops.remove(view.meta.id, { keepReceipts: choosesReceipts && keepReceipts });
       onClose();
     } finally {
       setBusy(false);
@@ -151,10 +156,12 @@ export function ConnectionSheet({
       open={confirmRemove}
       onOpenChange={setConfirmRemove}
       title={t('conn.remove')}
-      body={`${t('conn.removeNote')} ${impactLine(impact, t)}`.trim()}
+      body={choosesReceipts && keepReceipts ? t('conn.removeKeepNote') : `${t('conn.removeNote')} ${impactLine(impact, t)}`.trim()}
       onConfirm={() => void remove()}
       testId="conn-remove"
-    />
+    >
+      {choosesReceipts && <ReceiptsChoice keep={keepReceipts} onChange={setKeepReceipts} />}
+    </DangerConfirmSheet>
     <BrandIconPicker
       open={iconOpen}
       onOpenChange={setIconOpen}

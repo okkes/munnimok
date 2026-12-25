@@ -131,7 +131,7 @@ public abstract class OpenBankingAdapter : IProviderAdapter, ILookupProvider
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(request);
         var consent = ConsentMaterial.From(ctx.Material, PartyId);
-        var today = DateOnly.FromDateTime(Time.GetUtcNow().UtcDateTime);
+        var today = DutchClock.Today(Time);
         ctx.Progress(JobStep.OpeningProvider);
         // the party budgets each endpoint per account per day: a pass reads the balance once, with the accounts resource
         var balances = request.ResourceId == BankResources.Accounts && request.Until is null;

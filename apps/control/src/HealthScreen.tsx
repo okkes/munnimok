@@ -38,7 +38,7 @@ export function HealthScreen({ platform, failed, asking, onRefresh }: Readonly<H
       )}
       {!platform && !failed && <p className="muted">Asking every service of every environment…</p>}
 
-      {platform && platform.environments.length === 0 && (
+      {platform?.environments.length === 0 && (
         <section className="card" data-testid="health-none">
           <p className="hint">This cockpit&apos;s API was deployed without the list of environments. Deploy its environment once more.</p>
         </section>

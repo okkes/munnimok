@@ -36,6 +36,7 @@ import {
 import type { FieldProblem, FormField } from './manifestForm';
 import { pendingFromView, pendingStateOf, usePendingLogins } from './pendingLogins';
 import { sameBankConnections } from './sameBank';
+import { draftKeyOf, forgetTypedValues, keepTypedValues, typedValues } from './typedDrafts';
 import type { AgentView, ErrorEnvelope, ProviderManifest, SessionView } from './types';
 
 // closing the sheet DETACHES: the session keeps running on the platform, the hub lists it as pending (`resume`)
@@ -63,14 +64,6 @@ export interface ResumeLogin {
 const POLL_MS = 2_500;
 const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4';
 
-// typed values live for this page load only and are never stored (a password is in them); dropped when a sign-in lands
-// keyed by the connection signing in again, else by the party
-const typedDrafts = new Map<string, Record<string, string>>();
-const draftKeyOf = (reconnectId: string | null, provider: string): string => reconnectId ?? provider;
-
-export const forgetTypedValues = (reconnectId: string | null, provider: string): void => {
-  typedDrafts.delete(draftKeyOf(reconnectId, provider));
-};
 
 type ReportState = 'pending' | 'ask' | 'yes' | 'no';
 const answerOf = (report: ReportState): 'yes' | 'no' | null => (report === 'yes' || report === 'no' ? report : null);
@@ -162,7 +155,7 @@ export function ConnectFlowSheet({
   useEffect(() => {
     if (!open) return;
     setStepIndex(0);
-    setValues(typedDrafts.get(draftKey) ?? {});
+    setValues(typedValues(draftKey));
     setAttempted(false);
     setBusy(false);
     setAgents(null);
@@ -276,7 +269,7 @@ export function ConnectFlowSheet({
     if (landed.current === full.sessionId) return;
     landed.current = full.sessionId;
     pending.remove(id);
-    typedDrafts.delete(draftKey);
+    forgetTypedValues(reconnectId, manifest?.id ?? '');
     if (!letGo(id)) setPhase({ kind: 'done' });
     onDone(result, reconnect);
   };
@@ -504,7 +497,7 @@ export function ConnectFlowSheet({
     // remembered as typed: a refusal or a close must not empty the form
     const set = (v: string) => {
       const next = { ...values, [field.key]: v };
-      typedDrafts.set(draftKey, next);
+      keepTypedValues(draftKey, next);
       setValues(next);
     };
     // a lookup (search box + button list) must not sit in a <label>: Safari re-dispatches a tap on any descendant to the first

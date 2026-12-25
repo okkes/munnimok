@@ -145,6 +145,12 @@ public sealed class EnableBankingAdapterTests
         var noCode = await Assert.ThrowsAsync<ConnectorException>(() => Adapter().LoginAsync(Login(Wire(), _ => $"{ReturnUrl}?state=x"), CancellationToken.None));
         Assert.Equal(ErrorCode.InvalidRequest, noCode.Code);   // the state names another consent
 
+        // a code that comes back without the state naming this consent is never exchanged
+        var stateless = Wire();
+        var unnamed = await Assert.ThrowsAsync<ConnectorException>(() => Adapter().LoginAsync(Login(stateless, _ => $"{ReturnUrl}?code=abc123"), CancellationToken.None));
+        Assert.Equal(ErrorCode.InvalidRequest, unnamed.Code);
+        Assert.DoesNotContain(stateless.Requests, r => r.Path == "/sessions");
+
         var spent = Wire(req => req.Path == "/sessions" ? Stub.Status(HttpStatusCode.BadRequest, """{"error":"ALREADY_AUTHORIZED"}""") : null);
         var used = await Assert.ThrowsAsync<ConnectorException>(() => Adapter().LoginAsync(Login(spent), CancellationToken.None));
         Assert.Equal(ErrorCode.ChallengeExpired, used.Code);
@@ -178,6 +184,46 @@ public sealed class EnableBankingAdapterTests
         Assert.Equal("Jumbo", debit.Counterparty?.Name);
         Assert.Equal("Boodschappen week 38", debit.Description);
         Assert.Empty(ctx.Quotas);   // this aggregator publishes no budget
+    }
+
+    // two same-day coffees with nothing to tell them apart, one per page: hashed facts alone gave both one reference
+    [Fact]
+    public async Task Identical_rows_without_a_bank_reference_stay_apart_across_pages_and_say_their_reference_is_derived()
+    {
+        const string coffee = """{"entry_reference":null,"transaction_amount":{"amount":"3.50","currency":"EUR"},"credit_debit_indicator":"DBIT","status":"BOOK","booking_date":"2026-09-20","creditor":{"name":"Cafe"},"remittance_information":["koffie"]}""";
+        const string stated = """{"entry_reference":"ref-9","transaction_amount":{"amount":"3.50","currency":"EUR"},"credit_debit_indicator":"DBIT","status":"BOOK","booking_date":"2026-09-20","creditor":{"name":"Cafe"},"remittance_information":["koffie"]}""";
+        var wire = Wire(req => req.Path != "/accounts/u1/transactions"
+            ? null
+            : req.Query.Contains("continuation_key", StringComparison.Ordinal)
+                ? Stub.Json($$"""{"transactions":[{{coffee}}],"continuation_key":null}""")
+                : Stub.Json($$"""{"transactions":[{{coffee}},{{stated}}],"continuation_key":"p2"}"""));
+        using var ctx = new FakeJobContext(wire) { Material = Consent() };
+
+        var rows = (await Adapter().FetchAsync(ctx, new ResourceRequest { ResourceId = "transactions", Since = new DateOnly(2026, 9, 10) }, CancellationToken.None)).Transactions;
+
+        Assert.Equal(3, rows.Count);
+        var derived = rows.Where(t => t.ExternalId != "ref-9").ToList();
+        Assert.Equal(2, derived.Select(t => t.ExternalId).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(derived, t => Assert.True(t.IdIsDerived));
+        Assert.False(rows.Single(t => t.ExternalId == "ref-9").IdIsDerived);
+        // the first keeps the reference it was stored under, so rows already imported do not move
+        Assert.Equal("eb:fe78bf9733c46706ade3e45e", derived[0].ExternalId);
+        Assert.StartsWith(derived[0].ExternalId, derived[1].ExternalId, StringComparison.Ordinal);
+    }
+
+    // a pending row listed first must not push a booked row of the same facts off the reference it is stored under
+    [Fact]
+    public async Task A_pending_row_does_not_renumber_a_booked_row_with_the_same_facts()
+    {
+        const string facts = """ "transaction_amount":{"amount":"3.50","currency":"EUR"},"credit_debit_indicator":"DBIT","booking_date":"2026-09-20","creditor":{"name":"Cafe"},"remittance_information":["koffie"]""";
+        var wire = Wire(req => req.Path != "/accounts/u1/transactions"
+            ? null
+            : Stub.Json($$"""{"transactions":[{"status":"PDNG",{{facts}}},{"status":"BOOK",{{facts}}}],"continuation_key":null}"""));
+        using var ctx = new FakeJobContext(wire) { Material = Consent() };
+
+        var rows = (await Adapter().FetchAsync(ctx, new ResourceRequest { ResourceId = "transactions", Since = new DateOnly(2026, 9, 10) }, CancellationToken.None)).Transactions;
+
+        Assert.Equal(["pending:eb:fe78bf9733c46706ade3e45e", "eb:fe78bf9733c46706ade3e45e"], rows.Select(t => t.ExternalId).Order(StringComparer.Ordinal).Reverse());
     }
 
     [Fact]
@@ -329,6 +375,41 @@ public sealed class EnableBankingAdapterTests
         var expired = await Assert.ThrowsAsync<ConnectorException>(() => Adapter().FetchAsync(ctx2, new ResourceRequest { ResourceId = "accounts" }, CancellationToken.None));
         Assert.Equal(ErrorCode.ConsentExpired, expired.Code);
         Assert.Contains("session expired", expired.Detail);
+    }
+
+    [Theory]
+    [InlineData("transactions", """{"continuation_key":null}""")]
+    [InlineData("transactions", """{"transactions":[{"entry_reference":"r1","credit_debit_indicator":"CRDT","booking_date":"2026-09-20"}]}""")]
+    [InlineData("transactions", """{"transactions":[{"entry_reference":"r1","transaction_amount":{"amount":"1.00"},"booking_date":"2026-09-20"}]}""")]
+    [InlineData("transactions", "<html><body>Please wait</body></html>")]
+    [InlineData("accounts", """{"balances":null}""")]
+    [InlineData("accounts", """{"balances":[{"balance_type":"CLBD"}]}""")]
+    [InlineData("accounts", "<html><body>Please wait</body></html>")]
+    public async Task An_answer_in_another_shape_is_a_change_at_the_party_not_a_failure_to_retry(string resource, string body)
+    {
+        var path = resource == "transactions" ? "/accounts/u1/transactions" : "/accounts/u1/balances";
+        var changed = Wire(req => req.Path == path ? Stub.Json(body) : null);
+        using var ctx = new FakeJobContext(changed) { Material = Consent() };
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(() =>
+            Adapter().FetchAsync(ctx, new ResourceRequest { ResourceId = resource, Since = new DateOnly(2026, 9, 10) }, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
+    // the operator's key, not the party: nothing was sent, and no answer from the party can mend it
+    [Fact]
+    public async Task An_application_key_that_cannot_be_read_says_so_before_anything_is_sent()
+    {
+        var wire = Wire();
+        var adapter = new EnableBankingAdapter(Options with { PrivateKeyPem = "-----BEGIN PRIVATE KEY-----\\nnot-a-key\\n-----END PRIVATE KEY-----" }, new FixedTime(Now));
+        using var ctx = new FakeJobContext(wire) { Material = Consent() };
+
+        var error = await Assert.ThrowsAsync<ConnectorException>(() =>
+            adapter.FetchAsync(ctx, new ResourceRequest { ResourceId = "accounts" }, CancellationToken.None));
+
+        Assert.Equal(ErrorCode.ProviderUnavailable, error.Code);
+        Assert.Empty(wire.Requests);
     }
 
     private static byte[] Base64Url(string text)

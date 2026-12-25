@@ -5,12 +5,15 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
-import { eventTotals } from '@/domain/events';
+import { OWN_CURRENCY, eventTotals } from '@/domain/events';
 import { mirroredSubjectId, planId, unplannedKey } from '@/domain/planning';
 import type { SubjectView } from '@/domain/planning';
 import { reimbSettleFields } from '@/domain/reimbursement';
 import { availabilityByCat, buildPlanning, loadPlanningData, segmentsOf, sortSubjects } from './planningModel';
 import { saveEvent } from '@/application/eventStore';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
+
+const LENS = { currency: 'EUR', book: NO_RATES };
 
 const SPACE = 's1';
 const TODAY = '2026-03-15';
@@ -66,7 +69,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('plan', SPACE, april, { kind: 'actual', periodStart: '2026-04-01' });
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(april, 'recurring', 'rent'), { planId: april, segment: 'recurring', order: 0, name: 'Rent', sourceId: 'rent', fundedCents: 50_000 });
 
-    const model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.poolCents).toBe(205_000);
     expect(model.plan?.id).toBe(march);
     // what March started with: the balance plus what it spent — groceries 11k and the rent 100k; the subjects hold
@@ -89,6 +92,30 @@ describe('planning model (#128)', () => {
     expect(model.heldBySegment.get('recurring')).toBe(0);
     expect(model.aheadFundedCents).toBe(50_000);
     expect(model.estimate(new Set(['groceries'])).lastCents).toBe(9_000);
+    // every amount in the space's own currency: nothing worked out, nothing left out
+    expect(model.pool).toEqual({ cents: 205_000, estimated: false, notCounted: 0 });
+    expect(model.moneyOf(model.plan!)).toEqual({ estimated: false, spentEstimated: false, notCounted: 0 });
+  });
+
+  it('a dollar account in a euro plan’s pool counts at the newest rate and its figures say so; without a rate it is left out and counted', async () => {
+    const { store, repo } = await fixture();
+    stores.push(store);
+    await repo.upsert('account', SPACE, 'usd', { name: 'Dollars', type: 'checking', currency: 'USD', balanceCents: 125_00, source: 'manual' });
+    await repo.upsert('transaction', SPACE, 'u1', { accountId: 'usd', date: '2026-03-12', amountCents: -25_00, currency: 'USD', merchant: 'x', catId: 'coffee', needsReview: 0 });
+    await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
+    const data = await loadPlanningData(store, SPACE);
+
+    const rated = buildPlanning(data, { currency: 'EUR', book: datedBook({ '2026-03-01': { USD: 1.25 } }) }, TODAY);
+    expect(rated.poolCents).toBe(205_000 + 100_00);
+    // the coffee in dollars is 20 euro of what March started with
+    expect(rated.startedWithOf(rated.plan!)).toBe(205_000 + 100_00 + 11_000 + 100_000 + 20_00);
+    expect(rated.moneyOf(rated.plan!)).toEqual({ estimated: true, spentEstimated: true, notCounted: 0 });
+
+    const unrated = buildPlanning(data, LENS, TODAY);
+    expect(unrated.poolCents).toBe(205_000);
+    expect(unrated.startedWithOf(unrated.plan!)).toBe(205_000 + 11_000 + 100_000);
+    // the account and its payment, each left out once
+    expect(unrated.moneyOf(unrated.plan!)).toEqual({ estimated: false, spentEstimated: false, notCounted: 2 });
   });
 
   it('#455: what a cashed-out goal bought sits under the goal — no Unplanned row, no part of what the period started with', async () => {
@@ -99,13 +126,13 @@ describe('planning model (#128)', () => {
     await repo.upsert('account', SPACE, 'save', { name: 'Savings', type: 'savings', currency: 'EUR', balanceCents: 0, source: 'manual' });
     await repo.upsert('transaction', SPACE, 'out', { accountId: 'save', date: '2026-03-04', amountCents: -100_000, currency: 'EUR', merchant: 'To main', catId: 'savingWithdraw', linkedAccountId: 'main', needsReview: 0 });
     await repo.upsert('goal', SPACE, 'bike', { name: 'Bike', targetCents: 100_000, allocatedCents: 0, archived: 1, cashOut: { date: '2026-03-05', txIds: ['out'], purchaseTxIds: ['c1'] } });
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.unplannedOf(model.plan!)).toEqual([]);
     expect(model.goalPurchasesOf(model.plan!).map((p) => [p.goal.name, p.cents])).toEqual([['Bike', 100_000]]);
     expect(model.startedWithOf(model.plan!)).toBe(150_000);
     expect(model.toAllocateOf(model.plan!)).toBe(150_000);
     await repo.upsert('goal', SPACE, 'bike', { archived: 0, cashOut: null });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.goalPurchasesOf(model.plan!)).toEqual([]);
     expect(model.unplannedOf(model.plan!).map((m) => m.cents)).toEqual([100_000]);
   });
@@ -114,7 +141,7 @@ describe('planning model (#128)', () => {
     const { store, repo } = await bareFixture();
     stores.push(store);
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.poolCents).toBe(150_000);
     expect(model.unplannedOf(model.plan!).map((m) => m.cents)).toEqual([100_000]);
     expect(model.startedWithOf(model.plan!)).toBe(250_000);
@@ -124,22 +151,22 @@ describe('planning model (#128)', () => {
     await repo.upsert('account', SPACE, 'main', { balanceCents: 135_000 });
     await tx(repo, 'g1', '2026-03-06', -15_000, 'groceries');
     await repo.upsert('planSubject', SPACE, 'gro', { planId: march, segment: 'expenses', order: 0, name: 'Groceries', catIds: ['groceries'], targetCents: 15_000, fundedCents: 10_000 });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.startedWithOf(model.plan!)).toBe(250_000);
     expect(model.toAllocateOf(model.plan!)).toBe(240_000);
     expect(model.viewsOf(model.plan!)[0].status).toBe('overspent');
     await repo.upsert('planSubject', SPACE, 'gro', { fundedCents: 15_000 });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.toAllocateOf(model.plan!)).toBe(235_000);
     const sandbox = planId(SPACE, 'sandbox', '2026-03-01');
     await repo.upsert('plan', SPACE, sandbox, { kind: 'sandbox', periodStart: '2026-03-01' });
     await repo.upsert('planSubject', SPACE, 'gro-sb', { planId: sandbox, segment: 'expenses', order: 0, name: 'Groceries', catIds: ['groceries'], targetCents: 15_000, fundedCents: 15_000 });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.toAllocateOf(model.sandbox!)).toBe(235_000);
 
     await repo.upsert('plan', SPACE, april, { kind: 'actual', periodStart: '2026-04-01' });
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(april, 'recurring', 'rent'), { planId: april, segment: 'recurring', order: 0, name: 'Rent', sourceId: 'rent', fundedCents: 50_000 });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.toAllocateOf(model.plan!)).toBe(185_000);
     expect(model.startedWithOf(model.ahead[0].plan)).toBe(135_000);
     expect(model.toAllocateOf(model.ahead[0].plan)).toBe(135_000 - 50_000);
@@ -158,7 +185,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('goalContribution', SPACE, 'c1', { goalId: 'trip', amountCents: 10_000, date: '2026-03-12' });
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
 
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.unplannedOf(model.plan!).map((r) => [r.kind, r.cents])).toEqual([
       ['recurring', 100_000],
       ['debt', 25_000],
@@ -170,7 +197,7 @@ describe('planning model (#128)', () => {
     expect(model.toAllocateOf(model.plan!)).toBe(started);
 
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'recurring', 'rent'), { planId: march, segment: 'recurring', order: 0, name: 'Rent', sourceId: 'rent', fundedCents: 0 });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.unplannedOf(model.plan!).map((r) => r.kind)).toEqual(['debt', 'category', 'goal']);
     expect(model.viewsOf(model.plan!)[0].realizedCents).toBe(100_000);
     expect(model.startedWithOf(model.plan!)).toBe(started);
@@ -178,11 +205,11 @@ describe('planning model (#128)', () => {
 
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'debts', 'loan'), { planId: march, segment: 'debts', order: 0, name: 'Car loan', sourceId: 'loan', fundedCents: 0 });
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'goals', 'trip'), { planId: march, segment: 'goals', order: 0, name: 'Trip', sourceId: 'trip', fundedCents: 0 });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.unplannedOf(model.plan!).map((r) => r.kind)).toEqual(['category']);
     expect(model.startedWithOf(model.plan!)).toBe(started);
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'recurring', 'rent'), { fundedCents: 100_000 });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.startedWithOf(model.plan!)).toBe(started);
     expect(model.toAllocateOf(model.plan!)).toBe(started - 100_000);
   });
@@ -196,14 +223,14 @@ describe('planning model (#128)', () => {
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
     const subjectId = mirroredSubjectId(march, 'debts', 'loan1');
     await repo.upsert('planSubject', SPACE, subjectId, { planId: march, segment: 'debts', order: 0, name: 'ING Loan 1', sourceId: 'loan1', fundedCents: 44_194 });
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.viewsOf(model.plan!)[0].realizedCents).toBe(44_194);
     const withSubject = model.startedWithOf(model.plan!);
     expect(withSubject).toBe(205_000 + 11_000 + 100_000 + 44_194);
 
     await repo.upsert('planSubject', SPACE, subjectId, { fundedCents: 0 });
     await repo.remove('planSubject', SPACE, subjectId);
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'debt')).toMatchObject({ sourceId: 'loan1', name: 'ING Loan 1', cents: 44_194 });
     expect(model.startedWithOf(model.plan!)).toBe(withSubject);
   });
@@ -215,7 +242,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
     await repo.upsert('planSubject', SPACE, 'cons', { planId: march, segment: 'expenses', order: 0, name: 'Consumption', catIds: ['grocery'], targetCents: 11_000, fundedCents: 0 });
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'budgets', 'food'), { planId: march, segment: 'budgets', order: 0, name: 'Food', sourceId: 'food', fundedCents: 0 });
-    const model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const views = new Map(model.viewsOf(model.plan!).map((v) => [v.subject.name, v]));
     expect(views.get('Consumption')).toMatchObject({ realizedCents: 11_000, overlaps: [] });
     expect(views.get('Food')?.realizedCents).toBe(0);
@@ -231,18 +258,37 @@ describe('planning model (#128)', () => {
     await repo.upsert('transaction', SPACE, 'deposit', { accountId: 'main', date: '2026-03-12', amountCents: -9_000, currency: 'EUR', merchant: 'Hotel', catId: 'groceries', eventId: 'trip', needsReview: 0 });
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
     await repo.upsert('planSubject', SPACE, 'gro', { planId: march, segment: 'expenses', order: 0, name: 'Groceries', catIds: ['groceries'], targetCents: 15_000, fundedCents: 0 });
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.viewsOf(model.plan!)[0].realizedCents).toBe(11_000);
     expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'event')).toMatchObject({ sourceId: 'trip', cents: 9_000 });
     const started = model.startedWithOf(model.plan!);
 
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'events', 'trip'), { planId: march, segment: 'events', order: 0, name: 'Trip', sourceId: 'trip', fundedCents: 0 });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const trip = model.viewsOf(model.plan!).find((v) => v.subject.segment === 'events')!;
     // March, April, May: the €600 estimate a third at a time
     expect(trip).toMatchObject({ realizedCents: 9_000, targetCents: 20_000, dueThisPeriod: false });
     expect(model.unplannedOf(model.plan!).some((r) => r.kind === 'event')).toBe(false);
     expect(model.startedWithOf(model.plan!)).toBe(started);
+  });
+
+  it('an earlier payment on a planned event that has no exchange rate is told in the plan’s note', async () => {
+    const { store, repo } = await fixture();
+    stores.push(store);
+    await saveEvent(repo, SPACE, 'trip', { name: 'Trip', from: '2026-05-10', to: '2026-05-14', budgetCents: 60_000 });
+    await repo.upsert('account', SPACE, 'usd', { name: 'Dollars', type: 'checking', currency: 'USD', balanceCents: 500_00, source: 'manual' });
+    await repo.upsert('transaction', SPACE, 'flight', { accountId: 'usd', date: '2026-02-12', amountCents: -125_00, currency: 'USD', merchant: 'Airline', catId: 'groceries', eventId: 'trip', needsReview: 0 });
+    await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
+    // the event is no part of the plan yet: what it cost before is no figure of this plan, only the dollar account is left out
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
+    expect(model.moneyOf(model.plan!).notCounted).toBe(1);
+
+    await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'events', 'trip'), { planId: march, segment: 'events', order: 0, name: 'Trip', sourceId: 'trip', fundedCents: 0 });
+    const data = await loadPlanningData(store, SPACE);
+    model = buildPlanning(data, LENS, TODAY);
+    expect(model.moneyOf(model.plan!).notCounted).toBe(2);
+    const rated = buildPlanning(data, { currency: 'EUR', book: datedBook({ '2026-02-01': { USD: 1.25 } }) }, TODAY);
+    expect(rated.moneyOf(rated.plan!).notCounted).toBe(0);
   });
 
   it('a dated goal that is given exactly what the plan set aside for it reads funded, not past its target (#517)', async () => {
@@ -253,11 +299,11 @@ describe('planning model (#128)', () => {
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'goals', 'car'), { planId: march, segment: 'goals', order: 0, name: 'Car', sourceId: 'car', fundedCents: 30_000 });
     await repo.upsert('goalContribution', SPACE, 'c1', { goalId: 'car', amountCents: 30_000, date: '2026-03-10' });
-    const model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.viewsOf(model.plan!)[0]).toMatchObject({ targetCents: 30_000, fundedCents: 30_000, realizedCents: 30_000, status: 'funded' });
     await repo.upsert('plan', SPACE, april, { kind: 'actual', periodStart: '2026-04-01' });
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(april, 'goals', 'car'), { planId: april, segment: 'goals', order: 0, name: 'Car', sourceId: 'car', fundedCents: 0 });
-    const ahead = buildPlanning(await loadPlanningData(store, SPACE), TODAY).ahead[0];
+    const ahead = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY).ahead[0];
     expect(ahead.views[0].targetCents).toBe(30_000);
   });
 
@@ -273,13 +319,13 @@ describe('planning model (#128)', () => {
     await repo.upsert('transaction', SPACE, 'dinner', { ...row, date: '2026-03-11', amountCents: -10_000, merchant: 'Resto', catId: 'groceries', cats: dinner.cats ?? undefined, reimbursements: [{ txId: 'payback', amountCents: 6_000 }] });
     await repo.upsert('transaction', SPACE, 'payback', { ...row, date: '2026-03-14', amountCents: 6_000, merchant: 'Friend', catId: 'reimburse', cats: payback.cats ?? undefined });
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const before = model.startedWithOf(model.plan!);
 
     await repo.upsert('transaction', SPACE, 'dinner', { eventId: 'trip' });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'event')).toMatchObject({ sourceId: 'trip', cents: 4_000 });
-    expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'event')?.cents).toBe(eventTotals(model.data.txs, 'trip').netCents);
+    expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'event')?.cents).toBe(eventTotals(model.data.txs, 'trip', OWN_CURRENCY).netCents);
     expect(model.startedWithOf(model.plan!)).toBe(before);
   });
 
@@ -287,10 +333,10 @@ describe('planning model (#128)', () => {
     const { store, repo } = await bareFixture();
     stores.push(store);
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const [coffee] = model.unplannedOf(model.plan!);
     await repo.upsert('plan', SPACE, march, { oneOffs: [{ key: unplannedKey(coffee), fundedCents: 100_000 }, { key: 'recurring:rent', fundedCents: 5_000 }] });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const rows = model.unplannedOf(model.plan!);
     expect(rows[0]).toMatchObject({ kind: 'category', cents: 100_000, fundedCents: 100_000 });
     expect(rows[1]).toMatchObject({ kind: 'recurring', sourceId: 'rent', name: 'Rent', cents: 0, fundedCents: 5_000 });
@@ -308,10 +354,10 @@ describe('planning model (#128)', () => {
     await repo.upsert('transaction', SPACE, 'swipe', { accountId: 'card', date: '2026-03-04', amountCents: -2_000, currency: 'EUR', merchant: 'Shop', catId: 'groceries', needsReview: 0 });
     await repo.upsert('transaction', SPACE, 'bill', { accountId: 'main', date: '2026-03-05', amountCents: -5_000, currency: 'EUR', merchant: 'Card', linkedAccountId: 'card', needsReview: 0 });
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'debt')).toMatchObject({ sourceId: 'card', cents: 5_000 });
     await repo.upsert('space', SPACE, SPACE, { planPoolAccountIds: ['main', 'cash', 'card'] });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.poolCents).toBe(200_000 + 5_000 - 20_000);
     expect(model.unplannedOf(model.plan!).some((r) => r.kind === 'debt')).toBe(false);
     expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'category')?.cents).toBe(13_000);
@@ -322,12 +368,12 @@ describe('planning model (#128)', () => {
     stores.push(store);
     await repo.upsert('plan', SPACE, february, { kind: 'actual', periodStart: '2026-02-01' });
     await repo.upsert('planSubject', SPACE, 'gro', { planId: february, segment: 'expenses', order: 0, name: 'Groceries', catIds: ['groceries'], targetCents: 15_000, fundedCents: 0 });
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.plan).toBeNull();
     expect(model.continuable).toBe(true);
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
     await repo.remove('plan', SPACE, march);
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.plan).toBeNull();
     expect(model.continuable).toBe(false);
   });
@@ -337,7 +383,7 @@ describe('planning model (#128)', () => {
     stores.push(store);
     await repo.upsert('plan', SPACE, february, { kind: 'actual', periodStart: '2026-02-01' });
     await repo.upsert('planSubject', SPACE, 'gro', { planId: february, segment: 'expenses', order: 0, name: 'Groceries', catIds: ['groceries'], targetCents: 15_000, fundedCents: 0 });
-    const model = buildPlanning(await loadPlanningData(store, SPACE), '2026-04-15');
+    const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, '2026-04-15');
     expect(model.plan).toBeNull();
     expect(model.pastPlans.map((p) => p.id)).toEqual([february]);
     expect(model.continuable).toBe(true);
@@ -356,7 +402,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(march, 'recurring', 'rent'), { planId: march, segment: 'recurring', order: 0, name: 'Rent', sourceId: 'rent', fundedCents: 0 });
     await repo.upsert('planSubject', SPACE, insuranceIn(march), { planId: march, segment: 'recurring', order: 1, name: 'Insurance', sourceId: 'ins', fundedCents: 5_000 });
 
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const [rent, insurance] = model.viewsOf(model.plan!);
     expect(rent).toMatchObject({ carriedCents: 0, fundedCents: 0, targetCents: 100_000 });
     // the insurance keeps its 10k: it reads as funding, and the target is what it should hold by the end of
@@ -368,13 +414,13 @@ describe('planning model (#128)', () => {
 
     await repo.upsert('plan', SPACE, april, { kind: 'actual', periodStart: '2026-04-01' });
     await repo.upsert('planSubject', SPACE, insuranceIn(april), { planId: april, segment: 'recurring', order: 0, name: 'Insurance', sourceId: 'ins', fundedCents: 3_000 });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.ahead[0].views[0]).toMatchObject({ carriedCents: 15_000, fundedCents: 18_000 });
     expect(model.ahead[0].fundedCents).toBe(3_000);
     expect(model.toAllocateOf(model.plan!)).toBe(205_000 + 111_000 - 15_000 - 3_000);
 
     await repo.upsert('transaction', SPACE, 'ins1', { accountId: 'main', date: '2026-03-12', amountCents: -15_000, currency: 'EUR', merchant: 'x', catId: 'housingRent', needsReview: 0, recurringId: 'ins' });
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.ahead[0].views[0]).toMatchObject({ carriedCents: 0, fundedCents: 3_000 });
     expect(model.pastPlans.map((p) => p.id)).toEqual([february]);
     expect(model.editabilityOf(model.pastPlans[0])).toBe('moveOnly');
@@ -401,7 +447,7 @@ describe('planning model (#128)', () => {
     await subjectIn(april, 'events', 'trip', 0);
     const byName = (views: readonly SubjectView[]) => Object.fromEntries(views.map((v) => [v.subject.name, v]));
 
-    let model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     let ahead = byName(model.ahead[0].views);
     expect(ahead.loan).toMatchObject({ settledAhead: true, status: 'settled', targetCents: 0, fundedCents: 0 });
     expect(ahead.bike).toMatchObject({ settledAhead: true, status: 'settled', carriedCents: 20_000, fundedCents: 20_000, targetCents: 20_000 });
@@ -412,11 +458,11 @@ describe('planning model (#128)', () => {
     expect([now.loan, now.bike, now.trip].map((v) => [v.settledAhead, v.status])).toEqual([[false, 'funded'], [false, 'funded'], [false, 'funded']]);
 
     await subjectIn(march, 'debts', 'loan', 10_000);
-    model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     ahead = byName(model.ahead[0].views);
     expect(ahead.loan).toMatchObject({ settledAhead: false, status: 'underfunded', targetCents: 5_000 });
 
-    const inApril = buildPlanning(await loadPlanningData(store, SPACE), '2026-04-10');
+    const inApril = buildPlanning(await loadPlanningData(store, SPACE), LENS, '2026-04-10');
     const then = byName(inApril.viewsOf(inApril.plan!));
     expect(then.loan).toMatchObject({ settledAhead: false, status: 'underfunded', targetCents: 10_000, fundedCents: 0 });
     expect(then.bike).toMatchObject({ settledAhead: false, status: 'funded', carriedCents: 20_000, fundedCents: 20_000 });
@@ -431,7 +477,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('planSubject', SPACE, 'r', { planId: march, segment: 'recurring', order: 0, name: 'Rent', sourceId: 'rent', fundedCents: 0 });
 
     expect(segmentsOf({ segments: [{ kind: 'goals' }, { kind: 'expenses' }, { kind: 'budgets', hidden: 1 }] }).map((s) => s.kind)).toEqual(['goals', 'expenses', 'budgets', 'recurring', 'debts', 'events']);
-    const model = buildPlanning(await loadPlanningData(store, SPACE), TODAY);
+    const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(sortSubjects(model.subjectsOf(model.plan!), model.segmentsOf(model.plan!)).map((s) => s.id)).toEqual(['gro', 'r']);
     const availability = availabilityByCat(model);
     expect(availability.get('groceries')).toMatchObject({ subjectName: 'Groceries', cents: 20_000 - 11_000 });

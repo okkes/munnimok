@@ -3,6 +3,8 @@
 FROM mcr.microsoft.com/dotnet/sdk:10.0-alpine AS build
 WORKDIR /src
 COPY src/Munni.Api/Munni.Api.csproj src/Munni.Api/
+# restore reads every referenced project file before the sources arrive
+COPY src/Munni.Currency/Munni.Currency.csproj src/Munni.Currency/
 RUN dotnet restore src/Munni.Api/Munni.Api.csproj
 COPY src/ src/
 RUN dotnet publish src/Munni.Api/Munni.Api.csproj -c Release -o /app --no-restore

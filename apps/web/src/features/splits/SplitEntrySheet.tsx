@@ -2,13 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { v7 as uuidv7 } from 'uuid';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
-import { useSession } from '@/app/session';
+import { refreshRates, useRateBook } from '@/application/fxBook';
 import { localToday } from '@/application/recurring';
 import type { SplitEntry, SplitEntryDraft, SplitMember, SplitShareMode, SplitsApi } from '@/application/splitsApi';
 import { CURRENCIES } from '@/domain/countries';
+import { convert } from '@/domain/fx';
 import { downscaleImage } from '@/lib/image';
-import { fmtCents, parseCents } from '@/lib/money';
-import { convertCents, ensureRates, readRatesCache } from '@/lib/rates';
+import { amountPlaceholder, centsToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
@@ -20,11 +20,7 @@ import { memberName } from './splitsCore';
 const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4';
 const SMALL_INPUT = 'm-num h-10 w-24 rounded-input border border-line bg-surface px-2 text-right text-[14px] text-ink outline-none';
 const MODES: readonly SplitShareMode[] = ['equal', 'exact', 'percent'];
-const toText = (cents: number) => (cents / 100).toFixed(2).replace('.', ',');
-const parsePct = (text: string): number => {
-  const value = Number.parseFloat(text.replace(',', '.'));
-  return Number.isFinite(value) && value >= 0 ? Math.round(value * 100) / 100 : 0;
-};
+const parseShare = (text: string): number => Math.max(0, parsePct(text));
 
 export interface EntrySeed {
   description: string;
@@ -45,9 +41,13 @@ interface Draft {
   included: ReadonlySet<string>;
   values: Readonly<Record<string, string>>;
   foreign: { currency: string; amount: string } | null;
+  /** what was paid elsewhere, and when, that the amount stands for: a stored entry's own, so opening it converts nothing */
+  countedFor: string | null;
   /** undefined = as it was; a picture = new; '' = taken off */
   receipt: string | undefined;
 }
+
+const paidElsewhere = (currency: string, cents: number, date: string) => `${currency} ${cents} ${date}`;
 
 function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, members: readonly SplitMember[], currency: string): Draft {
   const me = members.find((member) => member.isMe)?.userId ?? members[0]?.userId ?? '';
@@ -56,39 +56,41 @@ function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, 
     const exact = entry.shareMode === 'exact';
     return {
       description: entry.description,
-      amount: toText(entry.amountCents),
+      amount: centsToInput(entry.amountCents, ',', currency),
       date: entry.date,
       paidBy: entry.paidByUserId,
       mode: entry.shareMode,
       included: new Set(entry.shares.map((share) => share.userId)),
-      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? toText(share.cents) : String(share.pct ?? '').replace('.', ',')])),
-      foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: toText(entry.originalCents) } : null,
+      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? centsToInput(share.cents, ',', currency) : String(share.pct ?? '').replace('.', ',')])),
+      foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: centsToInput(entry.originalCents, ',', entry.originalCurrency) } : null,
+      countedFor: entry.originalCurrency && entry.originalCents ? paidElsewhere(entry.originalCurrency, entry.originalCents, entry.date) : null,
       receipt: undefined,
     };
   }
-  const foreign = seed && seed.currency !== currency ? { currency: seed.currency, amount: toText(seed.amountCents) } : null;
+  const foreign = seed && seed.currency !== currency ? { currency: seed.currency, amount: centsToInput(seed.amountCents, ',', seed.currency) } : null;
   return {
     description: seed?.description ?? '',
-    amount: seed && !foreign ? toText(seed.amountCents) : '',
+    amount: seed && !foreign ? centsToInput(seed.amountCents, ',', currency) : '',
     date: seed?.date ?? localToday(),
     paidBy: me,
     mode: 'equal',
     included: everyone,
     values: {},
     foreign,
+    countedFor: null,
     receipt: undefined,
   };
 }
 
-function sharesOf(draft: Draft, cents: number, members: readonly SplitMember[]): { shares: SplitEntryDraft['shares']; left: number; unit: 'cents' | 'pct' | null } {
+function sharesOf(draft: Draft, cents: number, members: readonly SplitMember[], currency: string): { shares: SplitEntryDraft['shares']; left: number; unit: 'cents' | 'pct' | null } {
   if (draft.mode === 'equal') {
     return { shares: members.filter((member) => draft.included.has(member.userId)).map((member) => ({ userId: member.userId })), left: 0, unit: null };
   }
   if (draft.mode === 'exact') {
-    const shares = members.map((member) => ({ userId: member.userId, cents: parseCents(draft.values[member.userId] ?? '') ?? 0 })).filter((share) => share.cents > 0);
+    const shares = members.map((member) => ({ userId: member.userId, cents: parseCents(draft.values[member.userId] ?? '', currency) ?? 0 })).filter((share) => share.cents > 0);
     return { shares, left: cents - shares.reduce((sum, share) => sum + share.cents, 0), unit: 'cents' };
   }
-  const shares = members.map((member) => ({ userId: member.userId, pct: parsePct(draft.values[member.userId] ?? '') })).filter((share) => share.pct > 0);
+  const shares = members.map((member) => ({ userId: member.userId, pct: parseShare(draft.values[member.userId] ?? '') })).filter((share) => share.pct > 0);
   return { shares, left: Math.round((100 - shares.reduce((sum, share) => sum + share.pct, 0)) * 100) / 100, unit: 'pct' };
 }
 
@@ -154,7 +156,7 @@ function SharesEditor({
               <input
                 data-testid={`splitentry-value-${member.userId}`}
                 inputMode="decimal"
-                placeholder={draft.mode === 'percent' ? '%' : '0,00'}
+                placeholder={draft.mode === 'percent' ? '%' : amountPlaceholder(currency, ',')}
                 value={draft.values[member.userId] ?? ''}
                 onChange={(e) => onChange({ values: { ...draft.values, [member.userId]: e.target.value } })}
                 className={SMALL_INPUT}
@@ -175,26 +177,24 @@ function ForeignAmount({
 }: Readonly<{ draft: Draft; currency: string; onChange: (patch: Partial<Draft>) => void }>) {
   const { t } = useLang();
   const { store } = useData();
-  const { identity } = useSession();
+  const book = useRateBook();
   const foreign = draft.foreign;
-  const original = foreign ? parseCents(foreign.amount) : null;
+  const original = foreign ? parseCents(foreign.amount, foreign.currency) : null;
   const foreignCurrency = foreign?.currency;
+
+  const paid = foreignCurrency && original ? paidElsewhere(foreignCurrency, original, draft.date) : null;
+  const wantsRate = !!foreignCurrency && !!original && paid !== draft.countedFor;
 
   // the day's reference rate fills in what it counts as; typing over it afterwards stands until the original changes
   useEffect(() => {
-    if (!foreignCurrency || !original || identity?.kind !== 'user') return;
-    let stale = false;
-    void (async () => {
-      await ensureRates(store, [draft.date]).catch(() => undefined);
-      const day = (await readRatesCache(store)).days[draft.date];
-      const counted = convertCents(original, foreignCurrency, currency, day);
-      if (!stale && counted !== null) onChange({ amount: toText(counted) });
-    })();
-    return () => {
-      stale = true;
-    };
+    if (wantsRate && foreignCurrency) void refreshRates(store, { from: draft.date, currencies: [foreignCurrency, currency] }).catch(() => undefined);
+  }, [wantsRate, foreignCurrency, currency, draft.date, store]);
+  useEffect(() => {
+    if (!wantsRate || !foreignCurrency || !original) return;
+    const counted = convert({ cents: original, currency: foreignCurrency }, currency, draft.date, book);
+    if (counted.kind === 'estimated') onChange({ amount: centsToInput(counted.cents, ',', currency), countedFor: paid });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [foreignCurrency, original, draft.date, currency]);
+  }, [wantsRate, foreignCurrency, original, draft.date, currency, book]);
 
   const others = CURRENCIES.filter((code) => code !== currency);
   return (
@@ -204,7 +204,7 @@ function ForeignAmount({
           type="checkbox"
           data-testid="splitentry-foreign-toggle"
           checked={foreign !== null}
-          onChange={() => onChange({ foreign: foreign ? null : { currency: others[0], amount: '' } })}
+          onChange={() => onChange({ foreign: foreign ? null : { currency: others[0], amount: '' }, countedFor: null })}
           className="h-5 w-5 accent-[var(--m-accent-deep)]"
         />
         {t('splits.entry.foreign')}
@@ -309,9 +309,12 @@ export function SplitEntrySheet({
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // one id per draft: the server knows an entry by it, so a save tried again after a lost answer is the same entry
+  const newId = useRef(uuidv7());
 
   useEffect(() => {
     if (!open) return;
+    newId.current = uuidv7();
     setDraft(startDraft(entry, seed, members, currency));
     setAttempted(false);
     setFailed(false);
@@ -322,14 +325,14 @@ export function SplitEntrySheet({
 
   const editable = !entry || entry.canEdit;
   const patch = (change: Partial<Draft>) => setDraft((prev) => ({ ...prev, ...change }));
-  const cents = parseCents(draft.amount) ?? 0;
-  const { shares, left, unit } = sharesOf(draft, cents, members);
+  const cents = parseCents(draft.amount, currency) ?? 0;
+  const { shares, left, unit } = sharesOf(draft, cents, members, currency);
   const blockers = {
     name: !draft.description.trim(),
     amount: cents <= 0,
     sharers: shares.length === 0,
     division: left !== 0,
-    foreign: draft.foreign !== null && !(parseCents(draft.foreign.amount) ?? 0),
+    foreign: draft.foreign !== null && !(parseCents(draft.foreign.amount, draft.foreign.currency) ?? 0),
   };
   const blocked = Object.values(blockers).some(Boolean);
 
@@ -341,7 +344,7 @@ export function SplitEntrySheet({
     setBusy(true);
     setFailed(false);
     const body: SplitEntryDraft = {
-      id: entry?.id ?? uuidv7(),
+      id: entry?.id ?? newId.current,
       kind: 'expense',
       paidByUserId: draft.paidBy,
       description: draft.description.trim(),
@@ -350,7 +353,7 @@ export function SplitEntrySheet({
       shareMode: draft.mode,
       shares,
       originalCurrency: draft.foreign?.currency ?? null,
-      originalCents: draft.foreign ? parseCents(draft.foreign.amount) : null,
+      originalCents: draft.foreign ? parseCents(draft.foreign.amount, draft.foreign.currency) : null,
       ...(draft.receipt === undefined ? {} : { receipt: draft.receipt }),
       sourceTxId: seed?.sourceTxId ?? entry?.sourceTxId ?? null,
       sourceSpaceId: seed?.sourceSpaceId ?? entry?.sourceSpaceId ?? null,
@@ -406,7 +409,7 @@ export function SplitEntrySheet({
         <div className="flex items-end gap-2">
           <label className="min-w-0 flex-1 text-[12px] text-ink-3">
             {draft.foreign ? t('splits.entry.counts', { currency }) : `${t('splits.entry.amount')} (${currency})`}
-            <input data-testid="split-entry-amount" inputMode="decimal" placeholder="0,00" value={draft.amount} onChange={(e) => patch({ amount: e.target.value })} className={`${INPUT} m-num mt-1`} />
+            <input data-testid="split-entry-amount" inputMode="decimal" placeholder={amountPlaceholder(currency, ',')} value={draft.amount} onChange={(e) => patch({ amount: e.target.value })} className={`${INPUT} m-num mt-1`} />
           </label>
           <label className="min-w-0 flex-1 text-[12px] text-ink-3">
             {t('splits.entry.date')}

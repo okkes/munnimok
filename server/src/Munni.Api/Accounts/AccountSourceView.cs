@@ -69,8 +69,8 @@ public static class AccountSourceView
         });
     }
 
-    /// <summary>Writes the view onto the account row where the row is there to carry it; an unchanged view is the same op
-    /// again, which the space keeps once. The caller saves.</summary>
+    /// <summary>Writes the view onto the account row where the row is there to carry it, and only where the row holds
+    /// another view. The caller saves.</summary>
     public static async Task<bool> WriteAsync(
         AppDbContext db, string feedSpaceId, string accountEntityId, IReadOnlyCollection<AccountSource> sources, CancellationToken ct)
     {
@@ -82,15 +82,18 @@ public static class AccountSourceView
         if (row is null || row.Deleted) return false;
         var space = await db.Spaces.FindAsync([feedSpaceId], ct);
         if (space is null) return false;
-        var op = OpOf(feedSpaceId, accountEntityId, fields);
+        var held = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(row.DataJson) ?? [];
+        if (fields.All(f => held.TryGetValue(f.Key, out var value) && JsonElement.DeepEquals(value, f.Value))) return false;
+        var op = OpOf(feedSpaceId, accountEntityId, fields, row.FieldVersionsJson);
         if (db.SyncOps.Local.Any(o => o.SpaceId == feedSpaceId && o.OpId == op.OpId)) return false;
         var (_, accepted) = await new SyncWriter(db).ApplyAsync(space, null, [op]);
         return accepted > 0;
     }
 
-    internal static SyncOpDto OpOf(string feedSpaceId, string accountEntityId, Dictionary<string, JsonElement> fields)
+    // the row's stamps take part: a view returning to an earlier one is a new event, not a repeat of the first
+    internal static SyncOpDto OpOf(string feedSpaceId, string accountEntityId, Dictionary<string, JsonElement> fields, string rowVersions)
     {
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(fields))), 0, 16);
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(fields) + rowVersions)), 0, 16);
         return new SyncOpDto(ImportIds.OpId($"srcview:{feedSpaceId}:{accountEntityId}:{hash}"), feedSpaceId, AccountEntity, accountEntityId, fields, ServerHlc.Now());
     }
 

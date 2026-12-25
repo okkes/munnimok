@@ -5,7 +5,8 @@ import { debtsMissingRate } from './debts';
 import { closeShownWhere } from './deliveredNotifications';
 import { readInbox, reviseInbox, WHATS_NEW_SEEN_KEY } from './notifications';
 import type { InboxEntry } from './notifications';
-import { buildPlanning, hasCurrentPlan, loadPlanningData, localIsoToday } from './planningModel';
+import { localIsoDay } from '@/domain/periods';
+import { buildPlanning, hasCurrentPlan, loadPlanningData, storedPlanLens } from './planningModel';
 
 // #614: a row leaves the bell once what it says stops being true
 // each rule reads the device's own data, so it works offline and for every space
@@ -19,7 +20,8 @@ async function planVerdict(store: StorageBackend, entry: InboxEntry, today: stri
   const spaceId = entry.payload?.spaceId;
   if (!spaceId) return 'keep';
   if (!(await hasCurrentPlan(store, spaceId))) return 'drop';
-  const red = buildPlanning(await loadPlanningData(store, spaceId), today).attention;
+  const data = await loadPlanningData(store, spaceId);
+  const red = buildPlanning(data, await storedPlanLens(store, data, today), today).attention;
   if (red.length === 0) return 'drop';
   const names = red.map((view) => view.subject.name).join(', ');
   return names === entry.payload?.names ? 'keep' : { ...entry.payload, n: String(red.length), names };
@@ -67,7 +69,7 @@ async function verdicts(store: StorageBackend, inbox: readonly InboxEntry[], tod
   return out;
 }
 
-export async function resolveInbox(store: StorageBackend, today = localIsoToday()): Promise<InboxEntry[]> {
+export async function resolveInbox(store: StorageBackend, today = localIsoDay()): Promise<InboxEntry[]> {
   const inbox = await readInbox(store);
   if (inbox.length === 0) return [];
   const found = await verdicts(store, inbox, today);

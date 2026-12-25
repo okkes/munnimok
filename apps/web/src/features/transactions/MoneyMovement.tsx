@@ -5,7 +5,12 @@ import { institutionLogoUrl } from '@/features/accounts/useInstitutionLogos';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 
-type Side = Pick<AccountRow, 'type' | 'logo' | 'provider' | 'bankId'> & { name: string; number?: string | null };
+type Side = Pick<AccountRow, 'type' | 'logo' | 'provider' | 'bankId'> & {
+  name: string;
+  number?: string | null;
+  /** #815: the space does not show this account: it is only named here */
+  outside?: boolean;
+};
 
 function SideFace({ side, own }: Readonly<{ side: Side; own: boolean }>) {
   const logo = side.logo ?? institutionLogoUrl(side);
@@ -54,7 +59,7 @@ export function MoneyMovement({
       data-side={incoming ? 'from' : 'to'}
       onClick={onChange}
       disabled={!onChange}
-      className={`${TILE} m-tap border-line bg-surface`}
+      className={`${TILE} m-tap border-line bg-surface ${other.outside ? 'border-dashed' : ''}`}
     >
       <span className="m-cap">{t(incoming ? 'tx.moveFrom' : 'tx.moveTo')}</span>
       <SideFace side={other} own={false} />
@@ -68,6 +73,11 @@ export function MoneyMovement({
         </span>
       )}
       <span className="w-full truncate text-[11px] text-ink-3">{t(typeDef(other.type).labelKey)}</span>
+      {other.outside && (
+        <span className="rounded-full bg-bg-2 px-2 py-0.5 text-[10px] font-semibold text-ink-3" data-testid="tx-detail-linked-outside">
+          {t('tx.counterOutsideMark')}
+        </span>
+      )}
     </button>
   );
   return (

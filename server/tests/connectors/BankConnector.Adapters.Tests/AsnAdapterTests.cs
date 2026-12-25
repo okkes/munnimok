@@ -300,6 +300,22 @@ public sealed class AsnAdapterTests
     }
 
     [Fact]
+    public async Task A_statement_without_a_closing_balance_is_not_reported_as_checked()
+    {
+        using var ctx = Context();
+        var portal = Ready();
+        var closing = Statement.IndexOf("<Bal><Tp><CdOrPrtry><Cd>CLBD", StringComparison.Ordinal);
+        var entry = Statement.IndexOf("<Ntry>", StringComparison.Ordinal);
+        portal.Download = Statement[..closing] + Statement[entry..];
+
+        var result = await new AsnAdapter(Options).FetchAsync(ctx, portal, Transactions(), CancellationToken.None);
+
+        Assert.Single(result.Transactions);
+        Assert.DoesNotContain(ctx.Notes, n => n.Contains("the entries add up", StringComparison.Ordinal));
+        Assert.Contains(ctx.Notes, n => n.Contains("1 of them could not be checked", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_statement_that_reconciles_comes_back_as_transactions()
     {
         using var ctx = Context();

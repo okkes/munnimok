@@ -5,6 +5,7 @@ import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useSession } from '@/app/session';
 import { apiFetch } from '@/lib/api';
+import { saveProfile } from '@/application/profileSync';
 import { downscaleImage } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
 import { COUNTRIES } from '@/domain/countries';
@@ -28,18 +29,8 @@ const countryLabel = (code: string, lang: Lang) => {
   return c ? c[lang] : code;
 };
 
-/** offline is fine and the app never blocks on the API: past this wait the form moves on, and the request finishes on its own */
+/** offline is fine and the app never blocks on the API: past this wait the form moves on, and the edit stays marked to send */
 const PROFILE_ANSWER_WAIT_MS = 4000;
-
-function answerWithin(request: Promise<Response | null>, ms: number): Promise<Response | null> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(() => resolve(null), ms);
-    void request.then((answer) => {
-      clearTimeout(timer);
-      resolve(answer);
-    });
-  });
-}
 
 // first-run setup, online AND offline, not skippable; the country of use feeds category prediction (NOT nationality);
 // the guided tutorial owns the bank step
@@ -66,6 +57,7 @@ export function OnboardingScreen() {
   const [lockAttempted, setLockAttempted] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState(false);
+  const [saveFailed, setSaveFailed] = useState(false);
 
   useEffect(() => {
     void biometricAvailable().then(setBioAvailable);
@@ -93,7 +85,11 @@ export function OnboardingScreen() {
 
   const onUpload = async (file: File | undefined) => {
     if (!file) return;
-    setPicture(await downscaleImage(file));
+    try {
+      setPicture(await downscaleImage(file));
+    } catch {
+      // unreadable file — keep the current avatar
+    }
   };
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => fileRef.current?.click());
@@ -130,20 +126,20 @@ export function OnboardingScreen() {
     const trimmed = name.trim();
     if (!trimmed) return;
     setRefused(false);
-    if (identity?.kind === 'user') {
-      setSaving(true);
-      const res = await answerWithin(
-        apiFetch('/me', { method: 'PUT', body: JSON.stringify({ displayName: trimmed, picture, country }) }).catch(() => null),
-        PROFILE_ANSWER_WAIT_MS,
-      );
-      setSaving(false);
-      // an answer that is not a yes: the name and picture are on no server, so the form does not move on as if they were
-      if (res && !res.ok) {
-        setRefused(true);
-        return;
-      }
+    setSaveFailed(false);
+    const user = identity?.kind === 'user';
+    if (user) setSaving(true);
+    const state = await saveProfile(store, { displayName: trimmed, picture, country }, { send: user, waitMs: PROFILE_ANSWER_WAIT_MS });
+    setSaving(false);
+    // an answer that is not a yes: the name and picture are on no server, so the form does not move on as if they were
+    if (state === 'refused') {
+      setRefused(true);
+      return;
     }
-    await store.metaPut('profile', { name: trimmed, picture, country });
+    if (state === 'failed') {
+      setSaveFailed(true);
+      return;
+    }
     if (identity?.kind === 'offline') updateOfflineProfile(identity.profileId, { name: trimmed, picture });
     // the personal space was auto-named before the user could type: an offline rename follows into it
     const space = await store.get('space', spaceId);
@@ -269,6 +265,7 @@ export function OnboardingScreen() {
               {t('login.continue')}
             </Button>
             <FormBlockerNote show={refused} text={t('profile.saveRefused')} testId="onboarding-save-refused" />
+            <FormBlockerNote show={saveFailed} text={t('profile.saveFailed')} testId="onboarding-save-failed" />
           </div>
         )}
 

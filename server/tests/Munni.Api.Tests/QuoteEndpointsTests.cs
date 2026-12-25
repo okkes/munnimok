@@ -22,8 +22,7 @@ internal sealed class FakeYahooHandler : HttpMessageHandler
         {
             ChartCalls++;
             if (path.Contains("DEAD")) return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
-            var body = """{"chart":{"result":[{"meta":{"regularMarketPrice":650.5,"chartPreviousClose":640.0,"currency":"EUR"}}]}}""";
-            return Task.FromResult(Ok(body));
+            return Task.FromResult(Ok(Chart(path)));
         }
         if (path.StartsWith("/v1/finance/search"))
         {
@@ -31,6 +30,14 @@ internal sealed class FakeYahooHandler : HttpMessageHandler
             return Task.FromResult(Ok(body));
         }
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+    }
+
+    private static string Chart(string path)
+    {
+        if (path.Contains("PENCE")) return """{"chart":{"result":[{"meta":{"regularMarketPrice":1234.5,"chartPreviousClose":1200.0,"currency":"GBp"}}]}}""";
+        if (path.Contains("NOCUR")) return """{"chart":{"result":[{"meta":{"regularMarketPrice":12.5,"currency":null}}]}}""";
+        if (path.Contains("ODDCUR")) return """{"chart":{"result":[{"meta":{"regularMarketPrice":12.5,"currency":"points"}}]}}""";
+        return """{"chart":{"result":[{"meta":{"regularMarketPrice":650.5,"chartPreviousClose":640.0,"currency":"EUR"}}]}}""";
     }
 
     private static HttpResponseMessage Ok(string body) =>
@@ -130,6 +137,24 @@ public class QuoteEndpointsTests : IClassFixture<QuotesApiFactory>
     }
 
     [Fact]
+    public async Task A_price_stated_in_pence_is_given_in_pounds()
+    {
+        var payload = await Client().GetFromJsonAsync<JsonElement>("/quotes?symbols=PENCE.L");
+        var quote = Assert.Single(payload.GetProperty("quotes").EnumerateArray());
+        Assert.Equal(12.345m, quote.GetProperty("price").GetDecimal());
+        Assert.Equal("GBP", quote.GetProperty("currency").GetString());
+        Assert.Equal(2.88m, quote.GetProperty("dayChangePct").GetDecimal());
+    }
+
+    [Fact]
+    public async Task A_price_whose_currency_is_not_stated_is_no_quote()
+    {
+        var payload = await Client().GetFromJsonAsync<JsonElement>("/quotes?symbols=NOCUR,ODDCUR,ASML.AS");
+        var quote = Assert.Single(payload.GetProperty("quotes").EnumerateArray());
+        Assert.Equal("yahoo:ASML.AS", quote.GetProperty("key").GetString());
+    }
+
+    [Fact]
     public async Task Quotes_are_cached_for_a_minute()
     {
         var client = Client();
@@ -145,8 +170,8 @@ public class QuoteEndpointsTests : IClassFixture<QuotesApiFactory>
         Assert.Equal(HttpStatusCode.BadRequest, (await Client().GetAsync("/quotes/search?q=a")).StatusCode);
         var payload = await Client().GetFromJsonAsync<JsonElement>("/quotes/search?q=asml");
         var stocks = payload.GetProperty("stocks").EnumerateArray().ToList();
-        Assert.Single(stocks);
-        Assert.Equal("ASML.AS", stocks[0].GetProperty("symbol").GetString());
+        var found = Assert.Single(stocks);
+        Assert.Equal("ASML.AS", found.GetProperty("symbol").GetString());
         Assert.Single(payload.GetProperty("coins").EnumerateArray());
     }
 }

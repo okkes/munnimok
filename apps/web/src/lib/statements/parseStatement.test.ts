@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from 'vitest';
-import { euAmountToCents, normalizeDate, parseCsv } from './csv';
+import { normalizeDate, parseCsv } from './csv';
 import { detectStatementKind, parseStatement } from './parseStatement';
 
 // sanitized single-row samples of the three real ING export shapes
@@ -27,10 +27,7 @@ describe('csv primitives', () => {
     ]);
   });
 
-  it('parses EU amounts and both date shapes', () => {
-    expect(euAmountToCents('1.878,52')).toBe(187852);
-    expect(euAmountToCents('36,00')).toBe(3600);
-    expect(euAmountToCents('')).toBeNull();
+  it('parses both date shapes', () => {
     expect(normalizeDate('20260701')).toBe('2026-07-01');
     expect(normalizeDate('2026-07-01')).toBe('2026-07-01');
     expect(normalizeDate('01-07-2026')).toBeNull();
@@ -178,6 +175,16 @@ describe('parseStatement — English variants + balance files (real 2026 exports
     expect(stmt.entries[0].amountCents).toBe(-2644);
   });
 
+  it('reads an amount of a thousand or more in the English file as in the Dutch one', () => {
+    const head = '"Date";"Name / Description";"Transaction type";"Debit/credit";"Amount (EUR)";"Notifications";"Card number"';
+    const row = (amount: string) => `"2026-07-22";"AFLOSSING";"Credit";"Credit";"${amount}";"Transaction date: 21/07/2026";"5248 **** **** 7201"`;
+    const amountOf = (amount: string) => parseStatement([head, row(amount)].join(String.fromCharCode(10)), 'CreditCard_900012345678_x.csv')[0].entries[0].amountCents;
+    expect(amountOf('1,878.52')).toBe(187852);
+    expect(amountOf('1.878,52')).toBe(187852);
+    expect(amountOf('1878.52')).toBe(187852);
+    expect(amountOf('1878,52')).toBe(187852);
+  });
+
   it('balance-history exports (both kinds) import as zero-entry balance updates', () => {
     const current = [
       '"Date";"Account";"Currency";"Book balance";"Value balance"',
@@ -263,5 +270,77 @@ describe('parseStatement — PayPal activity export', () => {
 
     expect(stmt.closingBalanceCents).toBe(1250);
     expect(stmt.balanceAsOf).toBe('2026-06-24');
+  });
+
+  it('reads each row in minor units of its own currency', () => {
+    const yen = [
+      HDR,
+      row('02/03/2026', 'Test Shop', 'General Payment', 'Completed', 'JPY', '-1.234', ME, 'shop@example.com', 'TJ1', '-1.234', 'Debit'),
+      row('03/03/2026', 'Test Friend', 'General Payment', 'Completed', 'JPY', '5.000', 'pal@example.com', ME, 'TJ2', '3.766', 'Credit'),
+    ].join('\n');
+    const [jpy] = parseStatement(yen);
+    expect(jpy.currency).toBe('JPY');
+    expect(jpy.entries.map((e) => [e.amountCents, e.currency])).toEqual([[-1234, 'JPY'], [5000, 'JPY']]);
+    expect(jpy.closingBalanceCents).toBe(3766);
+
+    const dinar = [
+      HDR,
+      row('02/03/2026', 'Test Shop', 'General Payment', 'Completed', 'KWD', '-1,234', ME, 'shop@example.com', 'TK1', '-1,234', 'Debit'),
+      row('03/03/2026', 'Test Friend', 'General Payment', 'Completed', 'KWD', '2.000,500', 'pal@example.com', ME, 'TK2', '1.999,266', 'Credit'),
+    ].join('\n');
+    const [kwd] = parseStatement(dinar);
+    expect(kwd.entries.map((e) => [e.amountCents, e.currency])).toEqual([[-1234, 'KWD'], [2_000_500, 'KWD']]);
+    expect(kwd.closingBalanceCents).toBe(1_999_266);
+  });
+
+  it('names a converted charge in its own currency', () => {
+    const converted = [
+      HDR,
+      row('19/06/2026', 'Test Shop', 'General Payment', 'Completed', 'JPY', '-1.234', ME, 'shop@example.com', 'TC1', '-1.234', 'Debit'),
+      row('19/06/2026', '', 'General Currency Conversion', 'Completed', 'EUR', '-7,65', '', '', 'TC2', '0,00', 'Debit'),
+      row('19/06/2026', '', 'General Currency Conversion', 'Completed', 'JPY', '1.234', '', '', 'TC3', '0', 'Credit'),
+      row('20/06/2026', 'Test Friend', 'General Payment', 'Completed', 'EUR', '5,00', 'pal@example.com', ME, 'TC4', '5,00', 'Credit'),
+      row('21/06/2026', 'Test Friend', 'General Payment', 'Completed', 'EUR', '2,00', 'pal@example.com', ME, 'TC5', '7,00', 'Credit'),
+    ].join('\n');
+    const [stmt] = parseStatement(converted);
+    expect(stmt.entries[0]).toMatchObject({ amountCents: -765, currency: 'EUR', ref: 'paypal:TC1' });
+    expect(stmt.entries[0].description).toContain('(1234 JPY)');
+  });
+});
+
+describe('parseStatement — ING amounts in their own currency', () => {
+  const savingsIn = (currency: string, amount: string, balance: string) =>
+    [
+      '"Datum";"Omschrijving";"Rekening";"Rekening naam";"Tegenrekening";"Af Bij";"Bedrag";"Valuta";"Mutatiesoort";"Mededelingen";"Saldo na mutatie"',
+      `"2026-03-02";"Test opname";"T 000-00001";"Test Spaarrekening";"";"Af";"${amount}";"${currency}";"Opname";"";"${balance}"`,
+    ].join(String.fromCharCode(10));
+
+  it('reads a yen, a euro and a dinar savings file in minor units of its currency', () => {
+    const [jpy] = parseStatement(savingsIn('JPY', '1.234', '5.000'));
+    expect(jpy.currency).toBe('JPY');
+    expect(jpy.entries[0]).toMatchObject({ amountCents: -1234, currency: 'JPY' });
+    expect(jpy.closingBalanceCents).toBe(5000);
+
+    const [eur] = parseStatement(savingsIn('EUR', '12,34', '50,00'));
+    expect(eur.entries[0]).toMatchObject({ amountCents: -1234, currency: 'EUR' });
+    expect(eur.closingBalanceCents).toBe(5000);
+
+    const [kwd] = parseStatement(savingsIn('KWD', '1,234', '5,000'));
+    expect(kwd.entries[0]).toMatchObject({ amountCents: -1234, currency: 'KWD' });
+    expect(kwd.closingBalanceCents).toBe(5000);
+  });
+
+  it('reads a dinar balance file with three decimals', () => {
+    const balance = ['"Datum";"Rekening";"Rekening naam";"Valuta";"Boeksaldo"', '"2026-03-02";"T00000001";"Test Spaarrekening";"KWD";"2,500"'].join(
+      String.fromCharCode(10),
+    );
+    expect(parseStatement(balance)[0].closingBalanceCents).toBe(2500);
+  });
+
+  // pinned from the reader as it was before amounts followed their currency: a file imported again keeps its refs
+  it('keeps every reference in hundredths of the major unit', () => {
+    expect(parseStatement(savingsIn('JPY', '1.234', '5.000'))[0].entries[0].ref).toBe('ing:2026-03-02:-123400:sar675:1');
+    expect(parseStatement(savingsIn('EUR', '12,34', '50,00'))[0].entries[0].ref).toBe('ing:2026-03-02:-1234:sar675:1');
+    expect(parseStatement(savingsIn('KWD', '1.234,560', '5.000,000'))[0].entries[0].ref).toBe('ing:2026-03-02:-123456:sar675:1');
   });
 });

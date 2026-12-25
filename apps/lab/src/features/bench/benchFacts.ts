@@ -54,6 +54,17 @@ export function cellText(value: unknown): string {
   return text.length > 80 ? `${text.slice(0, 77)}…` : text;
 }
 
+/** a receipt's total as the bench shows it: the party may state none, so a missing one is a dash (never blank, never 0)
+ *  and one worked out from the lines reads "≈" */
+export function figureText(record: Readonly<Record<string, unknown>>, column: string): string {
+  const receipt = 'purchasedAt' in record || 'purchased_at' in record;
+  if (column !== 'total' || !receipt) return cellText(record[column]);
+  const total = record[column];
+  if (total === null || total === undefined) return '–';
+  const derived = record.totalIsDerived === true || record.total_is_derived === true;
+  return derived ? `≈ ${cellText(total)}` : cellText(total);
+}
+
 /** `tap.v1:x,y;x,y;submit` — the picture challenge's taps as the control plane reads them (fractions of the picture); no taps = `tap.v1:` */
 export function encodeTaps(points: readonly { x: number; y: number }[]): string {
   const clamp = (n: number) => Math.min(1, Math.max(0, n)).toFixed(4);

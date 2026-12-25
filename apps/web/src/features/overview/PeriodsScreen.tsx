@@ -4,15 +4,17 @@ import { LOCALES, useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
+import { useRateBook } from '@/application/fxBook';
 import { useCashOutSet, useGoals } from '@/application/goals';
 import type { SpacePeriodType } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
+import { majorValue, minorOfMajor } from '@/domain/currency';
 import { goalCashOutsIn } from '@/domain/goals';
 import { OVERVIEW_KINDS, overviewSummarySeries } from '@/domain/overview';
 import type { OverviewKind } from '@/domain/overview';
-import { periodHistoryCovering, periodMonthsLabel } from '@/domain/periods';
+import { localDate, periodHistoryCovering, periodMonthsLabel } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
-import { localDate } from '@/domain/trends';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { compactMoney } from '@/features/trends/format';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -91,10 +93,11 @@ export function PeriodsScreen() {
   // #455: what a reached goal cashed out is no setback in the saving — the card names it instead
   const goals = useGoals();
   const cashedOut = useCashOutSet(allTxs);
+  const book = useRateBook();
   const series = useMemo(() => {
     const accountsById = new Map((accounts ?? []).map((a) => [a.id, a]));
-    return overviewSummarySeries(allTxs ?? [], accountsById, periods, cashedOut);
-  }, [allTxs, accounts, periods, cashedOut]);
+    return overviewSummarySeries(allTxs ?? [], accountsById, periods, { currency, book }, cashedOut);
+  }, [allTxs, accounts, periods, currency, book, cashedOut]);
 
   // the selection is the period's START, never an index: the history grows
   // once the rows arrive, and null keeps pointing at the newest period
@@ -105,7 +108,7 @@ export function PeriodsScreen() {
   const selected = periods[index];
   const select = (i: number) => setSelectedStart(i >= last ? null : periods[Math.max(0, i)].start);
 
-  const fmtShort = (iso: string) => new Date(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  const fmtShort = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   const money = (cents: number) => fmt(cents, currency);
   // #530: what comes in and what is put aside stay hidden here too, the deltas included
   const privateMoney = (cents: number) => fmtSensitive(cents, currency);
@@ -167,6 +170,7 @@ export function PeriodsScreen() {
             <Icon name="chevron-right" size={22} />
           </button>
         </div>
+        <NotCountedNote count={series[index]?.missing.length ?? 0} testId="periods-not-counted" className="mt-2" />
         <p className="mt-3 px-1 text-[12px] text-ink-3">{t('periods.intro')}</p>
         <div className="mt-2 flex items-center gap-4 px-1 text-[11px] text-ink-3" data-testid="periods-legend">
           <span className="flex items-center gap-1.5">
@@ -189,14 +193,16 @@ export function PeriodsScreen() {
               kind={kind}
               values={series.map((s) => s[TILE_META[kind].field])}
               index={index}
+              estimated={series[index]?.estimated.includes(kind) ?? false}
               labels={labels}
               money={SENSITIVE_KINDS.has(kind) ? privateMoney : money}
               scale={SENSITIVE_KINDS.has(kind) ? privateCompact : compact}
+              currency={currency}
               // a percentage beside a hidden amount gives half of it away
               withPct={!(hideSensitive && SENSITIVE_KINDS.has(kind))}
               onSelect={select}
               onOpen={() => open(kind)}
-              cashedOutCents={kind === 'saving' ? goalCashOutsIn(goals ?? [], allTxs ?? [], selected).reduce((sum, c) => sum + c.cents, 0) : 0}
+              cashedOutCents={kind === 'saving' ? goalCashOutsIn(goals ?? [], allTxs ?? [], selected, { currency, book }).reduce((sum, c) => sum + c.cents, 0) : 0}
             />
           ))}
         </div>
@@ -209,9 +215,11 @@ function MetricCard({
   kind,
   values,
   index,
+  estimated,
   labels,
   money,
   scale,
+  currency,
   withPct,
   onSelect,
   onOpen,
@@ -221,9 +229,12 @@ function MetricCard({
   /** one amount per period, newest last */
   values: readonly number[];
   index: number;
+  /** the selected period's figure holds a converted amount */
+  estimated: boolean;
   labels: string[];
   money: (cents: number) => string;
   scale: (cents: number) => string;
+  currency: string;
   withPct: boolean;
   onSelect: (index: number) => void;
   onOpen: () => void;
@@ -235,10 +246,10 @@ function MetricCard({
   const color = TILE_META[kind].color;
   const series = useMemo(
     () => [
-      { values: values.map((c, i) => (i < last ? c / 100 : null)), color },
-      { values: values.map((c, i) => (i >= last - 1 ? c / 100 : null)), color, dashed: true, skipDotAt: last - 1 },
+      { values: values.map((c, i) => (i < last ? majorValue(c, currency) : null)), color },
+      { values: values.map((c, i) => (i >= last - 1 ? majorValue(c, currency) : null)), color, dashed: true, skipDotAt: last - 1 },
     ],
-    [values, last, color],
+    [values, last, color, currency],
   );
   const selected = index === last ? { seriesIndex: 1, pointIndex: last } : { seriesIndex: 0, pointIndex: index };
   const value = values[index] ?? 0;
@@ -261,7 +272,7 @@ function MetricCard({
         <span className="min-w-0 flex-1">
           <span className="block text-[11px] font-medium text-ink-3">{t(`overview.${kind}`)}</span>
           <span className={`m-num block truncate text-[16px] font-semibold ${tileValueClass(kind, value)}`} data-testid={`periods-value-${kind}`}>
-            {money(value)}
+            {markEstimated(money(value), estimated)}
           </span>
         </span>
         <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
@@ -283,7 +294,7 @@ function MetricCard({
           testId={`periods-chart-${kind}`}
           onPointClick={(_series, point) => onSelect(point)}
           selected={selected}
-          scale={(value) => scale(Math.round(value * 100))}
+          scale={(value) => scale(minorOfMajor(value, currency))}
         />
       </div>
     </section>

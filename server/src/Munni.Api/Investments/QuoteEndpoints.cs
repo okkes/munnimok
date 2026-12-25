@@ -12,6 +12,15 @@ public static class QuoteEndpoints
     private const int MaxKeys = 20;
     private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(60);
 
+    // Yahoo states some exchanges' prices in a hundredth of their currency (London in pence); the app holds whole currencies
+    private static readonly Dictionary<string, string> Subunits = new(StringComparer.Ordinal)
+    {
+        ["GBp"] = "GBP",
+        ["GBX"] = "GBP",
+        ["ZAc"] = "ZAR",
+        ["ILA"] = "ILS",
+    };
+
     public sealed record Quote(string Key, decimal Price, string Currency, decimal? DayChangePct);
     public sealed record StockHit(string Symbol, string Name, string? Exchange);
     public sealed record CoinHit(string Id, string Name, string Symbol);
@@ -62,11 +71,12 @@ public static class QuoteEndpoints
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             var meta = doc.RootElement.GetProperty("chart").GetProperty("result")[0].GetProperty("meta");
             var price = meta.GetProperty("regularMarketPrice").GetDecimal();
-            var currency = meta.GetProperty("currency").GetString() ?? "USD";
+            // a guessed currency would value the holding in the wrong money: without a stated one there is no quote
+            if (InWholeCurrency(price, meta.GetProperty("currency").GetString()) is not { } stated) return null;
             decimal? dayChange = null;
             if (meta.TryGetProperty("chartPreviousClose", out var prev) && prev.GetDecimal() > 0)
                 dayChange = Math.Round((price / prev.GetDecimal() - 1m) * 100m, 2);
-            var quote = new Quote($"yahoo:{symbol}", price, currency, dayChange);
+            var quote = new Quote($"yahoo:{symbol}", stated.Price, stated.Currency, dayChange);
             cache.Set(cacheKey, quote, CacheFor);
             return quote;
         }
@@ -74,6 +84,13 @@ public static class QuoteEndpoints
         {
             return null; // a dead symbol must not sink the batch
         }
+    }
+
+    private static (decimal Price, string Currency)? InWholeCurrency(decimal price, string? stated)
+    {
+        if (string.IsNullOrWhiteSpace(stated)) return null;
+        if (Subunits.TryGetValue(stated, out var whole)) return (price / 100m, whole);
+        return stated.Length == 3 && stated.All(char.IsAsciiLetterUpper) ? (price, stated) : null;
     }
 
     private static async Task<List<Quote>> CoinGeckoQuotesAsync(IHttpClientFactory http, IMemoryCache cache, List<string> coins, CancellationToken ct)

@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import {
   Outlet,
   createHashHistory,
@@ -7,9 +7,11 @@ import {
   createRouter,
   redirect,
   useNavigate,
+  useRouter,
 } from '@tanstack/react-router';
 import type { RouterHistory } from '@tanstack/react-router';
 import { MasterDetailLayout } from '@/ui/SplitPane';
+import { sheetHistory } from '@/ui/sheetHistory';
 import { AppLayout } from './AppLayout';
 import { readSessionIdentity } from './session';
 import { rememberAfterLogin } from './afterLogin';
@@ -17,6 +19,7 @@ import { ScreenPending, lazyScreen, withScreens } from './lazyScreen';
 import type { LazyScreen } from './lazyScreen';
 import { LoginScreen } from '@/features/auth/LoginScreen';
 import { OnboardingScreen } from '@/features/auth/OnboardingScreen';
+import { pendingConversion } from '@/features/auth/goOfflineProgress';
 import { HomeScreen } from '@/features/home/HomeScreen';
 import { UpdateGate } from '@/app/UpdateGate';
 
@@ -38,6 +41,7 @@ const SpaceAccountsScreen = lazyScreen(() => import('@/features/spaces/SpaceAcco
 const SpaceMembersScreen = lazyScreen(() => import('@/features/spaces/SpaceMembersScreen'), 'SpaceMembersScreen');
 const SettingsScreen = lazyScreen(() => import('@/features/settings/SettingsScreen'), 'SettingsScreen');
 const GlobalSettingsScreen = lazyScreen(() => import('@/features/settings/GlobalSettingsScreen'), 'GlobalSettingsScreen');
+const SyncScreen = lazyScreen(() => import('@/features/settings/SyncScreen'), 'SyncScreen');
 const GoOfflineScreen = lazyScreen(() => import('@/features/auth/GoOfflineScreen'), 'GoOfflineScreen');
 const ReviewScreen = lazyScreen(() => import('@/features/review/ReviewScreen'), 'ReviewScreen');
 const AccountsScreen = lazyScreen(() => import('@/features/accounts/AccountsScreen'), 'AccountsScreen');
@@ -87,6 +91,12 @@ const masterDetail = (List: LazyScreen) => withScreens(() => <MasterDetailLayout
 
 /** every route, with the forced update above it all: a server that no longer speaks this build gates even a device stuck on its first sync */
 function RootShell() {
+  const router = useRouter();
+  // a reload on a sheet's own history entry steps below it, also on a page that shows no sheet. From the first render
+  // on, not from the router's making: a router nobody listens to yet loads what is navigated to by itself
+  useEffect(() => {
+    sheetHistory(router.history);
+  }, [router]);
   return (
     <>
       <Outlet />
@@ -127,7 +137,10 @@ const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: 'app',
   beforeLoad: ({ location }) => {
-    if (readSessionIdentity()) return;
+    const identity = readSessionIdentity();
+    // an interrupted conversion to an offline profile is finished before anything else opens
+    if (pendingConversion(identity) && location.pathname !== '/settings/go-offline') throw redirect({ to: '/settings/go-offline' });
+    if (identity) return;
     rememberAfterLogin(location.pathname);
     throw redirect({ to: '/login' });
   },
@@ -181,9 +194,12 @@ const reimburseLinkRoute = createRoute({
   getParentRoute: () => transactionsRoute,
   path: '$txId/link-reimb',
   component: ReimburseLinkScreen,
-  // #126: a link opened from a part page targets that part
-  validateSearch: (search: Record<string, unknown>): { part?: string } =>
-    typeof search.part === 'string' && search.part.length > 0 ? { part: search.part } : {},
+  validateSearch: (search: Record<string, unknown>): { part?: string; walk?: string } => ({
+    // #126: a link opened from a part page targets that part
+    ...(typeof search.part === 'string' && search.part.length > 0 ? { part: search.part } : {}),
+    // #814: a run over the matching rows; its list is not in the address, so a reload shows the plain screen
+    ...(String(search.walk) === '1' ? { walk: '1' } : {}),
+  }),
 });
 const recurringRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -242,6 +258,11 @@ const settingsGlobalRoute = createRoute({
   path: '/settings/global',
   component: GlobalSettingsScreen,
 });
+const settingsSyncRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/settings/sync',
+  component: SyncScreen,
+});
 const goOfflineRoute = createRoute({
   getParentRoute: () => appRoute,
   path: '/settings/go-offline',
@@ -256,6 +277,8 @@ const reviewRoute = createRoute({
     ...(typeof search.space === 'string' && search.space.length > 0 ? { space: search.space } : {}),
     // the reimbursement picker over the card is a history entry of its own: back returns to the card as it was
     ...(String(search.reimb) === '1' ? { reimb: '1' } : {}),
+    // #814: the run over similar rows after a Confirm that linked its card; one entry, so back leaves the run
+    ...(search.reimb === 'walk' ? { reimb: 'walk' } : {}),
     ...(typeof search.part === 'string' && search.part.length > 0 ? { part: search.part } : {}),
   }),
 });
@@ -284,6 +307,7 @@ const accountsSearch = (search: Record<string, unknown>) => {
     merged: text(search.merged),
     same: text(search.same),
     sameAs: text(search.sameAs),
+    unfinished: text(search.unfinished),
   };
   return { ...hubSearch(search), ...Object.fromEntries(Object.entries(flow).filter(([, value]) => value !== undefined)) };
 };
@@ -469,6 +493,7 @@ export const routeTree = rootRoute.addChildren([
     spaceNavigationRoute,
     settingsRoute,
     settingsGlobalRoute,
+    settingsSyncRoute,
     goOfflineRoute,
     reviewRoute,
     accountsRoute,

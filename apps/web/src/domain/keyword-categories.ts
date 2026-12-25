@@ -82,5 +82,5 @@ export const KEYWORD_RULES: KeywordRule[] = [
   {"lang":"nl","catId":"familyCare","keywords":["kinderopvang","gastouder","oppas","nanny","au pair","kinderdagverblijf","babysitter"]},
   {"lang":"nl","catId":"cashWithdraw","keywords":["geldautomaat","geldopname","geldmaat"]},
   {"lang":"nl","catId":"fines","keywords":["boete","cjib"]},
-  {"lang":"nl","catId":"uncategorized","keywords":["doker","sahin","dufour","betaalverzoek","tikkie"]},
+  {"lang":"nl","catId":"uncategorized","keywords":["betaalverzoek","tikkie"]},
 ];

@@ -237,7 +237,7 @@ public sealed class JumboAdapter : IProviderAdapter
     {
         var storageState = await ctx.Browser.StorageStateAsync(ct).ConfigureAwait(false);
 
-        if (JumboCookies.Extract(storageState, _options.CookieDomainSuffix).Count == 0)
+        if (CookieJar.Under(storageState, _options.CookieDomainSuffix, ProviderId).Count == 0)
         {
             throw ConnectorException.ProviderChanged("jumbo: login left no jumbo.com cookies behind");
         }
@@ -275,7 +275,6 @@ public sealed class JumboAdapter : IProviderAdapter
 
         var receipts = new List<Receipt>(walk.Orders.Count + walk.StoreReceipts.Count);
         var complete = walk.Complete;
-        var emitted = new HashSet<string>(StringComparer.Ordinal);
 
         // Keyed by the external id its receipt carries, which is how a consumer
         // pairs the two back up.
@@ -290,19 +289,17 @@ public sealed class JumboAdapter : IProviderAdapter
 
             receipts.Add(receipt);
             if (document is not null) raw[receipt.ExternalId] = document;
-
-            emitted.Add(order.OrderId);
         }
 
         foreach (var summary in walk.StoreReceipts)
         {
             ct.ThrowIfCancellationRequested();
 
-            // A till record of an online order carries that order's id in its
-            // transaction id. Emitting both would count one shop twice.
+            // A till record of an online order carries that order's id: emitting both counts one shop twice,
+            // and an order left out by the window or the cap is emitted by the pass that holds it
             if (_options.DeduplicateOnlineStoreReceipts &&
                 string.Equals(summary.Source, _options.OnlineReceiptSource, StringComparison.OrdinalIgnoreCase) &&
-                summary.OrderId is { } orderId && emitted.Contains(orderId))
+                summary.OrderId is { } orderId && walk.SeenOrderIds.Contains(orderId))
             {
                 continue;
             }
@@ -465,6 +462,9 @@ public sealed class JumboAdapter : IProviderAdapter
 
         public required List<JumboStoreReceiptSummary> StoreReceipts { get; init; }
 
+        // every order the walk met, in the window or not
+        public required HashSet<string> SeenOrderIds { get; init; }
+
         public required bool Complete { get; init; }
     }
 
@@ -483,6 +483,7 @@ public sealed class JumboAdapter : IProviderAdapter
         var ordersDone = false;
         var receiptsDone = false;
         var complete = true;
+        var unkeyed = 0;
 
         for (var pass = 0; pass < _options.MaxPages && !(ordersDone && receiptsDone); pass++)
         {
@@ -499,13 +500,15 @@ public sealed class JumboAdapter : IProviderAdapter
 
             if (!ordersDone)
             {
-                ordersDone = CollectOrdersPage(root, request, zone, cap, orders, seenOrders);
+                (ordersDone, var unkeyedOrders) = CollectOrdersPage(root, request, zone, cap, orders, seenOrders);
+                unkeyed += unkeyedOrders;
                 ordersOffset += _options.OrdersPageSize;
             }
 
             if (!receiptsDone)
             {
-                receiptsDone = CollectReceiptsPage(root, request, zone, cap, receipts, seenReceipts);
+                (receiptsDone, var unkeyedReceipts) = CollectReceiptsPage(root, request, zone, cap, receipts, seenReceipts);
+                unkeyed += unkeyedReceipts;
                 receiptsPage++;
             }
 
@@ -514,6 +517,13 @@ public sealed class JumboAdapter : IProviderAdapter
 
         // out of passes with a side still going: there is more upstream, and the caller must be told
         if (!ordersDone || !receiptsDone) complete = false;
+
+        // a row without an id is a purchase this pass did not deliver
+        if (unkeyed > 0)
+        {
+            ctx.Note($"{ProviderId}: {unkeyed} row(s) of the order and receipt lists carried no id; they are not in this pass, so it is partial");
+            complete = false;
+        }
 
         var selectedOrders = orders.OrderByDescending(o => o.PurchasedAt).ToList();
         if (selectedOrders.Count > cap)
@@ -536,22 +546,31 @@ public sealed class JumboAdapter : IProviderAdapter
         {
             Orders = selectedOrders,
             StoreReceipts = selectedReceipts,
+            SeenOrderIds = seenOrders,
             Complete = complete,
         };
     }
 
-    private bool CollectOrdersPage(
+    private (bool Done, int Unkeyed) CollectOrdersPage(
         JsonElement root, ResourceRequest request, TimeZoneInfo zone, int cap,
         List<JumboOrderSummary> orders, HashSet<string> seen)
     {
         var rows = JumboOrders.Rows(root, _options);
+        var keyed = new List<JumboOrderSummary>(rows.Count);
         var fresh = 0;
         var older = 0;
+        var unkeyed = 0;
 
         foreach (var row in rows)
         {
             var summary = JumboOrders.ParseSummary(row, _options, zone, request.WantsRaw);
-            if (summary is null) continue;              // unkeyable rows cannot be deduped
+            if (summary is null)
+            {
+                unkeyed++;
+                continue;
+            }
+
+            keyed.Add(summary);
             if (!seen.Add(summary.OrderId)) continue;
 
             fresh++;
@@ -559,9 +578,15 @@ public sealed class JumboAdapter : IProviderAdapter
             if (ReceiptFactory.InWindow(summary.PurchasedAt, request)) orders.Add(summary);
         }
 
+        if (ChangedDocument.NoneReadable(keyed, order => order.Total is not null))
+        {
+            throw ConnectorException.ProviderChanged(
+                $"{ProviderId}: a page of {keyed.Count} orders and none states a readable totalToPayMoneyType");
+        }
+
         var stated = JumboOrders.TotalCount(root, _options);
 
-        return rows.Count == 0
+        var done = rows.Count == 0
                // an offset that advances nothing: carrying on repeats the request against a defended endpoint
                || fresh == 0
                // newest first: a page entirely below the window means every later page is too
@@ -569,20 +594,27 @@ public sealed class JumboAdapter : IProviderAdapter
                || rows.Count < _options.OrdersPageSize
                || (stated is { } total && seen.Count >= total)
                || orders.Count > cap;
+
+        return (done, unkeyed);
     }
 
-    private bool CollectReceiptsPage(
+    private (bool Done, int Unkeyed) CollectReceiptsPage(
         JsonElement root, ResourceRequest request, TimeZoneInfo zone, int cap,
         List<JumboStoreReceiptSummary> receipts, HashSet<string> seen)
     {
         var rows = JumboStoreReceipts.Rows(root, _options);
         var fresh = 0;
         var older = 0;
+        var unkeyed = 0;
 
         foreach (var row in rows)
         {
             var summary = JumboStoreReceipts.ParseSummary(row, _options, zone);
-            if (summary is null) continue;
+            if (summary is null)
+            {
+                unkeyed++;
+                continue;
+            }
             if (!seen.Add(summary.TransactionId)) continue;
 
             fresh++;
@@ -593,12 +625,14 @@ public sealed class JumboAdapter : IProviderAdapter
         // receiptOverview states totalResults: the walk ends on a number, not a heuristic
         var stated = JumboStoreReceipts.TotalResults(root, _options);
 
-        return rows.Count == 0
+        var done = rows.Count == 0
                || fresh == 0
                || older == rows.Count
                || rows.Count < _options.ReceiptsPageSize
                || (stated is { } total && seen.Count >= total)
                || receipts.Count > cap;
+
+        return (done, unkeyed);
     }
 
     private async Task<(Receipt Receipt, string? Raw)> OnlineReceiptAsync(
@@ -621,10 +655,17 @@ public sealed class JumboAdapter : IProviderAdapter
             }, ct).ConfigureAwait(false);
 
             detail = JumboOrders.ParseDetail(
-                document.RootElement, _options, order.Total.Currency, order.OrderId);
+                document.RootElement, _options, order.Currency, order.OrderId);
 
             // the detail document is the richer raw
             if (request.WantsRaw) raw = document.RootElement.GetRawText();
+        }
+
+        if (order.Total is null)
+        {
+            ctx.Note(
+                $"jumbo: order '{order.OrderId}' states no readable total, so it is kept with the sum of its lines " +
+                "as an estimate, or with no total where the lines were not asked for or one has no price");
         }
 
         return (ReceiptFactory.Build(
@@ -632,7 +673,7 @@ public sealed class JumboAdapter : IProviderAdapter
             OrderExternalId(order.OrderId),
             JumboReceipts.Merchant(order.StoreName),
             order.PurchasedAt,
-            order.Total,
+            new ReceiptAmount(ReceiptFactory.Worked(order.Total, detail.Items), order.Currency),
             detail.Payment,
             detail.Items), raw);
     }
@@ -651,19 +692,16 @@ public sealed class JumboAdapter : IProviderAdapter
         var storeName = JumboStoreReceipts.StoreName(document.RootElement, _options) ?? summary.StoreName;
         var layout = JumboStoreReceipts.Layout(document.RootElement, _options, summary.TransactionId);
 
-        if (layout is null)
-        {
-            return (Unreadable(summary.TransactionId,
-                $"its receiptImage is not a '{_options.DigitalReceiptJsonType}' layout, and nothing else in " +
-                "Jumbo's API states an in-store total"), null);
-        }
+        var contents = layout is null ? new JumboReceiptContents() : _layout.Parse(layout, _options, _options.Currency);
 
-        var contents = _layout.Parse(layout, _options, _options.Currency);
-
-        if (contents.Total is not { } total)
+        if (contents.Total is null)
         {
-            return (Unreadable(summary.TransactionId,
-                $"its printed layout yielded no total ({contents.Shortfall ?? "no reason given"})"), null);
+            var why = layout is null
+                ? $"its receiptImage is not a '{_options.DigitalReceiptJsonType}' layout, and nothing else in Jumbo's API states an in-store total"
+                : $"its printed layout yielded no total ({contents.Shortfall ?? "no amount on the total line"})";
+            if (_options.SkipUnreadableStoreReceipts) return (null, null);
+            // the purchase is still proved by the store and the day: kept, its total worked out from the lines or missing
+            ctx.Note($"jumbo: in-store receipt '{summary.TransactionId}' states no readable total because {why}");
         }
 
         var receipt = ReceiptFactory.Build(
@@ -671,7 +709,7 @@ public sealed class JumboAdapter : IProviderAdapter
             ReceiptExternalId(summary.TransactionId),
             JumboReceipts.Merchant(storeName),
             summary.PurchasedAt,
-            total,
+            new ReceiptAmount(ReceiptFactory.Worked(contents.Total, contents.Items), _options.Currency),
             ReceiptFactory.Payment(contents.PaymentMethod),
             contents.Items);
 
@@ -679,15 +717,7 @@ public sealed class JumboAdapter : IProviderAdapter
 
         // a half-read layout must not claim to reconcile: an empty item list reconciles trivially
         // the content hash covers facts, not the verdict, so overriding it keeps the hash correct
-        return (contents.Shortfall is null ? receipt : receipt with { Reconciled = false }, raw);
-    }
-
-    private Receipt? Unreadable(string transactionId, string why)
-    {
-        if (_options.SkipUnreadableStoreReceipts) return null;
-
-        throw ConnectorException.ProviderChanged(
-            $"jumbo: in-store receipt '{transactionId}' cannot be stated because {why}");
+        return (contents.Shortfall is null || contents.Total is null ? receipt : receipt with { Reconciled = false }, raw);
     }
 
     private async Task<JsonDocument> ExecuteAsync(

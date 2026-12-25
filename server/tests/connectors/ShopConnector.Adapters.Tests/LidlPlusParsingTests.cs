@@ -31,10 +31,114 @@ public sealed class LidlPlusParsingTests
 
         Assert.Equal(2, tickets.Count);
         Assert.Equal("lidl-2026-07-18-8801", tickets[0].Id);
-        Assert.Equal(1427, tickets[0].Total.Value);
-        Assert.Equal("EUR", tickets[0].Total.Currency);
-        Assert.Equal(845, tickets[1].Total.Value);
+        Assert.Equal(1427, tickets[0].Total?.Value);
+        Assert.Equal("EUR", tickets[0].Total?.Currency);
+        Assert.Equal(845, tickets[1].Total?.Value);
         Assert.Equal("Lidl Utrecht Kanaleneiland", tickets[0].StoreName);
+    }
+
+    // a decimal point would make the same text 1.25; with no format stated it reads two ways and is refused
+    [Fact]
+    public void A_list_total_written_as_text_is_read_with_a_decimal_comma()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            FixtureCatalog.Read(ListFixture).Replace("\"14,27\"", "\"1.250\"", StringComparison.Ordinal));
+
+        Assert.Equal(125_000, LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch)[0].Total?.Value);
+        Assert.Null(
+            LidlPlusTicketParser.ParseList(document.RootElement, Options with { AmountFormat = MoneyFormat.Unstated }, Dutch)[0].Total);
+    }
+
+    // a ticket states its own currency: a yen has no decimals and a dinar three, as text and as a number alike
+    [Theory]
+    [InlineData("JPY", "\"1.234\"", 0)]
+    [InlineData("JPY", "1234", 0)]
+    [InlineData("EUR", "\"12,34\"", null)]
+    [InlineData("EUR", "12.34", null)]
+    [InlineData("KWD", "\"1,234\"", 3)]
+    [InlineData("KWD", "1.234", 3)]
+    public void A_total_is_read_in_the_minor_units_of_the_ticket_s_own_currency(string currency, string total, int? decimals)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            $$"""{"tickets":[{"id":"t-1","date":"2026-07-18T10:00:00","currency":{"code":"{{currency}}"},"totalAmount":{{total}}}]}""");
+
+        var ticket = Assert.Single(LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch));
+
+        Assert.Equal(new Money(1234, currency, decimals), ticket.Total);
+    }
+
+    // the unit price only informs: unreadable, it is left out and the line keeps the total it states
+    [Fact]
+    public void A_unit_price_that_cannot_be_read_is_left_out_and_the_line_is_kept()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            """{"itemsLine":[{"name":"Test bread","quantity":1,"originalAmount":"2,49","currentUnitPrice":"2.49"}]}""");
+
+        var item = Assert.Single(LidlPlusTicketParser.ParseItems(document.RootElement, Options));
+
+        Assert.Null(item.UnitPrice);
+        Assert.Equal(249, item.Total?.Value);
+    }
+
+    // the name still says what was bought: the line stays, its price missing, never a zero and never a dropped line
+    [Fact]
+    public void A_ticket_line_without_a_readable_amount_is_kept_with_its_price_missing()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            """{"itemsLine":[{"name":"Test bread","quantity":1,"originalAmount":"2.4.9"},{"name":"Test rolls"},{"name":"Test milk","originalAmount":"1,15"}]}""");
+
+        var items = LidlPlusTicketParser.ParseItems(document.RootElement, Options);
+
+        Assert.Equal(["Test bread", "Test rolls", "Test milk"], items.Select(item => item.Name));
+        Assert.Null(items[0].Total);
+        Assert.Null(items[1].Total);
+        Assert.Equal(115, items[2].Total?.Value);
+    }
+
+    [Fact]
+    public void A_ticket_on_which_no_line_states_a_price_is_a_shape_change()
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            """{"itemsLine":[{"name":"Test bread","quantity":1},{"name":"Test milk","price":"1,15"}]}""");
+
+        var error = Assert.Throws<ConnectorException>(() => LidlPlusTicketParser.ParseItems(document.RootElement, Options));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
+    // a sum of the discounts that could be read is a discount nobody stated: the line then says none, and the receipt
+    // cannot claim to add up
+    [Theory]
+    [InlineData("0,50", -60)]
+    [InlineData("0.5.0", null)]
+    public void A_line_discount_that_cannot_be_read_leaves_the_line_without_one(string second, int? expected)
+    {
+        using var document = System.Text.Json.JsonDocument.Parse(
+            $$"""{"itemsLine":[{"name":"Test milk","originalAmount":"1,15","discounts":[{"amount":"0,10"},{"amount":"{{second}}"}]}]}""");
+
+        var item = Assert.Single(LidlPlusTicketParser.ParseItems(document.RootElement, Options));
+
+        Assert.Equal(115, item.Total?.Value);
+        Assert.Equal(expected, (int?)item.Discount?.Amount.Value);
+    }
+
+    [Fact]
+    public void A_printed_article_without_an_amount_is_kept_with_its_price_missing()
+    {
+        const string bare =
+            """id="purchase_list_line_2" class="article" data-art-id="0009999" data-art-description="Druiven" data-art-quantity="1" data-tax-type="B" """;
+        const string priced =
+            """id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" """;
+        var printed =
+            $"<span {bare}>Druiven</span><span {bare}>   </span>\r\n" +
+            $"<span {priced}>Halfvolle melk</span><span {priced}>   </span><span {priced}>1,15</span>";
+
+        var items = LidlPrintedReceipt.Items(printed, Options, "EUR");
+
+        Assert.Equal(["Druiven", "Halfvolle melk"], items.Select(item => item.Name));
+        Assert.Null(items[0].Total);
+        Assert.Equal("0009999", items[0].ProductId);
+        Assert.Equal(115, items[1].Total?.Value);
     }
 
     [Fact]
@@ -66,7 +170,7 @@ public sealed class LidlPlusParsingTests
         Assert.Equal(3, items.Count);
         Assert.Equal(["Bruin brood", "Halfvolle melk", "Bananen"], items.Select(i => i.Name));
 
-        Assert.Equal(129, items[0].Total.Value);
+        Assert.Equal(129, items[0].Total?.Value);
         Assert.Equal(1m, items[0].Quantity);
         Assert.Equal(129, items[0].UnitPrice?.Value);
         Assert.Null(items[0].Discount);
@@ -80,9 +184,9 @@ public sealed class LidlPlusParsingTests
 
         Assert.Equal(0.850m, bananas.Quantity);
         Assert.Equal(179, bananas.UnitPrice?.Value);
-        Assert.Equal(152, bananas.Total.Value);
+        Assert.Equal(152, bananas.Total?.Value);
 
-        Assert.Equal(152, bananas.Total.Value);
+        Assert.Equal(152, bananas.Total?.Value);
     }
 
     // constructed: seen receipts happen not to distinguish read from computed totals
@@ -98,11 +202,11 @@ public sealed class LidlPlusParsingTests
 
         var item = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
 
-        Assert.Equal(149, item.Total.Value);
+        Assert.Equal(149, item.Total?.Value);
         Assert.Equal(0.500m, item.Quantity);
         Assert.Equal(300, item.UnitPrice?.Value);
 
-        Assert.NotEqual(150, item.Total.Value);
+        Assert.NotEqual(150, item.Total?.Value);
     }
 
     // the weighed article's two printed rows are two line ids (purchase_list_line_5 and _6) sharing one article id:
@@ -141,7 +245,7 @@ public sealed class LidlPlusParsingTests
 
         var item = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
 
-        Assert.Equal(140, item.Total.Value);
+        Assert.Equal(140, item.Total?.Value);
         Assert.Equal("0009999", item.ProductId);
         Assert.Null(item.QuantityUnit);
     }
@@ -160,7 +264,7 @@ public sealed class LidlPlusParsingTests
         Assert.Equal("In prijs verlaagd", discount.Label);
 
         // the line total stays as printed; the discount carries the difference
-        Assert.Equal(115, milk.Total.Value);
+        Assert.Equal(115, milk.Total?.Value);
 
         Assert.All(Items().Where(i => i.Name != "Halfvolle melk"), i => Assert.Null(i.Discount));
     }
@@ -189,7 +293,7 @@ public sealed class LidlPlusParsingTests
         var total = detail.RootElement.GetProperty("totalAmount").GetDecimal();
 
         // 1,29 + 1,15 - 0,20 + 1,52 = 3,76.
-        var sum = items.Sum(i => i.Total.Value + (i.Discount?.Amount.Value ?? 0));
+        var sum = items.Sum(i => (i.Total?.Value ?? 0) + (i.Discount?.Amount.Value ?? 0));
         Assert.Equal(376, sum);
         Assert.Equal((long)(total * 100), sum);
 
@@ -232,7 +336,7 @@ public sealed class LidlPlusParsingTests
         using var document = Fixture.Reparse(root);
 
         var tickets = LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch);
-        Assert.Equal(1427, tickets[0].Total.Value);
+        Assert.Equal(1427, tickets[0].Total?.Value);
     }
 
     [Fact]
@@ -250,25 +354,31 @@ public sealed class LidlPlusParsingTests
         Assert.Contains("ticket.date", error.Detail, StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void A_missing_total_raises_provider_changed()
+    // the purchase is still proved by its id and its moment: one ticket's total that cannot be read never ends the history
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_ticket_without_a_readable_total_is_kept_without_one(bool stated)
     {
         var root = Fixture.Object(ListFixture);
-        root["tickets"]![0]!.AsObject().Remove("totalAmount");
+        if (stated) root["tickets"]![0]!.AsObject()["totalAmount"] = "14,2,7";
+        else root["tickets"]![0]!.AsObject().Remove("totalAmount");
 
         using var document = Fixture.Reparse(root);
+        var tickets = LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch);
 
-        var error = Assert.Throws<ConnectorException>(
-            () => LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch));
-
-        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Equal(2, tickets.Count);
+        Assert.Null(tickets[0].Total);
+        Assert.Equal("EUR", tickets[0].Currency);
+        Assert.Equal(845, tickets[1].Total?.Value);
     }
 
+    // every ticket without a total is the schema moving, not a history of unknown totals
     [Fact]
-    public void Malformed_money_raises_provider_changed()
+    public void A_page_on_which_no_ticket_states_a_total_is_a_shape_change()
     {
         var root = Fixture.Object(ListFixture);
-        root["tickets"]![0]!.AsObject()["totalAmount"] = "14,2,7";
+        foreach (var ticket in root["tickets"]!.AsArray()) ticket!.AsObject()["totalAmount"] = "14,2,7";
 
         using var document = Fixture.Reparse(root);
 
@@ -291,6 +401,71 @@ public sealed class LidlPlusParsingTests
             () => LidlPlusTicketParser.ParseList(document.RootElement, Options, Dutch));
 
         Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+    }
+
+    // made-up: the till writes "1,15"; a point instead could be a decimal point or a thousands mark, so it is not read at all
+    [Fact]
+    public void A_unit_price_written_with_a_point_is_missing_rather_than_read_a_hundred_times_too_large()
+    {
+        const string printed =
+            """
+            <span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1.15" data-tax-type="B" >Halfvolle melk</span><span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1.15" data-tax-type="B" >1,15</span>
+            """;
+
+        var milk = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+
+        Assert.Null(milk.UnitPrice);
+        Assert.Equal(115, milk.Total?.Value);
+    }
+
+    // made-up: no till prints an amount this large, which no long of cents can hold
+    [Fact]
+    public void A_printed_amount_too_large_to_be_one_leaves_the_line_without_a_price()
+    {
+        const string printed =
+            """
+            <span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" >Halfvolle melk</span><span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" >999.999.999.999.999.999.999,99</span>
+            """;
+
+        var milk = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+
+        Assert.Null(milk.Total);
+        Assert.Equal(115, milk.UnitPrice?.Value);
+    }
+
+    // made-up: the till writes "0,850"; with a point the weight could be 0.85 or 850, so it is not read at all
+    [Fact]
+    public void A_quantity_written_with_a_point_is_missing_rather_than_read_a_thousand_times_too_large()
+    {
+        const string printed =
+            """
+            <span id="purchase_list_line_2" class="article" data-art-id="0009999" data-art-description="Druiven" data-art-quantity="0.850" data-unit-price="3,00" data-tax-type="B">Druiven</span><span id="purchase_list_line_2" class="article" data-art-id="0009999" data-art-description="Druiven" data-art-quantity="0.850" data-unit-price="3,00" data-tax-type="B">2,55</span>
+            """;
+
+        var item = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+
+        Assert.Null(item.Quantity);
+        Assert.Equal(255, item.Total?.Value);
+    }
+
+    // a markdown and a coupon can both stand under one article: the second replacing the first leaves the items
+    // short of the ticket's total
+    [Fact]
+    public void Two_discount_lines_under_one_article_both_count()
+    {
+        const string printed =
+            """
+            <span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" >Halfvolle melk</span><span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Halfvolle melk" data-unit-price="1,15" data-tax-type="B" >1,15</span>
+            <span id="purchase_list_line_4">In prijs verlaagd</span><span id="purchase_list_line_4">   </span><span id="purchase_list_line_4">-0,10</span>
+            <span id="purchase_list_line_5">Lidl Plus korting</span><span id="purchase_list_line_5">   </span><span id="purchase_list_line_5">-0,50</span>
+            """;
+
+        var milk = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+
+        Assert.Equal(115, milk.Total?.Value);
+        Assert.Equal(-60, milk.Discount?.Amount.Value);
+        // the first label names the discount, as on a ticket read from the JSON
+        Assert.Equal("In prijs verlaagd", milk.Discount?.Label);
     }
 
     // headers, separators and the totals block share the markup: taking any line with a number would emit "Totaal" as a purchase

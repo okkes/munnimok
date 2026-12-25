@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Accounts;
 using Munni.Api.Data;
 using Munni.Api.Sync;
+using Munni.Currency;
 
 namespace Munni.Api.ImportWatch;
 
@@ -129,37 +131,106 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
 
         var counter = 0;
         string NextHlc() => ServerHlc.Now(counter++);
-        var entryOps = stmt.Entries.Select(entry => EntryOp(feedId, iban, entry, NextHlc())).ToList();
+        var (entryOps, fillOps) = await EntryOpsAsync(db, feedId, iban, stmt, NextHlc);
 
+        var accountId = ImportIds.AccountId(iban);
+        var held = await db.EntityRows
+            .Where(r => r.SpaceId == feedId && r.Entity == "account" && r.EntityId == accountId && !r.Deleted)
+            .Select(r => r.DataJson)
+            .FirstOrDefaultAsync();
         var writer = new SyncWriter(db);
-        await writer.ApplyAsync(space, null, [AccountOp(feedId, iban, stmt, NextHlc())]);
-        // returns NEW transactions only (the account refresh isn't counted)
+        await writer.ApplyAsync(space, null, [AccountOp(feedId, iban, stmt, held, NextHlc())]);
+        if (fillOps.Count > 0) await writer.ApplyAsync(space, null, fillOps);
+        // returns NEW transactions only (the account refresh and the filled fields aren't counted)
         var (_, accepted) = await writer.ApplyAsync(space, null, entryOps);
         await AccountSourceBook.RecordFileAsync(db, feedId, ImportIds.AccountId(iban), owner.Id, DateTimeOffset.UtcNow, CancellationToken.None);
         await db.SaveChangesAsync();
         return accepted;
     }
 
-    private static SyncOpDto AccountOp(string feedId, string iban, CamtStatement stmt, string hlc)
+    // an entry the account already holds from another route is that row: no new row, only what the row left empty is filled
+    // (docs/connectors/camt053.md, "One payment, two routes")
+    private static async Task<(List<SyncOpDto> Entries, List<SyncOpDto> Fills)> EntryOpsAsync(
+        AppDbContext db, string feedId, string iban, CamtStatement stmt, Func<string> nextHlc)
     {
-        var fields = new Dictionary<string, JsonElement>
+        var accountId = ImportIds.AccountId(iban);
+        var stored = await db.EntityRows
+            .Where(r => r.SpaceId == feedId && r.Entity == "transaction" && !r.Deleted)
+            .Select(r => new { r.EntityId, r.DataJson })
+            .ToListAsync();
+        var existing = stored.Select(r => r.EntityId).ToHashSet(StringComparer.Ordinal);
+        var held = stored
+            .Select(r => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(r.DataJson) is { } data ? HeldRow.Of(r.EntityId, data, accountId) : null)
+            .OfType<HeldRow>()
+            .ToList();
+        var own = stmt.Entries.Select(entry => ImportIds.TransactionId(iban, entry.Ref)).ToHashSet(StringComparer.Ordinal);
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+
+        var entries = new List<SyncOpDto>();
+        var fills = new List<SyncOpDto>();
+        foreach (var entry in stmt.Entries)
         {
-            ["name"] = Json($"Bank · {iban[^4..]}"),
-            ["type"] = Json("checking"),
-            ["source"] = Json("camt053"),
-            ["currency"] = Json(stmt.Currency),
-            ["iban"] = Json(iban),
-        };
-        if (stmt.ClosingBalanceCents is { } balance)
+            var row = existing.Contains(ImportIds.TransactionId(iban, entry.Ref)) ? null : SameEntry.HeldRowFor(entry, held, taken, own);
+            if (row is null)
+            {
+                entries.Add(EntryOp(feedId, iban, entry, nextHlc()));
+                continue;
+            }
+            taken.Add(row.Id);
+            if (FillOp(feedId, row, entry, nextHlc()) is { } fill) fills.Add(fill);
+        }
+        return (entries, fills);
+    }
+
+    private static SyncOpDto? FillOp(string feedId, HeldRow row, CamtEntry entry, string hlc)
+    {
+        var fields = new Dictionary<string, JsonElement>();
+        if (string.IsNullOrWhiteSpace(row.CounterIban) && !string.IsNullOrWhiteSpace(entry.CounterpartyIban))
+            fields["counterIban"] = Json(ImportIds.Normalize(entry.CounterpartyIban));
+        if (string.IsNullOrEmpty(row.Description) && entry.Description.Length > 0) fields["description"] = Json(entry.Description);
+        return fields.Count == 0 ? null : new SyncOpDto(ImportIds.OpId($"camtfill:{row.Id}"), feedId, "transaction", row.Id, fields, hlc);
+    }
+
+    // name, kind and source only seed the row: re-stated, a rename was lost, and a source taken from a bank connection sent
+    // its next fetch into an account of its own
+    private static SyncOpDto AccountOp(string feedId, string iban, CamtStatement stmt, string? heldJson, string hlc)
+    {
+        var fields = heldJson is not null
+            ? new Dictionary<string, JsonElement>()
+            : new Dictionary<string, JsonElement>
+            {
+                ["name"] = Json($"Bank · {iban[^4..]}"),
+                ["type"] = Json("checking"),
+                ["source"] = Json("camt053"),
+                ["currency"] = Json(stmt.Currency),
+                ["iban"] = Json(iban),
+            };
+        if (stmt.ClosingBalanceCents is { } balance && IsNews(stmt.BalanceAsOf, BalanceDayOf(heldJson)))
         {
             fields["balanceCents"] = Json(balance);
             if (stmt.BalanceAsOf is not null) fields["balanceAsOf"] = Json(stmt.BalanceAsOf);
         }
         fields["lastSyncedAt"] = Json(DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"));
+        MarkMinorUnits(fields, stmt.Currency);
         // per-statement seed: a newer statement's balance must not be
         // dropped as an "idempotent retry" of the previous file's op
-        var seed = $"camtacct:{iban}:{stmt.BalanceAsOf ?? stmt.ClosingBalanceCents?.ToString() ?? "none"}";
+        var hundredths = stmt.ClosingBalanceCents is { } closing ? CurrencyMinorUnits.LegacyHundredths(closing, stmt.Currency).ToString(CultureInfo.InvariantCulture) : null;
+        var seed = $"camtacct:{iban}:{stmt.BalanceAsOf ?? hundredths ?? "none"}";
         return new SyncOpDto(ImportIds.OpId(seed), feedId, "account", ImportIds.AccountId(iban), fields, hlc);
+    }
+
+    // the day a balance stands for decides, not the moment its file was dropped: an older statement dropped later would
+    // put its balance over a newer one. A statement that names no day is no news to an account that has one
+    private static bool IsNews(string? statementDay, string? heldDay) =>
+        heldDay is null || (statementDay is not null && string.CompareOrdinal(statementDay, heldDay) >= 0);
+
+    private static string? BalanceDayOf(string? accountJson)
+    {
+        if (accountJson is null) return null;
+        using var account = JsonDocument.Parse(accountJson);
+        return account.RootElement.TryGetProperty("balanceAsOf", out var asOf) && asOf.ValueKind == JsonValueKind.String && asOf.GetString() is { Length: >= 10 } day
+            ? day[..10]
+            : null;
     }
 
     private static SyncOpDto EntryOp(string feedId, string iban, CamtEntry entry, string hlc)
@@ -177,11 +248,18 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
         };
         if (!string.IsNullOrWhiteSpace(entry.CounterpartyIban))
             fields["counterIban"] = Json(ImportIds.Normalize(entry.CounterpartyIban));
+        MarkMinorUnits(fields, entry.Currency);
         // deterministic op id: re-dropping the same file is a no-op
         return new SyncOpDto(ImportIds.OpId($"camt:{entityId}"), feedId, "transaction", entityId, fields, hlc);
     }
 
     private static string Truncate(string value, int max) => value.Length <= max ? value : value[..max];
+
+    // the device's and the server's migration pass rescale a row of such a currency that lacks it, so a new row says it is done
+    private static void MarkMinorUnits(Dictionary<string, JsonElement> fields, string currency)
+    {
+        if (CurrencyMinorUnits.Of(currency) is var digits and not 2) fields["minorUnits"] = Json(digits);
+    }
 
     private static JsonElement Json(object value) => JsonSerializer.SerializeToElement(value);
 }

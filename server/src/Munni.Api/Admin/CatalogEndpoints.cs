@@ -16,7 +16,10 @@ public static class CatalogEndpoints
     public sealed record CatalogPublishDto(
         [property: JsonPropertyName("categories")] JsonElement Categories,
         [property: JsonPropertyName("keywords")] JsonElement Keywords,
-        [property: JsonPropertyName("stores")] JsonElement Stores);
+        [property: JsonPropertyName("stores")] JsonElement Stores,
+        [property: JsonPropertyName("expectedVersion")] int? ExpectedVersion);
+
+    public const string VersionConflict = "catalog-version-conflict";
 
     public static void MapCatalog(this IEndpointRouteBuilder app)
     {
@@ -54,13 +57,15 @@ public static class CatalogEndpoints
 
     private static async Task<IResult> PublishCatalog(CatalogPublishDto body, AppDbContext db, IMemoryCache cache)
     {
-        if (body.Categories.ValueKind != JsonValueKind.Array
-            || body.Keywords.ValueKind != JsonValueKind.Array
-            || body.Stores.ValueKind != JsonValueKind.Array)
-            return Results.BadRequest(new { error = "categories, keywords and stores must be arrays" });
+        if (CatalogValidation.Problem(body.Categories, body.Keywords, body.Stores) is { } problem)
+            return Results.BadRequest(new { error = problem });
+        if (body.ExpectedVersion is not { } expected)
+            return Results.BadRequest(new { error = "expectedVersion is required: the catalog version the edit started from" });
 
         var setting = await db.AppSettings.FindAsync(SettingKey);
         var version = setting is null ? 0 : VersionOf(setting.Value);
+        // an edit that started from an older version would silently undo the publish made in between
+        if (expected != version) return Results.Conflict(new { error = VersionConflict, version });
         var next = JsonSerializer.Serialize(new
         {
             version = version + 1,
@@ -70,7 +75,15 @@ public static class CatalogEndpoints
         });
         if (setting is null) db.AppSettings.Add(new AppSetting { Key = SettingKey, Value = next });
         else setting.Value = next;
-        await db.SaveChangesAsync();
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (setting is null && Sync.SyncWriter.IsUniqueViolation(ex))
+        {
+            // two first publishes at once: the other one wrote version 1
+            return Results.Conflict(new { error = VersionConflict, version = 1 });
+        }
         cache.Remove(ServedKey);
         cache.Remove(Shopping.ReaderCatalogSource.CacheKey);
         return Results.Ok(new { version = version + 1 });

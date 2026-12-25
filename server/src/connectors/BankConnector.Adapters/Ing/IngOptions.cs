@@ -17,9 +17,6 @@ public sealed record IngOptions
     /// ING's API is on its own origin, so the page's fetch needs credentials: 'include'; same-origin would send no cookies
     public string ApiOrigin { get; init; } = "https://api.mijn.ing.nl";
 
-    /// both halves are needed: the id is opaque, and /v1/agreements/{id} alone also fronts a search endpoint
-    public string TransactionsPathPrefix { get; init; } = "/v1/agreements/";
-
     public string TransactionsPathSuffix { get; init; } = "/transactions";
 
     /// path markers matched against urls ING's own client asks for, so no query string: one would match only what ING
@@ -118,11 +115,8 @@ public sealed record IngOptions
         || name.StartsWith("proxy-", StringComparison.OrdinalIgnoreCase)
         || name.StartsWith(':');
 
-    /// forty is what ING's client asks for; not raised, as rewriting maxrec in a cursor URL invents a request its front
-    /// end never makes
-    public int PageSize { get; init; } = 40;
-
-    /// a hundred pages is 4000 rows, more than the record cap keeps, so the cap ends a walk first
+    /// ING's own client asks for forty rows a page, never more: a hundred pages is 4000 rows, more than the record cap
+    /// keeps, so the cap ends a walk first
     public int MaxPages { get; init; } = 100;
 
     public int PageGapMs { get; init; } = 750;

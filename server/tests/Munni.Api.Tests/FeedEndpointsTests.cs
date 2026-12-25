@@ -668,7 +668,72 @@ public class FeedsApiFactory : MunniApiFactory
             {
                 services.Remove(d);
             }
-            services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(_databaseName));
+            services.AddDbContext<AppDbContext>(o => ConfigureDb(o.UseInMemoryDatabase(_databaseName)));
         });
+    }
+
+    protected virtual void ConfigureDb(DbContextOptionsBuilder options)
+    {
+    }
+}
+
+/// answers the first save that adds a feed as PostgreSQL's key does when another request wrote the same rows first:
+/// the in-memory database checks no key that way
+public sealed class FeedInsertRace : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+{
+    private IServiceProvider? _winner;
+
+    public void Arm(IServiceProvider services) => _winner = services;
+
+    public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+        Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+        Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+        CancellationToken cancellationToken = default)
+    {
+        var added = eventData.Context!.ChangeTracker.Entries().Where(e => e.State == Microsoft.EntityFrameworkCore.EntityState.Added).ToList();
+        if (!added.Exists(e => e.Entity is FeedSpace)) return result;
+        if (Interlocked.Exchange(ref _winner, null) is not { } services) return result;
+        using (var scope = services.CreateScope())
+        {
+            var other = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            foreach (var entry in added) other.Add(entry.CurrentValues.ToObject());
+            await other.SaveChangesAsync(cancellationToken);
+        }
+        throw new DbUpdateException("An error occurred while saving the entity changes.",
+            new Npgsql.PostgresException("duplicate key value violates unique constraint", "ERROR", "ERROR", "23505"));
+    }
+}
+
+public class RacedFeedsApiFactory : FeedsApiFactory
+{
+    public FeedInsertRace Race { get; } = new();
+
+    protected override void ConfigureDb(DbContextOptionsBuilder options) => options.AddInterceptors(Race);
+}
+
+// a statement import tapped twice registers the same new IBAN twice at once
+public class FeedRegisterRaceTests : IClassFixture<RacedFeedsApiFactory>
+{
+    private readonly RacedFeedsApiFactory _factory;
+
+    public FeedRegisterRaceTests(RacedFeedsApiFactory factory) => _factory = factory;
+
+    [Fact]
+    public async Task A_register_that_lost_the_insert_race_answers_with_the_feed_the_winner_wrote()
+    {
+        var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-User-Sub", $"race_{Guid.NewGuid():N}");
+        client.DefaultRequestHeaders.Add("X-Munni-Device", "test-device");
+        var iban = $"NL00TEST{Random.Shared.NextInt64(10_000_000_000):D10}";
+        _factory.Race.Arm(_factory.Services);
+
+        using var registered = await client.PostAsJsonAsync("/feeds", new RegisterFeedRequest(null, iban));
+
+        Assert.Equal(HttpStatusCode.OK, registered.StatusCode);
+        var body = await registered.Content.ReadFromJsonAsync<RegisterFeedResponse>();
+        Assert.Equal(ImportIds.FeedSpaceId(iban), body!.FeedSpaceId);
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(1, await db.FeedSpaces.CountAsync(f => f.Id == body.FeedSpaceId));
     }
 }

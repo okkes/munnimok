@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { visibleTransactions } from '@/db/joined';
+import { fromMinor } from '@/domain/currency';
 import type { SpaceTx } from '@/db/joined';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
@@ -97,7 +98,7 @@ export function SplitTxPickSheet({
           !needle ||
           txTitle(tx).toLowerCase().includes(needle) ||
           (tx.description ?? '').toLowerCase().includes(needle) ||
-          (Math.abs(tx.amountCents) / 100).toFixed(2).includes(amountNeedle) ||
+          fromMinor(Math.abs(tx.amountCents), tx.currency).includes(amountNeedle) ||
           tx.date.includes(needle) ||
           dayOf(tx.date).toLowerCase().includes(needle),
       )
@@ -116,7 +117,7 @@ export function SplitTxPickSheet({
         <p className="px-1 text-[12px] leading-snug text-ink-4">{t('splits.fromTxSub')}</p>
         <SearchField testId="split-tx-search" value={query} onChange={setQuery} placeholder={t('splits.searchTx')} />
         {spaces.length > 1 && (
-          <ScrollRow testId="split-tx-spaces">
+          <ScrollRow testId="split-tx-spaces" pressedFirst>
             <Chip selected={spaceFilter === null} onClick={() => setSpaceFilter(null)} testId="split-tx-space-all">
               {t('splits.allSpaces')}
             </Chip>

@@ -1,4 +1,7 @@
+using System.Globalization;
 using System.Net.Mail;
+using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using FluentValidation;
 using Munni.Api.Accounts;
@@ -47,7 +50,10 @@ public sealed class AttachAccountRequestValidator : AbstractValidator<AttachAcco
         RuleFor(r => r.FeedSpaceId).NotEmpty().MaximumLength(64);
         RuleFor(r => r.AccountId).NotEmpty().MaximumLength(64);
         // every attachment carries its history gate — never silently unlimited
-        RuleFor(r => r.HistoryFrom).NotEmpty().Matches(@"^\d{4}-\d{2}-\d{2}$").WithMessage("historyFrom must be yyyy-mm-dd");
+        // a day that does not exist would still compare as text against every transaction date
+        RuleFor(r => r.HistoryFrom).NotEmpty().Matches(@"^\d{4}-\d{2}-\d{2}$").WithMessage("historyFrom must be yyyy-mm-dd")
+            .Must(day => DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+            .WithMessage("historyFrom must be a real day");
         // the space's pick for the account; absent = the account row's own type
         RuleFor(r => r.Type).Must(t => AccountTypes.All.Contains(t!)).When(r => r.Type is not null)
             .WithMessage("type must be one of " + string.Join(", ", AccountTypes.All));
@@ -111,6 +117,17 @@ public sealed class ChangeRoleRequestValidator : AbstractValidator<ChangeRoleReq
 
 public sealed class SyncOpDtoValidator : AbstractValidator<SyncOpDto>
 {
+    /// <summary>Fields one change may carry: the widest row the app keeps has under fifty.</summary>
+    public const int MaxFields = 200;
+
+    public const int MaxFieldNameLength = 128;
+
+    /// <summary>
+    /// What one change's values may weigh, in UTF-8 bytes. The largest the app sends is a receipt file's data URL: a photo
+    /// scaled to 2048 px is at most a few MB, a shop's invoice rarely more: well over both.
+    /// </summary>
+    public const int MaxFieldBytes = 16 * 1024 * 1024;
+
     private static readonly string[] Entities = ["space", "account", "category", "transaction", "txMeta", "accountLink", "recurring", "recurringDismiss", "budget", "event", "goal", "goalContribution", "debt", "receipt", "receiptLink", "receiptFile", "storeMarker", "storeConn", "storeConnLink", "holding", "lot", "insightDismiss", "plan", "planSubject", "activity", "txSeen", .. Events.EventScopes.ScopeEntities];
 
     public SyncOpDtoValidator()
@@ -123,6 +140,30 @@ public sealed class SyncOpDtoValidator : AbstractValidator<SyncOpDto>
         RuleFor(o => o.EntityId).NotEmpty().MaximumLength(128);
         RuleFor(o => o.Hlc).NotEmpty().MaximumLength(64);
         RuleFor(o => o.Fields).NotNull();
+        // refused, not cut: the app parks a refused change and offers it again once a session
+        RuleFor(o => o.Fields.Count).LessThanOrEqualTo(MaxFields).When(o => o.Fields is not null)
+            .WithMessage($"a change carries at most {MaxFields} fields")
+            .WithState(o => new LimitState(Sync.SyncLimits.CodeChangeFields, MaxFields, o.Fields.Count));
+        RuleFor(o => o.Fields).Must(fields => LongestName(fields) <= MaxFieldNameLength).When(o => o.Fields is not null)
+            .WithMessage($"a field name is at most {MaxFieldNameLength} characters")
+            .WithState(o => new LimitState(Sync.SyncLimits.CodeChangeFieldName, MaxFieldNameLength, LongestName(o.Fields)));
+        RuleFor(o => o.Fields).Must(fields => Weight(fields) <= MaxFieldBytes).When(o => o.Fields is not null)
+            .WithMessage($"a change's values weigh at most {MaxFieldBytes / (1024 * 1024)} MB")
+            .WithState(o => new LimitState(Sync.SyncLimits.CodeChangeBytes, MaxFieldBytes, Weight(o.Fields)));
+    }
+
+    private static int LongestName(Dictionary<string, JsonElement> fields) => fields.Keys.Select(name => name.Length).DefaultIfEmpty(0).Max();
+
+    // counting stops just past the limit: a refused change is not weighed to its end
+    private static long Weight(Dictionary<string, JsonElement> fields)
+    {
+        long bytes = 0;
+        foreach (var value in fields.Values)
+        {
+            if (value.ValueKind != JsonValueKind.Undefined) bytes += JsonMarshal.GetRawUtf8Value(value).Length;
+            if (bytes > MaxFieldBytes) break;
+        }
+        return bytes;
     }
 }
 

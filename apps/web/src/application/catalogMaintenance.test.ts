@@ -5,6 +5,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
+import { shownBalanceIn } from '@/test/balances';
 import { applyCatalogTombstones, normalizeReimbursements, settleSpaceReimbursements } from './catalogMaintenance';
 
 const SPACE = 's1';
@@ -156,5 +157,141 @@ describe('#228: the every-boot reimbursement normalizer', () => {
     expect(lunch?.cats).toMatchObject([{ catId: 'eatingOut', amountCents: 1_100 }, { catId: 'uncategorized', amountCents: 100 }]);
     expect((await store.get('transaction', 'taxi'))?.reimbursements).toEqual([{ txId: 'not-here', amountCents: 500 }]);
     expect(await settleSpaceReimbursements(store, repo, SPACE)).toBe(0);
+  });
+});
+
+describe('the every-boot settle of links between two currencies', () => {
+  const stores: DexieBackend[] = [];
+  afterEach(async () => {
+    for (const s of stores.splice(0)) await s.destroy();
+  });
+
+  const device = (name: string, trackOutbox = false) => {
+    const store = new DexieBackend(new MunniDB(`munni_rbx_${name}_${Math.random().toString(36).slice(2)}`));
+    stores.push(store);
+    return { store, repo: new Repo(store, new HlcClock(name), { trackOutbox }) };
+  };
+
+  const row = (accountId: string, amountCents: number, currency: string, merchant: string, extra: Record<string, unknown> = {}) => ({
+    accountId, date: '2026-11-10', amountCents, currency, merchant, catId: 'uncategorized', needsReview: 0 as const, ...extra,
+  });
+
+  const reimbursedOf = (cats: readonly { catId: string; amountCents: number }[] | undefined | null) =>
+    cats?.find((c) => c.catId === 'reimbursed')?.amountCents ?? 0;
+
+  it('each side settles in its own currency: the euro expense its euro side, the dollar refund on another account its dollar side', async () => {
+    const { store, repo } = device('rbx');
+    await repo.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await repo.upsert('transaction', SPACE, 'trip', row('eur-acct', -5_000, 'EUR', 'Hotel', {
+      reimbursements: [{ txId: 'usd-back', amountCents: 2_000, creditCents: 2_200, creditCurrency: 'USD' }],
+    }));
+    await repo.upsert('transaction', SPACE, 'usd-back', row('usd-acct', 9_000, 'USD', 'Refund'));
+
+    expect(await normalizeReimbursements(store, repo)).toBeGreaterThan(0);
+    expect(reimbursedOf((await store.get('transaction', 'trip'))?.cats)).toBe(2_000);
+    expect(reimbursedOf((await store.get('transaction', 'usd-back'))?.cats)).toBe(2_200);
+    expect(await normalizeReimbursements(store, repo)).toBe(0);
+  });
+
+  it('a link made earlier between two currencies settles nothing on either side and is kept as it was', async () => {
+    const { store, repo } = device('rbo');
+    await repo.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await repo.upsert('transaction', SPACE, 'trip', row('eur-acct', -3_000, 'EUR', 'Hotel', {
+      reimbursements: [{ txId: 'usd-old', amountCents: 1_000 }],
+      cats: [{ catId: 'uncategorized', amountCents: 2_000 }, { catId: 'reimbursed', amountCents: 1_000 }],
+    }));
+    await repo.upsert('transaction', SPACE, 'usd-old', row('usd-acct', 5_000, 'USD', 'Refund', {
+      cats: [{ catId: 'uncategorized', amountCents: 4_000 }, { catId: 'reimbursed', amountCents: 1_000 }],
+    }));
+
+    await normalizeReimbursements(store, repo);
+    const trip = await store.get('transaction', 'trip');
+    expect(reimbursedOf(trip?.cats)).toBe(0);
+    expect(reimbursedOf((await store.get('transaction', 'usd-old'))?.cats)).toBe(0);
+    expect(trip?.reimbursements).toEqual([{ txId: 'usd-old', amountCents: 1_000 }]);
+  });
+
+  it('two devices that link one dollar refund to two euro expenses, and hear of each other in a different order, end equal', async () => {
+    const a = device('rba', true);
+    const b = device('rbb', true);
+    await a.repo.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await a.repo.upsert('transaction', SPACE, 'dinner', row('eur-acct', -2_000, 'EUR', 'Dinner'));
+    await a.repo.upsert('transaction', SPACE, 'taxi', row('eur-acct', -1_000, 'EUR', 'Taxi'));
+    await a.repo.upsert('transaction', SPACE, 'usd-back', row('usd-acct', 4_000, 'USD', 'Refund'));
+    const base = await a.store.outboxAll();
+    await b.repo.applyRemoteOps(base);
+    const sentBy = async (side: typeof a, skip: number) => (await side.store.outboxAll()).slice(skip);
+
+    // each links one expense while the other is out of reach
+    await a.repo.upsert('transaction', SPACE, 'dinner', {
+      reimbursements: [{ txId: 'usd-back', amountCents: 2_000, creditCents: 2_150, creditCurrency: 'USD' }],
+    });
+    await b.repo.upsert('transaction', SPACE, 'taxi', {
+      reimbursements: [{ txId: 'usd-back', amountCents: 600, creditCents: 650, creditCurrency: 'USD', fx: { derived: 'creditCents', rate: '1.0833', on: '2026-11-10', source: 'ECB' } }],
+    });
+    const fromA = await sentBy(a, base.length);
+    const fromB = await sentBy(b, 0);
+    await a.repo.applyRemoteOps([...fromB].reverse());
+    await b.repo.applyRemoteOps(fromA);
+    const settledA = (await a.store.outboxAll()).length;
+    const settledB = (await b.store.outboxAll()).length;
+    await normalizeReimbursements(a.store, a.repo);
+    await normalizeReimbursements(b.store, b.repo);
+    await a.repo.applyRemoteOps((await sentBy(b, settledB)).reverse());
+    await b.repo.applyRemoteOps(await sentBy(a, settledA));
+
+    const picture = async (side: typeof a) =>
+      Promise.all(['dinner', 'taxi', 'usd-back'].map(async (id) => {
+        const tx = await side.store.get('transaction', id);
+        return { id, reimbursements: tx?.reimbursements ?? null, cats: tx?.cats ?? null, catId: tx?.catId };
+      }));
+    expect(await picture(a)).toEqual(await picture(b));
+    expect(reimbursedOf((await a.store.get('transaction', 'usd-back'))?.cats)).toBe(2_800);
+    expect(reimbursedOf((await a.store.get('transaction', 'dinner'))?.cats)).toBe(2_000);
+    expect(reimbursedOf((await a.store.get('transaction', 'taxi'))?.cats)).toBe(600);
+  });
+});
+
+describe('a reimbursement never moves a balance', () => {
+  const stores: DexieBackend[] = [];
+  afterEach(async () => {
+    for (const s of stores.splice(0)) await s.destroy();
+  });
+
+  const twoSided = { amountCents: 2_000, creditCents: 2_200, creditCurrency: 'USD' };
+  const combos = [
+    { name: 'the same account and currency', creditAccount: 'wallet', currency: 'EUR', link: { amountCents: 2_000 }, creditSide: 2_000 },
+    { name: 'another account in the same currency', creditAccount: 'purse', currency: 'EUR', link: { amountCents: 2_000 }, creditSide: 2_000 },
+    { name: 'the same account in another currency', creditAccount: 'wallet', currency: 'USD', link: twoSided, creditSide: 2_200 },
+    { name: 'another account in another currency', creditAccount: 'dollars', currency: 'USD', link: twoSided, creditSide: 2_200 },
+  ];
+
+  it.each(combos)('linked and unlinked between $name', async ({ creditAccount, currency, link, creditSide }) => {
+    const store = new DexieBackend(new MunniDB(`munni_rbal_${Math.random().toString(36).slice(2)}`));
+    stores.push(store);
+    const repo = new Repo(store, new HlcClock('rbal'), { trackOutbox: false });
+    await repo.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    for (const [id, cur] of [['wallet', 'EUR'], ['purse', 'EUR'], ['dollars', 'USD']] as const) {
+      await repo.upsert('account', SPACE, id, { name: id, type: 'cash', source: 'manual', currency: cur, balanceCents: 0, openingCents: 10_000 });
+    }
+    await repo.upsert('transaction', SPACE, 'hotel', {
+      accountId: 'wallet', date: '2026-11-10', amountCents: -5_000, currency: 'EUR', merchant: 'Hotel', catId: 'uncategorized', needsReview: 0,
+    });
+    await repo.upsert('transaction', SPACE, 'back', {
+      accountId: creditAccount, date: '2026-11-12', amountCents: 9_000, currency, merchant: 'Refund', catId: 'uncategorized', needsReview: 0,
+    });
+    const balances = () => Promise.all(['wallet', 'purse', 'dollars'].map((id) => shownBalanceIn(store, id)));
+    const before = await balances();
+    const reimbursed = async (id: string) => (await store.get('transaction', id))?.cats?.find((c) => c.catId === 'reimbursed')?.amountCents ?? 0;
+
+    await repo.upsert('transaction', SPACE, 'hotel', { reimbursements: [{ txId: 'back', ...link }] });
+    await normalizeReimbursements(store, repo);
+    expect([await reimbursed('hotel'), await reimbursed('back')]).toEqual([2_000, creditSide]);
+    expect(await balances()).toEqual(before);
+
+    await repo.upsert('transaction', SPACE, 'hotel', { reimbursements: [] });
+    await normalizeReimbursements(store, repo);
+    expect([await reimbursed('hotel'), await reimbursed('back')]).toEqual([0, 0]);
+    expect(await balances()).toEqual(before);
   });
 });

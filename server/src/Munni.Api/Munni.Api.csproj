@@ -7,7 +7,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Anthropic" Version="13.18.0" />
+    <PackageReference Include="Anthropic" Version="13.23.0" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" Version="12.2.0" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
@@ -34,6 +34,11 @@
   <ItemGroup>
     <!-- one rule for whose forwarded address is believed, compiled into the control plane too -->
     <Compile Include="..\Shared\TrustedProxies.cs" Link="Shared\TrustedProxies.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- the same ISO 4217 table as the connectors: a project, not a linked file, so the tests that load both see one type -->
+    <ProjectReference Include="..\Munni.Currency\Munni.Currency.csproj" />
   </ItemGroup>
 
   <ItemGroup>

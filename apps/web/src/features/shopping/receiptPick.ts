@@ -1,9 +1,8 @@
+import { localDate } from '@/domain/periods';
 import type { AttachableReceipts } from '@/application/connections';
-import type { ReceiptEntry } from '@/application/receiptLinks';
-import type { ReceiptOps } from '@/application/receipts';
 import type { ReceiptRow } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
-import { compareFits, receiptFit } from '@/domain/storeReceipts';
+import { compareFits, knownTotal, receiptAsk, receiptFit } from '@/domain/storeReceipts';
 import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { LOCALES } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
@@ -50,27 +49,30 @@ export function candidatesFor(
   return rankForTx(tx, open, convert);
 }
 
-/** the picker's suggestions: the attached receipt first and one more (#496), else the best three (#542) */
-export function suggestionsFor(attached: ReceiptRow | null | undefined, candidates: readonly ReceiptRow[]): ReceiptRow[] {
-  if (!attached) return candidates.slice(0, SUGGESTION_LIMIT);
-  return [attached, ...candidates.filter((row) => row.id !== attached.id).slice(0, 1)];
+/** the picker's suggestions: the attached receipts first and one more (#496), else the best three (#542) */
+export function suggestionsFor(attached: readonly ReceiptRow[], candidates: readonly ReceiptRow[]): ReceiptRow[] {
+  if (attached.length === 0) return candidates.slice(0, SUGGESTION_LIMIT);
+  const held = new Set(attached.map((row) => row.id));
+  return [...attached, ...candidates.filter((row) => !held.has(row.id)).slice(0, 1)];
 }
 
-// a photo nobody else holds is deleted; a store receipt nobody else holds is unattached
-// and never offered to this transaction again (#496)
-export async function dropAttached(ops: ReceiptOps, attached: ReceiptEntry, txId: string): Promise<void> {
-  if (!attached.linkId) return;
-  if (attached.data.source === 'photo') await ops.remove(attached.linkId, txId);
-  else await ops.unlinkReceipt(attached.linkId, txId);
+/** #806: what the receipts come to in the payment's currency, one in another currency through its day's rate; null
+ *  when one of them has no total known or no rate: never summed as nothing */
+export function markedSum(rows: readonly ReceiptRow[], currency: string, convert: ConvertOnDay): number | null {
+  let sum = 0;
+  for (const row of rows) {
+    const total = knownTotal(row);
+    const ask = total === null ? null : receiptAsk({ date: row.date, totalCents: total, currency: row.currency }, currency, convert);
+    if (!ask) return null;
+    sum += ask.cents;
+  }
+  return sum;
 }
 
-// a receipt attaches in the attached one's place; one attached elsewhere is attached here as well
-// none lets the attached one go
-export async function applyPick(ops: ReceiptOps, txId: string, attached: ReceiptEntry | null, row: ReceiptRow | null): Promise<void> {
-  if (row?.id === attached?.data.id) return; // the attached one again, or none with nothing attached
-  if (row && attached?.linkId) await ops.swapReceipt(attached.linkId, row, txId);
-  else if (row) await ops.linkReceipt(row, txId);
-  else if (attached) await dropAttached(ops, attached, txId);
+/** why receipts have no sum: one of them states no total, or each does and one is in a currency without a rate */
+export function markedGap(rows: readonly ReceiptRow[], currency: string, convert: ConvertOnDay): 'total' | 'rate' | null {
+  if (rows.some((row) => knownTotal(row) === null)) return 'total';
+  return markedSum(rows, currency, convert) === null ? 'rate' : null;
 }
 
 /** unknown here (another space's row) = nothing; the picker's note counts instead */
@@ -82,7 +84,7 @@ export function describeTxFor(
   return (txId) => {
     const tx = txs?.find((row) => row.id === txId);
     if (!tx) return undefined;
-    const day = new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+    const day = localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
     return `${day} · ${txTitle(tx)} · ${fmtCents(tx.amountCents, tx.currency || currency, lang)}`;
   };
 }
@@ -96,10 +98,18 @@ export function attachedElsewhere(attachedTo: ReadonlyMap<string, readonly strin
   return elsewhere;
 }
 
-export function receiptParties(rows: readonly ReceiptRow[]): { source: string; label: string }[] {
+const PHOTO = 'photo';
+
+/** the name a receipt goes by in a list: its shop, and a picture no shop was read from the word for a photo (`photo`,
+ *  in the language shown) */
+export const receiptName = (receipt: Pick<ReceiptRow, 'merchant' | 'source'>, photo: string): string =>
+  receipt.merchant ?? (receipt.source === PHOTO ? photo : partyName(receipt.source));
+
+export function receiptParties(rows: readonly ReceiptRow[], photo: string): { source: string; label: string }[] {
   const seen = new Map<string, string>();
   for (const row of rows) {
-    if (!seen.has(row.source)) seen.set(row.source, row.merchant ?? partyName(row.source));
+    // pictures come from any shop: the first one's shop would name them all
+    if (!seen.has(row.source)) seen.set(row.source, row.source === PHOTO ? photo : receiptName(row, photo));
   }
   return [...seen].map(([source, label]) => ({ source, label })).sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -108,7 +118,8 @@ export function receiptParties(rows: readonly ReceiptRow[]): { source: string; l
 function receiptMatches(receipt: ReceiptRow, q: string, amountQ: string | null): boolean {
   const text = `${receipt.merchant ?? ''} ${partyName(receipt.source)} ${(receipt.items ?? []).map((i) => i.name).join(' ')}`.toLowerCase();
   if (text.includes(q)) return true;
-  return !!amountQ && String(Math.abs(receipt.totalCents)).includes(amountQ);
+  // a total not known holds no digits to find
+  return !!amountQ && receipt.totalCents !== null && String(Math.abs(receipt.totalCents)).includes(amountQ);
 }
 
 export function receiptFilter(query: string, source: string | null): (row: ReceiptRow) => boolean {

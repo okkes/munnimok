@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useLang } from '@/i18n';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import type { PlanRow } from '@/db/types';
 import type { PlanningModel } from '@/application/planning';
@@ -43,20 +44,25 @@ export function PlanHeader({
   const hasFunding = model.viewsOf(plan).some((v) => v.fundedCents > 0) || (plan.oneOffs ?? []).some((o) => o.fundedCents > 0);
   const started = model.startedWithOf(plan);
   const spent = started - model.poolCents;
+  // what is left and what the period started with are built from the pool and its payments: either converted marks them;
+  // the balances and the spending each carry their own mark
+  const money = model.moneyOf(plan);
+  const shown = (text: string) => markEstimated(text, money.estimated);
   const poolLine =
     spent > 0
-      ? t('plan.startedLine', { started: balance(started, currency), pool: balance(model.poolCents, currency), spent: fmt(spent, currency) })
-      : t('plan.poolLine', { amount: balance(model.poolCents, currency) });
+      ? t('plan.startedLine', { started: shown(balance(started, currency)), pool: markEstimated(balance(model.poolCents, currency), model.pool.estimated), spent: markEstimated(fmt(spent, currency), money.spentEstimated) })
+      : t('plan.poolLine', { amount: markEstimated(balance(model.poolCents, currency), model.pool.estimated) });
   return (
     <div className="flex items-center gap-4 rounded-card border border-line bg-surface p-4" data-testid="plan-header">
       <div className="min-w-0 flex-1">
         <div className="m-num text-[28px] leading-tight font-semibold" style={{ color }} data-testid="plan-toallocate">
-          {balance(left, currency)}
+          {shown(balance(left, currency))}
         </div>
         <div className="text-[12px] text-ink-3">{line}</div>
         <div className="mt-1 text-[11px] text-ink-4" data-testid="plan-pool-line">
           {poolLine}
         </div>
+        <NotCountedNote count={money.notCounted} testId="plan-not-counted" className="mt-1" />
         {editable && (
           <div className="mt-3 flex flex-wrap gap-2">
             {left > 0 && (

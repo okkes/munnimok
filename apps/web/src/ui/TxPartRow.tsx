@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
 import type { TransactionRow, TxSplit } from '@/db/types';
 import { catName, useCategories } from '@/features/categories/useCategories';
@@ -51,7 +52,7 @@ export function TxPartRow({
         <span className="block truncate text-[12px] text-ink-3">
           {showDate && (
             <span className="text-ink-4">
-              {new Date(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}
+              {localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}
               {' · '}
             </span>
           )}

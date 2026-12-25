@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { v7 as uuidv7 } from 'uuid';
 import { LOCALES, useLang } from '@/i18n';
@@ -9,7 +9,7 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { SplitRef } from '@/db/types';
 import { netPositions } from '@/domain/splitLedger';
 import { EVENT_PICTURES } from '@/features/events/EventsScreen';
-import { fmtCents, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fmtCents, parseCents } from '@/lib/money';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -237,17 +237,20 @@ function PaymentSheet({
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
+  // one id per sheet: the server knows a payment by it, so a save tried again after a lost answer is the same payment
+  const newId = useRef(uuidv7());
   useEffect(() => {
     if (!start) return;
+    newId.current = uuidv7();
     setFrom(start.fromUserId);
     setTo(start.toUserId);
-    setAmount(start.amountCents > 0 ? (start.amountCents / 100).toFixed(2).replace('.', ',') : '');
+    setAmount(start.amountCents > 0 ? centsToInput(start.amountCents, ',', detail.split.currency) : '');
   }, [start]);
-  const cents = parseCents(amount) ?? 0;
+  const cents = parseCents(amount, detail.split.currency) ?? 0;
   const save = async () => {
     setBusy(true);
     const saved = await api.addEntry(detail.split.id, {
-      id: uuidv7(),
+      id: newId.current,
       kind: 'settlement',
       paidByUserId: from,
       description: 'settlement',
@@ -284,7 +287,7 @@ function PaymentSheet({
         <input
           data-testid="split-payment-amount"
           inputMode="decimal"
-          placeholder="0,00"
+          placeholder={amountPlaceholder(detail.split.currency, ',')}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           className="m-num h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none"
@@ -360,23 +363,25 @@ function Actions({
   );
 }
 
-/** What a confirmed question does; true when the split is behind the person afterwards — left, or deleted at once. */
-async function carryOut(api: SplitsApi, asked: Ask, splitId: string): Promise<boolean> {
+const doneOr = (ok: boolean): 'done' | 'failed' => (ok ? 'done' : 'failed');
+
+/** What a confirmed question does. 'behind': the split is behind the person afterwards — left, or deleted at once;
+ *  'failed': the server did not do it, so nothing may look as if it had. */
+async function carryOut(api: SplitsApi, asked: Ask, splitId: string): Promise<'behind' | 'done' | 'failed'> {
   switch (asked) {
     case 'settle':
-      await api.settle(splitId);
-      return false;
+      return doneOr(await api.settle(splitId));
     case 'reopen':
-      await api.reopen(splitId);
-      return false;
+      return doneOr(await api.reopen(splitId));
     case 'archive':
-      await api.archive(splitId);
-      return false;
+      return doneOr(await api.archive(splitId));
     case 'leave':
-      await api.leave(splitId);
-      return true;
-    default:
-      return (await api.deleteEvent(splitId))?.deleted === true;
+      return (await api.leave(splitId)) ? 'behind' : 'failed';
+    default: {
+      const answer = await api.deleteEvent(splitId);
+      if (!answer) return 'failed';
+      return answer.deleted ? 'behind' : 'done';
+    }
   }
 }
 
@@ -399,6 +404,7 @@ export function SplitDetailScreen() {
   const [payment, setPayment] = useState<SplitTransfer | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const open = detail?.split.status === 'open';
   useEffect(() => {
@@ -419,9 +425,9 @@ export function SplitDetailScreen() {
   const members = detail.members.filter((member) => member.state === 'active');
   const waiting = detail.requests?.length ?? 0;
 
-  const run = async (act: () => Promise<unknown>) => {
+  const run = async (act: () => Promise<boolean>) => {
     setBusy(true);
-    await act();
+    setFailed(!(await act()));
     setBusy(false);
     await reload();
   };
@@ -443,9 +449,10 @@ export function SplitDetailScreen() {
     setAsk(null);
     if (!asked) return;
     setBusy(true);
-    const behind = await carryOut(api, asked, split.id);
+    const outcome = await carryOut(api, asked, split.id);
     setBusy(false);
-    if (behind) void navigate({ to: '/splits' });
+    setFailed(outcome === 'failed');
+    if (outcome === 'behind') void navigate({ to: '/splits' });
     else await reload();
   };
 
@@ -476,6 +483,11 @@ export function SplitDetailScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
         <Header detail={detail} />
+        {failed && (
+          <p role="alert" className="mb-3 text-[12px] text-negative" data-testid="split-action-failed">
+            {t('splits.saveFailed')}
+          </p>
+        )}
         <Notes detail={detail} busy={busy} onKeep={() => void run(() => api.keep(split.id))} />
         <Ledger detail={detail} />
         <Plan detail={detail} preview={preview} busy={busy} onRecord={setPayment} onPaid={(paid, on) => void run(() => api.paid(split.id, paid.id, on))} />

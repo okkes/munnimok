@@ -13,6 +13,8 @@ import { Icon } from '@/ui/Icon';
 
 const PROBLEM_KEYS: Record<Exclude<PrimaryOutcome, 'ok'>, TranslationKey> = {
   offline: 'acct.src.failed',
+  refused: 'acct.src.refused',
+  serverError: 'acct.src.serverError',
   notLive: 'acct.src.notLive',
   unverified: 'acct.src.unverified',
 };

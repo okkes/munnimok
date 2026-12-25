@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Auth;
 using Munni.Api.Data;
@@ -48,7 +49,7 @@ public static class SyncEndpoints
         app.MapGet("/sync/events", StreamEvents).RequireAuthorization().AddEndpointFilter<ClientProtocolFilter>();
 
         var group = app.MapGroup("/sync/{spaceId}").RequireAuthorization().WithSafeRouteParams().AddEndpointFilter<ClientProtocolFilter>();
-        group.MapPost("/push", Push).WithValidation<PushRequest>();
+        group.MapPost("/push", Push).WithValidation<PushRequest>().WithMetadata(new PushBodyLimit());
         group.MapGet("/pull", Pull);
         group.MapGet("/bootstrap", Bootstrap);
     }
@@ -82,11 +83,22 @@ public static class SyncEndpoints
         return Results.Ok(heads);
     }
 
-    private static async Task<IResult> Push(string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, HttpContext http)
+    // the app sends changes in pushes of about 2 MB, a heavier one alone: room for the heaviest change a push may carry
+    private sealed class PushBodyLimit : IRequestSizeLimitMetadata
+    {
+        public long? MaxRequestBodySize => SyncOpDtoValidator.MaxFieldBytes + (4L * 1024 * 1024);
+    }
+
+    private static async Task<IResult> Push(string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, SyncUsage usage, HttpContext http)
     {
         var userId = http.GetUserId();
-        var connectors = http.RequestServices.GetService<Connectors.ConnectorDisconnector>();
-        var notifier = http.RequestServices.GetService<Munni.Api.Push.PushNotifier>();
+        if (usage.PushRefusal(userId) is { } spent) return spent;
+        // a space's birth counts against its creator's spaces: two births at once must not both pass the count
+        using var birth = await db.Spaces.AnyAsync(s => s.Id == spaceId, http.RequestAborted)
+            ? null
+            : await KeyedLock.AcquireAsync("space-birth:" + userId, http.RequestAborted);
+        var hands = new PushHands(
+            events, usage, http.RequestServices.GetService<Connectors.ConnectorDisconnector>(), http.RequestServices.GetService<Munni.Api.Push.PushNotifier>());
         // #281: concurrent pushes (or a push racing the bank ingest) miss the row read and collide on a PK at save; a retry
         // re-reads what the winner committed and the LWW merge converges; without it the client saw 500s and hit the rate limiter
         var attempt = 0;
@@ -95,7 +107,7 @@ public static class SyncEndpoints
             attempt++;
             try
             {
-                return await PushOnce(spaceId, request, db, events, userId, connectors, notifier);
+                return await PushOnce(spaceId, request, db, userId, hands);
             }
             catch (DbUpdateException ex) when (attempt < 3 && SyncWriter.IsUniqueViolation(ex))
             {
@@ -104,20 +116,19 @@ public static class SyncEndpoints
         }
     }
 
-    private static async Task<IResult> PushOnce(
-        string spaceId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId,
-        Connectors.ConnectorDisconnector? connectors, Munni.Api.Push.PushNotifier? notifier)
+    /// <summary>What a push hands on besides the database: who is told, what is counted, what ends with a removed connection.</summary>
+    private sealed record PushHands(SpaceEventBroadcaster Events, SyncUsage Usage, Connectors.ConnectorDisconnector? Connectors, Munni.Api.Push.PushNotifier? Notifier);
+
+    private static async Task<IResult> PushOnce(string spaceId, PushRequest request, AppDbContext db, Guid userId, PushHands hands)
     {
+        var (events, usage, connectors, _) = hands;
         var space = await db.Spaces.FindAsync(spaceId);
-        if (await EventScopes.TakesPushAsync(db, spaceId, space)) return await PushScopeAsync(spaceId, request, db, events, userId, space, notifier);
+        if (await EventScopes.TakesPushAsync(db, spaceId, space)) return await PushScopeAsync(spaceId, request, db, userId, space, hands);
         var owner = true;
+        var born = space is null;
         if (space is null)
         {
-            // feed ids are deterministic (uuidv5), so guessable from an IBAN: feeds are born only via POST /feeds (security review S1)
-            if (Accounts.FeedAccess.IsFeedShaped(spaceId))
-                return Results.Forbid();
-            // #615: a space that was erased is never born again from a device that still held it
-            if (await SpaceErasure.IsErasedAsync(db, spaceId)) return SpaceErasure.Gone();
+            if (await BirthRefusalAsync(db, usage, spaceId, userId) is { } unborn) return unborn;
             // first push creates the space with the pusher as owner (a lost create race lands in the member check on the retry)
             space = new Space { Id = spaceId };
             db.Spaces.Add(space);
@@ -127,18 +138,22 @@ public static class SyncEndpoints
         {
             var (refused, isOwner) = await WriterAsync(db, spaceId, userId);
             if (refused is not null) return refused;
-            owner = isOwner;
+            // a feed goes through its own delete, which keeps it for whoever else holds the account
+            owner = isOwner && !await Accounts.FeedAccess.IsFeedAsync(db, spaceId);
         }
 
         var ops = ClientHlc.Admit(SpaceErasure.Admitted(EventScopes.OutsideScopes(request.Ops), spaceId, owner), DateTimeOffset.UtcNow);
         var writer = new SyncWriter(db);
         var (lastSeq, accepted) = await writer.ApplyAsync(space, userId, ops);
+        var stored = StoredBytes(db);
         await Accounts.AccountSourceBook.RecordImportsAsync(db, spaceId, userId, ops, DateTimeOffset.UtcNow, CancellationToken.None);
         // #648: a removed photo takes what it held out of the log too
         await ReceiptFilePurge.DropContentAsync(db, spaceId, ops);
         // #615: out of reach in the same save as the delete itself; the rows go right after it
         List<string> erased = await SpaceErasure.DeletedByAsync(db, spaceId, ops) ? [spaceId, .. await SpaceErasure.SealAsync(db, spaceId)] : [];
         await db.SaveChangesAsync();
+        usage.NotePush(userId, stored, accepted);
+        if (born) usage.NoteSpace(userId);
         foreach (var gone in erased) await SpaceErasure.EraseRowsAsync(db, gone);
         await EndRemovedConnectionsAsync(db, connectors, ops);
         if (accepted > 0) events.Publish(spaceId);
@@ -147,20 +162,22 @@ public static class SyncEndpoints
 
     /// an event's scope takes from a push what its rules admit; a link to a space the server has not seen yet holds the
     /// whole push back, and nothing of it is kept
-    private static async Task<IResult> PushScopeAsync(
-        string scopeId, PushRequest request, AppDbContext db, SpaceEventBroadcaster events, Guid userId, Space? space, Munni.Api.Push.PushNotifier? notifier)
+    private static async Task<IResult> PushScopeAsync(string scopeId, PushRequest request, AppDbContext db, Guid userId, Space? space, PushHands hands)
     {
+        var (events, usage, _, notifier) = hands;
         var ops = ClientHlc.Admit(request.Ops, DateTimeOffset.UtcNow);
         var (opened, refused) = await EventScopes.OpenAsync(db, scopeId, userId, space, ops);
         if (opened is null) return refused!;
         var admission = await EventScopes.AdmitAsync(db, opened.Scope, userId, ops);
         if (admission.SpaceUnborn) return EventScopes.Unborn();
         var (lastSeq, accepted) = await new SyncWriter(db).ApplyAsync(opened.Space, userId, admission.Admitted);
+        var stored = StoredBytes(db);
         var sharedWith = await EventScopes.SharedWithAsync(db, scopeId, admission.Admitted);
         var erased = await EventScopes.AfterApplyAsync(db, scopeId, userId, admission.Admitted);
         // what a payment that left the event held goes in the same save as its leaving
         if (!erased) await EventContentPurge.DropAsync(db, opened.Space, admission.Admitted);
         await db.SaveChangesAsync();
+        usage.NotePush(userId, stored, accepted);
         if (erased) await SpaceErasure.EraseRowsAsync(db, scopeId);
         if (accepted > 0) events.Publish(scopeId);
         if (!erased && notifier is not null)
@@ -168,6 +185,27 @@ public static class SyncEndpoints
             foreach (var spaceId in sharedWith) await notifier.NotifyEventSharedAsync(scopeId, opened.Scope.EventId, spaceId, userId, CancellationToken.None);
         }
         return Results.Ok(new PushResponse(lastSeq, accepted, request.Ops.Count - accepted));
+    }
+
+    /// <summary>What the changes a push added to the log weigh: a change already kept adds nothing.</summary>
+    private static long StoredBytes(AppDbContext db) =>
+        db.ChangeTracker.Entries<SyncOpRow>()
+            .Where(e => e.State == Microsoft.EntityFrameworkCore.EntityState.Added)
+            .Sum(e => (long)System.Text.Encoding.UTF8.GetByteCount(e.Entity.PayloadJson));
+
+    /// <summary>Whether a push may create the space it names; a space a person creates counts against the spaces they
+    /// own, feeds and erased spaces aside.</summary>
+    private static async Task<IResult?> BirthRefusalAsync(AppDbContext db, SyncUsage usage, string spaceId, Guid userId)
+    {
+        // feed ids are deterministic (uuidv5), so guessable from an IBAN: feeds are born only via POST /feeds (security review S1)
+        if (Accounts.FeedAccess.IsFeedShaped(spaceId)) return Results.Forbid();
+        // #615: a space that was erased is never born again from a device that still held it
+        if (await SpaceErasure.IsErasedAsync(db, spaceId)) return SpaceErasure.Gone();
+        if (usage.SpaceRefusal(userId) is { } today) return today;
+        var owned = await db.SpaceMembers.CountAsync(m =>
+            m.UserId == userId && m.Role == Social.SpaceRoles.Owner && !db.FeedSpaces.Any(f => f.Id == m.SpaceId));
+        var max = usage.Limits.SpacesTotal;
+        return owned >= max ? usage.Never(userId, SyncLimits.CodeSpacesTotal, max, owned) : null;
     }
 
     private static async Task<(IResult? Refused, bool Owner)> WriterAsync(AppDbContext db, string spaceId, Guid userId)
@@ -345,15 +383,18 @@ public static class SyncEndpoints
         http.Response.Headers.CacheControl = "no-cache";
         http.Response.Headers["X-Accel-Buffering"] = "no"; // reverse proxies must not buffer the stream
 
+        var life = System.Diagnostics.Stopwatch.StartNew();
+        var lifetime = StreamLifetime(http.RequestServices.GetRequiredService<IConfiguration>());
         var (id, reader) = events.Subscribe();
         try
         {
             await http.Response.WriteAsync(": connected\n\n", http.RequestAborted);
             await http.Response.Body.FlushAsync(http.RequestAborted);
-            while (!http.RequestAborted.IsCancellationRequested)
+            while (!http.RequestAborted.IsCancellationRequested && life.Elapsed < lifetime)
             {
                 using var keepalive = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
-                keepalive.CancelAfter(TimeSpan.FromSeconds(25));
+                var left = lifetime - life.Elapsed;
+                keepalive.CancelAfter(left < Keepalive ? left : Keepalive);
                 SyncEvent? evt = null;
                 try
                 {
@@ -379,6 +420,14 @@ public static class SyncEndpoints
             events.Unsubscribe(id);
         }
     }
+
+    private static readonly TimeSpan Keepalive = TimeSpan.FromSeconds(25);
+
+    /// <summary>A stream is admitted once, when it opens, and its spaces are a snapshot of that moment. It ends by
+    /// itself so a device that was disconnected, a token that ran out or a member who was removed is asked again; the
+    /// app comes straight back.</summary>
+    internal static TimeSpan StreamLifetime(IConfiguration config) =>
+        TimeSpan.FromSeconds(Math.Max(1, config.GetValue("Sync:EventStreamSeconds", 900)));
 
     internal static string? FrameFor(SyncEvent? evt, Guid userId, HashSet<string> mySpaces)
     {

@@ -1,5 +1,8 @@
 import { titleLikeness } from './entryMatch';
-import type { ReceiptItem, ReceiptPayment, TxView } from '@/db/types';
+import { daysApart } from './rowMatch';
+import { parseCents } from '@/lib/money';
+import { minorOfMajor } from '@/domain/currency';
+import type { FigureSure, ReceiptItem, ReceiptPayment, TxView } from '@/db/types';
 
 /** merchant fingerprints keyed by connector provider id */
 const STORE_MERCHANT: Partial<Record<string, RegExp>> = {
@@ -18,10 +21,12 @@ let catalogStorePatterns: Partial<Record<string, RegExp>> = {};
 
 export function setCatalogStorePatterns(rules: readonly { id: string; patterns: string[] }[]): void {
   const next: Partial<Record<string, RegExp>> = {};
-  for (const rule of rules) {
-    const parts = rule.patterns.map((p) => p.trim()).filter(Boolean);
-    if (parts.length === 0) continue;
+  // the document is whatever the operator published: a rule in another shape is skipped, it never stops the app's start
+  const listed: typeof rules = Array.isArray(rules) ? rules : [];
+  for (const rule of listed) {
     try {
+      const parts = rule.patterns.map((p) => p.trim()).filter(Boolean);
+      if (parts.length === 0) continue;
       next[rule.id] = new RegExp(parts.join('|'), 'i');
     } catch {
       // a broken operator pattern must never break matching
@@ -35,11 +40,20 @@ export interface MatchableReceipt {
   /** 'photo', or the connector provider id that fetched it */
   source: string;
   date: string;
-  totalCents: number;
-  /** ISO; absent = the payment's own */
+  /** null = not known: such a receipt is never matched by its amount */
+  totalCents: number | null;
+  /** ISO; absent = the payment's it is matched with (see `receiptCurrency`) */
   currency?: string;
   payment?: ReceiptPayment;
   merchant?: string;
+}
+
+/** #797: a receipt's total as far as it is known; a photo kept before this kept 0 for "nobody gave an amount yet" */
+export function knownTotal(receipt: { source: string; totalCents: number | null }): number | null {
+  const cents = receipt.totalCents;
+  // a row that came without the field at all is read as not known too
+  if (typeof cents !== 'number') return null;
+  return receipt.source === 'photo' && cents <= 0 ? null : cents;
 }
 
 export type AccountTailOf = (tx: TxView) => string | undefined;
@@ -47,9 +61,6 @@ export type AccountTailOf = (tx: TxView) => string | undefined;
 /** cents of one currency in another at a given day's rate; null when no rate is known */
 export type ConvertOnDay = (cents: number, from: string, to: string, date: string) => number | null;
 
-const dayDiff = (a: string, b: string): number => Math.abs(Math.round((Date.parse(a) - Date.parse(b)) / 86_400_000));
-
-const AMOUNT_SLACK_CENTS = 2;
 /** days between a receipt and the payment the matcher proposes it for */
 export const MATCH_DAYS = 2;
 // #712: a card payment abroad is booked at the bank's own rate, not the ECB reference, mostly with a surcharge on top
@@ -58,7 +69,12 @@ export const FOREIGN_UNDER = 0.02;
 /** how far over it: the bank's margin on the rate plus a card surcharge */
 export const FOREIGN_OVER = 0.05;
 
-/** a missing currency on either side is taken to be the other side's */
+/** the one rule for the currency a receipt's figures are in: its own; a row that names none (older photos and scans) is
+ *  in the payment it is on or is offered for, and one on no payment in the space's */
+export const receiptCurrency = (receipt: { currency?: string }, paymentCurrency: string | undefined, spaceCurrency: string): string =>
+  receipt.currency ?? paymentCurrency ?? spaceCurrency;
+
+/** against the payment it is on or is offered for (`currency`): a receipt that names none is in that payment's */
 export const inOtherCurrency = (receipt: { currency?: string }, currency: string | undefined): boolean =>
   !!receipt.currency && !!currency && receipt.currency !== currency;
 
@@ -66,8 +82,9 @@ export const inOtherCurrency = (receipt: { currency?: string }, currency: string
 export const rateDaysOf = (receipt: { date: string; currency?: string } | null | undefined, currency: string | undefined, asked = true): string[] =>
   asked && receipt && inOtherCurrency(receipt, currency) ? [receipt.date] : [];
 
-/** a receipt's total where it is in another currency than the payment: its lines are then carried over in proportion */
-export const foreignTotal = (receipt: { totalCents: number; currency?: string } | null | undefined, currency: string | undefined): number | undefined =>
+/** a receipt's total where it is in another currency than the payment: its lines are then carried over in proportion
+ *  (null: in another currency with no total known, so in proportion to the lines themselves) */
+export const foreignTotal = (receipt: { totalCents: number | null; currency?: string } | null | undefined, currency: string | undefined): number | null | undefined =>
   receipt && inOtherCurrency(receipt, currency) ? receipt.totalCents : undefined;
 
 /** what a receipt asks of a payment in one currency: the amounts that may hold it, and its total in that currency */
@@ -79,11 +96,18 @@ export interface ReceiptAsk {
   converted: boolean;
 }
 
-/** null when the receipt is in another currency and no rate is known: it asks nothing it can be told by */
+/** null when the receipt's total is not known, or it is in another currency and no rate is known: it asks nothing it
+ *  can be told by */
 export function receiptAsk(receipt: Pick<MatchableReceipt, 'date' | 'totalCents' | 'currency'>, currency: string | undefined, convert?: ConvertOnDay): ReceiptAsk | null {
   const total = receipt.totalCents;
+  // #797: found by its shop and day alone, and attached by hand
+  if (typeof total !== 'number') return null;
   const from = receipt.currency;
-  if (!from || !currency || from === currency) return { cents: total, low: total - AMOUNT_SLACK_CENTS, high: total + AMOUNT_SLACK_CENTS, converted: false };
+  if (!from || !currency || from === currency) {
+    // a till rounds: two hundredths of the major unit, at least the one minor unit a currency without decimals has
+    const slack = Math.max(1, minorOfMajor(0.02, currency ?? from));
+    return { cents: total, low: total - slack, high: total + slack, converted: false };
+  }
   const cents = convert?.(total, from, currency, receipt.date) ?? null;
   if (cents === null || cents <= 0) return null;
   return { cents, low: Math.ceil(cents * (1 - FOREIGN_UNDER)), high: Math.floor(cents * (1 + FOREIGN_OVER)), converted: true };
@@ -162,7 +186,7 @@ function candidatesBy(receipt: MatchableReceipt, txs: readonly TxView[], askIn: 
         tx.deleted === 0 &&
         tx.txType === 'expense' &&
         within(askIn(tx.currency), -tx.amountCents) &&
-        dayDiff(tx.date, receipt.date) <= MATCH_DAYS,
+        daysApart(tx.date, receipt.date) <= MATCH_DAYS,
     )
     .sort((a, b) => scoreOf(receipt, b, askIn) - scoreOf(receipt, a, askIn));
   return applyPaymentFilter(receipt, base, tailOf);
@@ -258,12 +282,52 @@ export const receiptFit = (
   const cost = Math.abs(tx.amountCents);
   return {
     gapCents: ask ? Math.abs(ask.cents - cost) : UNKNOWN_GAP,
-    days: dayDiff(tx.date, receipt.date),
+    days: daysApart(tx.date, receipt.date),
     party: receiptParty(receipt, tx),
     fits: settles(ask, cost),
     converted: !!ask?.converted,
   };
 };
+
+/** #806: the most receipts suggested together for one payment */
+export const SET_MOST = 4;
+// beyond this many of the shop's receipts around one payment, no set is suggested rather than searched for long
+const SET_SEARCH_MOST = 40;
+
+type SetReceipt = NamedReceipt & Pick<MatchableReceipt, 'id' | 'date' | 'totalCents' | 'currency'> & { totalSure?: FigureSure };
+
+/** how many sets of 2 to SET_MOST of `totals` (ascending), from `from` on, make `left`; counted up to two */
+function setsMaking(totals: readonly number[], from: number, left: number, taken: number[], found: number[][]): void {
+  for (let at = from; at < totals.length && found.length < 2; at++) {
+    if (totals[at] > left) return;
+    const chosen = [...taken, at];
+    if (totals[at] === left) {
+      if (chosen.length >= 2) found.push(chosen);
+    } else if (chosen.length < SET_MOST) setsMaking(totals, at + 1, left - totals[at], chosen, found);
+  }
+}
+
+// #806: a shop that charges once for several invoices. Only a set munni cannot mistake is offered: the shop's own
+// receipts, stated totals in the payment's currency, near its day, and no single receipt that is the payment by itself
+export function receiptSetFor(
+  tx: PaymentText & Pick<TxView, 'date' | 'amountCents'> & { currency?: string },
+  open: readonly SetReceipt[],
+  maxDays: number,
+): string[] | null {
+  const cost = Math.abs(tx.amountCents);
+  const usable = open.flatMap((receipt) => {
+    const total = knownTotal(receipt);
+    const ok = total !== null && total > 0 && receipt.totalSure !== 'est' && !inOtherCurrency(receipt, tx.currency);
+    return ok && daysApart(tx.date, receipt.date) <= maxDays && receiptParty(receipt, tx) === 'same' ? [{ id: receipt.id, total }] : [];
+  });
+  if (usable.length > SET_SEARCH_MOST || usable.some((receipt) => receipt.total === cost)) return null;
+  usable.sort((a, b) => a.total - b.total);
+  const found: number[][] = [];
+  setsMaking(usable.map((receipt) => receipt.total), 0, cost, [], found);
+  if (found.length !== 1) return null;
+  const ids = new Set(found[0].map((at) => usable[at].id));
+  return open.filter((receipt) => ids.has(receipt.id)).map((receipt) => receipt.id);
+}
 
 const PARTY_RANK: Record<ReceiptParty, number> = { same: 0, unknown: 1, other: 2 };
 
@@ -281,7 +345,7 @@ const isExact = (ask: ReceiptAsk | null, tx: TxView): boolean => !!ask && !ask.c
 function scoreOf(receipt: MatchableReceipt, tx: TxView, askIn: AskIn): number {
   const merchant = merchantHit(receipt, tx) ? 2 : 0;
   const exact = isExact(askIn(tx.currency), tx) ? 1 : 0;
-  return merchant + exact + (2 - dayDiff(tx.date, receipt.date)) * 0.1;
+  return merchant + exact + (2 - daysApart(tx.date, receipt.date)) * 0.1;
 }
 
 // auto-attach only a rung-1 SINGLE (exact amount, date within 2 days, merchant fingerprint); the rest stays for a manual
@@ -324,22 +388,24 @@ export function candidateLadder(receipt: MatchableReceipt, txs: readonly TxView[
 const OCR_SKIP = /totaal|subtotaal|bonus|korting|te betalen|pinnen|betaald|wisselgeld|btw|koopzegels|airmiles|spaar|statiegeld retour/i;
 // input is a single OCR line hard-capped at 60 chars below, so the
 // lazy group's backtracking is bounded — not super-linear in practice
-const OCR_ITEM = /^(?:(\d{1,2})\s*[x×]\s*)?(.{2,40}?)\s+(\d{1,4}[.,]\d{2})\s*-?$/; // NOSONAR(S5852) bounded input
+const OCR_ITEM = /^(?:(\d{1,2})\s*[x×]\s*)?(.{2,40}?)\s+(\d{1,4}[.,]\d{2})\s*(-?)$/; // NOSONAR(S5852) bounded input
 
-export function parseReceiptText(text: string): ReceiptItem[] {
+// a receipt that states no currency is a Dutch till's, in euro
+export function parseReceiptText(text: string, currency = 'EUR'): ReceiptItem[] {
   const items: ReceiptItem[] = [];
   for (const raw of text.split('\n')) {
     const line = raw.trim().slice(0, 60);
     if (!line || OCR_SKIP.test(line)) continue;
     const match = OCR_ITEM.exec(line);
     if (!match) continue;
-    const [, qty, name, price] = match;
-    const totalCents = Math.round(Number.parseFloat(price.replace(',', '.')) * 100);
-    if (totalCents <= 0) continue;
+    const [, qty, name, price, minus] = match;
+    const cents = parseCents(price, currency) ?? 0;
+    if (cents <= 0) continue;
+    // a Dutch register prints what it takes off with the minus behind the amount
     items.push({
       name: name.trim(),
       qty: qty ? Number.parseInt(qty, 10) : undefined,
-      totalCents,
+      ...(minus ? { totalCents: -cents, kind: 'discount' as const } : { totalCents: cents }),
     });
   }
   return items;

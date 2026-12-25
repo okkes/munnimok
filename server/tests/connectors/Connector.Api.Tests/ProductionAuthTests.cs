@@ -82,6 +82,20 @@ public sealed class ProductionAuthTests
         Assert.Equal("reached", await filter.InvokeAsync(new DefaultEndpointFilterInvocationContext(Call(services, null)), Reached));
     }
 
+    // with no shared secret nothing but the machine itself may call: a dropped setting must not open the service
+    [Theory]
+    [InlineData("127.0.0.1", true)]
+    [InlineData("::1", true)]
+    [InlineData("192.0.2.10", false)]
+    public async Task Development_without_a_shared_secret_admits_only_this_machine(string peer, bool admitted)
+    {
+        await using var services = Host(mode: ConnectorMode.Development);
+        var call = Call(services, null);
+        call.Connection.RemoteIpAddress = System.Net.IPAddress.Parse(peer);
+
+        Assert.Equal(admitted, await services.GetRequiredService<ConnectorAuth>().AuthenticateAsync(call));
+    }
+
     [Fact]
     public void Scopes_are_read_from_one_space_separated_claim_or_from_several()
     {

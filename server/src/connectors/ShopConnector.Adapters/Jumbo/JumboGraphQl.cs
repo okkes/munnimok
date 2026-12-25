@@ -39,7 +39,8 @@ public sealed class HttpJumboGraphQlClient : IJumboGraphQlClient
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(request);
 
-        var cookies = JumboCookies.Header(ctx.Material?.StorageState, _options.CookieDomainSuffix)
+        // the whole credential: the Auth0 tokens are exchanged into user-session server-side, so there is nothing to refresh
+        var cookies = CookieJar.Header(ctx.Material?.StorageState, new Uri(_options.GraphQlUrl).Host, JumboAdapter.ProviderId)
                       ?? throw ConnectorException.SessionExpired(
                           "jumbo: the stored browser session carries no jumbo.com cookies");
 
@@ -81,55 +82,6 @@ public sealed class HttpJumboGraphQlClient : IJumboGraphQlClient
         // deep-cloned: a JsonNode has one parent
         ["variables"] = request.Variables.DeepClone(),
     };
-}
-
-// the whole credential: the Auth0 tokens are exchanged into user-session server-side, so there is nothing to refresh
-internal static class JumboCookies
-{
-    public static string? Header(string? storageState, string domainSuffix)
-    {
-        var pairs = Extract(storageState, domainSuffix);
-        return pairs.Count == 0 ? null : string.Join("; ", pairs.Select(p => $"{p.Key}={p.Value}"));
-    }
-
-    public static IReadOnlyList<KeyValuePair<string, string>> Extract(string? storageState, string domainSuffix)
-    {
-        if (string.IsNullOrWhiteSpace(storageState)) return [];
-
-        JsonDocument document;
-        try
-        {
-            document = JsonDocument.Parse(storageState);
-        }
-        catch (JsonException ex)
-        {
-            throw new ConnectorException(ErrorCode.SessionExpired, "jumbo: stored browser session is unreadable", ex);
-        }
-
-        using (document)
-        {
-            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var cookies = new List<KeyValuePair<string, string>>();
-
-            foreach (var cookie in JsonAccess.Array(document.RootElement, "cookies"))
-            {
-                var name = JsonAccess.StrOf(cookie, "name");
-                var value = JsonAccess.StrOf(cookie, "value");
-                var domain = JsonAccess.StrOf(cookie, "domain");
-                if (name is null || value is null || domain is null) continue;
-
-                if (!domain.TrimStart('.').EndsWith(domainSuffix, StringComparison.OrdinalIgnoreCase)) continue;
-
-                // a negative expiry marks a session cookie, which Jumbo's login issues: not "already expired"
-                var expires = JsonAccess.Quantity(cookie, "expires");
-                if (expires is > 0 && expires < now) continue;
-
-                cookies.Add(new KeyValuePair<string, string>(name, value));
-            }
-
-            return cookies;
-        }
-    }
 }
 
 internal static class JumboGraphQlErrors

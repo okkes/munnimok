@@ -5,6 +5,8 @@ import { visibleTransactions } from '@/db/joined';
 import { readSwSession } from './swSync';
 import { budgetOptsFor, budgetStatus } from '@/domain/budgets';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
+import { localIsoDay } from '@/domain/periods';
+import { storedRateBook } from '@/application/storedRates';
 import { fmtCents } from '@/lib/money';
 import type { Lang } from '@/i18n';
 
@@ -47,19 +49,13 @@ export interface BudgetAlert {
   url: string;
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const localToday = (): string => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
-
 const markerKey = (budgetId: string, periodStart: string) => `budgetNotified_${budgetId}_${periodStart}`;
 
 export async function collectBudgetAlerts(
   store: StorageBackend,
   spaceId: string,
   lang: string,
-  today = localToday(),
+  today = localIsoDay(),
 ): Promise<BudgetAlert[]> {
   const safeLang: Lang = LANGS.find((known) => known === lang) ?? 'en';
   const texts = TEXTS[safeLang];
@@ -81,10 +77,14 @@ export async function collectBudgetAlerts(
   const doc = ((await store.metaGet('catalog'))?.value as import('@/domain/catalogDoc').CatalogDoc | undefined) ?? (await import('@/generated/catalogBaseline')).CATALOG_BASELINE;
   const catalog = buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, doc);
   const currency = space?.currency ?? 'EUR';
+  // the rates the device already holds: a worker asks the server for none, and a budget holding a payment it has no
+  // rate for is never warned about on a partial figure
+  const lens = { currency, book: await storedRateBook(store, today) };
 
   const alerts: BudgetAlert[] = [];
   for (const budget of budgets) {
-    const status = budgetStatus(budget, txs, catalog, today, budgetOptsFor(space));
+    const status = budgetStatus(budget, txs, catalog, today, lens, budgetOptsFor(space));
+    if (status.missing.length > 0) continue;
     if (status.ratio * 100 < (budget.notifyAtPct ?? 0)) continue;
     const key = markerKey(budget.id, status.period.start);
     if (await store.metaGet(key)) continue;

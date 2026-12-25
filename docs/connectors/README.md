@@ -18,6 +18,7 @@ is a bug in this folder.
 | [adapters.md](adapters.md) | Every provider the packs ship, what each can and cannot do, and how to add one |
 | [relay.md](relay.md) | The munni API's side (slices M1, M5): configuration, the routes the app calls, subjects and bindings, the scheduled syncs of household-agent custody, the event bridge, how records land in the feeds, the operator's routes |
 | [client.md](client.md) | The app's side (slices M3–M5): the Connections hub, the connect flow and its challenges, custody of the bundle, sync and matching, banks and registries with the attach step, the household agents, the E2EE device sync, what the app never does |
+| [camt053.md](camt053.md) | How one CAMT.053 statement entry is read (id, amount, dates, counterparty, merchant), the differences kept because stored ids depend on them, and the shared fixtures all three readers are tested against |
 | [deploy.md](deploy.md) | Running it: the local loop, the images, the household agent, what munni's platform renders |
 | [lab.md](lab.md) | The connector lab (`apps/lab`, #441): the operator's workbench — the dashboard and the kill switch, the fleet and the slots, the lab subject, its relay (`/lab`), and the slices that follow (jobs and health, the test bench, the recorder, the retention bench) |
 | [#367](https://github.com/okkes/munnimok/issues/367), [#414](https://github.com/okkes/munnimok/issues/414) | The tickets that brought it here (slices C0, M1–M6, O1–O4); the plan they delivered, `docs/connector-integration-plan.md`, lives in git history |

@@ -19,6 +19,7 @@ const GATED = new Set([
   'BankConnector.Adapters',
   'ShopConnector.Adapters',
   'RegistryConnector.Adapters',
+  'Munni.Currency',
 ]);
 
 function walk(dir, out = []) {

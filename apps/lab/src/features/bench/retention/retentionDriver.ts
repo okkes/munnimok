@@ -62,9 +62,11 @@ async function releaseStep(ctx: DriverContext): Promise<void> {
     return;
   }
   await ctx.write({ name: 'release', state: 'running', detail: 'the slot is released; waiting for the wipe' });
-  const released = await ctx.call(`/lab/private-agents/${encodeURIComponent(ctx.run.agentId)}/release`, { method: 'POST' }).catch(() => null);
+  const released = await ctx.call(`/lab/bench/retention/runs/${encodeURIComponent(ctx.run.id)}/release`, { method: 'POST' }).catch(() => null);
   if (!released?.ok) {
-    await ctx.write({ name: 'release', state: 'fail', detail: `the release was refused (HTTP ${released?.status ?? 'network'})` });
+    const reason = released ? ((await released.json().catch(() => null)) as { error?: string } | null)?.error : undefined;
+    const why = reason ? `: ${reason}` : '';
+    await ctx.write({ name: 'release', state: 'fail', detail: `the release was refused${why} (HTTP ${released?.status ?? 'network'})` });
     return;
   }
   const deadline = Date.now() + retentionTuning.wipeTimeoutMs;

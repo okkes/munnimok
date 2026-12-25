@@ -3,7 +3,6 @@ using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
 using Connector.Kit.Security;
 using ShopConnector.Adapters.Bol;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
 
@@ -28,13 +27,13 @@ public sealed class BolParsingTests
         var orders = ParseHtml("bol/orders-page.html");
 
         // 54,97 = 5497; the plausible wrong reads are 54 (comma as group separator) and 549700 (major read as minor)
-        Assert.Equal(5497, orders[0].Total.Value);
-        Assert.Equal("EUR", orders[0].Total.Currency);
+        Assert.Equal(5497, orders[0].Total?.Value);
+        Assert.Equal("EUR", orders[0].Total?.Currency);
 
         // thousands dot plus decimal comma: where an English-minded parser divides by a thousand
-        Assert.Equal(124_900, orders[1].Total.Value);
+        Assert.Equal(124_900, orders[1].Total?.Value);
 
-        Assert.Equal(3294, orders[2].Total.Value);
+        Assert.Equal(3294, orders[2].Total?.Value);
     }
 
     [Fact]
@@ -44,8 +43,118 @@ public sealed class BolParsingTests
         var asEuros = ParseJson("bol/orders.json", Json);
         var asCents = ParseJson("bol/orders.json", Json with { JsonAmountUnit = MoneyUnit.Minor });
 
-        Assert.Equal(5497, asEuros[0].Total.Value);
-        Assert.Equal(54, asCents[0].Total.Value);
+        Assert.Equal(5497, asEuros[0].Total?.Value);
+        Assert.Equal(54, asCents[0].Total?.Value);
+    }
+
+    // a line that states its total keeps it when its unit price cannot be read; without a total the unit price is its money
+    [Fact]
+    public void A_unit_price_that_cannot_be_read_is_left_out_where_the_line_states_its_total()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json")
+            .Replace("\"unitPrice\": \"17,99\"", "\"unitPrice\": \"17.99\"", StringComparison.Ordinal);
+
+        var cable = ParseJson(body, Json, raw: true).SelectMany(o => o.Items).Single(i => i.Total?.Value == 1799);
+        Assert.Null(cable.UnitPrice);
+
+        // with neither readable the line still names what was bought: kept, its price missing
+        var withoutTotal = body.Replace("\"totalPrice\": \"17,99\",", string.Empty, StringComparison.Ordinal);
+        var unpriced = ParseJson(withoutTotal, Json, raw: true)[0].Items.Single(i => i.Name == "USB-C kabel 2 m");
+        Assert.Null(unpriced.Total);
+        Assert.Null(unpriced.UnitPrice);
+    }
+
+    // one order's total that cannot be read never ends the history: the order is kept without one
+    [Fact]
+    public void A_json_order_whose_total_cannot_be_read_is_kept_without_one()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json").Replace("\"54,97\"", "\"5,4,97\"", StringComparison.Ordinal);
+
+        var orders = ParseJson(body, Json, raw: true);
+
+        Assert.Equal(3, orders.Count);
+        Assert.Null(orders[0].Total);
+        Assert.Equal(2, orders[0].Items.Count);
+        Assert.Equal(124_900, orders[1].Total?.Value);
+    }
+
+    // every order without a total is the wrong unit, format or field name configured, not a history of unknown totals
+    [Fact]
+    public void A_json_answer_in_which_no_order_states_a_total_is_a_shape_change()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json").Replace("\"totalAmount\"", "\"sum\"", StringComparison.Ordinal);
+
+        var error = Assert.Throws<ConnectorException>(() => ParseJson(body, Json, raw: true));
+
+        Assert.Equal(ErrorCode.ProviderChanged, error.Code);
+        Assert.Contains("total", error.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_json_line_that_multiplies_its_unit_price_says_its_total_is_worked_out()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json").Replace("\"totalPrice\": \"39,98\"", "\"note\": \"\"", StringComparison.Ordinal);
+
+        var lamps = ParseJson(body, Json, raw: true)[0].Items[0];
+
+        Assert.Equal(3998, lamps.Total?.Value);
+        Assert.True(lamps.TotalIsDerived);
+    }
+
+    // made-up count: no recording holds one this large
+    [Fact]
+    public void A_json_line_whose_worked_out_total_is_too_large_to_be_an_amount_is_kept_without_one()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json")
+            .Replace("\"totalPrice\": \"39,98\"", "\"note\": \"\"", StringComparison.Ordinal)
+            .Replace("\"quantity\": 2,", "\"quantity\": 100000000000000000,", StringComparison.Ordinal);
+
+        var order = ParseJson(body, Json, raw: true)[0];
+
+        Assert.Null(order.Items[0].Total);
+        Assert.False(order.Items[0].TotalIsDerived);
+        Assert.Equal(1999, order.Items[0].UnitPrice?.Value);
+        Assert.NotNull(order.Items[1].Total);
+    }
+
+    [Fact]
+    public void An_html_order_whose_total_is_not_on_the_page_is_kept_without_one()
+    {
+        var page = FixtureCatalog.Read("bol/orders-page.html");
+        var at = page.IndexOf("data-test=\"order-total\"", StringComparison.Ordinal);
+        page = page[..at] + "data-test=\"gone\"" + page[(at + "data-test=\"order-total\"".Length)..];
+
+        var orders = ParseHtml(page, raw: true);
+
+        Assert.Equal(3, orders.Count);
+        Assert.Null(orders[0].Total);
+        Assert.Equal(2, orders[0].Items.Count);
+        Assert.Equal(124_900, orders[1].Total?.Value);
+    }
+
+    // a price that is there and is no amount is a line all the same; a row with no price at all is a label
+    [Fact]
+    public void An_html_line_whose_price_is_no_amount_is_kept_with_its_price_missing()
+    {
+        var page = FixtureCatalog.Read("bol/orders-page.html")
+            .Replace("<span data-test=\"item-unit-price\">&euro; 17,99</span>", "<span data-test=\"item-unit-price\">op aanvraag</span>", StringComparison.Ordinal)
+            .Replace("<span data-test=\"item-total\">&euro; 17,99</span>", "<span data-test=\"item-total\">op aanvraag</span>", StringComparison.Ordinal);
+
+        var cable = ParseHtml(page, raw: true)[0].Items.Single(i => i.Name == "USB-C kabel 2 m");
+
+        Assert.Null(cable.Total);
+        Assert.Null(cable.UnitPrice);
+    }
+
+    // the JSON shape carries the page's text: under a decimal point the same total would be 1.25, and with no format
+    // stated it reads two ways and is refused
+    [Fact]
+    public void A_json_total_written_as_text_is_read_with_a_decimal_comma()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json").Replace("\"54,97\"", "\"1.250\"", StringComparison.Ordinal);
+
+        Assert.Equal(125_000, ParseJson(body, Json, raw: true)[0].Total?.Value);
+        Assert.Null(ParseJson(body, Json with { JsonAmountFormat = MoneyFormat.Unstated }, raw: true)[0].Total);
     }
 
     [Theory]
@@ -124,18 +233,18 @@ public sealed class BolParsingTests
         Assert.Equal("Philips Hue White E27 - 2-pack", lamps.Name);
         Assert.Equal(2m, lamps.Quantity);
         Assert.Equal(1999, lamps.UnitPrice!.Value.Value);
-        Assert.Equal(3998, lamps.Total.Value);
+        Assert.Equal(3998, lamps.Total?.Value);
         Assert.Null(lamps.Discount);
 
         var cable = order.Items[1];
-        Assert.Equal(1799, cable.Total.Value);
+        Assert.Equal(1799, cable.Total?.Value);
 
         // negative, always: without discount lines items do not sum to the total and promo orders flag as suspect
         Assert.NotNull(cable.Discount);
         Assert.Equal(-300, cable.Discount.Amount.Value);
         Assert.Equal("2e halve prijs", cable.Discount.Label);
 
-        Assert.Equal(3998 + 1799 - 300, order.Total.Value);
+        Assert.Equal(3998 + 1799 - 300, order.Total?.Value);
     }
 
     [Fact]
@@ -146,8 +255,8 @@ public sealed class BolParsingTests
 
         // the total carries shipping the lines lack: dropping hides a purchase, trusting is wrong, so emit it marked
         Assert.False(order.Reconciled);
-        Assert.Equal(3294, order.Total.Value);
-        Assert.Equal(1295 + 1500, order.Items.Sum(i => i.Total.Value));
+        Assert.Equal(3294, order.Total?.Value);
+        Assert.Equal(1295 + 1500, order.Items.Sum(i => i.Total?.Value));
     }
 
     [Fact]

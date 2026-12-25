@@ -1,5 +1,6 @@
 import type { RecurringRow } from '@/db/types';
-import { cycleMonths } from './recurring';
+import { costsTotal, cycleMonths } from './recurring';
+import type { SpaceLens } from './spaceLens';
 
 // derived, never stored: the linked transactions are the price history
 
@@ -21,12 +22,14 @@ function priceBefore(earlier: readonly number[]): number | null {
   return earlier.length === 1 ? earlier[0] : null;
 }
 
-// SUSTAINED = the two newest charges agree; one-off deltas (proration, a partial refund month) never trigger
+// SUSTAINED = the two newest charges agree; one-off deltas (proration, a partial refund month) never trigger.
+// Only charges in the cost's own `currency` (`recurringCurrency`) speak: a converted one moves with the rate every month
 export function detectPriceChange(
-  charges: readonly { date: string; amountCents: number }[],
+  charges: readonly { date: string; amountCents: number; currency: string }[],
+  currency: string,
 ): PriceChange | null {
   const paid = charges
-    .filter((charge) => charge.amountCents < 0)
+    .filter((charge) => charge.amountCents < 0 && charge.currency === currency)
     .sort((a, b) => a.date.localeCompare(b.date));
   if (paid.length < 3) return null;
   const amounts = paid.map((charge) => -charge.amountCents);
@@ -54,6 +57,13 @@ export const priceChangeTold = (rec: Pick<RecurringRow, 'amountCents'>, change: 
 
 export const yearlyCents = (rec: Pick<RecurringRow, 'amountCents' | 'every' | 'everyN'>): number =>
   Math.round((rec.amountCents * 12) / cycleMonths(rec));
+
+/** a year of the luxury costs among these, each by its own rhythm and counted once: a period in view is not always
+ *  a month, so twelve of it is no year. In the space's currency, each cost at the newest rate */
+export function luxuryYearlyCents(recs: readonly Pick<RecurringRow, 'id' | 'amountCents' | 'currency' | 'every' | 'everyN' | 'luxury'>[], space: SpaceLens) {
+  const once = new Map(recs.filter((rec) => rec.luxury === 1).map((rec) => [rec.id, rec]));
+  return costsTotal([...once.values()].map((rec) => ({ rec, cents: yearlyCents(rec) })), space);
+}
 
 /** a sustained change expressed as yearly impact (positive = pricier) */
 export const yearlyDeltaCents = (

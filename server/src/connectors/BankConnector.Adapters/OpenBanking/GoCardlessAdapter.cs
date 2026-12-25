@@ -87,10 +87,9 @@ public sealed class GoCardlessAdapter : OpenBankingAdapter, IRemoteInventory
         return (details.Iban, details.Name ?? details.OwnerName, details.Currency, null);
     }
 
-    protected override async Task<IReadOnlyList<(string Type, string Amount, string Currency, string? Date)>> BalancesAsync(
+    protected override Task<IReadOnlyList<(string Type, string Amount, string Currency, string? Date)>> BalancesAsync(
         HttpClient http, string accountId, CancellationToken ct) =>
-        [.. (await _client.BalancesAsync(http, accountId, ct).ConfigureAwait(false))
-            .Select(b => (b.BalanceType, b.BalanceAmount.Amount, b.BalanceAmount.Currency, b.ReferenceDate))];
+        _client.BalancesAsync(http, accountId, ct);
 
     /// <summary>GoCardless answers a whole window in one response, so a pass is always complete.</summary>
     protected override async Task<(IReadOnlyList<AggregatorTransaction> Rows, ProviderQuota? Quota, bool Complete)> TransactionsAsync(
@@ -98,8 +97,8 @@ public sealed class GoCardlessAdapter : OpenBankingAdapter, IRemoteInventory
     {
         var (booked, pending, quota) = await _client.TransactionsAsync(http, accountId, from, to, ct).ConfigureAwait(false);
         var rows = new List<AggregatorTransaction>(booked.Count + pending.Count);
-        rows.AddRange(booked.Select(t => Row(t, pending: false)));
-        rows.AddRange(pending.Select(t => Row(t, pending: true)));
+        rows.AddRange(booked);
+        rows.AddRange(pending);
         return (rows, quota, true);
     }
 
@@ -123,20 +122,4 @@ public sealed class GoCardlessAdapter : OpenBankingAdapter, IRemoteInventory
 
     private static string? Origin(string? redirect) =>
         redirect is not null && Uri.TryCreate(redirect, UriKind.Absolute, out var uri) ? uri.GetLeftPart(UriPartial.Authority) : null;
-
-    private static AggregatorTransaction Row(GoCardlessClient.GcTransaction t, bool pending) => new()
-    {
-        Reference = t.TransactionId,
-        InternalReference = t.InternalTransactionId,
-        BookingDate = t.BookingDate,
-        ValueDate = t.ValueDate,
-        Amount = t.TransactionAmount.Amount,
-        Currency = t.TransactionAmount.Currency,
-        CreditorName = t.CreditorName,
-        DebtorName = t.DebtorName,
-        CreditorIban = t.CreditorAccount?.Iban,
-        DebtorIban = t.DebtorAccount?.Iban,
-        Remittance = t.RemittanceInformationUnstructured,
-        Pending = pending,
-    };
 }

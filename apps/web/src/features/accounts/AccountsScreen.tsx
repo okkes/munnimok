@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useGlobalAccounts } from '@/application/accounts';
+import { namesNoCurrency } from '@/application/accountCurrency';
 import type { GlobalAccount, SharedVia, SpaceScopedAccounts } from '@/application/accounts';
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { useSession } from '@/app/session';
-import { linkAllCounterparties } from '@/application/counterLink';
-import { applyTitleMemory } from '@/application/titleMemory';
-import { linkPaypalFunding } from '@/application/paypalLink';
+import { relinkSpace } from '@/application/linkPasses';
+import { daysSince } from '@/domain/daysSince';
 import { fetchKnownFeedIds, fetchMyFeedIds } from './feedGateway';
 import { AttachSheet, fetchesItself } from './AttachSheet';
 import { AccountConnections } from './AccountConnections';
 import { EditAccountSheet } from './EditAccountSheet';
 import { ReconcileSheet } from './ReconcileSheet';
 import { MergeFlow } from './MergeFlow';
+import { MergeUnfinishedCards, MergeUnfinishedSheet, stillFinishing, useUnfinishedMerges } from './MergeUnfinished';
+import type { UnfinishedMerge } from '@/application/accountMerge';
 import { SameAccountAsk, SameAccountCards, useSameAccountQuestions } from './SameAccountAsk';
 import { StatementImportFlow } from './StatementImportFlow';
 import { normalizeIban } from '@/domain/feedIds';
@@ -30,6 +32,7 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { fmtTimeAgo } from '@/lib/text';
+import { freshnessKeys } from './coverage';
 import type { AccountRow, SpaceRow } from '@/db/types';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -41,9 +44,7 @@ import { Sheet } from '@/ui/Sheet';
 
 import { typeDef } from './accountTypes';
 
-/** whole days between a yyyy-mm-dd date and now; 0 when absent */
-const daysSince = (date?: string | null): number =>
-  date ? Math.floor((Date.now() - new Date(date).getTime()) / 86_400_000) : 0;
+const NO_MERGES: UnfinishedMerge[] = [];
 
 /** #227 r2: matches the m-row-flash animation in styles.css */
 const FLASH_MS = 1600;
@@ -125,6 +126,7 @@ function AccountRowButton({
   showType,
   onOpen,
   mergedIntoName,
+  finishing,
 }: {
   entry: GlobalAccount;
   lang: ReturnType<typeof useLang>['lang'];
@@ -133,6 +135,8 @@ function AccountRowButton({
   onOpen: (entry: GlobalAccount) => void;
   /** the account a merge folded this one into */
   mergedIntoName?: string;
+  /** the merge is done here and munni still finishes it for the other devices */
+  finishing: boolean;
 }) {
   const { t } = useLang();
   const { fmtSensitive } = useDisplayMoney();
@@ -194,6 +198,11 @@ function AccountRowButton({
             {t('merge.mergedInto', { name: mergedIntoName })}
           </span>
         )}
+        {finishing && (
+          <span className="block text-[11px] text-ink-4" data-testid={`account-merge-pending-${account.id}`}>
+            {t('merge.pendingLine')}
+          </span>
+        )}
         {feedSpaceId && unattached && mergedIntoName === undefined && (
           <span className="block truncate text-[11px] text-ink-4" data-testid={`account-via-${account.id}`}>
             <span
@@ -216,7 +225,7 @@ function AccountRowButton({
         )}
         {account.lastSyncedAt && (
           <span className="block truncate text-[11px] text-ink-4" data-testid={`account-synced-${account.id}`}>
-            {t('acct.lastSynced', { when: fmtTimeAgo(account.lastSyncedAt, lang) })}
+            {t(freshnessKeys(account).line, { when: fmtTimeAgo(account.lastSyncedAt, lang) })}
           </span>
         )}
         {/* a recent import of an OLD export leaves a silent hole: say where the data ends */}
@@ -236,6 +245,12 @@ function AccountRowButton({
             {t('acct.syncDropped', { n: account.lastFetchDropped ?? 0 })}
           </span>
         )}
+        {/* #804: its amounts read as bare figures until its own page is given the currency */}
+        {namesNoCurrency(account) && (
+          <span className="block truncate text-[11px] text-warning" data-testid={`account-nocurrency-${account.id}`}>
+            {t('acct.currencyMissing')}
+          </span>
+        )}
       </span>
       {archivedOnly && <Icon name="archive-outline" size={16} color="var(--m-warning)" />}
       <span className="m-num text-[15px] font-semibold text-ink">
@@ -251,12 +266,15 @@ function AccountSection({
   lang,
   showType,
   onOpen,
+  finishing,
 }: {
   title: string;
   list: GlobalAccount[];
   lang: ReturnType<typeof useLang>['lang'];
   showType?: boolean;
   onOpen: (entry: GlobalAccount) => void;
+  /** merged accounts munni still finishes for the other devices */
+  finishing: ReadonlySet<string>;
 }) {
   const names = new Map(list.map((entry) => [entry.account.id, entry.account.name]));
   if (list.length === 0) return null;
@@ -274,6 +292,7 @@ function AccountSection({
               showType={showType}
               onOpen={onOpen}
               mergedIntoName={entry.account.mergedInto ? (names.get(entry.account.mergedInto) ?? '') : undefined}
+              finishing={finishing.has(entry.account.id)}
             />
           </div>
         ))}
@@ -341,7 +360,7 @@ function SharedAccountSheet({
               [t('acct.typeRow'), t(typeDef(info.via.type ?? account.type).labelKey)] as const,
               [t('acct.balanceNow'), fmtSensitive(account.balanceCents, account.currency, { asRecorded: true })] as const,
               account.dataThroughDate ? ([t('acct.dataThroughLabel'), account.dataThroughDate] as const) : null,
-              account.lastSyncedAt ? ([t('acct.lastSyncedLabel'), fmtTimeAgo(account.lastSyncedAt, lang)] as const) : null,
+              account.lastSyncedAt ? ([t(freshnessKeys(account).label), fmtTimeAgo(account.lastSyncedAt, lang)] as const) : null,
               info.via.attachedByName ? ([t('acct.attachedBy'), info.via.attachedByName] as const) : null,
             ]
               .filter((row): row is readonly [string, string] => row !== null)
@@ -498,7 +517,7 @@ function SpaceSection({
           {regular.map((entry, i) => (
             <div key={entry.account.id} id={`acct-row-${entry.account.id}`}>
               {i > 0 && <div className="mx-4 h-px bg-line-2" />}
-              <AccountRowButton entry={entry} lang={lang} showType onOpen={onOpen} />
+              <AccountRowButton entry={entry} lang={lang} showType onOpen={onOpen} finishing={false} />
             </div>
           ))}
           {echoes.map((echo, i) => (
@@ -574,10 +593,7 @@ export function AccountsScreen() {
   const canEditActive = useCanEdit();
   useEffect(() => {
     // #505: upkeep — a space this identity only reads is reconciled by its writers
-    const upkeep = repo.upkeep();
-    void linkAllCounterparties(store, upkeep, spaceId).catch(() => undefined);
-    void linkPaypalFunding(store, upkeep, spaceId).catch(() => undefined);
-    void applyTitleMemory(store, upkeep, spaceId).catch(() => undefined);
+    void relinkSpace(store, repo.upkeep(), spaceId);
   }, [store, repo, spaceId]);
   const [myFeedIds, setMyFeedIds] = useState<ReadonlySet<string> | undefined>(undefined);
   const [attaching, setAttaching] = useState<GlobalAccount | null>(null);
@@ -669,6 +685,8 @@ export function AccountsScreen() {
   // by id: the sheet's entry is the row as it was tapped, and the lists are read anew with every change
   const isAttaching = (entry: GlobalAccount): boolean => entry.account.id === attaching?.account.id;
   const mergeOffers = useMemo(() => mergeOffersOf(held), [held]);
+  const unfinished = useUnfinishedMerges() ?? NO_MERGES;
+  const finishing = useMemo(() => stillFinishing(unfinished), [unfinished]);
   const heldAccounts = useMemo(() => held.map((entry) => entry.account), [held]);
   const same = useSameAccountQuestions(heldAccounts);
   // an account fed by both a bank connection and statement uploads reconciles in place (linked = truth)
@@ -782,9 +800,10 @@ export function AccountsScreen() {
                 <Icon name="chevron-right" size={16} />
               </button>
             ))}
+            <MergeUnfinishedCards merges={unfinished} />
             <SameAccountCards questions={same.questions} />
             {/* global first: bank connections and statement imports are user-level, manual accounts live in their space (#212) */}
-            <AccountSection title={t('acct.globalCap')} list={mine} lang={lang} onOpen={openEntry} />
+            <AccountSection title={t('acct.globalCap')} list={mine} lang={lang} onOpen={openEntry} finishing={finishing} />
             {renderableSections.length > 0 && (
               <>
                 <div className="m-cap mt-5 mb-1 px-1">{t('acct.inSpacesCap')}</div>
@@ -824,6 +843,7 @@ export function AccountsScreen() {
       />
 
       <MergeFlow held={held} myFeedIds={myFeedIds} />
+      <MergeUnfinishedSheet merges={unfinished} />
       <SameAccountAsk state={same} />
 
       <StatementImportFlow

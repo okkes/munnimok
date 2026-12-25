@@ -6,6 +6,7 @@ import { useData } from '@/app/data';
 import { useSession } from '@/app/session';
 import { attachFeedToSpace, attachOnceSpaceArrived, detachFeedFromSpace } from '@/application/accountAttach';
 import { newestTxDate } from '@/application/accounts';
+import { namesNoCurrency } from '@/application/accountCurrency';
 import { logActivity } from '@/application/activity';
 import { fetchMyFeedIds } from '@/features/accounts/feedGateway';
 import { sourceKeyFor, sourceParamsFor } from '@/features/accounts/AttachSheet';
@@ -29,10 +30,11 @@ import { ReadOnlyNote } from './ReadOnlyNote';
 import { SharedSpaceBadge } from './SpaceSwitcher';
 import { takeSpaceAddAccountIntent } from './spaceAccountsHandoff';
 import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from './spaceDefaults';
-import { linkEffectiveType, partyTypeOf, visibleAccounts } from '@/db/joined';
+import { linkEffectiveType, partyTypeOf, visibleAccounts, withManualBalance } from '@/db/joined';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { AccountLinkRow, AccountRow, AccountType } from '@/db/types';
 import { fmtTimeAgo } from '@/lib/text';
+import { freshnessKeys } from '@/features/accounts/coverage';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -83,7 +85,7 @@ type Lang = ReturnType<typeof useLang>['lang'];
 const ibanTail = (iban?: string) => (iban ? `…${iban.slice(-4)}` : undefined);
 
 const syncLine = (t: T, lang: Lang, account?: AccountRow) =>
-  account?.lastSyncedAt ? t('acct.lastSynced', { when: fmtTimeAgo(account.lastSyncedAt, lang) }) : undefined;
+  account?.lastSyncedAt ? t(freshnessKeys(account).line, { when: fmtTimeAgo(account.lastSyncedAt, lang) }) : undefined;
 
 function linkProvenance(t: T, link: AccountLinkRow, mySub?: string): string | undefined {
   if (link.attachedBy && mySub === link.attachedBy) return t('acct.provMine');
@@ -118,7 +120,7 @@ function infoFacts(t: T, lang: Lang, info: AttachedAccountEntry, mySub: string |
     // an absent gate says it shows the full history, not a bare dash (#177)
     info.link ? ([t('acct.historyFrom'), info.link.historyFrom ?? t('acct.historyFromAll')] as const) : null,
     info.link && linkProvenance(t, info.link, mySub) ? ([t('acct.attachedBy'), linkProvenance(t, info.link, mySub)!] as const) : null,
-    syncLine(t, lang, info.account) ? ([t('acct.lastSyncedLabel'), syncLine(t, lang, info.account)!] as const) : null,
+    info.account && syncLine(t, lang, info.account) ? ([t(freshnessKeys(info.account).label), syncLine(t, lang, info.account)!] as const) : null,
     // #205: where the data ends (imports stamp it) and the newest actual transaction are not "last synced"
     info.account?.dataThroughDate ? ([t('acct.dataThroughLabel'), info.account.dataThroughDate] as const) : null,
     [t('acct.newestTx'), newestTx ?? '—'] as const,
@@ -151,6 +153,7 @@ export function SpaceAccountsScreen() {
   // an attach that waits or was refused says so: a sheet that only stays open reads as a dead button
   const [attachNote, setAttachNote] = useState<'waiting' | 'failed' | null>(null);
   const [detachTarget, setDetachTarget] = useState<AttachedAccountEntry | null>(null);
+  const [detachFailed, setDetachFailed] = useState(false);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   // #179: a pending add intent opens the chooser on arrival (read once at mount)
   const [addOpen, setAddOpen] = useState(() => takeSpaceAddAccountIntent());
@@ -183,7 +186,8 @@ export function SpaceAccountsScreen() {
       store.bySpace('account', spaceId),
       store.bySpace('accountLink', spaceId),
     ]).catch(() => [[], []] as const);
-    const ownAccounts = allAccounts.filter((a) => a.deleted === 0);
+    // the edit sheet starts from the balance shown, and a hand-kept one's is its opening plus its rows
+    const ownAccounts = await Promise.all(allAccounts.filter((a) => a.deleted === 0).map((a) => withManualBalance(store, a))).catch(() => []);
     const links = allLinks.filter((l) => l.deleted === 0);
     const feedAccounts = new Map<string, AccountRow>();
     const linkedIds = new Set(links.map((l) => l.accountId));
@@ -275,11 +279,13 @@ export function SpaceAccountsScreen() {
     const target = detachTarget?.detach;
     if (!target) return;
     setBusy(true);
+    setDetachFailed(false);
     try {
       await detachFeedFromSpace(store, repo, spaceId, target.feedSpaceId, target.accountId);
       setDetachTarget(null);
     } catch {
-      // offline or forbidden — nothing changed, the sheet stays
+      // offline or forbidden: the sheet stays and says so, a silent stay reads as a dead button
+      setDetachFailed(true);
     } finally {
       setBusy(false);
     }
@@ -318,6 +324,11 @@ export function SpaceAccountsScreen() {
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-medium text-ink">{entry.name}</span>
           <span className="block truncate text-[12px] text-ink-4">{entry.subtitle}</span>
+          {entry.account && namesNoCurrency(entry.account) && (
+            <span className="block truncate text-[11px] text-warning" data-testid={`space-account-nocurrency-${entry.key}`}>
+              {t('acct.currencyMissing')}
+            </span>
+          )}
         </span>
         {entry.link && myFeeds && !myFeeds.has(entry.link.feedSpaceId) && (
           <SharedSpaceBadge testId={`space-account-shared-${entry.key}`} />
@@ -641,10 +652,15 @@ export function SpaceAccountsScreen() {
 
       <DangerConfirmSheet
         open={detachTarget !== null}
-        onOpenChange={(open) => !open && setDetachTarget(null)}
+        onOpenChange={(open) => {
+          if (open) return;
+          setDetachTarget(null);
+          setDetachFailed(false);
+        }}
         title={t('acct.detachConfirmTitle')}
         body={t('acct.detachConfirmBody', { name: detachTarget?.name ?? '' })}
         busy={busy}
+        error={detachFailed ? t('acct.detachFailed') : null}
         onConfirm={() => void detach()}
         testId="space-account-detach"
       />

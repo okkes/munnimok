@@ -5,8 +5,9 @@ import type { AccountLinkRow, AccountRow, SpaceRow, TransactionRow } from '@/db/
 import { accountLinkId } from '@/domain/feedIds';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import type { RowPair } from '@/domain/rowMatch';
-import { attachAccount } from '@/features/accounts/feedGateway';
-import { moveServerAttachment } from './accountAttach';
+import { AttachRefused, attachAccount } from '@/features/accounts/feedGateway';
+import { cursorKey } from '@/sync/drain';
+import { moveServerAttachment, reconcileSpaceLinks } from './accountAttach';
 import { repointAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
 import { deleteReplacedRows, replacePairs, takeApart } from './rowReplace';
@@ -161,14 +162,6 @@ export async function overlapOfAccounts(store: StorageBackend, hereId: string, t
   return { pairs: plan.pairs.length, onlyHere: plan.onlyOld.length, onlyThere: plan.onlyStay.length, overlap };
 }
 
-/** the server could not move a space's attachment over: nothing was merged */
-export class MergeNeedsConnection extends Error {
-  constructor(cause: unknown) {
-    super('the merge needs the server', { cause });
-    this.name = 'MergeNeedsConnection';
-  }
-}
-
 async function writableSpaces(store: StorageBackend, repo: Repo): Promise<SpaceRow[]> {
   return (await store.allRows('space')).filter((s) => s.deleted === 0 && !!s.kind && repo.canWrite(s.id));
 }
@@ -197,16 +190,215 @@ async function movesOf(store: StorageBackend, spaces: readonly SpaceRow[], old: 
 
 const historyFromOf = (link: AccountLinkRow, space: SpaceRow | undefined): string | undefined => link.historyFrom || space?.historyStartDate;
 
-/** the server first: every start reads a space's attachments back from it */
-async function moveOnServer(store: StorageBackend, moves: readonly Move[], stay: AccountRow): Promise<void> {
+// the server's half of the merges this device made, kept on the device until the server took each space's attachment:
+// a connection lost half-way leaves a record of what is still to move; a step done leaves the record
+const SERVER_STEPS_KEY = 'mergeServerSteps';
+
+/** waiting: asked again after a gap; failed: the server's answer will not change by asking, or it stayed out of reach
+ *  too long — never asked again until a person says so */
+export type MergeStepState = 'waiting' | 'failed';
+export type MergeFailure = 'refused' | 'tooLong';
+
+interface ServerStep extends Move {
+  stayId: string;
+  /** absent on a step recorded before steps had a state: waiting */
+  state?: MergeStepState;
+  why?: MergeFailure;
+  tries?: number;
+  firstTryAt?: number;
+  lastTryAt?: number;
+}
+
+export const RETRY_FIRST_GAP_MS = 60_000;
+const RETRY_MAX_GAP_MS = 12 * 3_600_000;
+/** out of reach on this many tries AND for this many days since the first: the step stops and the person is told */
+export const GIVE_UP_TRIES = 12;
+export const GIVE_UP_DAYS = 14;
+
+const retryGapMs = (tries: number): number => Math.min(RETRY_FIRST_GAP_MS * 2 ** Math.max(0, tries - 1), RETRY_MAX_GAP_MS);
+
+const isDue = (step: ServerStep, now: number): boolean => !step.lastTryAt || now - step.lastTryAt >= retryGapMs(step.tries ?? 0);
+
+// an answer about the request itself (not allowed, gone, moved otherwise) stays the same however often it is asked;
+// a 401 is a session being renewed, a 426 an app about to update, a 408/429/5xx a server that will answer later
+const LASTING_REFUSALS: ReadonlySet<number> = new Set([400, 403, 404, 409, 410, 422]);
+
+const NOT_ALLOWED = 403;
+
+// a space made on this device is nobody's on the server until its first round there: "not allowed" then means "not yet"
+const isLastingRefusal = (error: unknown, spaceKnown: boolean): boolean =>
+  error instanceof AttachRefused && LASTING_REFUSALS.has(error.status) && (spaceKnown || error.status !== NOT_ALLOWED);
+
+/** the server answered a pull of the space before: it holds the space, and this person in it */
+const serverKnows = async (store: StorageBackend, spaceId: string): Promise<boolean> =>
+  (((await store.metaGet(cursorKey(spaceId)))?.value as number | undefined) ?? 0) > 0;
+
+const sameStep = (a: ServerStep, b: ServerStep): boolean => a.link.id === b.link.id && a.stayId === b.stayId;
+
+async function serverSteps(store: StorageBackend): Promise<ServerStep[]> {
+  return ((await store.metaGet(SERVER_STEPS_KEY))?.value as ServerStep[] | undefined) ?? [];
+}
+
+async function writeSteps(store: StorageBackend, steps: readonly ServerStep[]): Promise<void> {
+  if (steps.length > 0) await store.metaPut(SERVER_STEPS_KEY, steps);
+  else await store.metaDelete(SERVER_STEPS_KEY);
+}
+
+async function addServerSteps(store: StorageBackend, steps: readonly ServerStep[]): Promise<void> {
+  if (steps.length === 0) return;
+  const kept = (await serverSteps(store)).filter((step) => !steps.some((one) => sameStep(one, step)));
+  await writeSteps(store, [...kept, ...steps]);
+}
+
+/** one step's record replaced (or dropped with `null`); a merge made meanwhile keeps its own steps */
+async function rewriteStep(store: StorageBackend, step: ServerStep, next: ServerStep | null): Promise<void> {
+  await store.transact(['meta'], async (tx) => {
+    const others = (await serverSteps(tx)).filter((one) => !sameStep(one, step));
+    await writeSteps(tx, next ? [...others, next] : others);
+  });
+}
+
+async function moveOnServer(store: StorageBackend, { link, sameFeed, stayId }: ServerStep): Promise<void> {
+  const stay = await store.get('account', stayId);
+  if (!stay) return;
+  if (sameFeed) await moveServerAttachment(store, link, stay.id);
+  else await attachAccount(link.spaceId, stay.spaceId, stay.id, historyFromOf(link, await store.get('space', link.spaceId)), partyTypeOf(stay) ?? link.type);
+}
+
+function afterFailedTry(step: ServerStep, error: unknown, now: number, spaceKnown: boolean): ServerStep {
+  const tries = (step.tries ?? 0) + 1;
+  const firstTryAt = step.firstTryAt ?? now;
+  const tried = { ...step, tries, firstTryAt, lastTryAt: now };
+  if (isLastingRefusal(error, spaceKnown)) return { ...tried, state: 'failed', why: 'refused' };
+  if (tries >= GIVE_UP_TRIES && now - firstTryAt >= GIVE_UP_DAYS * DAY_MS) return { ...tried, state: 'failed', why: 'tooLong' };
+  return { ...tried, state: 'waiting' };
+}
+
+async function tellStep(store: StorageBackend, repo: Repo, step: ServerStep, kind: 'accountMergeUnfinished' | 'accountMergeLeft'): Promise<void> {
+  const old = await store.get('account', step.link.accountId);
+  const stay = await store.get('account', step.stayId);
+  await logActivity(store, repo, step.link.spaceId, kind, old?.name, { detail2: stay?.name });
+}
+
+/** one try of one step: done leaves the record, anything else is written back with its tries and state */
+async function tryStep(store: StorageBackend, repo: Repo, step: ServerStep, now: number): Promise<ServerStep | null> {
   try {
-    for (const { link, sameFeed, shows } of moves) {
-      if (sameFeed) await moveServerAttachment(store, link, stay.id);
-      else if (!shows) await attachAccount(link.spaceId, stay.spaceId, stay.id, historyFromOf(link, await store.get('space', link.spaceId)), partyTypeOf(stay) ?? link.type);
-    }
-  } catch (err) {
-    throw new MergeNeedsConnection(err);
+    await moveOnServer(store, step);
+  } catch (error) {
+    const next = afterFailedTry(step, error, now, await serverKnows(store, step.link.spaceId));
+    await rewriteStep(store, step, next);
+    if (next.state === 'failed') void tellStep(store, repo, next, 'accountMergeUnfinished');
+    return next;
   }
+  await rewriteStep(store, step, null);
+  return null;
+}
+
+interface RunOptions {
+  now: number;
+  /** a person asked: a failed step and one inside its gap are tried too, its count of tries starting over */
+  only?: (step: ServerStep) => boolean;
+}
+
+const pickedUp = (step: ServerStep, { now, only }: RunOptions): boolean => (only ? only(step) : step.state !== 'failed' && isDue(step, now));
+
+/** the server takes the attachments merges left it, each space on its own; the steps still unfinished come back */
+async function runServerStepsNow(store: StorageBackend, repo: Repo, options: RunOptions): Promise<ServerStep[]> {
+  const open: ServerStep[] = [];
+  for (const recorded of await serverSteps(store)) {
+    if (!pickedUp(recorded, options)) {
+      open.push(recorded);
+      continue;
+    }
+    const step = options.only ? { ...recorded, state: 'waiting' as const, why: undefined, tries: 0, firstTryAt: undefined, lastTryAt: undefined } : recorded;
+    const left = await tryStep(store, repo, step, options.now);
+    if (left) open.push(left);
+  }
+  return open;
+}
+
+// a start, a returning connection and a merge can each ask at once: one run at a time per store, never two tries side by side
+const runs = new WeakMap<StorageBackend, Promise<unknown>>();
+
+function runServerSteps(store: StorageBackend, repo: Repo, options: RunOptions): Promise<ServerStep[]> {
+  const run = (runs.get(store) ?? Promise.resolve()).catch(() => undefined).then(() => runServerStepsNow(store, repo, options));
+  runs.set(store, run);
+  return run;
+}
+
+/** finishes what merges left the server to do, the steps whose gap has passed; the number still unfinished */
+export async function finishMergesOnServer(store: StorageBackend, repo: Repo, { now = Date.now() }: { now?: number } = {}): Promise<number> {
+  return (await runServerSteps(store, repo, { now })).length;
+}
+
+/** "Try again now": every unfinished step of the merged account asked at once; the number still unfinished */
+export async function retryMergesNow(store: StorageBackend, repo: Repo, oldAccountId: string): Promise<number> {
+  const open = await runServerSteps(store, repo, { now: Date.now(), only: (step) => step.link.accountId === oldAccountId });
+  return open.filter((step) => step.link.accountId === oldAccountId).length;
+}
+
+/** the spaces whose attachment the server still has on the account merged away: mirroring it back would undo the merge */
+export async function spacesAwaitingMerge(store: StorageBackend): Promise<string[]> {
+  return [...new Set((await serverSteps(store)).map((step) => step.link.spaceId))];
+}
+
+export interface UnfinishedMerge {
+  spaceId: string;
+  oldId: string;
+  stayId: string;
+  state: MergeStepState;
+  why?: MergeFailure;
+  tries: number;
+  firstTryAt?: number;
+  lastTryAt?: number;
+}
+
+/** what the person is shown: each space a merge is not finished in yet, and whether munni still tries */
+export async function unfinishedMerges(store: StorageBackend): Promise<UnfinishedMerge[]> {
+  return (await serverSteps(store)).map((step) => ({
+    spaceId: step.link.spaceId,
+    oldId: step.link.accountId,
+    stayId: step.stayId,
+    state: step.state ?? 'waiting',
+    ...(step.why ? { why: step.why } : {}),
+    tries: step.tries ?? 0,
+    ...(step.firstTryAt ? { firstTryAt: step.firstTryAt } : {}),
+    ...(step.lastTryAt ? { lastTryAt: step.lastTryAt } : {}),
+  }));
+}
+
+/** the start's mirror of the server's links, after the merges' steps: a space a merge is unfinished in keeps the merge */
+export async function finishMergesThenMirror(store: StorageBackend, repo: Repo, spaceIds: readonly string[]): Promise<void> {
+  await finishMergesOnServer(store, repo);
+  const unfinished = new Set(await spacesAwaitingMerge(store));
+  for (const spaceId of spaceIds) {
+    if (!unfinished.has(spaceId)) await reconcileSpaceLinks(store, repo, spaceId).catch(() => undefined);
+  }
+}
+
+// the mirror never takes a space back from the account a merge folded into, so the space's link goes back by hand; once
+// it shows the old account again, every device's mirror leaves it there
+async function showOldAgain(store: StorageBackend, repo: Repo, step: ServerStep): Promise<void> {
+  const link = await store.get('accountLink', step.link.id);
+  if (link?.deleted === 0 && link.accountId === step.stayId) await repo.upsert('accountLink', link.spaceId, link.id, { accountId: step.link.accountId });
+}
+
+/** "Leave it as it is elsewhere": the merged account's unfinished spaces stop waiting and show what the server holds */
+export async function leaveMergeAsOthersHaveIt(store: StorageBackend, repo: Repo, oldAccountId: string): Promise<void> {
+  const mine = (await serverSteps(store)).filter((step) => step.link.accountId === oldAccountId);
+  for (const step of mine) {
+    await rewriteStep(store, step, null);
+    if (step.sameFeed) await showOldAgain(store, repo, step);
+    void tellStep(store, repo, step, 'accountMergeLeft');
+  }
+  for (const spaceId of new Set(mine.map((step) => step.link.spaceId))) await reconcileSpaceLinks(store, repo, spaceId).catch(() => undefined);
+}
+
+/** a connection that returns asks the waiting steps again (each still inside its gap stays waiting) */
+export function watchMergeRetries(store: StorageBackend, repo: Repo): () => void {
+  const online = () => void finishMergesOnServer(store, repo).catch(() => undefined);
+  globalThis.addEventListener('online', online);
+  return () => globalThis.removeEventListener('online', online);
 }
 
 // the old account's own link from another feed stays: it is what lets the space's members read the history
@@ -279,6 +471,10 @@ export interface MergeOutcome {
   unconfirmed: number;
   /** spaces that now show the staying account in the old one's place */
   spaces: number;
+  /** of those, the spaces whose attachment the server has not taken yet: munni asks again by itself */
+  serverWaiting: number;
+  /** of those, the spaces the server will not take it for: the person is told and decides */
+  serverFailed: number;
 }
 
 /** the spaces the merge shows in: those that showed the old account, and those that read it in the staying one's feed */
@@ -301,23 +497,38 @@ async function markUnconfirmed(repo: Repo, rows: readonly TransactionRow[]): Pro
   return marked;
 }
 
-/** "Merge into…": the old account folds into the staying one, everywhere this identity may write. `syncing`: an
- *  identity whose spaces the server attaches accounts to — offline that refuses before anything changed */
+/** everything on this device that names the old account names the staying one: run inside one atomic set */
+async function foldLocally(store: StorageBackend, repo: Repo, plan: MergePlan, moves: readonly Move[]): Promise<{ replaced: number; unconfirmed: number }> {
+  const { old, stay } = plan;
+  await moveMirrors(store, repo, moves, stay);
+  await repo.upsert('account', old.spaceId, old.id, { mergedInto: stay.id, mergedFrom: plan.from ?? (null as never) });
+  const replaced = await replacePairs(store, repo, plan.pairs.map(({ left, right }) => ({ left, right })));
+  const unconfirmed = plan.replaceOverlap ? await markUnconfirmed(repo, plan.onlyOld) : 0;
+  for (const space of await writableSpaces(store, repo)) await repointSpace(store, repo, space, old.id, stay.id);
+  return { replaced: replaced.replaced.length, unconfirmed };
+}
+
+/** "Merge into…": the old account folds into the staying one, everywhere this identity may write, as one set that
+ *  lands whole or not at all. `syncing`: an identity whose spaces the server attaches accounts to — the server's part
+ *  is recorded with the set and follows it; what the server could not take yet waits for the next start */
 export async function applyAccountMerge(store: StorageBackend, repo: Repo, request: MergeRequest, { syncing = false }: { syncing?: boolean } = {}): Promise<MergeOutcome> {
   const plan = await planMerge(store, request.oldAccountId, request.stayAccountId, { from: request.from, replaceOverlap: request.replaceOverlap });
   if (!plan) throw new Error('nothing to merge');
   const { old, stay } = plan;
   const spaces = await writableSpaces(store, repo);
   const moves = await movesOf(store, spaces, old, stay);
-  if (syncing) await moveOnServer(store, moves, stay);
   const showing = await spacesShowing(store, spaces, old, stay);
-  await moveMirrors(store, repo, moves, stay);
-  await repo.upsert('account', old.spaceId, old.id, { mergedInto: stay.id, mergedFrom: plan.from ?? (null as never) });
-  const replaced = await replacePairs(store, repo, plan.pairs.map(({ left, right }) => ({ left, right })));
-  const unconfirmed = plan.replaceOverlap ? await markUnconfirmed(repo, plan.onlyOld) : 0;
-  for (const space of await writableSpaces(store, repo)) await repointSpace(store, repo, space, old.id, stay.id);
+  const steps = moves.filter((move) => move.sameFeed || !move.shows).map((move) => ({ ...move, stayId: stay.id }));
+  const { replaced, unconfirmed } = await repo.atomic(async (tx) => {
+    const folded = await foldLocally(tx.store, tx, plan, moves);
+    if (syncing) await addServerSteps(tx.store, steps);
+    return folded;
+  });
   for (const spaceId of showing) void logActivity(store, repo, spaceId, 'accountMerge', old.name, { detail2: stay.name });
-  return { replaced: replaced.replaced.length, kept: plan.onlyOld.length, unconfirmed, spaces: moves.length };
+  const open = syncing ? await runServerSteps(store, repo, { now: Date.now() }) : [];
+  const ours = open.filter((step) => steps.some((one) => sameStep(one, step)));
+  const serverFailed = ours.filter((step) => step.state === 'failed').length;
+  return { replaced, kept: plan.onlyOld.length, unconfirmed, spaces: moves.length, serverWaiting: ours.length - serverFailed, serverFailed };
 }
 
 export interface ReplacedPair {

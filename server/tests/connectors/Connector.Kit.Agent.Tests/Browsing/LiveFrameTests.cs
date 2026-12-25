@@ -2,7 +2,6 @@ using Connector.Kit.Agent.Browsing;
 using Connector.Kit.Challenges;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Playwright;
-using Xunit.Abstractions;
 
 namespace Connector.Kit.Agent.Tests;
 
@@ -18,17 +17,18 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
     private IPlaywright? _playwright;
     private IBrowser? _browser;
 
-    public async Task InitializeAsync()
+    public async ValueTask InitializeAsync()
     {
         _playwright = await Microsoft.Playwright.Playwright.CreateAsync();
         _browser = await _playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions { Headless = true });
         _decoder = new JpegProbe(await _browser.NewPageAsync());
     }
 
-    public async Task DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         if (_browser is not null) await _browser.CloseAsync();
         _playwright?.Dispose();
+        if (Directory.Exists(_profiles)) Directory.Delete(_profiles, recursive: true);
     }
 
     /// the size in the frame header is the coordinate space the consumer multiplies fractions by;
@@ -142,7 +142,7 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
     }
 
     /// Chromium keeps at most three frames unacknowledged and drops the rest for good:
-    /// every frame is acknowledged on landing, so the newest always arrives
+    /// every frame is acknowledged on landing, and the last answer after a stretch at that cap asks for the page again
     [Fact]
     public async Task The_last_state_of_a_busy_page_arrives_however_slowly_it_is_taken()
     {
@@ -150,20 +150,41 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
         await using var camera = await CameraAsync(page);
         await camera.NextAsync("the first frame");
 
-        await page.EvaluateAsync(@"() => new Promise(done => {
+        await page.EvaluateAsync(AnimateThenTurnRed);
+
+        await camera.UntilAsync(frame => _decoder!.IsRedAsync(frame.Jpeg), "the red frame the animation ended on");
+    }
+
+    /// held acknowledgements stand in for a host too busy to answer in time: the browser stops at its cap, the red
+    /// picture is drawn after that and dropped, and the page is still by the time the answers go out
+    [Fact]
+    public async Task The_last_state_arrives_after_the_browser_waited_for_acknowledgements()
+    {
+        var page = await NewPageAsync(LoginForm());
+        await using var camera = await CameraAsync(page);
+        await camera.NextAsync("the first frame");
+
+        camera.Acks.Hold();
+        await page.EvaluateAsync(AnimateThenTurnRed);
+        Assert.True(camera.Acks.Waiting >= 3, $"only {camera.Acks.Waiting} frames came while held, so the browser never had to wait");
+        camera.Acks.Release();
+
+        await camera.UntilAsync(frame => _decoder!.IsRedAsync(frame.Jpeg), "the red frame the animation ended on");
+    }
+
+    /// sixty changes, one per drawn frame, then a red page that stays; resolves three frames after the red one,
+    /// so the red picture has been drawn by then
+    private const string AnimateThenTurnRed = @"() => new Promise(done => {
             let n = 0;
             const h = document.querySelector('h1');
             const tick = () => {
                 h.textContent = 'Inloggen ' + (n++);
                 if (n < 60) { requestAnimationFrame(tick); return; }
                 document.body.style.background = '#ff0000';
-                requestAnimationFrame(() => requestAnimationFrame(done));
+                requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)));
             };
             requestAnimationFrame(tick);
-        })");
-
-        await camera.UntilAsync(frame => _decoder!.IsRedAsync(frame.Jpeg), "the red frame the animation ended on");
-    }
+        })";
 
     [Fact]
     public async Task A_context_with_no_viewport_is_streamed_at_the_size_the_browser_reports()
@@ -253,6 +274,41 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
         Assert.Null(camera.LeftFor);
     }
 
+    /// an agent with a screen runs the full Chromium, not the headless shell the tests above launch: only there does a frame
+    /// of another origin live in a process of its own, where it took the window's scale for the phone's (#812)
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_frame_of_another_origin_is_whole_in_the_picture_of_an_imitated_phone(bool keepsAProfile)
+    {
+        await using var lease = PhoneInAFullBrowser(keepsAProfile);
+        var page = await ShopWithAPuzzleAsync(lease);
+        await using var camera = await CameraAsync(page);
+
+        var viewport = page.ViewportSize!;
+        await camera.UntilAsync(
+            frame => _decoder!.IsRedAtAsync(frame.Jpeg, TileX / (double)viewport.Width, TileY / (double)viewport.Height),
+            "the tile in the far corner of the embedded frame");
+    }
+
+    /// the same fault from the other side: the frame laid itself out smaller than it was shown,
+    /// so a press landed beside what the picture showed
+    [Fact]
+    public async Task A_press_on_a_frame_of_another_origin_lands_on_what_the_picture_shows()
+    {
+        await using var lease = PhoneInAFullBrowser(keepsAProfile: false);
+        var page = await ShopWithAPuzzleAsync(lease);
+        var surface = new PlaywrightLiveSurface(page.Mouse, page.Keyboard);
+
+        await surface.MoveAsync(TileX, TileY, CancellationToken.None);
+        await surface.DownAsync(CancellationToken.None);
+        await surface.UpAsync(CancellationToken.None);
+
+        var puzzle = page.Frames.Single(frame => frame.Url.StartsWith(PuzzleOrigin, StringComparison.Ordinal));
+        await puzzle.WaitForFunctionAsync("() => window.pressed !== undefined");
+        Assert.Equal("tile", await puzzle.EvaluateAsync<string>("() => window.pressed"));
+    }
+
     private static async Task<(int Sharp, int Soft)> BothTiersAsync(IPage page)
     {
         await using var camera = await CameraAsync(page);
@@ -271,6 +327,71 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
     private static readonly TimeSpan BlinkPeriod = TimeSpan.FromMilliseconds(700);
 
     private JpegProbe? _decoder;
+
+    private const string PuzzleOrigin = "https://puzzle.test/";
+
+    private const int PuzzleLeft = 36;
+
+    private const int PuzzleTop = 160;
+
+    private const int PuzzleWidth = 320;
+
+    private const int PuzzleHeight = 400;
+
+    private const int TileSize = 80;
+
+    /// <summary>The middle of the tile in the frame's far corner, in the page's own pixels.</summary>
+    private const int TileX = PuzzleLeft + PuzzleWidth - (TileSize / 2);
+
+    private const int TileY = PuzzleTop + PuzzleHeight - (TileSize / 2);
+
+    private readonly string _profiles = Path.Combine(Path.GetTempPath(), "live-frame-tests", Guid.NewGuid().ToString("N"));
+
+    /// the channel is what makes it the full browser: the agent's window under a virtual screen behaves like it, the shell does not
+    private BrowserLease PhoneInAFullBrowser(bool keepsAProfile)
+    {
+        var logger = new TestOutputLogger(output);
+
+        return new BrowserLease(
+            new BrowserLeaseOptions
+            {
+                Headless = true,
+                Channel = "chromium",
+                DeviceName = "Pixel 5",
+                ProfileDirectory = keepsAProfile ? Path.Combine(_profiles, "phone") : null,
+            },
+            new ScreenshotRedactor(TestRig.Manifest, logger),
+            logger);
+    }
+
+    private static async Task<IPage> ShopWithAPuzzleAsync(BrowserLease lease)
+    {
+        var page = await lease.PageAsync(CancellationToken.None);
+        await page.RouteAsync("**/*", route => route.FulfillAsync(new RouteFulfillOptions
+        {
+            ContentType = "text/html",
+            Body = route.Request.Url.StartsWith(PuzzleOrigin, StringComparison.Ordinal) ? Puzzle() : ShopWithAPuzzle(),
+        }));
+
+        await page.GotoAsync("https://shop.test/signin");
+        await page.FrameLocator("iframe").Locator("#tile").WaitForAsync();
+        return page;
+    }
+
+    /// a popup like a puzzle's: a frame the shop does not serve itself, laid over its sign-in form
+    private static string ShopWithAPuzzle() =>
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
+        + "<body style='margin:0;background:#ffffff;font:16px sans-serif'><h1 style='margin:24px 16px'>Inloggen</h1>"
+        + "<iframe src='" + PuzzleOrigin + "tiles' style='position:fixed;left:" + PuzzleLeft + "px;top:" + PuzzleTop + "px;"
+        + "width:" + PuzzleWidth + "px;height:" + PuzzleHeight + "px;border:0'></iframe></body></html>";
+
+    /// white but for the tile in its far corner, so red there is the frame drawn at its full size
+    private static string Puzzle() =>
+        "<!doctype html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'></head>"
+        + "<body style='margin:0;background:#ffffff'>"
+        + "<div id='tile' style='position:fixed;right:0;bottom:0;width:" + TileSize + "px;height:" + TileSize + "px;background:#ff0000'></div>"
+        + "<script>addEventListener('click', (event) => { window.pressed = event.target.id || 'elsewhere'; });</script>"
+        + "</body></html>";
 
     private static async Task<TestCamera> CameraAsync(IPage page, Func<string?, bool>? isAllowed = null)
     {
@@ -313,8 +434,13 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
                 url => _left.TrySetResult(url),
                 () => _arrived.Release(),
                 NullLogger.Instance,
-                TimeProvider.System);
+                TimeProvider.System)
+            {
+                BeforeAcknowledging = Acks.PassAsync,
+            };
         }
+
+        public AcknowledgementGate Acks { get; } = new();
 
         public LiveScreencast Camera { get; }
 
@@ -382,12 +508,63 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
         public ValueTask DisposeAsync() => Camera.DisposeAsync();
     }
 
+    /// <summary>Open unless a test holds it; while held, every acknowledgement waits here and is counted.</summary>
+    private sealed class AcknowledgementGate
+    {
+        private readonly Lock _lock = new();
+        private TaskCompletionSource? _held;
+        private int _waiting;
+
+        public int Waiting
+        {
+            get
+            {
+                lock (_lock) return _waiting;
+            }
+        }
+
+        public Task PassAsync()
+        {
+            lock (_lock)
+            {
+                if (_held is null) return Task.CompletedTask;
+
+                _waiting++;
+                return _held.Task;
+            }
+        }
+
+        public void Hold()
+        {
+            lock (_lock)
+            {
+                _waiting = 0;
+                _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        public void Release()
+        {
+            TaskCompletionSource? held;
+            lock (_lock)
+            {
+                held = _held;
+                _held = null;
+            }
+
+            held?.TrySetResult();
+        }
+    }
+
     private sealed class JpegProbe(IPage page)
     {
-        public async Task<bool> IsRedAsync(byte[] jpeg)
+        public Task<bool> IsRedAsync(byte[] jpeg) => IsRedAtAsync(jpeg, 0.5, 1);
+
+        /// fractions of the picture; its last rows and columns are read eight pixels in, clear of the encoder's edge
+        public async Task<bool> IsRedAtAsync(byte[] jpeg, double x, double y)
         {
             var rgb = await page.EvaluateAsync<int[]>(
-                @"async (b64) => {
+                @"async ({ b64, x, y }) => {
                     const img = new Image();
                     img.src = 'data:image/jpeg;base64,' + b64;
                     await img.decode();
@@ -396,10 +573,11 @@ public sealed class LiveFrameTests(ITestOutputHelper output) : IAsyncLifetime
                     canvas.height = img.height;
                     const ctx = canvas.getContext('2d');
                     ctx.drawImage(img, 0, 0);
-                    const d = ctx.getImageData(Math.floor(img.width / 2), img.height - 8, 1, 1).data;
+                    const at = (size, fraction) => Math.min(size - 8, Math.floor(size * fraction));
+                    const d = ctx.getImageData(at(img.width, x), at(img.height, y), 1, 1).data;
                     return [d[0], d[1], d[2]];
                 }",
-                Convert.ToBase64String(jpeg));
+                new { b64 = Convert.ToBase64String(jpeg), x, y });
 
             return rgb[0] > 200 && rgb[1] < 60 && rgb[2] < 60;
         }

@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import type { LinesReply } from '@/application/receiptCategorise';
-import type { LineCat, ReceiptItem } from '@/db/types';
+import type { FigureSure, LineCat, ReceiptItem } from '@/db/types';
 import { NO_CATALOG, answeredLineCat } from '@/domain/receiptLineCats';
 import type { LineSaid } from '@/domain/receiptLineCats';
+import { useSession } from '@/app/session';
 import { apiFetch } from '@/lib/api';
 import { settingChanged } from '@/lib/settingsBus';
+import { readOwned, writeOwned } from './receiptConsent';
 
 /** one line as the API hands it back: checked there, in whole cents; the answer is a key of munni's own list */
 export interface ReadLine extends LineSaid {
@@ -12,8 +14,11 @@ export interface ReadLine extends LineSaid {
   quantity: number;
   /** what the quantity measures; null = a count of pieces */
   unit?: NonNullable<ReceiptItem['unit']> | null;
-  unitCents: number;
-  totalCents: number;
+  unitCents?: number | null;
+  /** null or absent: the reader could not read the line's price */
+  totalCents?: number | null;
+  /** the price was worked out (quantity times unit price), not printed */
+  sure?: FigureSure | null;
   kind: 'item' | 'discount' | 'deposit' | 'fee';
 }
 
@@ -21,9 +26,13 @@ export interface ReadReceipt {
   merchant: string | null;
   date: string | null;
   currency: string | null;
-  totalCents: number;
+  /** null or absent: no total could be read */
+  totalCents?: number | null;
+  /** the total was worked out (the lines' sum), not printed */
+  totalSure?: FigureSure | null;
   lines: ReadLine[];
-  reconciled: boolean;
+  /** null: there was no printed total to hold the lines against */
+  reconciled: boolean | null;
   /** #726: hh:mm and the receipt's own number, when printed (absent from a server that does not read them yet) */
   time?: string | null;
   number?: string | null;
@@ -55,12 +64,26 @@ export async function readReceiptPhotos(images: readonly string[]): Promise<Rece
   return (await res.json()) as ReceiptReadReply;
 }
 
+const figure = (cents: number | null | undefined): number | null => (typeof cents === 'number' ? cents : null);
+
+/** the receipt's total as the reading found it: missing, worked out or stated; a 0 is no total found */
+export function readTotal(receipt: Pick<ReadReceipt, 'totalCents' | 'totalSure'>): { totalCents: number | null; totalSure?: FigureSure } {
+  const cents = figure(receipt.totalCents);
+  if (cents === null || cents <= 0) return { totalCents: null };
+  return receipt.totalSure === 'est' ? { totalCents: cents, totalSure: 'est' } : { totalCents: cents };
+}
+
+function priceOf(line: ReadLine): Pick<ReceiptItem, 'totalCents' | 'sure'> {
+  const cents = figure(line.totalCents);
+  return cents !== null && line.sure === 'est' ? { totalCents: cents, sure: 'est' } : { totalCents: cents };
+}
+
 /** a plain product carries no kind, a single piece no quantity; a weight or a volume keeps its amount */
 const itemOf = (line: ReadLine): ReceiptItem => ({
   name: line.name,
-  ...(line.quantity === 1 && !line.unit ? {} : { qty: line.quantity, unitCents: line.unitCents }),
+  ...(line.quantity === 1 && !line.unit ? {} : { qty: line.quantity, ...(typeof line.unitCents === 'number' ? { unitCents: line.unitCents } : {}) }),
   ...(line.unit ? { unit: line.unit } : {}),
-  totalCents: line.totalCents,
+  ...priceOf(line),
   ...(line.kind === 'item' ? {} : { kind: line.kind }),
 });
 
@@ -81,52 +104,39 @@ export async function askLines(spaceId: string, receiptId: string, lines: readon
   return (await res.json()) as LinesReply;
 }
 
-// #700: the consent and the three standing orders below follow the account (application/accountSettings)
+// #700: the consent and the three standing orders below follow the account (application/accountSettings) and are kept
+// per person on the device (receiptConsent): whoever is signed in now
+const own = (name: Parameters<typeof readOwned>[0]): string | null => readOwned(name, useSession.getState().identity);
+const setOwn = (name: Parameters<typeof readOwned>[0], value: string | null): void => writeOwned(name, useSession.getState().identity, value);
+
 const CONSENT_KEY = 'munni_receipt_ai';
 
 /** 'yes' once agreed, 'no' once switched off, null before either; a one-time notice names the provider */
 export function receiptAiChoice(): 'yes' | 'no' | null {
-  try {
-    const value = localStorage.getItem(CONSENT_KEY);
-    return value === 'yes' || value === 'no' ? value : null;
-  } catch {
-    return null;
-  }
+  const value = own(CONSENT_KEY);
+  return value === 'yes' || value === 'no' ? value : null;
 }
 
 export function setReceiptAiChoice(choice: 'yes' | 'no'): void {
-  try {
-    localStorage.setItem(CONSENT_KEY, choice);
-    // "no" ends the standing orders too: nothing is sent on its own after it
-    if (choice === 'no') {
-      localStorage.removeItem(AUTO_READ_KEY);
-      localStorage.removeItem(AUTO_CATEGORISE_KEY);
-    }
-    settingChanged();
-  } catch {
-    // a private window keeps nothing: the notice simply comes again
+  setOwn(CONSENT_KEY, choice);
+  // "no" ends the standing orders too: nothing is sent on its own after it
+  if (choice === 'no') {
+    setOwn(AUTO_READ_KEY, null);
+    setOwn(AUTO_CATEGORISE_KEY, null);
   }
+  settingChanged();
 }
 
 const AUTO_READ_KEY = 'munni_receipt_auto_read';
 
 /** #648: a photo is read as soon as it is taken, without the button; only ever on with the consent given */
 export function receiptAutoRead(): boolean {
-  try {
-    return localStorage.getItem(AUTO_READ_KEY) === 'yes' && receiptAiChoice() === 'yes';
-  } catch {
-    return false;
-  }
+  return own(AUTO_READ_KEY) === 'yes' && receiptAiChoice() === 'yes';
 }
 
 export function setReceiptAutoRead(on: boolean): void {
-  try {
-    if (on) localStorage.setItem(AUTO_READ_KEY, 'yes');
-    else localStorage.removeItem(AUTO_READ_KEY);
-    settingChanged();
-  } catch {
-    // a private window keeps nothing: the photo then waits for the button
-  }
+  setOwn(AUTO_READ_KEY, on ? 'yes' : null);
+  settingChanged();
 }
 
 const AUTO_CATEGORISE_KEY = 'munni_receipt_auto_categorise';
@@ -134,22 +144,13 @@ const AUTO_CATEGORISE_KEY = 'munni_receipt_auto_categorise';
 /** #648: the day (yyyy-mm-dd) from which a shop's new receipts have their lines categorised by themselves; null = off.
  *  Receipts from before that day wait for the button: a first switch-on must not send a whole history */
 export function receiptAutoCategoriseFrom(): string | null {
-  try {
-    const since = localStorage.getItem(AUTO_CATEGORISE_KEY);
-    return since && receiptAiChoice() === 'yes' ? since : null;
-  } catch {
-    return null;
-  }
+  const since = own(AUTO_CATEGORISE_KEY);
+  return since && receiptAiChoice() === 'yes' ? since : null;
 }
 
 export function setReceiptAutoCategorise(on: boolean, today: string): void {
-  try {
-    if (on) localStorage.setItem(AUTO_CATEGORISE_KEY, today);
-    else localStorage.removeItem(AUTO_CATEGORISE_KEY);
-    settingChanged();
-  } catch {
-    // a private window keeps nothing: the receipts then wait for the button
-  }
+  setOwn(AUTO_CATEGORISE_KEY, on ? today : null);
+  settingChanged();
 }
 
 const PHOTO_CLEANUP_KEY = 'munni_receipt_photo_cleanup';
@@ -159,27 +160,18 @@ const PHOTO_CLEANUP_KEY = 'munni_receipt_photo_cleanup';
 export type PhotoCleanup = 'off' | 'verified' | 'certain';
 
 export function receiptPhotoCleanup(): PhotoCleanup {
-  try {
-    const value = localStorage.getItem(PHOTO_CLEANUP_KEY);
-    return value === 'verified' || value === 'certain' ? value : 'off';
-  } catch {
-    return 'off';
-  }
+  const value = own(PHOTO_CLEANUP_KEY);
+  return value === 'verified' || value === 'certain' ? value : 'off';
 }
 
 export function setReceiptPhotoCleanup(mode: PhotoCleanup): void {
-  try {
-    if (mode === 'off') localStorage.removeItem(PHOTO_CLEANUP_KEY);
-    else localStorage.setItem(PHOTO_CLEANUP_KEY, mode);
-    settingChanged();
-  } catch {
-    // a private window keeps nothing: the photos then stay
-  }
+  setOwn(PHOTO_CLEANUP_KEY, mode === 'off' ? null : mode);
+  settingChanged();
 }
 
 /** a reading the photo may go on by itself: every line counted, and they make the total the receipt prints */
-export const readingAddsUp = (read: { reconciled: boolean; totalCents: number; items: readonly unknown[] }): boolean =>
-  read.reconciled && read.totalCents > 0 && read.items.length > 0;
+export const readingAddsUp = (read: { reconciled: boolean; totalCents: number | null; totalSure?: FigureSure; items: readonly unknown[] }): boolean =>
+  read.reconciled && read.totalCents !== null && read.totalCents > 0 && read.totalSure !== 'est' && read.items.length > 0;
 
 // the photos just taken on this device; the read door that shows one of them starts by itself, once
 const fresh = new Set<string>();

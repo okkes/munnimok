@@ -51,7 +51,7 @@ internal static class MockReceiptFixture
 
             // fixtures carry a real offset, so the mocks prove the rule the real adapters enforce by hand
             var first = ReceiptTime.Parse(JsonAccess.StrOf(row, "purchased_at"), RetailZones.Dutch, providerId, "purchased_at");
-            var total = MoneyReader.Require(row, MoneyUnit.Minor, currency, "receipt.total", "total_minor");
+            var total = MoneyReader.Require(row, MoneyUnit.Minor, MoneyFormat.Machine, currency, "receipt.total", "total_minor");
             IReadOnlyList<ReceiptItem> items = withItems ? Items(row, currency) : [];
             var sequence = Sequence(externalId, first, providerId);
 
@@ -108,12 +108,12 @@ internal static class MockReceiptFixture
             {
                 Name = name,
                 Quantity = JsonAccess.Quantity(line, "quantity"),
-                UnitPrice = MoneyReader.Optional(line, MoneyUnit.Minor, currency, "item.unit_price", "unit_price_minor"),
-                Total = MoneyReader.Require(line, MoneyUnit.Minor, currency, "item.total", "total_minor"),
+                UnitPrice = MoneyReader.Optional(line, MoneyUnit.Minor, MoneyFormat.Machine, currency, "item.unit_price", "unit_price_minor"),
+                Total = MoneyReader.Require(line, MoneyUnit.Minor, MoneyFormat.Machine, currency, "item.total", "total_minor"),
                 Discount = JsonAccess.TryProp(line, out var discount, "discount")
                     ? new ReceiptDiscount
                     {
-                        Amount = MoneyReader.Require(discount, MoneyUnit.Minor, currency,
+                        Amount = MoneyReader.Require(discount, MoneyUnit.Minor, MoneyFormat.Machine, currency,
                             "item.discount", "amount_minor"),
                         Label = JsonAccess.StrOf(discount, "label"),
                     }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using BankConnector.Adapters.Ing;
 using BankConnector.Adapters.Parsing;
 using Connector.Kit.Errors;
@@ -296,6 +297,25 @@ public sealed class IngReaderTests
         Assert.Equal(Agreement, account.AgreementId);
     }
 
+    [Theory]
+    [InlineData("JPY", -1_730L, 0)]
+    [InlineData("EUR", -173_000L, null)]
+    [InlineData("KWD", -1_730_000L, 3)]
+    public void A_current_account_s_balance_is_read_in_the_minor_units_of_its_own_currency(
+        string currency, long minor, int? decimals)
+    {
+        var answer = BankFixtures.Read(BankFixtures.IngCurrentAccounts)
+            .Replace("\"-1730.01\"", "\"-1730\"", StringComparison.Ordinal)
+            .Replace("\"EUR\"", $"\"{currency}\"", StringComparison.Ordinal);
+
+        using var document = JsonDocument.Parse(answer);
+
+        var account = Assert.Single(IngAccounts.ReadCurrent(document, SessionId, AsOf));
+
+        Assert.Equal(currency, account.Record.Currency);
+        Assert.Equal(new Money(minor, currency, decimals), account.Record.Balance?.Amount);
+    }
+
     // 8.2 on purpose: (long)(GetDouble() * 100) answers 819; MoneyParser rounds, and 820 cents is the claim
     [Fact]
     public void A_savings_balance_of_eight_euros_twenty_is_eight_hundred_and_twenty_cents()
@@ -389,6 +409,44 @@ public sealed class IngReaderTests
         var page = IngTransactions.Read(document, SessionId, AccountId, Iban);
 
         Assert.Equal(expected, Assert.Single(page.Transactions).Kind);
+    }
+
+    // a yen has no decimals and a dinar three: each amount is kept in the minor units of its own currency
+    [Theory]
+    [InlineData("JPY", "-1234", -1234L, 0)]
+    [InlineData("EUR", "-12.34", -1234L, null)]
+    [InlineData("KWD", "-1.234", -1234L, 3)]
+    public void An_amount_and_its_balance_are_read_in_the_minor_units_of_their_own_currency(
+        string currency, string value, long minor, int? decimals)
+    {
+        var payload = $$$"""
+        {"transactions":[
+          {"id":"a","executionDate":"2026-08-11","amount":{"currency":"{{{currency}}}","value":"{{{value}}}"},
+           "endingBalance":{"currency":"{{{currency}}}","value":"{{{value}}}"}}]}
+        """;
+
+        using var document = JsonDocument.Parse(payload);
+
+        var row = Assert.Single(IngTransactions.Read(document, SessionId, AccountId, Iban).Transactions);
+
+        Assert.Equal(new Money(minor, currency, decimals), row.Amount);
+        Assert.Equal(new Money(minor, currency, decimals), row.ResultingBalance);
+    }
+
+    // the name a row without an id gets counts its amount in hundredths, as every earlier fetch did, so the same row
+    // fetched again is not a second one
+    [Fact]
+    public void A_derived_id_counts_the_amount_as_earlier_fetches_did()
+    {
+        const string Yen = """
+        {"transactions":[{"id":"","executionDate":"2026-08-11","amount":{"currency":"JPY","value":"-1234"}}]}
+        """;
+
+        using var document = JsonDocument.Parse(Yen);
+
+        var row = Assert.Single(IngTransactions.Read(document, SessionId, AccountId, Iban).Transactions);
+
+        Assert.Equal("ing-d-9cc6e65ab4877ab66c39", row.ExternalId);
     }
 
     // one null among the rows threw InvalidOperationException, which skips every catch and arrives as a retriable
@@ -552,6 +610,29 @@ public sealed class IngReaderTests
         Assert.NotEqual(first.ExternalId, second.ExternalId);
         Assert.NotEqual(first.Id, second.Id);
     }
+
+    // ING pages by 40 rows, so an identical pair can straddle a page boundary: counted per page, both would be the first
+    [Fact]
+    public void Two_identical_payments_split_across_two_pages_keep_the_ids_they_have_on_one_page()
+    {
+        using var whole = Fixture(BankFixtures.IngCardTransactions);
+        var onOnePage = IngTransactions.Read(whole, SessionId, AccountId, Iban).Transactions;
+
+        var rows = JsonNode.Parse(BankFixtures.Read(BankFixtures.IngCardTransactions))!["transactions"]!.AsArray();
+        using var pageOne = PageOf([rows[0]!]);
+        using var pageTwo = PageOf([.. rows.Skip(1).Select(row => row!)]);
+
+        var occurrences = new IngOccurrences();
+        var split = IngTransactions.Read(pageOne, SessionId, AccountId, Iban, occurrences).Transactions
+            .Concat(IngTransactions.Read(pageTwo, SessionId, AccountId, Iban, occurrences).Transactions)
+            .ToList();
+
+        Assert.NotEqual(split[0].ExternalId, split[1].ExternalId);
+        Assert.Equal(onOnePage.Select(t => t.ExternalId), split.Select(t => t.ExternalId));
+    }
+
+    private static JsonDocument PageOf(IEnumerable<JsonNode> rows) =>
+        JsonDocument.Parse(new JsonObject { ["transactions"] = new JsonArray([.. rows.Select(row => row.DeepClone())]) }.ToJsonString());
 
     // a derived id uses nothing ING translates (loan subject/subjectLines, card description, type.description, iconId
     // mixing CRD-debit and CRD-afschrijving): this is why the CSV export was refused

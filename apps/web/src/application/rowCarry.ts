@@ -2,12 +2,13 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { writeTxTransform } from '@/db/joined';
 import type { SpaceTx, TxTransformFields } from '@/db/joined';
-import type { ReceiptLinkRow, StoredCarry, TransactionRow, TxMetaRow, TxReimbursement, TxSplit } from '@/db/types';
+import type { ReceiptLinkRow, StoredCarry, TransactionRow, TxMetaRow, TxSplit } from '@/db/types';
 import { opinionBeforeFill } from '@/domain/autoFill';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
-import { mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { isMintedLeg, isOwnMint, mintId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { carriedLinks } from '@/domain/reimbursement';
 import { scaleCatsTo } from '@/domain/txSlices';
-import { loanLetsGo, mintMirrorForExistingLink, removeMirrorForDeletedSource } from './mirrorMint';
+import { legRates, mintMirrorForExistingLink, removeMirrorForDeletedSource } from './mirrorMint';
 
 // the one routine that moves what a person did on a row to the row that takes its place (a booking, the bank's row, a
 // merge's twin) and puts it back: carry returns what it moved, and can keep that on the row it moved it to
@@ -36,18 +37,6 @@ function rescaledParts(parts: readonly TxSplit[], targetAbs: number): TxSplit[] 
   }));
 }
 
-function cappedLinks(links: readonly TxReimbursement[], targetAbs: number): TxReimbursement[] {
-  let left = targetAbs;
-  const out: TxReimbursement[] = [];
-  for (const link of links) {
-    const cents = Math.min(link.amountCents, left);
-    if (cents <= 0) break;
-    out.push({ ...link, amountCents: cents });
-    left -= cents;
-  }
-  return out;
-}
-
 type AmountBoundFields = Pick<TxTransformFields, 'cats' | 'splits' | 'reimbursements'>;
 
 /** category split, parts and links are resized onto the other row's amount when it differs (S3776) */
@@ -58,15 +47,15 @@ function amountBoundFields(meta: Partial<Story>, same: boolean, targetAbs: numbe
     if (cats?.length) fields.cats = cats;
   }
   if (meta.splits?.length) fields.splits = same ? meta.splits : rescaledParts(meta.splits, targetAbs);
-  if (meta.reimbursements?.length) fields.reimbursements = same ? meta.reimbursements : cappedLinks(meta.reimbursements, targetAbs);
+  if (meta.reimbursements?.length) fields.reimbursements = same ? meta.reimbursements : carriedLinks(meta.reimbursements, targetAbs);
   return fields;
 }
 
-const ownPartLeg = (rowId: string, partId: string): string => mirrorTxId(partMirrorSourceId(rowId, partId));
-
 // a part still naming the old row's own minted leg would read as a picked row: the new row's leg would never be minted
 const withoutOwnLegs = (parts: readonly TxSplit[], rowId: string): TxSplit[] =>
-  parts.map((part) => (part.id && part.transferPeerId === ownPartLeg(rowId, part.id) ? { ...part, transferPeerId: undefined } : part));
+  parts.map((part) =>
+    part.id && isOwnMint(part.transferPeerId, partMirrorSourceId(rowId, part.id), part.linkedAccountId) ? { ...part, transferPeerId: undefined } : part,
+  );
 
 /** the review flag stays the receiving row's own */
 function carriedFields(meta: Partial<Story>, from: TransactionRow, to: TransactionRow): TxTransformFields {
@@ -134,15 +123,16 @@ const partSourceOf = (row: TransactionRow, part: TxSplit & { id: string }) => ({
 const linkedParts = (parts: readonly TxSplit[] | undefined): (TxSplit & { id: string; linkedAccountId: string })[] =>
   (parts ?? []).filter((part): part is TxSplit & { id: string; linkedAccountId: string } => !!part.id && !!part.linkedAccountId);
 
+// a leg left standing counts on its hand-kept account: a removal that fails stops the caller, so a set takes it all back
 async function retirePartLegs(store: StorageBackend, repo: Repo, raw: TransactionRow, parts: readonly TxSplit[] | undefined): Promise<void> {
   for (const part of linkedParts(parts)) {
-    await removeMirrorForDeletedSource(store, repo, partSourceOf(raw, part), part.linkedAccountId).catch(() => undefined);
+    await removeMirrorForDeletedSource(store, repo, partSourceOf(raw, part), part.linkedAccountId);
   }
 }
 
 /** the counter legs munni minted for a row and its parts go; call while the row's story is still readable */
 export async function retireLegs(store: StorageBackend, repo: Repo, raw: TransactionRow, story: Partial<Story>): Promise<void> {
-  if (story.linkedAccountId) await removeMirrorForDeletedSource(store, repo, mirrorSourceOf(raw), story.linkedAccountId).catch(() => undefined);
+  if (story.linkedAccountId) await removeMirrorForDeletedSource(store, repo, mirrorSourceOf(raw), story.linkedAccountId);
   await retirePartLegs(store, repo, raw, story.splits);
 }
 
@@ -150,13 +140,13 @@ export async function retireLegs(store: StorageBackend, repo: Repo, raw: Transac
 async function restoreLegs(store: StorageBackend, repo: Repo, spaceId: string, raw: TransactionRow, story: StoryState): Promise<void> {
   const held = await storyNow(store, spaceId, raw);
   if (!held) return;
-  const paidBack = await loanLetsGo(store, held.linkedAccountId ?? undefined, { amountCents: raw.amountCents, reimbursements: held.reimbursements ?? undefined });
-  if (story.linkedAccountId && held.linkedAccountId === story.linkedAccountId && !paidBack) {
-    await mintMirrorForExistingLink(store, repo, mirrorSourceOf(raw), held.linkedAccountId, held.transferPeerId ?? undefined).catch(() => null);
+  const rates = await legRates(store);
+  if (story.linkedAccountId && held.linkedAccountId === story.linkedAccountId) {
+    await mintMirrorForExistingLink(store, repo, { ...mirrorSourceOf(raw), spaceId, rates }, held.linkedAccountId, held.transferPeerId ?? undefined).catch(() => null);
   }
   const named = new Set(linkedParts(story.splits).map((part) => part.id));
   for (const part of linkedParts(held.splits).filter((one) => named.has(one.id))) {
-    await mintMirrorForExistingLink(store, repo, partSourceOf(raw, part), part.linkedAccountId, part.transferPeerId).catch(() => null);
+    await mintMirrorForExistingLink(store, repo, { ...partSourceOf(raw, part), spaceId, rates }, part.linkedAccountId, part.transferPeerId).catch(() => null);
   }
 }
 
@@ -263,7 +253,7 @@ async function planReferences(store: StorageBackend, spaceId: string, viewed: re
   const rows: MovedRow[] = [];
   for (const seen of viewed) {
     // the old row's own minted leg is retired, never re-pointed
-    if (seen.id === fromId || seen.id === mirrorTxId(fromId) || seen.deleted !== 0 || !names(seen, fromId)) continue;
+    if (seen.id === fromId || (seen.transferPeerId === fromId && isMintedLeg(seen)) || seen.deleted !== 0 || !names(seen, fromId)) continue;
     // the view is a snapshot: a pass moving several rows has written since, so what moves is what the row holds now
     const row = await heldNow(store, spaceId, seen);
     const ref = row && rowReference(row, seen, fromId);
@@ -347,7 +337,7 @@ export function personsKeys(held: StoryState | HeldRow | undefined, rowId: strin
   for (const key of STORY_KEYS) {
     const value = held[key];
     const empty = !present(value) || (Array.isArray(value) && value.length === 0) || (key === 'catId' && value === UNCATEGORIZED_ID);
-    const munnis = (FILLABLE.has(key) && !present(own[key])) || key === 'autoFill' || (key === 'transferPeerId' && value === mirrorTxId(rowId));
+    const munnis = (FILLABLE.has(key) && !present(own[key])) || key === 'autoFill' || (key === 'transferPeerId' && isOwnMint(held.transferPeerId, rowId, held.linkedAccountId));
     if (!empty && !munnis) keys.add(key);
   }
   for (const unit of UNITS) if (unit.some((key) => keys.has(key))) for (const key of unit) keys.add(key);
@@ -381,10 +371,9 @@ export const carryRecordOf = (spaceId: string, fromId: string, toId: string, sto
 /** the story as the fields of the row that takes it over; its own minted counter leg never rides along */
 function fieldsFor(story: StoryState, from: TransactionRow, to: TransactionRow, viewed: readonly SpaceTx[]): TxTransformFields {
   // a real other leg (never the row's own minted one) pairs with its successor
-  const ownMirror = mirrorTxId(from.id);
-  const peerId = [story.transferPeerId, viewed.find((row) => row.transferPeerId === from.id && row.deleted === 0)?.id].find(
-    (id) => !!id && id !== ownMirror,
-  );
+  const picked = isOwnMint(story.transferPeerId, from.id, story.linkedAccountId) ? undefined : story.transferPeerId;
+  const back = viewed.find((row) => row.transferPeerId === from.id && row.deleted === 0);
+  const peerId = picked ?? (back && !isMintedLeg(back) ? back.id : undefined);
   return { ...carriedFields(story, from, to), ...(peerId ? { transferPeerId: peerId } : {}) };
 }
 
@@ -445,7 +434,7 @@ function handedBack(now: StoryState | undefined, holder: TransactionRow, origin:
   if (!now) return {};
   const kept = snapshot(now, keys);
   const fields: StoryState = carriedFields(kept, holder, origin);
-  if (kept.transferPeerId && kept.transferPeerId !== mirrorTxId(holder.id)) fields.transferPeerId = kept.transferPeerId;
+  if (kept.transferPeerId && !isOwnMint(kept.transferPeerId, holder.id, kept.linkedAccountId)) fields.transferPeerId = kept.transferPeerId;
   return fields;
 }
 
@@ -463,7 +452,11 @@ async function putBack(store: StorageBackend, repo: Repo, record: CarryRecord, t
 
 /** a linked part that lost its leg's name gets its own again, so the leg minted for it is found */
 const withOwnLegs = (parts: readonly TxSplit[], rowId: string): TxSplit[] =>
-  parts.map((part) => (part.id && part.linkedAccountId && !part.transferPeerId ? { ...part, transferPeerId: ownPartLeg(rowId, part.id) } : part));
+  parts.map((part) =>
+    part.id && part.linkedAccountId && !part.transferPeerId
+      ? { ...part, transferPeerId: mintId(partMirrorSourceId(rowId, part.id), part.linkedAccountId) }
+      : part,
+  );
 
 const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 

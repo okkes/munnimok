@@ -2,6 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadStack, platformEnvStacks, stackServices } from './stack.mjs';
+import { CONNECTOR_SCOPE } from './logto.mjs';
 
 /** the docker network a platform's environment stacks share with its shared stack */
 export const sharedNet = (platform) => `munni-${platform}-shared-net`;
@@ -107,7 +108,7 @@ ${publish(p.glitchtip)}
   # the platform's vault: the HUMAN copy of every credential the setup mints
   # a version, never "latest": a deploy must not be what updates the store of every credential (Renovate raises it)
   vaultwarden:
-    image: vaultwarden/server:1.37.5
+    image: vaultwarden/server:1.38.0
     restart: unless-stopped
     environment:
       DOMAIN: ${s.urls.vault}
@@ -180,6 +181,7 @@ function pooledAgents(s) {
     stop_grace_period: 45s
     environment:
       DOTNET_ENVIRONMENT: Production
+      Connectors__StandIns: "${s.appChannel === 'production' ? 'false' : 'true'}"
       ConnectorAgent__Class: pooled
       ConnectorAgent__AgentName: munni ${e} pooled agent ${i}
       ConnectorAgent__Egress__Country: ${s.agents.egress.country}
@@ -223,6 +225,7 @@ function privateAgents(s) {
     stop_grace_period: 45s
     environment:
       DOTNET_ENVIRONMENT: Production
+      Connectors__StandIns: "${s.appChannel === 'production' ? 'false' : 'true'}"
       ConnectorAgent__Class: byo
       ConnectorAgent__AgentName: munni ${e} private agent ${i}
       ConnectorAgent__Egress__Country: ${s.agents.egress.country}
@@ -251,11 +254,14 @@ function privateAgents(s) {
 
 const privateVolumes = (s) => Array.from({ length: s.agents?.privateSlots ?? 0 }, (_, i) => `\n  privatestate${i + 1}:\n  privateprofiles${i + 1}:`).join('');
 
+/** ghcr.io/<owner>: the registry login is the account that owns the images */
+const registryOwner = (registry) => String(registry ?? '').split('/')[1] ?? '';
+
 function sharedTemplate(s) {
   return `# ${s.stack} env${s.delivery === 'docker' ? ' (real values — never commit this file)' : ' TEMPLATE — CI fills the placeholders from the GitHub environment "' + s.githubEnvironment + '"'}
 REGISTRY=${s.registry}
 TAG=${s.channel}
-GHCR_USER=okkes
+GHCR_USER=${registryOwner(s.registry)}
 GHCR_PAT=\${GHCR_PAT}
 
 # glitchtip-db ONLY — each environment's postgres has its own password
@@ -298,8 +304,9 @@ function familyCaddyfile(shared) {
       + site(`https://${shared.host('control')}`, 'control:80')
       + site(`https://${shared.host('pgadmin')}`, 'pgadmin:80')
       + site(`https://${shared.host('vault')}`, 'vaultwarden:80')
-      // the root certificate stays downloadable over plain http for the one-time trust on phones/browsers
-      + `http://ca.${shared.domain} {\n\troot * /data/caddy/pki/authorities/local\n\theader /root.crt Content-Type application/x-x509-ca-cert\n\theader /root.crt Content-Disposition "attachment; filename=munni-family-ca.crt"\n\tfile_server browse\n}\n`;
+      // the root certificate stays downloadable over plain http for the one-time trust on phones/browsers;
+      // that one file and nothing else: the folder also holds the authority's private keys
+      + `http://ca.${shared.domain} {\n\troot * /data/caddy/pki/authorities/local\n\theader /root.crt Content-Type application/x-x509-ca-cert\n\theader /root.crt Content-Disposition "attachment; filename=munni-family-ca.crt"\n\thandle /root.crt {\n\t\tfile_server\n\t}\n\thandle / {\n\t\tredir * /root.crt\n\t}\n\thandle {\n\t\trespond 404\n\t}\n}\n`;
   }
   return `{\n\tlocal_certs\n}\n${sites}`;
 }
@@ -544,6 +551,12 @@ services:
       MUNNI_ANDROID_CERT_SHA256: ${s.store.androidCertSha256 ?? ''}
       MUNNI_IOS_BUNDLE_ID: ${s.store.iosBundleId}
       MUNNI_APPLE_TEAM_ID: \${APPLE_TEAM_ID}
+    # update.sh waits on the checks written in this file before it calls a deploy applied
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
     ports:
       - "${p.web}:80"
     networks:
@@ -628,6 +641,14 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}${w
       Connectors__AgentPublicUrl: ${s.urls.connector}/
       # the stand-in banks and shops: people may connect them only where nobody's real ledger is; the lab reaches them everywhere
       Connectors__OfferFixtures: "${s.appChannel === 'production' ? 'false' : 'true'}"` : ''}
+    # the migrations run before the api listens, so a start that fails on them never turns healthy;
+    # the start period keeps a long migration from counting as failed tries
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/health/ready >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 120s
     ports:
       - "${p.api}:8080"
     depends_on:
@@ -707,6 +728,7 @@ function connectorService(s) {
     environment:
       ASPNETCORE_URLS: http://+:8080
       Connector__Mode: Production
+      Connectors__StandIns: "${s.appChannel === 'production' ? 'false' : 'true'}"
       Connector__Database__Provider: Postgres
       Connector__Database__ConnectionString: Host=postgres;Database=connector;Username=munni;Password=\${POSTGRES_PASSWORD}
       Connector__Auth__Authority: ${s.urls.logto}/oidc${local ? `
@@ -714,6 +736,8 @@ function connectorService(s) {
       Connector__Auth__MetadataAddress: http://logto:${s.ports.logto}/oidc/.well-known/openid-configuration
       Connector__Auth__RequireHttpsMetadata: "false"` : ''}
       Connector__Auth__Audience: ${s.urls.connector}
+      # the sign-in service hands a token for this audience to whoever asks for one: only the api's carries the scope
+      Connector__Auth__RequiredScope: ${CONNECTOR_SCOPE}
       Connector__Bundle__CurrentKid: k1
       Connector__Bundle__Keys__k1: \${CONNECTOR_SEAL_KEY_K1}
       Connector__EnrollmentHmacKey: \${CONNECTOR_ENROLLMENT_HMAC}
@@ -729,7 +753,7 @@ function connectorService(s) {
       # crash reports (2026-10-05): the connector project of this environment, shared with its agents
       Sentry__Dsn: \${CONNECTOR_SENTRY_DSN:-}
       Sentry__TracesSampleRate: "${s.tracing.sampleRate}"
-      BUILD_NUMBER: \${TAG}${trustedProxyLines(s)}
+      # BUILD_NUMBER is baked into the image at build time; the channel tag here would hide it${trustedProxyLines(s)}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/v1/health >/dev/null || exit 1"]
       interval: 10s
@@ -753,7 +777,7 @@ function envTemplate(s) {
   return `# ${s.stack} env${local ? ' (real values — never commit this file)' : ' TEMPLATE — CI fills the placeholders from the GitHub environment "' + s.githubEnvironment + '"'}
 REGISTRY=${s.registry}
 TAG=${s.channel}
-GHCR_USER=okkes
+GHCR_USER=${registryOwner(s.registry)}
 GHCR_PAT=\${GHCR_PAT}
 
 POSTGRES_PASSWORD=\${POSTGRES_PASSWORD}

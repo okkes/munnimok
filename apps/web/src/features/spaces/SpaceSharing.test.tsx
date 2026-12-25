@@ -141,6 +141,49 @@ describe('SpaceSharing (user identity, scripted server)', () => {
     expect(kickUrl!.searchParams.get('spaceName')).toBe('Personal');
   }, 15_000);
 
+  it('a removal or a role change the server refused is not written into the history, and the member stays listed', async () => {
+    const asked: string[] = [];
+    let loads = 0;
+    renderAppAsUser('/spaces/s-user/members', {
+      api: {
+        'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+        'GET /me/invites': () => [],
+        'GET /spaces/s-user/members': () => {
+          loads += 1;
+          return [member(ME, 'Me', 'owner'), member(BOB, 'Bob', 'contributor')];
+        },
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /spaces/s-user/invites': () => [],
+        [`PUT /spaces/s-user/members/${BOB}/role`]: () => {
+          asked.push('role');
+          return new Response('{}', { status: 500 });
+        },
+        [`DELETE /spaces/s-user/members/${BOB}`]: () => {
+          asked.push('remove');
+          return new Response('{}', { status: 403 });
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId(`member-row-${BOB}`));
+    fireEvent.click(await screen.findByTestId('member-sheet-role-reader'));
+    await waitFor(() => expect(asked).toEqual(['role']));
+    fireEvent.click(screen.getByTestId('member-sheet-remove'));
+    const confirm = await screen.findByTestId('space-kick-confirm');
+    // the list is read again after the answer: by then a history line would have been written
+    const before = loads;
+    fireEvent.click(confirm);
+    await waitFor(() => expect(asked).toEqual(['role', 'remove']));
+    await waitFor(() => expect(loads).toBeGreaterThan(before));
+    expect(screen.getByTestId(`member-row-${BOB}`)).toBeTruthy();
+
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB(USER_TEST_DB);
+    const kinds = (await db.activities.toArray()).map((a) => a.kind);
+    expect(kinds).not.toContain('memberRemove');
+    expect(kinds).not.toContain('memberRole');
+    db.close();
+  }, 15_000);
+
   it('adding a NEW person carries the space and the picked role (#169)', async () => {
     const friendRequests: unknown[] = [];
     renderAppAsUser('/spaces/s-user/members', {
@@ -213,6 +256,53 @@ describe('SpaceSharing (user identity, scripted server)', () => {
     const db = new MunniDB(USER_TEST_DB);
     await waitFor(async () => expect(await db.spaces.get('s-user')).toBeUndefined());
     db.close();
+  }, 15_000);
+
+  it('leaving while the server cannot be reached keeps the sheet open and says so; the space stays', async () => {
+    renderAppAsUser('/spaces/s-user', {
+      api: {
+        'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+        'GET /me/invites': () => [],
+        'GET /spaces/s-user/members': () => [member(BOB, 'Bob', 'owner'), member(ME, 'Me', 'contributor')],
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /spaces/s-user/invites': () => new Response('', { status: 403 }),
+        [`DELETE /spaces/s-user/members/${ME}`]: () => {
+          throw new TypeError('Failed to fetch');
+        },
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('space-edit-leave'));
+    fireEvent.click(await screen.findByTestId('space-edit-leave-sheet-confirm'));
+
+    expect((await screen.findByTestId('space-edit-leave-sheet-error')).textContent).toContain('could not be reached');
+    expect(screen.getByTestId('space-edit-leave-sheet-confirm')).toBeTruthy();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB(USER_TEST_DB);
+    expect(await db.spaces.get('s-user')).toBeTruthy();
+    db.close();
+  }, 15_000);
+
+  it('a leave the server refuses says it was refused on the members screen’s sheet', async () => {
+    renderAppAsUser('/spaces/s-user/members', {
+      api: {
+        'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+        'GET /me/invites': () => [],
+        'GET /spaces/s-user/members': () => [member(BOB, 'Bob', 'owner'), member(ME, 'Me', 'contributor')],
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /spaces/s-user/invites': () => new Response('', { status: 403 }),
+        [`DELETE /spaces/s-user/members/${ME}`]: () => new Response('', { status: 500 }),
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('space-leave'));
+    fireEvent.click(await screen.findByTestId('space-leave-confirm'));
+
+    expect((await screen.findByTestId('space-leave-error')).textContent).toContain('did not accept');
+    fireEvent.click(screen.getByTestId('space-leave-cancel'));
+    fireEvent.click(screen.getByTestId('space-leave'));
+    await screen.findByTestId('space-leave-confirm');
+    expect(screen.queryByTestId('space-leave-error')).toBeNull();
   }, 15_000);
 
   it('a reader sees no invite tools on the members screen', async () => {

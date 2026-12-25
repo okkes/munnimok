@@ -81,6 +81,13 @@ interface CatalogDoc {
   stores?: CatalogStoreRule[];
 }
 const EMPTY_CATALOG: CatalogDoc = { version: 0, categories: [], keywords: [], stores: [] };
+interface CatalogRefusal {
+  /** another publish came in between: only a reload can go on */
+  conflict: boolean;
+  reason: string;
+}
+const CATALOG_CONFLICT =
+  'Someone published a newer version of the catalog while you were editing. Reload the latest version before publishing your changes.';
 
 /** the connectable + coming-soon stores the matcher knows about */
 const STORE_IDS = ['ah', 'jumbo', 'bol', 'coolblue', 'mediamarkt', 'amazon'] as const;
@@ -166,6 +173,9 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
   const [disconnected, setDisconnected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [catalogRefusal, setCatalogRefusal] = useState<CatalogRefusal | null>(null);
+  // a refusal speaks of the version the editor had open, never of a newer one loaded since
+  useEffect(() => setCatalogRefusal(null), [catalog?.version]);
 
   const call = useCallback(
     async (path: string, init: RequestInit = {}) => {
@@ -203,9 +213,13 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
     setUnreachable(!ping || (!ping.ok && ping.status !== 403));
     if (!ping?.ok) return;
     const [usersRes, healthRes] = await Promise.all([
-      call('/admin/users'),
+      call('/admin/users').catch(() => null),
       fetch(`${config.apiUrl}/health`).catch(() => null),
     ]);
+    if (!usersRes) {
+      setUnreachable(true);
+      return;
+    }
     if (usersRes.ok) setUsers((await usersRes.json()) as AdminUser[]);
     if (healthRes?.ok) setHealth((await healthRes.json()) as HealthInfo);
     const [catalogRes, invitesRes, bankRes, imageRes, receiptRes] = await Promise.all([
@@ -237,15 +251,52 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
       const reason = typeof body?.error === 'string' ? body.error : body?.error?.code;
       setError(reason ?? 'request failed');
     }
-    await reload();
-    setBusy(false);
+    try {
+      await reload();
+    } finally {
+      setBusy(false);
+    }
     return res;
   };
 
   // pickProvider retired (#175): both providers are offered to the END
   // USER at connect time — there is no admin-selected "active" one.
-  const publishCatalog = (categories: CatalogCategory[], keywords: CatalogKeywordRule[], stores: CatalogStoreRule[]) =>
-    act(() => call('/admin/catalog', { method: 'PUT', body: JSON.stringify({ categories, keywords, stores }) }));
+  // a refused publish keeps the editor as it is: the reload that follows other actions would replace the edits under a newer version
+  const publishCatalog = async (
+    expectedVersion: number,
+    categories: CatalogCategory[],
+    keywords: CatalogKeywordRule[],
+    stores: CatalogStoreRule[],
+  ) => {
+    setBusy(true);
+    setError(null);
+    setCatalogRefusal(null);
+    try {
+      const res = await call('/admin/catalog', {
+        method: 'PUT',
+        body: JSON.stringify({ expectedVersion, categories, keywords, stores }),
+      }).catch(() => null);
+      if (res?.ok) {
+        await reload();
+        return;
+      }
+      const body = (await res?.json().catch(() => null)) as { error?: string } | null;
+      if (res?.status === 409) setCatalogRefusal({ conflict: true, reason: CATALOG_CONFLICT });
+      else setCatalogRefusal({ conflict: false, reason: body?.error ?? 'request failed' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reloadCatalog = async () => {
+    setCatalogRefusal(null);
+    setBusy(true);
+    try {
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  };
 
   // ended at the party, then forgotten here; the strip says what the party did
   const disconnectSession = async (row: SessionRow): Promise<DisconnectOutcome | null> => {
@@ -266,8 +317,11 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
       const res = await call(`/admin/bank-connections/${encodeURIComponent(row.sessionId)}`, { method: 'DELETE' }).catch(() => null);
       if (res?.ok) ended += 1;
     }
-    await reload();
-    setBusy(false);
+    try {
+      await reload();
+    } finally {
+      setBusy(false);
+    }
     const failed = rows.length - ended;
     const tail = failed > 0 ? `, ${failed} could not be` : '';
     setNotice(`${ended} stale connection${ended === 1 ? '' : 's'} disconnected${tail}.`);
@@ -367,7 +421,14 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
           <OverviewScreen users={users} health={health} />
         )}
         {!blocked && screen === 'catalog' && catalog && (
-          <CatalogScreen key={catalog.version} doc={catalog} busy={busy} onPublish={publishCatalog} />
+          <CatalogScreen
+            key={catalog.version}
+            doc={catalog}
+            busy={busy}
+            refusal={catalogRefusal}
+            onPublish={(...args) => void publishCatalog(...args)}
+            onReload={() => void reloadCatalog()}
+          />
         )}
         {!blocked && screen === 'connectors' && (
           <LabHandoverScreen labUrl={config.labUrl} onOpenBankConnections={() => openScreen('bank-connections')} />
@@ -486,9 +547,9 @@ function OverviewScreen({ users, health }: Readonly<{ users: AdminUser[]; health
     </>
   );
 }
-function Tile({ label, value, warn = false }: Readonly<{ label: string; value: string; warn?: boolean }>) {
+function Tile({ label, value }: Readonly<{ label: string; value: string }>) {
   return (
-    <div className={`tile ${warn ? 'tile-warn' : ''}`}>
+    <div className="tile">
       <div className="tile-value">{value}</div>
       <div className="tile-label">{label}</div>
     </div>
@@ -592,7 +653,7 @@ function UsersScreen({
             )}
             {filtered.length === 0 && (
               <tr>
-                <td colSpan={5}>—</td>
+                <td colSpan={4}>—</td>
               </tr>
             )}
           </tbody>
@@ -657,11 +718,15 @@ function rowBadge(row: TreeRow): { text: string; cls: string } | null {
 function CatalogScreen({
   doc,
   busy,
+  refusal,
   onPublish,
+  onReload,
 }: Readonly<{
   doc: CatalogDoc;
   busy: boolean;
-  onPublish: (categories: CatalogCategory[], keywords: CatalogKeywordRule[], stores: CatalogStoreRule[]) => void;
+  refusal: CatalogRefusal | null;
+  onPublish: (expectedVersion: number, categories: CatalogCategory[], keywords: CatalogKeywordRule[], stores: CatalogStoreRule[]) => void;
+  onReload: () => void;
 }>) {
   const [categories, setCategories] = useState<CatalogCategory[]>(doc.categories);
   const [keywords, setKeywords] = useState<CatalogKeywordRule[]>(doc.keywords);
@@ -968,7 +1033,9 @@ function CatalogScreen({
       <section className="card">
         <div className="card-head">
           <h2>Store matching</h2>
-          <span className="sub">comma-separated patterns (regex allowed); empty = the bundled fingerprint</span>
+          <span className="sub">
+            comma-separated regular expressions of at most 200 characters, no repeated group that repeats inside; empty = the bundled fingerprint
+          </span>
         </div>
         <table data-testid="catalog-stores">
           <thead>
@@ -994,11 +1061,27 @@ function CatalogScreen({
         </table>
       </section>
 
-      <div className={'pubbar' + (dirty ? ' show' : '')}>
+      <div className={'pubbar' + (dirty || refusal ? ' show' : '')}>
         <span className="sub">{dirty ? 'Unpublished changes' : 'Everything published'}</span>
-        <button data-testid="catalog-publish" className="primary" disabled={busy || !dirty} onClick={() => onPublish(categories, keywords, storeRules())}>
-          Publish version {doc.version + 1}
-        </button>
+        {refusal && (
+          <span className="error" data-testid="catalog-refusal">
+            {refusal.reason}
+          </span>
+        )}
+        {refusal?.conflict ? (
+          <button data-testid="catalog-reload" className="primary" disabled={busy} onClick={onReload}>
+            Reload catalog
+          </button>
+        ) : (
+          <button
+            data-testid="catalog-publish"
+            className="primary"
+            disabled={busy || !dirty}
+            onClick={() => onPublish(doc.version, categories, keywords, storeRules())}
+          >
+            Publish version {doc.version + 1}
+          </button>
+        )}
       </div>
     </>
   );

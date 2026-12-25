@@ -317,8 +317,9 @@ public sealed class BolAdapter : IProviderAdapter
             throw new ConnectorException(ErrorCode.ProviderChanged, NothingLearnedDetail(ctx.Material, ex), ex);
         }
 
-        var ordered = collected.OrderByDescending(o => o.PlacedAt).ToList();
-        var complete = walkWasComplete;
+        var (ordered, whole) = Screen(ctx, shape, collected);
+        ordered = [.. ordered.OrderByDescending(o => o.PlacedAt)];
+        var complete = walkWasComplete && whole;
 
         if (ordered.Count > cap)
         {
@@ -327,6 +328,35 @@ public sealed class BolAdapter : IProviderAdapter
         }
 
         return await NormalizeAsync(ctx, request, shape, cookies, ordered, complete, ct).ConfigureAwait(false);
+    }
+
+    // where the total is our own sum, an order whose lines cannot all be summed has its total missing: a zero would read as
+    // a free order and a short sum as a cheaper one. The order is kept, since it still proves the purchase; lines left out
+    // are said aloud and leave the pass partial
+    private static (List<BolOrder> Kept, bool Whole) Screen(IJobContext ctx, IBolOrdersShape shape, List<BolOrder> orders)
+    {
+        if (!shape.TotalIsDerived)
+        {
+            var unstated = orders.Count(o => o.Total is null);
+            if (unstated > 0) ctx.Note($"{ProviderId}: {unstated} receipt(s) state no readable total, so it is missing");
+            return (orders, true);
+        }
+
+        var shortened = orders.Count(o => o.UnreadLines > 0);
+        var unpriced = orders.Count(o => o.Total is null && o.UnreadLines == 0);
+
+        if (unpriced > 0)
+        {
+            ctx.Note($"{ProviderId}: {unpriced} receipt(s) hold a line without a price or no line at all, so their total is missing");
+        }
+
+        if (shortened > 0)
+        {
+            ctx.Note($"{ProviderId}: {shortened} receipt(s) miss lines bol listed without a name; their totals are missing " +
+                     "and the lines are not in this pass, so it is partial");
+        }
+
+        return (orders, shortened == 0);
     }
 
     private static bool IsRefusedOperation(ConnectorException ex) =>
@@ -407,6 +437,7 @@ public sealed class BolAdapter : IProviderAdapter
 
         // true while the walk ends on the page budget rather than the history: backwards, a consumer is told it has it all
         var budgetRanOut = true;
+        var unkeyed = 0;
 
         for (var page = 1; page <= _options.MaxPages; page++)
         {
@@ -418,8 +449,10 @@ public sealed class BolAdapter : IProviderAdapter
 
             // the call's options, not the adapter's: a refusal names the hash and body actually in use (the learned ones)
             var orders = shape.Parse(body, call.Options, zone, request.WantsRaw, ctx.Note);
+            var unread = Math.Max(0, (shape.Listed(body) ?? orders.Count) - orders.Count);
             if (orders.Count == 0)
             {
+                unkeyed += unread;
                 budgetRanOut = false;
                 break;
             }
@@ -433,6 +466,8 @@ public sealed class BolAdapter : IProviderAdapter
                 budgetRanOut = false;
                 break;
             }
+
+            unkeyed += unread;
 
             // newest first: a page entirely below the window means every later page is too
             if (older == orders.Count)
@@ -449,7 +484,13 @@ public sealed class BolAdapter : IProviderAdapter
             }
         }
 
-        return (collected, !budgetRanOut);
+        // an order that cannot be keyed is a purchase this pass did not deliver
+        if (unkeyed > 0)
+        {
+            ctx.Note($"{ProviderId}: {unkeyed} order(s) without a reference were left out; this pass is partial");
+        }
+
+        return (collected, !budgetRanOut && unkeyed == 0);
     }
 
     private static (int Fresh, int Older) Tally(
@@ -503,7 +544,7 @@ public sealed class BolAdapter : IProviderAdapter
                 }
             }
 
-            receipts.Add(ToReceipt(ctx, request, shape, order) with
+            receipts.Add(ToReceipt(ctx, request, shape, order, _options.Currency) with
             {
                 Documents = documents,
             });
@@ -525,7 +566,7 @@ public sealed class BolAdapter : IProviderAdapter
     }
 
     private static Receipt ToReceipt(
-        IJobContext ctx, ResourceRequest request, IBolOrdersShape shape, BolOrder order) =>
+        IJobContext ctx, ResourceRequest request, IBolOrdersShape shape, BolOrder order, string currency) =>
         ReceiptFactory.Build(
             ctx.SessionId,
             order.Id,
@@ -533,7 +574,7 @@ public sealed class BolAdapter : IProviderAdapter
             order.PlacedAt,
             // the payload states no order total: this is our own sum, flagged derived so the reconciliation flag keeps meaning
             // "a stated total was checked and agreed" on every provider
-            new ReceiptTotal(order.Total, shape.TotalIsDerived),
+            new ReceiptAmount(order.Total is { } total ? new ReceiptTotal(total, shape.TotalIsDerived) : null, currency),
             order.Payment,
             // no items asked: a receipt with none reconciles trivially, there is nothing to check a total against
             request.WantsItems ? order.Items : []);

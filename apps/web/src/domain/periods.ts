@@ -7,7 +7,8 @@ export interface Period {
   end: string;
 }
 
-const localIso = (d: Date): string =>
+/** the LOCAL calendar day as yyyy-mm-dd (toISOString is UTC: wrong in the first hours of a day east of Greenwich) */
+export const localIsoDay = (d = new Date()): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 const shift = (d: Date, days: number): Date => new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
@@ -32,7 +33,7 @@ export function periodHistory(periodType: SpacePeriodType, periodDay: number, co
     const current = weeklyStart(now, length, weekday);
     for (let i = count - 1; i >= 0; i--) {
       const start = shift(current, -i * length);
-      result.push({ start: localIso(start), end: localIso(shift(start, length - 1)) });
+      result.push({ start: localIsoDay(start), end: localIsoDay(shift(start, length - 1)) });
     }
     return result;
   }
@@ -42,7 +43,7 @@ export function periodHistory(periodType: SpacePeriodType, periodDay: number, co
   for (let i = count - 1; i >= 0; i--) {
     const start = new Date(now.getFullYear(), now.getMonth() - offset - i, day);
     const end = shift(new Date(start.getFullYear(), start.getMonth() + 1, day), -1);
-    result.push({ start: localIso(start), end: localIso(end) });
+    result.push({ start: localIsoDay(start), end: localIsoDay(end) });
   }
   return result;
 }
@@ -55,16 +56,18 @@ export function nextPeriod(periodType: SpacePeriodType, periodDay: number, now =
 
 export const inPeriod = (date: string, period: Period): boolean => date >= period.start && date <= period.end;
 
-/** a yyyy-mm-dd as a local date (a bare `new Date(iso)` is UTC midnight — the day before, west of Greenwich) */
-const localDay = (iso: string): Date => {
+/** a yyyy-mm-dd as a local date (a bare `new Date(iso)` is UTC midnight — the day before, west of Greenwich); a
+ *  full timestamp is a moment and is read as one */
+export function localDate(iso: string): Date {
+  if (iso.length > 10) return new Date(iso);
   const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d);
-};
+  return new Date(y, m - 1, d || 1);
+}
 
 /** #511: a period on a months axis: the month when it is one calendar month, else the months it spans ("Jul–Aug") */
 export function periodMonthsLabel(period: Period, locale: string): string {
-  const from = localDay(period.start).toLocaleDateString(locale, { month: 'short' });
-  const to = localDay(period.end).toLocaleDateString(locale, { month: 'short' });
+  const from = localDate(period.start).toLocaleDateString(locale, { month: 'short' });
+  const to = localDate(period.end).toLocaleDateString(locale, { month: 'short' });
   return from === to ? from : `${from}–${to}`;
 }
 

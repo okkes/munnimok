@@ -24,6 +24,16 @@ public sealed class ProductionRefusalTests
         return options;
     }
 
+    // a host started without its settings file must not come up open
+    [Fact]
+    public void A_configuration_that_names_no_mode_is_held_to_production()
+    {
+        var unnamed = new ConnectorOptions();
+
+        Assert.True(unnamed.IsProduction);
+        Assert.Throws<InvalidOperationException>(() => ConnectorPlatform.Validate(unnamed));
+    }
+
     // the control: without it a validator refusing everything would pass the suite and fail a deploy
     [Fact]
     public void A_production_configuration_with_everything_it_needs_starts()

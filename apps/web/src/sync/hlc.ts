@@ -36,6 +36,20 @@ export function compareHlc(a: string, b: string): number {
   return a > b ? 1 : 0;
 }
 
+/** the longest stamp the server takes */
+export const STAMP_ROOM = 64;
+
+/** below every stamp a device writes: a field nobody wrote yet is replaced from here */
+export const FLOOR_STAMP = encodeHlc({ wallMs: 0, counter: 0, deviceId: 'derived' });
+
+/** how a stamp right behind `stamp` begins: ahead of it, behind any later edit. Behind one that is itself derived it
+ *  takes one more "~" in place of that one's mark ("~" sorts after every character a mark has), so a row derived from
+ *  again and again keeps a stamp the server has room for */
+export function behindStamp(stamp: string): string {
+  const [, clock, behind] = /^([^~]*)(~*)/.exec(stamp) as RegExpExecArray;
+  return `${clock}${behind}~`;
+}
+
 export interface HlcState {
   lastWallMs: number;
   counter: number;
@@ -70,7 +84,8 @@ export class HlcClock {
   observe(remoteEncoded: string): void {
     const remote = decodeHlc(remoteEncoded);
     const wall = this.wallClock();
-    if (remote.wallMs > this.state.lastWallMs && remote.wallMs > wall) {
+    // a seen stamp in this very millisecond counts too: the next stamp's wall would only tie it, and the counter must win
+    if (remote.wallMs > this.state.lastWallMs && remote.wallMs >= wall) {
       this.state = { lastWallMs: remote.wallMs, counter: remote.counter + 1 };
     } else if (remote.wallMs === this.state.lastWallMs && remote.counter >= this.state.counter) {
       this.state = { lastWallMs: this.state.lastWallMs, counter: remote.counter + 1 };

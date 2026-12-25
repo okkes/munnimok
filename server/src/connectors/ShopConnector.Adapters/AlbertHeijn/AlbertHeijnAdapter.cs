@@ -130,13 +130,19 @@ public sealed class AlbertHeijnAdapter : IProviderAdapter
                 raw[summary.Id] = document;
             }
 
+            if (summary.Total is null)
+            {
+                // the purchase is still proved by its id and its moment: kept, its total worked out from the lines or missing
+                ctx.Note($"ah: receipt '{summary.Id}' states no readable total");
+            }
+
             receipts.Add(ReceiptFactory.Build(
                 ctx.SessionId,
                 summary.Id,
                 // the confirmed operations select no store: null, not a guess
                 AlbertHeijnReceiptParser.Merchant(null),
                 summary.PurchasedAt,
-                summary.Total,
+                new ReceiptAmount(ReceiptFactory.Worked(summary.Total, items), _options.Currency),
                 payment,
                 items));
         }

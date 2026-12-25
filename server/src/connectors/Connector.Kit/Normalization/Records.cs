@@ -136,17 +136,22 @@ public sealed record Receipt : NormalizedRecord
     [JsonPropertyName("purchased_at")]
     public required DateTimeOffset PurchasedAt { get; init; }
 
-    public required Money Total { get; init; }
+    // absent when the party states none and no line has a price: a missing total is never sent as zero
+    public Money? Total { get; init; }
+
+    // the receipt's currency; the consumer still needs it when Total is absent. Where both are present they agree
+    // (ReceiptFigures.EnsureAgreed)
+    public string? Currency { get; init; }
 
     public ReceiptPayment? Payment { get; init; }
 
     public IReadOnlyList<ReceiptItem> Items { get; init; } = [];
 
-    // false when items and discounts do not sum to the stated total (still emitted), or when TotalIsDerived:
-    // a check never made must not read as passed
-    public bool Reconciled { get; init; } = true;
+    // false when items and discounts do not sum to the stated total (still emitted). Null when no check could be made:
+    // a total that is estimated or missing, or a line without a price, must not read as passed nor as failed
+    public bool? Reconciled { get; init; }
 
-    // true when Total is the connector's own sum of the lines (bol.com's order API states no total); that can never fail.
+    // true when Total is the connector's own sum of the lines (bol.com's order API states no total): an estimate.
     // A separate field from Reconciled: "lines do not add up" is a discrepancy to show, "no total stated" a provider fact
     [JsonPropertyName("total_is_derived")]
     public bool TotalIsDerived { get; init; }
@@ -200,7 +205,10 @@ public sealed record Merchant
 
 public sealed record ReceiptPayment
 {
-    /// <summary><c>card</c>, <c>cash</c>, <c>ideal</c>, <c>other</c>.</summary>
+    /// <summary>
+    /// <c>card</c>, <c>cash</c>, <c>ideal</c> or <c>other</c>; bol.com also writes <c>invoice</c> (pay later, settled days
+    /// after the order) and <c>giftcard</c>. Null where the shop names no method.
+    /// </summary>
     public string? Method { get; init; }
 
     // amount and date alone are ambiguous (identical purchases on one day); the payment tail disambiguates,
@@ -244,7 +252,13 @@ public sealed record ReceiptItem
     [JsonPropertyName("unit_price")]
     public Money? UnitPrice { get; init; }
 
-    public required Money Total { get; init; }
+    // absent when the line's price cannot be read: the line is still sent for its name, never with a zero
+    public Money? Total { get; init; }
+
+    // true when Total is worked out (quantity times unit price) where the shop states no line total; absent from an
+    // older agent, which reads as stated
+    [JsonPropertyName("total_is_derived")]
+    public bool TotalIsDerived { get; init; }
 
     // negative; without discount lines the items do not sum to the total
     public ReceiptDiscount? Discount { get; init; }
@@ -314,7 +328,7 @@ public sealed record CreditRegistration : NormalizedRecord
     [JsonPropertyName("kind_label")]
     public string? KindLabel { get; init; }
 
-    // for an instalment credit this is what was borrowed, not what is left
+    // for an instalment credit this is what was borrowed, not what is left; a plain amount above zero, the consumer signs it
     public required Money Amount { get; init; }
 
     public required CreditStatus Status { get; init; }
@@ -415,7 +429,8 @@ public sealed record InterestPeriod
 // one record for the whole position, not per component: eight records would invent eight debts, seven usually zero
 public sealed record StudentDebt : NormalizedRecord
 {
-    // DUO publishes components and no total (its portal sums in the browser from a dossier this connector refuses to fetch)
+    // DUO publishes components and no total (its portal sums in the browser from a dossier this connector refuses to fetch).
+    // What is owed is a plain amount above zero: the consumer signs it
     public required Money Total { get; init; }
 
     // true when Total is the connector's own sum of Components; a summed total cannot be reconciled against its own lines

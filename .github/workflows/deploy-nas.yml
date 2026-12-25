@@ -69,13 +69,15 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_run" ]; then
             CH="${{ github.event.workflow_run.head_branch == 'master' && 'latest' || 'dev' }}"
             node infra/ci/matrix.mjs --platform nas --channel "$CH" "${FILTER[@]}"
-          elif [ -n "${{ inputs.stack }}" ]; then
-            node infra/ci/matrix.mjs --platform nas --stack "${{ inputs.stack }}"
+          elif [ -n "$STACK_INPUT" ]; then
+            node infra/ci/matrix.mjs --platform nas --stack "$STACK_INPUT"
           else
-            node infra/ci/matrix.mjs --platform nas --channel "${{ inputs.channel }}" "${FILTER[@]}"
+            node infra/ci/matrix.mjs --platform nas --channel "$CHANNEL_INPUT" "${FILTER[@]}"
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+          STACK_INPUT: ${{ inputs.stack }}
+          CHANNEL_INPUT: ${{ inputs.channel }}
 
   deploy:
     needs: stacks
@@ -109,11 +111,11 @@ jobs:
         id: ready
         run: |
           if [ -z "$PLATFORM_DOMAIN" ] || [ -z "$SYNOLOGY_PATH" ]; then
-            echo "::notice::${{ matrix.stack }}: environment ${{ matrix.environment }} is not bootstrapped yet (no PLATFORM_DOMAIN / SYNOLOGY_PATH) — nothing to deploy"
+            echo "::notice::$STACK: environment $GH_ENVIRONMENT is not bootstrapped yet (no PLATFORM_DOMAIN / SYNOLOGY_PATH) — nothing to deploy"
             echo "ok=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "$(node infra/ci/superseded.mjs --stack "${{ matrix.stack }}" --title "$TITLE")" = "superseded" ]; then
+          if [ "${{ github.event_name }}" = "workflow_run" ] && [ "$(node infra/ci/superseded.mjs --stack "$STACK" --title "$TITLE")" = "superseded" ]; then
             echo "ok=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -123,27 +125,30 @@ jobs:
           SYNOLOGY_PATH: ${{ secrets.SYNOLOGY_PATH }}
           GH_TOKEN: ${{ github.token }}
           TITLE: Deploy after images (${{ github.event.workflow_run.head_branch }})
+          STACK: ${{ matrix.stack }}
+          GH_ENVIRONMENT: ${{ matrix.environment }}
       - name: Render + assemble the bundle
         id: bundle
         if: ${{ steps.ready.outputs.ok == 'true' }}
         run: |
           set -euo pipefail
-          node infra/bootstrap.mjs --stack "${{ matrix.stack }}" --render-only
-          SRC="infra/rendered/${{ matrix.stack }}"
+          node infra/bootstrap.mjs --stack "$STACK" --render-only
+          SRC="infra/rendered/$STACK"
           STAGE="$RUNNER_TEMP/bundle"
           mkdir -p "$STAGE"
-          cp "$SRC/docker-compose.${{ matrix.stack }}.yml" deploy/update.sh "$STAGE/"
+          cp "$SRC/docker-compose.$STACK.yml" deploy/update.sh "$STAGE/"
           cp -r "$SRC/initdb" "$STAGE/"
           for f in pgadmin-servers.json Caddyfile; do [ -f "$SRC/$f" ] && cp "$SRC/$f" "$STAGE/"; done
-          bash deploy/nas/render-env.sh "$SRC/.env.${{ matrix.stack }}" "$STAGE/.env"
-          BUNDLE="${{ matrix.stack }}.tgz"
-          STAMP="VERSION_$(echo "${{ matrix.stack }}" | sed 's/^munni-//' | tr 'a-z-' 'A-Z_')"
+          bash deploy/nas/render-env.sh "$SRC/.env.$STACK" "$STAGE/.env"
+          BUNDLE="$STACK.tgz"
+          STAMP="VERSION_$(echo "$STACK" | sed 's/^munni-//' | tr 'a-z-' 'A-Z_')"
           tar -czf "$RUNNER_TEMP/$BUNDLE" -C "$STAGE" .
           # <sha>.<run number>: every deploy is new to the poller
           echo "${{ github.sha }}.${{ github.run_number }}" > "$RUNNER_TEMP/$STAMP"
           echo "bundle=$BUNDLE" >> "$GITHUB_OUTPUT"
           echo "stamp=$STAMP" >> "$GITHUB_OUTPUT"
         env:
+          STACK: ${{ matrix.stack }}
           PLATFORM_DOMAIN: ${{ secrets.PLATFORM_DOMAIN }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           GHCR_PAT: ${{ secrets.GHCR_PAT }}
@@ -198,8 +203,10 @@ jobs:
           fi
           # the task runs a throwaway copy, so the poller script ships with every bundle
           SYNOLOGY_PATH="$LIVE" bash deploy/nas/upload.sh deploy/nas/apply.sh
-          bash deploy/nas/upload.sh "$RUNNER_TEMP/${{ steps.bundle.outputs.bundle }}" "$RUNNER_TEMP/${{ steps.bundle.outputs.stamp }}"
+          bash deploy/nas/upload.sh "$RUNNER_TEMP/$BUNDLE" "$RUNNER_TEMP/$STAMP"
         env:
+          BUNDLE: ${{ steps.bundle.outputs.bundle }}
+          STAMP: ${{ steps.bundle.outputs.stamp }}
           SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
           SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
           SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
@@ -209,8 +216,9 @@ jobs:
       - name: Wait for the poller, read its log, and see whether the seeds landed
         id: applied
         if: ${{ steps.ready.outputs.ok == 'true' }}
-        run: node deploy/nas/after-apply.mjs --stack "${{ matrix.stack }}" --stamp "${{ github.sha }}.${{ github.run_number }}"
+        run: node deploy/nas/after-apply.mjs --stack "$STACK" --stamp "${{ github.sha }}.${{ github.run_number }}"
         env:
+          STACK: ${{ matrix.stack }}
           SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
           SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
           SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
@@ -221,14 +229,17 @@ jobs:
           GLITCHTIP_API_TOKEN: ${{ secrets.GLITCHTIP_API_TOKEN }}
       - name: Record what this deploy applied (the wizard's pending strip reads it, #416)
         if: ${{ steps.ready.outputs.ok == 'true' && steps.applied.outputs.applied == 'true' }}
-        run: node infra/ci/applied.mjs --stack "${{ matrix.stack }}" --by deploy
+        run: node infra/ci/applied.mjs --stack "$STACK" --by deploy
         env:
+          STACK: ${{ matrix.stack }}
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
           PLATFORM_DOMAIN: ${{ secrets.PLATFORM_DOMAIN }}
       - name: A seed landed and its write-back is missing — run the Bootstrap once more (it chains this Deploy)
         if: ${{ steps.ready.outputs.ok == 'true' && ((steps.applied.outputs.logto == 'answers' && vars.VITE_LOGTO_APP_ID == '') || (steps.applied.outputs.glitchtip == 'answers' && vars.VITE_GLITCHTIP_DSN == '' && matrix.role == 'env')) }}
         run: |
-          gh workflow run iac.yml --ref "${{ matrix.ref }}" -f stack="${{ matrix.stack }}" -f chain=deploy
-          echo "chained: Bootstrap ${{ matrix.stack }} → Deploy" >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run iac.yml --ref "$REF" -f stack="$STACK" -f chain=deploy
+          echo "chained: Bootstrap $STACK → Deploy" >> "$GITHUB_STEP_SUMMARY"
         env:
+          REF: ${{ matrix.ref }}
+          STACK: ${{ matrix.stack }}
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}

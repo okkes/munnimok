@@ -1,5 +1,5 @@
 using Connector.Kit.Errors;
-using ShopConnector.Adapters.Fixtures;
+using Connector.Kit.Normalization;
 using ShopConnector.Adapters.Jumbo;
 using ShopConnector.Adapters.Tests.Support;
 using Xunit;
@@ -55,7 +55,17 @@ public sealed class JumboReceiptLayoutTests
         Assert.Equal(PrintedItemNames, contents.Items.Select(i => i.Name));
 
         // Dutch comma decimals are major units (euros) by construction
-        Assert.Equal(PrintedItemTotals, contents.Items.Select(i => i.Total.Value));
+        Assert.Equal(PrintedItemTotals, contents.Items.Select(i => i.Total?.Value ?? 0));
+    }
+
+    // the printed deposit is charged and counts, but it is handed back and is no product
+    [Fact]
+    public void The_printed_deposit_line_is_a_deposit()
+    {
+        var contents = Parser.Parse(Layout("jumbo/digital-receipt.json"), Options, "EUR");
+
+        Assert.Equal(ReceiptLineKind.Deposit, Assert.Single(contents.Items, i => i.Name == "STATIEGELD").Kind);
+        Assert.Equal(3, contents.Items.Count(i => i.Kind == ReceiptLineKind.Product));
     }
 
     // "2 X 0,94" restates the line above as count and unit price; as an item it would add 94 cents nobody bought
@@ -69,7 +79,7 @@ public sealed class JumboReceiptLayoutTests
         Assert.Equal(2m, milk.Quantity);
         Assert.Equal(94, milk.UnitPrice?.Value);
 
-        Assert.Equal(188, milk.Total.Value);
+        Assert.Equal(188, milk.Total?.Value);
     }
 
     // the layout prints a promoted line at its discounted price, never the promotion's value.
@@ -83,7 +93,7 @@ public sealed class JumboReceiptLayoutTests
         Assert.All(contents.Items, i => Assert.Null(i.Discount));
 
         var chicken = Assert.Single(contents.Items, i => i.Name == "KIPFILET");
-        Assert.Equal(699, chicken.Total.Value);
+        Assert.Equal(699, chicken.Total?.Value);
     }
 
     [Fact]
@@ -91,7 +101,7 @@ public sealed class JumboReceiptLayoutTests
     {
         var contents = Parser.Parse(Layout("jumbo/digital-receipt.json"), Options, "EUR");
 
-        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total.Value));
+        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total?.Value));
     }
 
     [Fact]
@@ -142,8 +152,8 @@ public sealed class JumboReceiptLayoutTests
 
         var item = Assert.Single(contents.Items);
         Assert.Equal("COCA COLA 1,5L", item.Name);
-        Assert.Equal(219, item.Total.Value);
-        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total.Value));
+        Assert.Equal(219, item.Total?.Value);
+        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total?.Value));
     }
 
     // a till prints a credit with the sign on the right, and a big shop without a thousands separator; both are money
@@ -159,9 +169,61 @@ public sealed class JumboReceiptLayoutTests
             Options,
             "EUR");
 
-        Assert.Equal(new[] { 123456L, -25L }, contents.Items.Select(i => i.Total.Value));
+        Assert.Equal(new long?[] { 123456L, -25L }, contents.Items.Select(i => i.Total?.Value));
         Assert.Equal(123431, contents.Total?.Value);
-        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total.Value));
+        Assert.Equal(contents.Total?.Value, contents.Items.Sum(i => i.Total?.Value));
+    }
+
+    // made-up layouts: no recording shows an amount the reader cannot read
+    [Fact]
+    public void An_item_whose_printed_amount_cannot_be_read_is_kept_without_a_price()
+    {
+        var contents = Parser.Parse(
+            Build(
+                ["OMSCHRIJVING", "BEDRAG"],
+                ["TESTARTIKEL EEN", "1,234.56"],
+                ["TESTARTIKEL TWEE", "2,19"],
+                ["Totaal", "4,38"]),
+            Options,
+            "EUR");
+
+        Assert.Equal(["TESTARTIKEL EEN", "TESTARTIKEL TWEE"], contents.Items.Select(i => i.Name));
+        Assert.Null(contents.Items[0].Total);
+        Assert.Equal(219, contents.Items[1].Total?.Value);
+        Assert.Equal(438, contents.Total?.Value);
+    }
+
+    [Fact]
+    public void A_total_line_whose_amount_cannot_be_read_states_no_total_and_keeps_the_items()
+    {
+        var contents = Parser.Parse(
+            Build(
+                ["OMSCHRIJVING", "BEDRAG"],
+                ["TESTARTIKEL EEN", "2,19"],
+                ["Totaal", "1,234.56"]),
+            Options,
+            "EUR");
+
+        Assert.Null(contents.Total);
+        Assert.Equal(219, Assert.Single(contents.Items).Total?.Value);
+    }
+
+    [Fact]
+    public void A_quantity_line_whose_unit_price_cannot_be_read_keeps_the_count_and_the_line_total()
+    {
+        var contents = Parser.Parse(
+            Build(
+                ["OMSCHRIJVING", "BEDRAG"],
+                ["TESTARTIKEL EEN", "1,89"],
+                ["2 X 0,945"],
+                ["Totaal", "1,89"]),
+            Options,
+            "EUR");
+
+        var item = Assert.Single(contents.Items);
+        Assert.Equal(2m, item.Quantity);
+        Assert.Null(item.UnitPrice);
+        Assert.Equal(189, item.Total?.Value);
     }
 
     private static string Build(params string[][] lines)

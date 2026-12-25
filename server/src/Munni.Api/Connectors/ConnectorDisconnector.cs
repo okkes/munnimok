@@ -56,6 +56,26 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
         await ForgetAsync(await relay.Db.ConnectorAccountRefs.Where(a => a.UserId == userId).ToListAsync(ct), ct);
     }
 
+    // after DisconnectAllAsync told the sessions' ends: this takes the rest the control plane keeps for the person, a hosted slot they
+    // hold included. Answering twice changes nothing there, so a later retry is safe
+    public async Task<bool> EraseSubjectAsync(Guid userId, CancellationToken ct = default)
+    {
+        try
+        {
+            var reply = await relay.Client.DeleteAsync("v1/subjects/mine", new ConnectorCall { Subject = relay.Minter.For(userId) }, ct);
+            if (reply.IsSuccess) return true;
+            if (logger.IsEnabled(LogLevel.Warning))
+            {
+                logger.LogWarning("the control plane did not erase a deleted account's data: {Code}", reply.Error?.Code ?? "-");
+            }
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "the control plane could not be reached to erase a deleted account's data");
+        }
+        return false;
+    }
+
     // best effort at the party; the binding and account references go either way, so nothing is scheduled or settled
     // the feed's account rows stay: a reconnect lands on them, history included (#445)
     public async Task<SessionDisconnectOutcome?> DisconnectSessionAsync(string sessionId, CancellationToken ct = default)

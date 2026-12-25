@@ -16,6 +16,7 @@ WORKDIR /src
 
 # restore from project files alone; every project in the reference chain (all adapter libraries) must be listed
 COPY src/connectors/Directory.Build.props src/connectors/Directory.Packages.props src/connectors/
+COPY src/Munni.Currency/Munni.Currency.csproj src/Munni.Currency/
 COPY src/connectors/Connector.Kit/Connector.Kit.csproj src/connectors/Connector.Kit/
 COPY src/connectors/Connector.Kit.Agent/Connector.Kit.Agent.csproj src/connectors/Connector.Kit.Agent/
 COPY src/connectors/BankConnector.Adapters/BankConnector.Adapters.csproj src/connectors/BankConnector.Adapters/
@@ -25,6 +26,8 @@ COPY src/connectors/Connector.Agent/Connector.Agent.csproj src/connectors/Connec
 RUN dotnet restore src/connectors/Connector.Agent/Connector.Agent.csproj -r linux-x64
 
 COPY src/connectors/ src/connectors/
+# the currency table the munni API references too
+COPY src/Munni.Currency/ src/Munni.Currency/
 
 # self-contained: the Playwright image is for browsers only; its .NET version must not gate agent releases
 RUN dotnet publish src/connectors/Connector.Agent/Connector.Agent.csproj \
@@ -33,7 +36,7 @@ RUN dotnet publish src/connectors/Connector.Agent/Connector.Agent.csproj \
 
 # tag tracks Microsoft.Playwright in Directory.Packages.props: driver/browser drift fails at launch, not build;
 # renovate.json moves both in one PR (#562)
-FROM mcr.microsoft.com/playwright/dotnet:v1.65.2-noble
+FROM mcr.microsoft.com/playwright/dotnet:v1.66.1-noble
 
 # full property names: a shorter spelling binds to nothing and the agent silently uses a home-directory default
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \

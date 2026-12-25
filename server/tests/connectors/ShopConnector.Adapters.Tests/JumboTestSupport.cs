@@ -4,7 +4,6 @@ using Connector.Kit.Adapters;
 using Connector.Kit.Challenges;
 using Connector.Kit.Security;
 using Microsoft.Playwright;
-using ShopConnector.Adapters.Fixtures;
 using ShopConnector.Adapters.Jumbo;
 using ShopConnector.Adapters.Tests.Support;
 

@@ -69,13 +69,13 @@ describe('the move of an event into its own scope', () => {
     const move = eventMoveWrites(sample(), 'Family');
     expect(move.scopeId).toBe(SCOPE);
     expect(move.scopeWrites).toEqual([
-      { entity: 'eventInfo', entityId: E, opId: '9ccd97ce-ba13-5b26-b119-dd5882a401c1', hlc: `${S1}~`, fields: { color: 'teal', from: '2026-07-01', icon: 'beach', name: 'Beach week', to: '2026-07-08' } },
-      { entity: 'eventInfo', entityId: E, opId: '9a76e685-23fd-58d1-9dca-f5cb6b3f313f', hlc: `${S2}~`, fields: { picture: '/events/beach.jpg', pictureFocus: { x: 50, y: 40 } } },
-      { entity: 'eventInfo', entityId: E, opId: 'b64bf7f9-6fb4-5147-99f8-416ca8472b38', hlc: `${S3}~`, fields: { budgetCents: 120_000, note: 'Ferry and camping' } },
-      { entity: 'eventInfo', entityId: E, opId: '842007bf-a665-5e97-9b7b-c7d785c6b7f9', hlc: `${S4}~`, fields: { archived: 0 } },
+      { entity: 'eventInfo', entityId: E, opId: '9ccd97ce-ba13-5b26-b119-dd5882a401c1', hlc: `${S1}~`, asWritten: true, fields: { color: 'teal', from: '2026-07-01', icon: 'beach', name: 'Beach week', to: '2026-07-08' } },
+      { entity: 'eventInfo', entityId: E, opId: '9a76e685-23fd-58d1-9dca-f5cb6b3f313f', hlc: `${S2}~`, asWritten: true, fields: { picture: '/events/beach.jpg', pictureFocus: { x: 50, y: 40 } } },
+      { entity: 'eventInfo', entityId: E, opId: 'b64bf7f9-6fb4-5147-99f8-416ca8472b38', hlc: `${S3}~`, asWritten: true, fields: { budgetCents: 120_000, note: 'Ferry and camping' } },
+      { entity: 'eventInfo', entityId: E, opId: '842007bf-a665-5e97-9b7b-c7d785c6b7f9', hlc: `${S4}~`, asWritten: true, fields: { archived: 0 } },
       { entity: 'eventSpace', entityId: LINK, opId: 'fc3a0a23-4e30-551a-90cc-8a48068c8070', hlc: `${S1}~`, fields: { eventId: E, linkedSpaceId: X, spaceName: 'Family' } },
-      { entity: 'eventSplit', entityId: BOND, opId: '43c952b5-ffd7-58f7-9f9e-fb60a87fb3d4', hlc: `${S5}~`, fields: { eventId: E, splitId: 'split-0001' } },
-      { entity: 'eventSplit', entityId: BOND, opId: '54af1ce7-100f-505e-9e49-46130bcac5d6', hlc: `${S6}~`, fields: { skips: ['tx-0002'] } },
+      { entity: 'eventSplit', entityId: BOND, opId: '43c952b5-ffd7-58f7-9f9e-fb60a87fb3d4', hlc: `${S5}~`, asWritten: true, fields: { eventId: E, splitId: 'split-0001' } },
+      { entity: 'eventSplit', entityId: BOND, opId: '54af1ce7-100f-505e-9e49-46130bcac5d6', hlc: `${S6}~`, asWritten: true, fields: { skips: ['tx-0002'] } },
     ]);
     expect(move.gone).toEqual({ entity: 'event', entityId: E, opId: 'bb36db1d-71c0-5205-9ee1-d21036122097', hlc: `${S6}~`, fields: {}, deleted: true });
     expect(eventScopeId(E)).toBe(SCOPE);

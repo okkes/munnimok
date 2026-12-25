@@ -1,9 +1,8 @@
+import { isEditable } from './keyboardDismiss';
+
 // iOS (#129): WebKit scrolls a focused field into view while the viewport is still full height, then the keyboard shrinks it
 // and nothing re-scrolls, burying the field (Android resizes first); one late pass after a resize or focus hop fixes it
 // viewport injected for tests (happy-dom has no visualViewport)
-
-const isEditable = (el: EventTarget | null): el is HTMLElement =>
-  el instanceof HTMLElement && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
 
 const FOCUS_SETTLE_MS = 300;
 const MARGIN_PX = 8;

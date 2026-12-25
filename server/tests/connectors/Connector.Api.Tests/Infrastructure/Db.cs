@@ -33,9 +33,6 @@ internal static class Db
     public static IReadOnlyDictionary<string, string> InputsOf(ShopApiFactory factory, JobRow job) =>
         factory.Services.GetRequiredService<RowSecrets>().OpenInputs(job);
 
-    public static Connector.Kit.Security.SessionMaterial? MaterialOf(ShopApiFactory factory, JobRow job) =>
-        factory.Services.GetRequiredService<RowSecrets>().OpenMaterial(job);
-
     public static int StagedRows(ShopApiFactory factory, string sessionId) =>
         Read(factory, db => db.Results.Count(r => r.SessionId == sessionId));
 

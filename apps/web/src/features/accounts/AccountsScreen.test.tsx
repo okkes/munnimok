@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAMT_FIXTURE } from '@/test/camt-fixture';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { etaSecondsLeft, newEtaState } from './StatementImportFlow';
+import { statedBalance } from './accountTypes';
+import { shownBalance } from '@/test/balances';
 
 // a minimal real-shape PayPal export: columns are looked up by header name, so the short header parses
 const PAYPAL_CSV = [
@@ -115,6 +117,104 @@ describe('AccountsScreen (demo identity)', () => {
     expect(screen.getByTestId('attach-datathrough').textContent).toContain('2026-06-07');
     await waitFor(() => expect(screen.getByTestId('attach-newest-tx').textContent).toContain('2026-06-10'));
   });
+
+  it('an account filled from a statement file says when it was imported, not synced', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-file', 'fileacct-1', {
+      name: 'Statement account',
+      type: 'checking',
+      source: 'camt053',
+      currency: 'EUR',
+      balanceCents: 5000,
+      lastSyncedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      dataThroughDate: new Date().toISOString().slice(0, 10),
+    });
+    await repo.upsert('accountLink', 'demo_space', 'link-file', { feedSpaceId: 'feed-file', accountId: 'fileacct-1' });
+    db.close();
+    first.unmount();
+
+    renderApp('/accounts');
+    await screen.findByTestId('account-row-fileacct-1');
+    expect(screen.getByTestId('account-synced-fileacct-1').textContent).toBe('Imported 5 minutes ago');
+  });
+
+  it('a loan its registry states as owed shows below zero on its row', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-registry', 'registry-loan', { name: 'Study loan', type: 'loan', source: 'connector', currency: 'EUR', balanceCents: -1_243_477 });
+    await repo.upsert('accountLink', 'demo_space', 'link-registry', { feedSpaceId: 'feed-registry', accountId: 'registry-loan', type: 'loan' });
+    db.close();
+    first.unmount();
+
+    renderApp('/accounts');
+    expect((await screen.findByTestId('account-row-registry-loan')).textContent).toContain('-€12,434.77');
+  });
+
+  it('#804: an account whose bank states no currency says so, and its page takes one for good', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'demo_save', { currency: 'XXX' });
+    const payment = { accountId: 'demo_save', date: '2026-07-05', amountCents: -1_250, merchant: 'Corner shop', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'tx-stated', { ...payment, currency: 'EUR' });
+    await repo.upsert('transaction', 'demo_space', 'tx-none', { ...payment, currency: 'XXX' });
+    first.unmount();
+
+    renderApp('/accounts');
+    await openDemoCluster();
+    expect((await screen.findByTestId('account-nocurrency-demo_save')).textContent).toBe('Currency not chosen yet');
+    expect(screen.queryByTestId('account-nocurrency-demo_main')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('account-row-demo_save'));
+    const chooser = await screen.findByTestId('acctedit-currency');
+    // nothing is assumed for the person: no currency is picked ahead, the payments' own is only pointed at
+    expect(within(chooser).queryAllByRole('button', { pressed: true })).toHaveLength(0);
+    expect((await screen.findByTestId('acctedit-currency-hint')).textContent).toContain('EUR');
+    // the balance stands without a code until one is chosen, and then says the chosen one
+    expect(screen.queryByTestId('currency-of-acctedit-balance')).toBeNull();
+    fireEvent.click(screen.getByTestId('acctedit-currency-USD'));
+    expect(screen.getByTestId('currency-of-acctedit-balance').textContent).toBe('USD');
+    fireEvent.click(screen.getByTestId('acctedit-currency-EUR'));
+    expect(screen.getByTestId('currency-of-acctedit-balance').textContent).toBe('EUR');
+    expect(screen.getByTestId('acctedit-currency-EUR').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('acctedit-currency-USD').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    // named for good, so it is asked once more: nothing is written before the answer
+    expect((await screen.findByTestId('acctedit-currency-confirm-body')).textContent).toContain('can’t be changed afterwards');
+    expect((await db.accounts.get('demo_save'))?.currency).toBe('XXX');
+    fireEvent.click(screen.getByTestId('acctedit-currency-confirm-confirm'));
+
+    await waitFor(async () => {
+      expect((await db.accounts.get('demo_save'))?.currency).toBe('EUR');
+      // the payment its bank stated none for says the account's now; its figure is untouched
+      expect(await db.transactions.get('tx-none')).toMatchObject({ currency: 'EUR', amountCents: -1_250 });
+    }, { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByTestId('account-nocurrency-demo_save')).toBeNull());
+
+    // chosen once: the page of an account that names its currency asks nothing
+    fireEvent.click(screen.getByTestId('account-row-demo_save'));
+    await screen.findByTestId('acctedit-name');
+    expect(screen.queryByTestId('acctedit-currency')).toBeNull();
+    db.close();
+  }, 20_000);
 
   it('a connector-fed account names its party and says when the party answered empty (#367 M4)', async () => {
     const first = renderApp('/accounts');
@@ -374,6 +474,36 @@ describe('AccountsScreen (demo identity)', () => {
     await waitFor(() => expect(screen.queryByTestId('space-account-link-1')).toBeNull(), { timeout: 5000 });
   }, 15_000);
 
+  it('a detach the server refuses keeps the sheet open with a message and the account in the space', async () => {
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-1', 'feedacct-1', { name: 'Test Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 5000 });
+    await repo.upsert('accountLink', 's-user', 'link-1', { feedSpaceId: 'feed-1', accountId: 'feedacct-1' });
+    db.close();
+
+    renderAppAsUser('/spaces/s-user/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+        'GET /me/spaces': () => ['s-user', 'feed-1'],
+        'GET /me/feeds': () => [{ feedSpaceId: 'feed-1' }],
+        'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: 'feed-1', accountId: 'feedacct-1' }],
+        'DELETE /spaces/s-user/accounts/srv-1': () => new Response('', { status: 403 }),
+      },
+    });
+
+    fireEvent.click(await screen.findByTestId('space-account-link-1'));
+    fireEvent.click(await screen.findByTestId('space-account-sheet-detach'));
+    fireEvent.click(await screen.findByTestId('space-account-detach-confirm'));
+    expect((await screen.findByTestId('space-account-detach-error', {}, { timeout: 5000 })).textContent).toContain('Could not detach');
+    expect(screen.getByTestId('space-account-link-1')).toBeTruthy();
+  }, 15_000);
+
   it('#239 r2: the info sheet names the GLOBAL name and doors into the all-accounts sheet', async () => {
     indexedDB.deleteDatabase(USER_TEST_DB);
     const { MunniDB } = await import('@/db/schema');
@@ -528,6 +658,7 @@ describe('AccountsScreen (demo identity)', () => {
     db.close();
 
     let detached = false;
+    let refusedOnce = false;
     renderAppAsUser('/accounts', {
       spaces: [{ id: 's-user', name: 'Personal' }],
       api: {
@@ -536,6 +667,10 @@ describe('AccountsScreen (demo identity)', () => {
         'GET /me/feeds': () => [{ feedSpaceId: 'feed-1' }],
         'GET /spaces/s-user/accounts': () => [{ id: 'srv-1', feedSpaceId: 'feed-1', accountId: 'feedacct-1' }],
         'DELETE /spaces/s-user/accounts/srv-1': () => {
+          if (!refusedOnce) {
+            refusedOnce = true;
+            return new Response('', { status: 403 });
+          }
           detached = true;
           return {};
         },
@@ -547,7 +682,11 @@ describe('AccountsScreen (demo identity)', () => {
     expect(row.querySelector('.mdi-checkbox-marked, .mdi-checkbox-blank-outline')).toBeNull();
     fireEvent.click(screen.getByTestId('attach-detach-s-user'));
     fireEvent.click(await screen.findByTestId('attach-detach-confirm'));
+    // a refused detach says so in the confirm instead of leaving it as it was
+    expect((await screen.findByTestId('attach-detach-error', {}, { timeout: 5000 })).textContent).toContain('Could not detach');
+    fireEvent.click(screen.getByTestId('attach-detach-confirm'));
     await waitFor(() => expect(detached).toBe(true), { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByTestId('attach-detach-error')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('attach-none')).toBeTruthy(), { timeout: 5000 });
   }, 15_000);
 
@@ -840,7 +979,7 @@ describe('AccountsScreen (demo identity)', () => {
       type: 'cash',
       source: 'manual',
       currency: 'EUR',
-      balanceCents: 1200,
+      balanceCents: 1200, openingCents: 1200,
     });
     db.close();
     first.unmount();
@@ -887,6 +1026,94 @@ describe('AccountsScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
     await waitFor(() => expect(screen.getByText('Wallet')).toBeTruthy());
   }, 15_000);
+
+  it('a new account names the currency of its balance, and another currency picked keeps the typed balance as typed', async () => {
+    renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    fireEvent.click(screen.getByTestId('accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual-door'));
+    fireEvent.click(await screen.findByTestId('space-accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual'));
+    fireEvent.click(await screen.findByTestId('chooser-accttype-cash'));
+    fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Travel wallet' } });
+    const balance = screen.getByTestId('chooser-acctform-balance') as HTMLInputElement;
+    expect(balance.getAttribute('aria-label')).toBe('Initial balance (EUR)');
+    fireEvent.change(balance, { target: { value: '0,125' } });
+    expect(screen.getByTestId('decimals-chooser-acctform-balance').textContent).toBe('EUR has at most 2 decimals.');
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+    expect(await screen.findByTestId('chooser-acctform-save-blocker')).toBeTruthy();
+    fireEvent.change(balance, { target: { value: '25,50' } });
+    fireEvent.click(screen.getByTestId('chooser-currency-USD'));
+    expect(balance.value).toBe('25,50');
+    expect(balance.getAttribute('aria-label')).toBe('Initial balance (USD)');
+    expect(screen.getByTestId('switched-chooser-acctform-balance').textContent).toBe('The amount is now in USD.');
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      expect(await db.accounts.filter((a) => a.name === 'Travel wallet').first()).toMatchObject({ currency: 'USD', openingCents: 2550 });
+    });
+    db.close();
+  }, 15_000);
+
+  it('a minus typed in the balance of a new account counts: an overdrawn account is not stored as money in the bank', async () => {
+    renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    fireEvent.click(screen.getByTestId('accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual-door'));
+    fireEvent.click(await screen.findByTestId('space-accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual'));
+    fireEvent.click(await screen.findByTestId('chooser-accttype-checking'));
+    fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Overdrawn 205' } });
+    fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '-250' } });
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+    await waitFor(() => expect(screen.getByText('Overdrawn 205')).toBeTruthy());
+
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      expect((await db.accounts.filter((a) => a.name === 'Overdrawn 205').first())?.balanceCents).toBe(-25_000);
+    });
+    db.close();
+  }, 15_000);
+
+  it('a new account the device cannot store keeps the form open, says so and records no history line', async () => {
+    renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    fireEvent.click(screen.getByTestId('accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual-door'));
+    fireEvent.click(await screen.findByTestId('space-accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual'));
+    fireEvent.click(await screen.findByTestId('chooser-accttype-cash'));
+    fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Jar 7' } });
+    fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '40' } });
+    const { Repo } = await import('@/db/repo');
+    const upsert = Repo.prototype.upsert;
+    const refused = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: InstanceType<typeof Repo>, ...args: Parameters<InstanceType<typeof Repo>['upsert']>) {
+      if (args[0] === 'account' && (args[3] as { name?: string }).name === 'Jar 7') return Promise.reject(new Error('storage full'));
+      return upsert.apply(this, args);
+    } as InstanceType<typeof Repo>['upsert']);
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+
+    expect(await screen.findByTestId('chooser-acctform-save-failed')).toBeTruthy();
+    refused.mockRestore();
+    expect(screen.getByTestId('chooser-acctform-name')).toBeTruthy();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    expect(await db.activities.filter((a) => a.kind === 'accountAdd' && a.detail === 'Jar 7').count()).toBe(0);
+    db.close();
+  }, 15_000);
+
+  it('the side of zero a form states: the switch, or a minus typed in the field', () => {
+    expect(statedBalance(25_000, false)).toBe(25_000);
+    expect(statedBalance(25_000, true)).toBe(-25_000);
+    expect(statedBalance(-25_000, false)).toBe(-25_000);
+    expect(statedBalance(-25_000, true)).toBe(-25_000);
+    expect(statedBalance(0, true)).toBe(0);
+    expect(statedBalance(0, false)).toBe(0);
+    expect(statedBalance(-1, false)).toBe(-1);
+    expect(statedBalance(9_999_999_999_99, true)).toBe(-9_999_999_999_99);
+  });
 
   it('a credit card account stores its balance as a liability, listed under its space', async () => {
     renderApp('/accounts');
@@ -1007,6 +1234,57 @@ describe('AccountsScreen (demo identity)', () => {
     expect([shown('acctedit-apr'), shown('acctedit-original'), shown('acctedit-payment'), shown('acctedit-payday')]).toEqual(['7.4', '5000.00', '123.45', '24']);
   }, 15_000);
 
+  it('a typed amount that reads as no number stops the save: nothing stored is cleared by a slip of the finger', async () => {
+    renderApp('/accounts');
+    await openDemoCluster();
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('slip-loan'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'slip-loan', {
+      name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -450_000, openingCents: -450_000,
+      interestPctYear: 7.4, originalCents: 500_000, paymentCents: 12_345, paymentEvery: 'month', paymentDay: 24,
+    });
+
+    fireEvent.click(await screen.findByTestId('account-row-slip-loan'));
+    fireEvent.change(await screen.findByTestId('acctedit-payment'), { target: { value: '1,2,3' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+
+    expect((await screen.findByTestId('acctedit-save-blocker')).textContent).toContain('highlighted');
+    expect(screen.getByTestId('acctedit-payment').getAttribute('aria-invalid')).toBe('true');
+    expect(await db.accounts.get('slip-loan')).toMatchObject({ paymentCents: 12_345, paymentEvery: 'month', paymentDay: 24 });
+
+    // the same for the rate and for the balance; a field left empty is still the way to clear one
+    fireEvent.change(screen.getByTestId('acctedit-payment'), { target: { value: '150' } });
+    fireEvent.change(screen.getByTestId('acctedit-apr'), { target: { value: '7,4,1' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    expect(screen.getByTestId('acctedit-apr').getAttribute('aria-invalid')).toBe('true');
+    expect((await db.accounts.get('slip-loan'))?.interestPctYear).toBe(7.4);
+
+    fireEvent.change(screen.getByTestId('acctedit-apr'), { target: { value: '' } });
+    fireEvent.change(screen.getByTestId('acctedit-balance'), { target: { value: '4500 or so' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    expect(screen.getByTestId('acctedit-balance').getAttribute('aria-invalid')).toBe('true');
+    expect((await shownBalance(db, 'slip-loan'))).toBe(-450_000);
+
+    fireEvent.change(screen.getByTestId('acctedit-balance'), { target: { value: '4400' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    await waitFor(async () => {
+      const saved = await db.accounts.get('slip-loan');
+      expect(saved).toMatchObject({ paymentCents: 15_000 });
+      expect(await shownBalance(db, 'slip-loan')).toBe(-440_000);
+      expect(saved?.interestPctYear ?? null).toBeNull();
+    });
+    db.close();
+
+    // a rate that was cleared comes back as an empty field, not as the word for nothing (once the list holds the save)
+    await waitFor(() => expect(screen.getByTestId('account-row-slip-loan').textContent).toMatch(/4[.,]400/), { timeout: 5000 });
+    fireEvent.click(await screen.findByTestId('account-row-slip-loan'));
+    expect(((await screen.findByTestId('acctedit-apr')) as HTMLInputElement).value).toBe('');
+  }, 20_000);
+
   it('#780: a fetched loan says its terms in its own sheet on All accounts; an account without any shows no such group', async () => {
     const first = renderApp('/accounts');
     await screen.findByTestId('accounts-space-head-demo_space');
@@ -1043,6 +1321,56 @@ describe('AccountsScreen (demo identity)', () => {
     await screen.findByTestId('attach-newest-tx');
     expect(screen.queryByTestId('attach-loan')).toBeNull();
   }, 20_000);
+
+  it('a loan kept in yen, euro or dinar is edited in that currency own decimals', async () => {
+    renderApp('/accounts');
+    await openDemoCluster();
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('loancur'), { trackOutbox: false });
+    const cases = [
+      { currency: 'JPY', shown: '1234', typed: '2.500' },
+      { currency: 'EUR', shown: '12.34', typed: '25,00' },
+      { currency: 'KWD', shown: '1.234', typed: '2,5' },
+    ];
+    for (const { currency } of cases) {
+      await repo.upsert('account', 'demo_space', `loan-${currency}`, {
+        name: `Loan ${currency}`, type: 'loan', source: 'manual', currency, balanceCents: 0,
+        originalCents: 1234, paymentCents: 1234, paymentEvery: 'month',
+      });
+    }
+    for (const { currency, shown, typed } of cases) {
+      cleanup();
+      renderApp('/accounts');
+      await openDemoCluster();
+      fireEvent.click(await screen.findByTestId(`account-row-loan-${currency}`, {}, { timeout: 10_000 }));
+      await screen.findByTestId('acctedit-name');
+      expect((screen.getByTestId('acctedit-original') as HTMLInputElement).value, currency).toBe(shown);
+      expect((screen.getByTestId('acctedit-payment') as HTMLInputElement).value, currency).toBe(shown);
+      expect(screen.getByTestId('acctedit-original').getAttribute('aria-label')).toBe(`Original amount (${currency})`);
+      expect(screen.getByTestId('currency-of-acctedit-payment').textContent).toBe(currency);
+      fireEvent.change(screen.getByTestId('acctedit-payment'), { target: { value: typed } });
+      fireEvent.click(screen.getByTestId('acctedit-save'));
+      await waitFor(async () => expect((await db.accounts.get(`loan-${currency}`))?.paymentCents, currency).toBe(2500), { timeout: 5000 });
+    }
+
+    // a fraction the currency cannot hold is shown as invalid and saves nothing: the stored amount is never cleared or rounded
+    cleanup();
+    renderApp('/accounts');
+    await openDemoCluster();
+    fireEvent.click(await screen.findByTestId('account-row-loan-JPY', {}, { timeout: 10_000 }));
+    await screen.findByTestId('acctedit-name');
+    fireEvent.change(screen.getByTestId('acctedit-original'), { target: { value: '12,5' } });
+    expect(screen.getByTestId('decimals-acctedit-original').textContent).toBe('JPY has no decimals.');
+    fireEvent.change(screen.getByTestId('acctedit-name'), { target: { value: 'Loan in yen' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    await waitFor(() => expect(screen.getByTestId('acctedit-original').getAttribute('aria-invalid')).toBe('true'));
+    expect(await db.accounts.get('loan-JPY')).toMatchObject({ name: 'Loan JPY', originalCents: 1234 });
+    db.close();
+  }, 40_000);
 
   it('#445: an account whose connection is gone says so and offers the way back to the party', async () => {
     renderApp('/accounts');
@@ -1089,12 +1417,37 @@ describe('AccountsScreen (demo identity)', () => {
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
-      expect((await db.accounts.get('defaultacct_cash_demo_space'))?.balanceCents).toBe(2500);
+      expect((await shownBalance(db, 'defaultacct_cash_demo_space'))).toBe(2500);
       const adjustment = await db.transactions
         .filter((t) => t.accountId === 'defaultacct_cash_demo_space' && t.catId === 'balanceAdjustment')
         .first();
       expect(adjustment).toMatchObject({ amountCents: 2500, adjustment: 1, needsReview: 0 });
+      const line = await db.activities.filter((a) => a.kind === 'balanceAdjust').first();
+      expect(line).toMatchObject({ fromCents: 0, amountCents: 2500 });
     }, { timeout: 5000 });
+    db.close();
+  }, 15_000);
+
+  it('a balance edit the device cannot store keeps the sheet open, says so and leaves no adjustment row', async () => {
+    const { Repo } = await import('@/db/repo');
+    const refused = vi.spyOn(Repo.prototype, 'atomic').mockRejectedValueOnce(new Error('storage full'));
+    renderApp('/accounts');
+    await openDemoCluster();
+    fireEvent.click(await screen.findByTestId('account-row-defaultacct_cash_demo_space'));
+    await screen.findByTestId('acctedit-name');
+
+    fireEvent.change(screen.getByTestId('acctedit-balance'), { target: { value: '25' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+
+    expect(await screen.findByTestId('acctedit-save-failed')).toBeTruthy();
+    expect(screen.getByTestId('acctedit-name')).toBeTruthy();
+    refused.mockRestore();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    const adjustment = await db.transactions
+      .filter((t) => t.accountId === 'defaultacct_cash_demo_space' && t.catId === 'balanceAdjustment')
+      .first();
+    expect(adjustment).toBeUndefined();
     db.close();
   }, 15_000);
 
@@ -1160,6 +1513,40 @@ describe('AccountsScreen (demo identity)', () => {
       const row = await verify.accounts.get('feedacct-fed');
       expect(row?.source).toBe('connector');
       expect(row?.provider).toBe('enablebanking');
+    });
+    verify.close();
+  }, 20_000);
+
+  it('a statement for an account kept by hand: its closing balance is what the account shows, and the history says from what to what', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const { parseCamt053 } = await import('@/lib/camt053/parse');
+    const [stmt] = parseCamt053(CAMT_FIXTURE);
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('hand'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'acct-hand', {
+      name: 'Kept by hand', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 1_000, openingDate: '2026-01-01', iban: stmt.iban,
+    });
+    db.close();
+    first.unmount();
+
+    renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const input = screen.getByTestId('accounts-import-input') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File([CAMT_FIXTURE], 'statement.xml', { type: 'text/xml' })] });
+    fireEvent.change(input);
+    await screen.findByTestId('import-preview');
+    fireEvent.click(screen.getByTestId('import-run'));
+    expect((await screen.findByTestId('import-result')).textContent).toContain('Imported 2 transactions');
+    const verify = new MunniDB('munni_demo');
+    expect(await shownBalance(verify, 'acct-hand')).toBe(stmt.closingBalanceCents);
+    await waitFor(async () => {
+      const line = (await verify.activities.toArray()).find((row) => row.kind === 'balanceAdjust');
+      expect(line).toMatchObject({ detail: 'Kept by hand', amountCents: stmt.closingBalanceCents });
     });
     verify.close();
   }, 20_000);
@@ -1326,7 +1713,7 @@ describe('AccountsScreen (demo identity)', () => {
       type: 'checking',
       source: 'manual',
       currency: 'EUR',
-      balanceCents: 0,
+      balanceCents: 0, openingCents: 0,
       defaultFor: 'transfer',
     });
     await repo.remove('space', 'dead-space', 'dead-space');
@@ -1387,7 +1774,7 @@ describe('AccountsScreen (demo identity)', () => {
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(820_000);
+      expect((await shownBalance(db, 'demo_save'))).toBe(820_000);
       const adjustment = await db.transactions
         .filter((t) => t.accountId === 'demo_save' && t.catId === 'balanceAdjustment')
         .first();

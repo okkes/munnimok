@@ -48,6 +48,8 @@ internal sealed class DerivedRowReconciler(AppDbContext db, IReadOnlySet<string>
                 if (data is null || Text(data, "accountId") != account.AccountEntityId) continue;
                 index._ids.Add(row.EntityId);
                 if (Text(data, "importRef") is { Length: > 0 } reference) index._byReference.TryAdd(reference, row.EntityId);
+                // a pending row is settled apart and keeps its pending mark: a booked row adopting it would inherit that
+                if (IsPending(data)) continue;
                 var date = Text(data, "date");
                 var currency = Text(data, "currency") ?? "EUR";
                 if (date is null || !data.TryGetValue("amountCents", out var cents) || cents.ValueKind != JsonValueKind.Number) continue;
@@ -74,6 +76,10 @@ internal sealed class DerivedRowReconciler(AppDbContext db, IReadOnlySet<string>
             }
             return entityId;
         }
+
+        private static bool IsPending(Dictionary<string, JsonElement> data) =>
+            data.TryGetValue("pending", out var mark)
+            && (mark.ValueKind == JsonValueKind.True || (mark.ValueKind == JsonValueKind.Number && mark.GetDouble() != 0));
 
         private static string? Text(Dictionary<string, JsonElement> data, string field) =>
             data.TryGetValue(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;

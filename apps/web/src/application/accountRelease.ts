@@ -1,6 +1,7 @@
 import { writeTxTransform } from '@/db/joined';
 import type { TxTransformFields } from '@/db/joined';
-import { mirrorTxId, partMirrorSourceId } from '@/domain/feedIds';
+import { partMirrorSourceId } from '@/domain/feedIds';
+import { mintOn } from './mirrorMint';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { TransactionRow, TxMetaRow, TxSplit } from '@/db/types';
@@ -36,9 +37,9 @@ async function storedRows(store: StorageBackend, spaceId: string): Promise<Store
 }
 
 /** a deleted account's legs outlive the link: the write choke only retires legs on a live account */
-async function dropLeftoverLeg(store: StorageBackend, repo: Repo, mintId: string, accountId: string): Promise<void> {
-  const leg = await store.get('transaction', mintId);
-  if (leg?.deleted === 0 && leg.accountId === accountId) await repo.remove('transaction', leg.spaceId, leg.id);
+async function dropLeftoverLeg(store: StorageBackend, repo: Repo, sourceRef: string, accountId: string): Promise<void> {
+  const leg = await mintOn(store, sourceRef, { id: accountId });
+  if (leg) await repo.remove('transaction', leg.spaceId, leg.id);
 }
 
 /** one row lets go of the account (row level and part level); false = it never named it */
@@ -61,9 +62,9 @@ async function releaseRow(store: StorageBackend, repo: Repo, row: StoredRow, acc
     },
     fields,
   );
-  if (rowHit) await dropLeftoverLeg(store, repo, mirrorTxId(row.raw.id), accountId);
+  if (rowHit) await dropLeftoverLeg(store, repo, row.raw.id, accountId);
   for (const part of hitParts) {
-    if (part.id) await dropLeftoverLeg(store, repo, mirrorTxId(partMirrorSourceId(row.raw.id, part.id)), accountId);
+    if (part.id) await dropLeftoverLeg(store, repo, partMirrorSourceId(row.raw.id, part.id), accountId);
   }
   return true;
 }
@@ -153,15 +154,12 @@ export async function repointAccountReferences(
 
 // accounts positively lost: row deleted, or the space's attachment deleted with none live; an account this device
 // does not know is left alone, its attachment may not have arrived
-async function lostAccountIds(store: StorageBackend, spaceId: string, named: ReadonlySet<string>): Promise<Set<string>> {
-  const links = await store.bySpace('accountLink', spaceId);
+// #815: an account the space stopped showing is still there to be named; only a deleted one is lost
+async function lostAccountIds(store: StorageBackend, named: ReadonlySet<string>): Promise<Set<string>> {
   const lost = new Set<string>();
   for (const accountId of named) {
     const account = await store.get('account', accountId);
-    const live = links.some((l) => l.deleted === 0 && l.accountId === accountId);
-    const detached = links.some((l) => l.deleted !== 0 && l.accountId === accountId);
-    const deleted = account !== undefined && account.deleted !== 0;
-    if (deleted || (detached && !live && account?.spaceId !== spaceId)) lost.add(accountId);
+    if (account !== undefined && account.deleted !== 0) lost.add(accountId);
   }
   return lost;
 }
@@ -176,7 +174,7 @@ function namedAccounts(rows: readonly StoredRow[]): Set<string> {
   return named;
 }
 
-/** #544: references to accounts that left before releases existed, or arriving from an older device, let go every boot */
+/** #544: references to accounts deleted before releases existed, or arriving from an older device, let go every boot */
 export async function repairDanglingCounterparties(store: StorageBackend, repo: Repo): Promise<number> {
   const spaces = (await store.allRows('space')).filter((s) => s.deleted === 0 && !!s.kind);
   let released = 0;
@@ -185,7 +183,7 @@ export async function repairDanglingCounterparties(store: StorageBackend, repo: 
     const recurringNamed = (await store.bySpace('recurring', space.id))
       .filter((r) => r.deleted === 0 && !!r.linkedAccountId)
       .map((r) => r.linkedAccountId!);
-    const lost = await lostAccountIds(store, space.id, new Set([...namedAccounts(rows), ...recurringNamed]));
+    const lost = await lostAccountIds(store, new Set([...namedAccounts(rows), ...recurringNamed]));
     if (lost.size === 0) continue;
     for (const row of rows) released += await releaseLostAccounts(store, repo, row, lost);
     await releaseRecurrings(store, repo, space.id, lost);

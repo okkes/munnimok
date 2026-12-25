@@ -170,6 +170,7 @@ public sealed class LidlPlusAdapter : IProviderAdapter
         IReadOnlyList<ReceiptItem> items = [];
         var payment = ReceiptFactory.Payment();
         var total = summary.Total;
+        var currency = summary.Currency;
         var storeName = summary.StoreName;
         var purchasedAt = summary.PurchasedAt;
         string? raw = null;
@@ -188,10 +189,12 @@ public sealed class LidlPlusAdapter : IProviderAdapter
                 // a v3 detail is "ticketType": "HTML" with no line-item collection (confirmed 2026-08-04); lines are in htmlPrintedReceipt
                 var printed = JsonAccess.StrOf(root, "htmlPrintedReceipt");
 
-                items = LidlPrintedReceipt.Items(printed, _options, total.Currency);
+                // a till receipt has no delivery charge; the recorded ticket's couponsUsed is an empty list whose entries nobody
+                // has seen, so a coupon is read only as the printed line under its article, and the stated total checks the rest
+                items = LidlPrintedReceipt.Items(printed, _options, currency);
                 payment = LidlPrintedReceipt.Payment(printed, _options);
 
-                total = MoneyReader.Optional(root, _options.AmountUnit, total.Currency,
+                total = MoneyReader.IfReadable(root, _options.AmountUnit, _options.AmountFormat, currency,
                     "ticket.detail.total", "totalAmount", "total") ?? total;
 
                 storeName = StoreName(root) ?? storeName;
@@ -205,12 +208,18 @@ public sealed class LidlPlusAdapter : IProviderAdapter
             }
         }
 
+        if (total is null)
+        {
+            // the purchase is still proved by its id and its moment: kept, its total worked out from the lines or missing
+            ctx.Note($"lidl: ticket '{summary.Id}' states no readable total");
+        }
+
         return (ReceiptFactory.Build(
             ctx.SessionId,
             summary.Id,
             LidlPlusTicketParser.Merchant(storeName),
             purchasedAt,
-            total,
+            new ReceiptAmount(ReceiptFactory.Worked(total, items), currency),
             payment,
             items), raw);
     }
@@ -575,6 +584,7 @@ public sealed class LidlPlusAdapter : IProviderAdapter
     {
         var collected = new List<LidlTicketSummary>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var unkeyed = new List<int>();
 
         // assumed spent until something ends the walk on its own terms: the safe default says less than it knows
         var spent = true;
@@ -596,7 +606,15 @@ public sealed class LidlPlusAdapter : IProviderAdapter
             using var document = await ProviderHttp
                 .ReadJsonAsync(response, ProviderId, "ticket list", ct).ConfigureAwait(false);
 
-            var rows = LidlPlusTicketParser.ParseList(document.RootElement, _options, zone);
+            var before = unkeyed.Count;
+            var rows = LidlPlusTicketParser.ParseList(document.RootElement, _options, zone, unkeyed);
+            if (unkeyed.Count > before)
+            {
+                ctx.Note(
+                    $"{ProviderId}: page {page} of the ticket list held {unkeyed.Count - before} ticket(s) without an id; "
+                    + "they are not in this pass, so it is partial");
+            }
+
             if (rows.Count == 0) { spent = false; break; }
 
             // a repeated page means pageNumber advances nothing upstream; carrying on repeats one request against a defended endpoint
@@ -626,7 +644,7 @@ public sealed class LidlPlusAdapter : IProviderAdapter
                 + "in this pass");
         }
 
-        return ([.. collected.OrderByDescending(r => r.PurchasedAt)], !spent);
+        return ([.. collected.OrderByDescending(r => r.PurchasedAt)], !spent && unkeyed.Count == 0);
     }
 
     /// CONFIRMED: store is an object with id ("NL0263") and name ("Delft"); read as a string it gave the branch code.

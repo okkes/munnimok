@@ -60,6 +60,17 @@ describe('toCsvRows', () => {
     });
   });
 
+  it.each([
+    ['JPY', -1250, '-1250', 300, '300'],
+    ['EUR', -1250, '-12.50', 300, '3.00'],
+    ['KWD', -1250, '-1.250', 300, '0.300'],
+  ])('writes a %s amount and its parts with that currency’s own decimals', (currency, amountCents, amount, partCents, part) => {
+    const rows = toCsvRows([tx({ currency, amountCents, splits: [{ catId: 'groceries', amountCents: partCents }] })], ctx);
+    const row = Object.fromEntries(CSV_COLUMNS.map((c, i) => [c, rows[1][i]]));
+    expect(row).toMatchObject({ amount, net_amount: amount, currency });
+    expect(rows[2][CSV_COLUMNS.indexOf('amount')]).toBe(`-${part}`);
+  });
+
   it('net amounts reflect reimbursements on both sides', () => {
     const rows = toCsvRows(
       [
@@ -70,6 +81,20 @@ describe('toCsvRows', () => {
     );
     expect(rows[1][CSV_COLUMNS.indexOf('net_amount')]).toBe('-6.00');
     expect(rows[2][CSV_COLUMNS.indexOf('net_amount')]).toBe('0.00');
+  });
+
+  it('net amounts across two currencies take each side in its own currency; amounts to confirm net nothing', () => {
+    const rows = toCsvRows(
+      [
+        tx({ id: 'exp', amountCents: -1000, reimbursements: [{ txId: 'usd', amountCents: 400, creditCents: 440, creditCurrency: 'USD' }] }),
+        tx({ id: 'usd', amountCents: 1000, currency: 'USD', txType: 'income', date: '2026-07-02' }),
+        tx({ id: 'old', amountCents: -800, date: '2026-07-03', reimbursements: [{ txId: 'jpy', amountCents: 300 }] }),
+        tx({ id: 'jpy', amountCents: 5000, currency: 'JPY', txType: 'income', date: '2026-07-04' }),
+      ],
+      ctx,
+    );
+    const net = (i: number) => rows[i][CSV_COLUMNS.indexOf('net_amount')];
+    expect([net(1), net(2), net(3), net(4)]).toEqual(['-6.00', '5.60', '-8.00', '5000']);
   });
 
   it('splits fan out as part rows with the parent sign', () => {
@@ -118,6 +143,23 @@ describe('serializeCsv', () => {
     expect(out).toContain('"a;b";"he said ""hi""";"line\nbreak";plain');
     expect(out.startsWith('﻿')).toBe(true); // BOM for Excel
     expect(out.endsWith('\r\n')).toBe(true);
+  });
+
+  it('a cell a spreadsheet would run as a formula is written as text; an amount stays a number', () => {
+    const out = serializeCsv(
+      [['=HYPERLINK("https://example.test";"Refund")', '+31 6', '-minus words', '@handle', '\tTabbed', '-12.50', '-0.01', '1250.00', 'Albert Heijn', '']],
+      ';',
+    );
+    expect(out).toContain(
+      `"'=HYPERLINK(""https://example.test"";""Refund"")";'+31 6;'-minus words;'@handle;'\tTabbed;-12.50;-0.01;1250.00;Albert Heijn;`,
+    );
+  });
+
+  it('the text of a payment that starts like a formula leaves the export as text', () => {
+    const rows = toCsvRows([tx({ merchant: '=1+1', description: '@SUM(A1:A9)', notes: '-2+3', amountCents: -1250 })], ctx);
+    const out = serializeCsv(rows, ',');
+    expect(out).toContain(`,'=1+1,'@SUM(A1:A9),-12.50,`);
+    expect(out).toContain(`,'-2+3,`);
   });
 
   it('picks the delimiter by language', () => {

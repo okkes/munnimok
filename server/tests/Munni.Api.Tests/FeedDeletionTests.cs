@@ -79,6 +79,8 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
         Assert.False(await verifyDb.SyncOps.AnyAsync(o => o.SpaceId == feed));
         Assert.False(await verifyDb.SpaceAccountLinks.AnyAsync(l => l.FeedSpaceId == feed));
         Assert.False(await verifyDb.ReceiptProvenances.AnyAsync(p => p.SpaceId == feed));
+        Assert.False(await verifyDb.SpaceMembers.AnyAsync(m => m.SpaceId == feed));
+        Assert.False(await verifyDb.Spaces.AnyAsync(s => s.Id == feed));
     }
 
     [Fact]
@@ -209,5 +211,44 @@ public class FeedDeletionTests : IClassFixture<FeedsApiFactory>
         Assert.Equal(await unknown.Content.ReadAsStringAsync(), await known.Content.ReadAsStringAsync());
         using var verify = _factory.Services.CreateScope();
         Assert.True(await verify.ServiceProvider.GetRequiredService<AppDbContext>().SpaceAccountLinks.AnyAsync(l => l.Id == linkId));
+    }
+
+    [Fact]
+    public async Task An_account_deleted_again_after_it_was_reconnected_is_removed_again_from_the_space()
+    {
+        var iban = $"NL{Random.Shared.Next(10, 99)}AGIN{Random.Shared.Next(1000000, 9999999)}0";
+        var feed = ImportIds.FeedSpaceId(iban);
+        var accountId = ImportIds.AccountId(iban);
+        var txId = ImportIds.TransactionId(iban, "REF-1");
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var linkId = ImportIds.AccountLinkId(spaceId, feed);
+        var metaId = ImportIds.TxMetaId(spaceId, txId);
+        var alice = ClientFor($"alice_{Guid.NewGuid():N}");
+        await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Op(spaceId, "space", spaceId)]));
+
+        for (var round = 0; round < 2; round++)
+        {
+            await alice.PostAsJsonAsync("/feeds", new RegisterFeedRequest(feed, iban));
+            await alice.PostAsJsonAsync($"/sync/{feed}/push", new PushRequest("dev1",
+                [Op(feed, "account", accountId), Op(feed, "transaction", txId)]));
+            await alice.PostAsJsonAsync($"/spaces/{spaceId}/accounts", new AttachAccountRequest(feed, accountId, "2026-01-01"));
+            // the device shows the account again, as it does after a reconnect
+            var now = ServerHlc.Encode(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), 0).Replace("-server", "-dev", StringComparison.Ordinal);
+            await alice.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1",
+            [
+                Op(spaceId, "accountLink", linkId) with { Hlc = now },
+                Op(spaceId, "txMeta", metaId, "catId") with { Hlc = now },
+            ]));
+            await Task.Delay(5);
+
+            var response = await alice.DeleteAsync($"/me/feeds/{feed}");
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+            await Task.Delay(5);
+        }
+
+        using var verify = _factory.Services.CreateScope();
+        var db = verify.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.True((await db.EntityRows.SingleAsync(r => r.SpaceId == spaceId && r.EntityId == linkId)).Deleted);
+        Assert.True((await db.EntityRows.SingleAsync(r => r.SpaceId == spaceId && r.EntityId == metaId)).Deleted);
     }
 }

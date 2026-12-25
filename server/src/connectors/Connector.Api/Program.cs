@@ -33,17 +33,20 @@ var shops = builder.Configuration.GetSection("ShopAdapters").Get<ShopAdapterOpti
 var registries = builder.Configuration.GetSection("RegistryAdapters").Get<RegistryAdapterOptions>()
                  ?? new RegistryAdapterOptions();
 
+// a stand-in accepts any sign-in and hands out made-up records: off unless this environment asks for them
+var standIns = builder.Configuration.GetValue("Connectors:StandIns", false);
+
 builder.Services.AddConnectorPlatform(builder.Configuration, platform =>
 {
     // the image stamps its tag so an operator can tell which build answered a catalogue call
     if (builder.Configuration["BUILD_NUMBER"] is { Length: > 0 } build) platform.ServiceVersion = build;
 
-    // the whole fleet, mocks included: a provider missing from the catalogue (the consumer's only contract) cannot be
+    // the whole fleet: a provider missing from the catalogue (the consumer's only contract) cannot be
     // connected, not even through an agent; the inline runner filters itself to agent.required:false providers, so it
     // never leases browser work
-    foreach (var adapter in BankAdapters.All(banks)) platform.AddAdapter(adapter);
-    foreach (var adapter in ShopAdapters.All(shops)) platform.AddAdapter(adapter);
-    foreach (var adapter in RegistryAdapters.All(registries)) platform.AddAdapter(adapter);
+    foreach (var adapter in BankAdapters.Hosted(standIns, banks)) platform.AddAdapter(adapter);
+    foreach (var adapter in ShopAdapters.Hosted(standIns, shops)) platform.AddAdapter(adapter);
+    foreach (var adapter in RegistryAdapters.Hosted(standIns, registries)) platform.AddAdapter(adapter);
 });
 
 var app = builder.Build();

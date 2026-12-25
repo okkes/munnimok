@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Connector.Kit.Jobs;
-using ShopConnector.Adapters.Fixtures;
 
 namespace ShopConnector.Adapters.Tests.Support;
 

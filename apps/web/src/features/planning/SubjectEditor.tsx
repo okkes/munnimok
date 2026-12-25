@@ -6,7 +6,8 @@ import { reservationConflicts, subjectFamily } from '@/domain/planning';
 import type { Reservation } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Cat } from '@/features/categories/useCategories';
-import { parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { Button } from '@/ui/Button';
 import { ColorPicker } from '@/ui/ColorPicker';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
@@ -42,7 +43,7 @@ export interface EditorPreset {
   targetCents: number;
 }
 
-const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null): Draft => {
+const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null, currency: string): Draft => {
   const seed = subject ?? preset;
   return {
     name: seed?.name ?? '',
@@ -50,7 +51,7 @@ const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null): D
     color: seed?.color ?? SUBJECT_COLORS[0],
     catIds: new Set(seed?.catIds ?? []),
     excludeIds: new Set(subject?.excludeCatIds ?? []),
-    target: seed?.targetCents == null ? '' : (seed.targetCents / 100).toFixed(2),
+    target: seed?.targetCents == null ? '' : centsToInput(seed.targetCents, '.', currency),
   };
 };
 
@@ -224,7 +225,7 @@ export function SubjectEditor({
   currency: string;
 }>) {
   const { t } = useLang();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(subject, preset));
+  const [draft, setDraft] = useState<Draft>(() => draftOf(subject, preset, currency));
   const [iconQuery, setIconQuery] = useState('');
   const [attempted, setAttempted] = useState(false);
   const patch = (fields: Partial<Draft>) => setDraft((prev) => ({ ...prev, ...fields }));
@@ -232,7 +233,7 @@ export function SubjectEditor({
   const family = useMemo(() => subjectFamily({ catIds: [...draft.catIds], excludeCatIds: [...draft.excludeIds] }, model.data.catalog), [draft.catIds, draft.excludeIds, model]);
   const conflicts = useMemo(() => reservationConflicts(family, model.reservationsOf(plan), subject?.id), [family, model, plan, subject?.id]);
   const estimate = useMemo(() => model.estimate(family), [family, model]);
-  const target = parseCents(draft.target);
+  const target = parseCents(draft.target, currency);
   const blocker = blockerOf(draft, target);
   // first come keeps its place (#535): a category another subject — an expense or a budget — holds blocks the save
   const anyConflict = conflicts.size > 0;
@@ -263,6 +264,8 @@ export function SubjectEditor({
     patch({ catIds, excludeIds });
   };
 
+  // the sheet stays up until the write is through: a second tap would add the subject twice
+  const once = useSingleFlight();
   const save = async () => {
     setAttempted(true);
     if (blocker || target === null || anyConflict) return;
@@ -274,9 +277,11 @@ export function SubjectEditor({
       excludeCatIds: [...draft.excludeIds],
       targetCents: target,
     };
-    if (subject) await ops.updateSubject(subject.id, fields);
-    else await ops.addExpense(plan.id, fields);
-    onOpenChange(false);
+    await once(async () => {
+      if (subject) await ops.updateSubject(subject.id, fields);
+      else await ops.addExpense(plan.id, fields);
+      onOpenChange(false);
+    });
   };
 
   return (
@@ -323,7 +328,7 @@ export function SubjectEditor({
           inputMode="decimal"
           value={draft.target}
           onChange={(e) => patch({ target: e.target.value })}
-          placeholder="0.00"
+          placeholder={amountPlaceholder(currency, '.')}
           className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && blocker === 'target')}`}
         />
         {/* the note keeps its room: when it went away the field jumped under the caret */}
@@ -339,7 +344,7 @@ export function SubjectEditor({
           currency={currency}
           testIdPrefix="plan-editor-chip"
           selectedCents={target}
-          onPick={(cents) => patch({ target: (cents / 100).toFixed(2) })}
+          onPick={(cents) => patch({ target: centsToInput(cents, '.', currency) })}
         />
         <p className="px-1 text-[11px] text-ink-4">{t('plan.targetHint')}</p>
       </div>

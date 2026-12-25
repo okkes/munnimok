@@ -85,7 +85,8 @@ test('the workflow: weekly on Mondays + by hand, one check per iOS environment i
   assert.match(yml, /environment: \$\{\{ matrix\.environment \}\}/, 'the ASC key is an environment secret');
   assert.match(yml, /matrix\.mjs --role env --feature ios/);
   assert.match(yml, /node \.github\/scripts\/asc-build-expiry\.js/);
-  assert.match(yml, /gh workflow run native-ios\.yml --ref "\$\{\{ matrix\.ref \}\}" -f stack="\$\{\{ matrix\.stack \}\}"/);
+  assert.match(yml, /gh workflow run native-ios\.yml --ref "\$REF" -f stack="\$STACK"/);
+  assert.match(yml, /^ {10}STACK: \$\{\{ matrix\.stack \}\}\n {10}REF: \$\{\{ matrix\.ref \}\}$/m);
   assert.match(yml, /steps\.expiry\.outputs\.renew == 'true'/);
   assert.match(yml, /ASC_KEY_P8[\s\S]*ASC_KEY_ID[\s\S]*ASC_ISSUER_ID/);
   assert.match(yml, /Play internal-testing release never expires/i, 'why there is no Android job');

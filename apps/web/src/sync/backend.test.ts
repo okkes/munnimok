@@ -138,6 +138,26 @@ describe('ApiSyncBackend', () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 429, headers: { 'Retry-After': '10' } }));
     await expect(backend({ testSub: 'x' }).heads()).rejects.toMatchObject({ status: 429, retryAfterMs: 10_000 });
   });
+
+  it('a limit of the server is named with its numbers, whether it means later (429) or never as it is (413)', async () => {
+    const limit = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+      new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', ...headers } });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(limit(429, { error: 'limit', limit: 'push-rows-per-day', max: 10, used: 12 }, { 'Retry-After': '3600' }));
+    await expect(backend({ testSub: 'x' }).push('s1', 'dev1', [])).rejects.toMatchObject({
+      status: 429,
+      retryAfterMs: 3_600_000,
+      limit: { code: 'push-rows-per-day', max: 10, used: 12 },
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(limit(413, { error: 'limit', limit: 'spaces-total', max: 50, used: 50 }));
+    await expect(backend({ testSub: 'x' }).push('s1', 'dev1', [])).rejects.toMatchObject({ status: 413, limit: { code: 'spaces-total', max: 50, used: 50 } });
+
+    // a proxy's own 413 names no limit: the push is only too large in one piece
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('<html>too large</html>', { status: 413 }));
+    const plain: unknown = await backend({ testSub: 'x' }).push('s1', 'dev1', []).catch((err: unknown) => err);
+    expect(plain).toBeInstanceOf(SyncHttpError);
+    expect((plain as SyncHttpError).limit).toBeUndefined();
+  });
 });
 
 describe('retryAfterMs', () => {

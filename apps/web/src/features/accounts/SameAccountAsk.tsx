@@ -15,6 +15,7 @@ import { useLang } from '@/i18n';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet, useAnySheetOpen } from '@/ui/Sheet';
+import { AccountSideCard } from './AccountCards';
 import { typeDef } from './accountTypes';
 import { KIND_KEYS, sourceKindOf } from './MergeFlow';
 
@@ -60,16 +61,14 @@ const numberOf = (account: AccountRow): string | undefined => account.maskedNumb
 function SideCard({ account, label, testId, naming }: Readonly<{ account: AccountRow; label: string; testId: string; naming: PartyNaming }>) {
   const { t } = useLang();
   const live = useLiveConnectionIds();
-  const number = numberOf(account);
   return (
-    <div className="min-w-0 flex-1 rounded-card border border-line bg-surface px-4 py-3" data-testid={testId}>
-      <span className="m-cap block text-[10px] text-ink-4">{label}</span>
-      <span className="block truncate text-[14px] font-semibold text-ink">{account.name}</span>
-      <span className="block truncate text-[11px] text-ink-3">
-        {t(KIND_KEYS[sourceKindOf(account, live, naming.aggregator)])}
-        {number ? ` · ${number}` : ''}
-      </span>
-    </div>
+    <AccountSideCard
+      label={label}
+      name={account.name}
+      kind={t(KIND_KEYS[sourceKindOf(account, live, naming.aggregator)])}
+      number={numberOf(account)}
+      testId={testId}
+    />
   );
 }
 
@@ -131,7 +130,7 @@ function QuestionSheet({ question, naming }: Readonly<{ question: SameAccountQue
     void navigate({ to: '/accounts', search: { merge: question.account.id, with: question.other.id, offer: '1' } as never, replace: true });
   };
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && router.history.back()} title={t('same.title', { name: question?.other.name ?? '' })} size="tall">
+    <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && router.history.back()} title={t('same.title', { name: question?.other.name ?? '' })} size="tall">
       {question && (
         <div className="flex flex-col gap-3 pt-1" data-testid="same-ask">
           <div className="flex flex-col gap-2 lg:flex-row">

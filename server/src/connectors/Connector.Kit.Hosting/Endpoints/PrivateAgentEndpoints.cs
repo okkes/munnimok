@@ -4,6 +4,7 @@ using Connector.Kit.Errors;
 using Connector.Kit.Hosting.Agents;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
+using Connector.Kit.Hosting.Jobs;
 using Connector.Kit.Sessions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -32,7 +33,12 @@ internal static class PrivateAgentEndpoints
         admin.MapPost("/private-agents/requests/{requestId}/deny", DenyAsync);
         admin.MapPost("/private-agents/{agentId}/release", TakeBackAsync)
             .Produces(StatusCodes.Status204NoContent);
+        admin.MapPost("/private-agents/{agentId}/test-release", TestReleaseAsync)
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status409Conflict);
     }
+
+    internal const string HeldByPerson = "held by a person: a test may not release it";
 
     internal static bool IsBound(AgentRow agent) =>
         agent.Hosted && !string.Equals(agent.OwnerSubject, ConnectorOptions.PrivateSlotSubject, StringComparison.Ordinal);
@@ -200,22 +206,11 @@ internal static class PrivateAgentEndpoints
         var held = await db.Agents.FirstOrDefaultAsync(a => a.Hosted && !a.Revoked && a.OwnerSubject == request.Subject, ct);
         if (held is null)
         {
-            var live = AgentLiveness.OnlineSince(now);
-            held = await db.Agents
-                .Where(a => a.Hosted
-                            && !a.Revoked
-                            && a.OwnerSubject == ConnectorOptions.PrivateSlotSubject
-                            && a.ResetRequestedAt == null
-                            && a.LastHeartbeatAt > live)
-                .OrderBy(a => a.CreatedAt)
-                .FirstOrDefaultAsync(ct)
+            held = await BindFreeSlotAsync(db, request.Subject, now, ct)
                    ?? throw new ConnectorException(
                        ErrorCode.AgentUnavailable,
                        "no free hosted agent: every private slot is bound, offline or still wiping; add private slots "
                        + "to the environment in the wizard, or release one");
-
-            held.OwnerSubject = request.Subject;
-            held.BoundAt = now;
         }
 
         request.State = PrivateAgentRequestState.Approved;
@@ -225,6 +220,33 @@ internal static class PrivateAgentEndpoints
 
         return ConnectorResults.Json(View(request));
     }
+
+    /// <summary>The oldest free slot, bound to <paramref name="subject"/>; a slot another approval took in between is
+    /// passed over for the next one.</summary>
+    private static async Task<AgentRow?> BindFreeSlotAsync(ConnectorDbContext db, string subject, DateTimeOffset now, CancellationToken ct)
+    {
+        var live = AgentLiveness.OnlineSince(now);
+        while (true)
+        {
+            var free = await db.Agents
+                .Where(a => a.Hosted
+                            && !a.Revoked
+                            && a.OwnerSubject == ConnectorOptions.PrivateSlotSubject
+                            && a.ResetRequestedAt == null
+                            && a.LastHeartbeatAt > live)
+                .OrderBy(a => a.CreatedAt)
+                .Select(a => a.Id)
+                .FirstOrDefaultAsync(ct);
+            if (free is null) return null;
+            if (await TryBindAsync(db, free, subject, now, ct)) return await db.Agents.FirstAsync(a => a.Id == free, ct);
+        }
+    }
+
+    /// <summary>Written only over a slot that is still free: two approvals at once never hand one slot to two people.</summary>
+    internal static async Task<bool> TryBindAsync(ConnectorDbContext db, string agentId, string subject, DateTimeOffset now, CancellationToken ct) =>
+        await db.Agents
+            .Where(a => a.Id == agentId && !a.Revoked && a.OwnerSubject == ConnectorOptions.PrivateSlotSubject && a.ResetRequestedAt == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.OwnerSubject, subject).SetProperty(a => a.BoundAt, now), ct) == 1;
 
     private static async Task<ConnectorJsonResult<PrivateAgentRequestView>> DenyAsync(
         string requestId,
@@ -254,6 +276,28 @@ internal static class PrivateAgentEndpoints
         return Results.NoContent();
     }
 
+    /// A test scenario's release: the caller's own subject or a free slot only. A slot somebody else holds keeps their kept
+    /// logins; taking it back is the operator's TakeBack, never a test step.
+    private static async Task<IResult> TestReleaseAsync(
+        string agentId,
+        HttpContext http,
+        ConnectorDbContext db,
+        TimeProvider time,
+        CancellationToken ct)
+    {
+        var subject = RequestContext.RequireSubject(http);
+        var agent = await db.Agents.FirstOrDefaultAsync(a => a.Id == agentId && a.Hosted && !a.Revoked, ct)
+                    ?? throw ConnectorException.Unsupported($"unknown hosted agent '{agentId}'");
+
+        if (IsBound(agent) && !string.Equals(agent.OwnerSubject, subject, StringComparison.Ordinal))
+        {
+            return Results.Conflict(new { error = HeldByPerson });
+        }
+
+        await ReleaseAsync(db, agent, time.GetUtcNow(), ct);
+        return Results.NoContent();
+    }
+
     /// Profile rows go now (they would show the next person somebody else's sign-ins); sessions pinned to them expire, as their
     /// jobs would wait half an hour to fail. Idempotent.
     internal static async Task ReleaseAsync(ConnectorDbContext db, AgentRow agent, DateTimeOffset now, CancellationToken ct)
@@ -278,6 +322,9 @@ internal static class PrivateAgentEndpoints
         agent.BoundAt = null;
         agent.ResetRequestedAt = now;
         await db.SaveChangesAsync(ct);
+
+        // after the owner changed: a claim racing this release is refused by the new owner, one that won is taken back here
+        await EfLeasedJobQueue.TakeBackFromAsync(db, agent.Id, now, ct);
     }
 
     private static async Task<PrivateAgentRequestRow> RequirePendingAsync(ConnectorDbContext db, string requestId, CancellationToken ct)

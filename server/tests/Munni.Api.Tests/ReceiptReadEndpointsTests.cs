@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Munni.Api.Data;
 using Munni.Api.Shopping;
 
@@ -299,7 +300,6 @@ public class ReceiptReadEndpointsTests
                 new ReadLine("Statiegeld", 2, 25, 50, "deposit", "category", "made-up"),
                 new ReadLine("Tas", null, null, 25, "bag", "category", "nowhere"),
                 new ReadLine("", null, null, 999, "item", "category", "groceries"),
-                new ReadLine("No amount", null, null, null, "item", "category", "groceries"),
             ]),
             Catalog)!;
 
@@ -319,11 +319,77 @@ public class ReceiptReadEndpointsTests
         Assert.Equal(1500, checkedReceipt.TotalCents);
 
         var summed = ReceiptReadCheck.Normalize(new ReadReceipt(null, "2026-11-12", "EUR", null, [new ReadLine("A", null, null, 300, "item")]), Catalog)!;
-        Assert.Equal((300, true, "2026-11-12", "EUR"), (summed.TotalCents, summed.Reconciled, summed.Date, summed.Currency));
+        Assert.Equal(("2026-11-12", "EUR"), (summed.Date, summed.Currency));
         // an answer that says nothing of the line is no answer either
         Assert.Equal("failed", summed.Lines[0].Result);
         Assert.Null(ReceiptReadCheck.Normalize(null, Catalog));
         Assert.Null(ReceiptReadCheck.Normalize(new ReadReceipt("Shop", null, null, 100, []), Catalog));
+    }
+
+    /// <summary>A receipt without a printed total is worth what its lines are, said as an estimate; lines summed into
+    /// the total they make cannot be checked against it.</summary>
+    [Fact]
+    public void A_receipt_without_a_printed_total_is_worth_its_lines_as_an_estimate()
+    {
+        var read = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Shop", "2026-11-12", "EUR", null, [new ReadLine("A", null, null, 300, "item"), new ReadLine("B", null, null, 150, "item")]), Catalog)!;
+
+        Assert.Equal((450, "est", (bool?)null), (read.TotalCents, read.TotalSure, read.Reconciled));
+    }
+
+    /// <summary>A line whose price cannot be read is kept for its name with the price missing, never a zero; a total
+    /// is then not summed from the lines, and the printed one cannot be checked.</summary>
+    [Fact]
+    public void A_line_whose_price_cannot_be_read_is_kept_with_the_price_missing()
+    {
+        ReadLine[] lines = [new ReadLine("Kaas", null, null, 547, "item", "category", "groceryDairy"), new ReadLine("Brood", null, null, null, "item", "category", "groceryBread")];
+
+        var printed = ReceiptReadCheck.Normalize(new ReadReceipt("Shop", "2026-11-12", "EUR", 1000, lines), Catalog)!;
+        var unprinted = ReceiptReadCheck.Normalize(new ReadReceipt("Shop", "2026-11-12", "EUR", null, lines), Catalog)!;
+
+        Assert.Equal(2, printed.Lines.Count);
+        var bread = printed.Lines[1];
+        Assert.Equal(("Brood", (int?)null, (int?)null, (string?)null), (bread.Name, bread.TotalCents, bread.UnitCents, bread.Sure));
+        Assert.Equal((1000, (string?)null, (bool?)null), (printed.TotalCents, printed.TotalSure, printed.Reconciled));
+        Assert.Equal(((int?)null, (string?)null, (bool?)null), (unprinted.TotalCents, unprinted.TotalSure, unprinted.Reconciled));
+    }
+
+    /// <summary>A line that shows its quantity and unit price but no total of its own is worth the two together, said as
+    /// an estimate.</summary>
+    [Fact]
+    public void A_line_without_its_own_total_is_its_quantity_times_its_unit_price_as_an_estimate()
+    {
+        var read = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Shop", "2026-11-12", "EUR", 300, [new ReadLine("Appels", 2, 150, null, "item", "category", "groceryFruit")]), Catalog)!;
+
+        var apples = Assert.Single(read.Lines);
+        Assert.Equal((300, 150, "est"), (apples.TotalCents, apples.UnitCents, apples.Sure));
+        Assert.True(read.Reconciled);
+    }
+
+    /// <summary>bottles handed in and a product brought back lower the receipt: turned into a charge, the lines would
+    /// add up to more than was paid.</summary>
+    [Fact]
+    public void What_the_shop_hands_back_stays_below_zero()
+    {
+        var checkedReceipt = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Buurtsuper", "2026-11-12", "EUR", 325,
+            [
+                new ReadLine("Melk", null, null, 125, "item", "category", "groceryDairy"),
+                new ReadLine("Statiegeld retour", 6, 25, -150, "deposit", "not_applicable"),
+                new ReadLine("Pan retour", null, null, -1000, "item", "category", "groceryDairy"),
+                new ReadLine("Pan", null, null, 1250, "item", "category", "groceryDairy"),
+                new ReadLine("Bezorgkosten retour", null, null, -200, "fee", "not_applicable"),
+                new ReadLine("Bezorgkosten", null, null, 400, "fee", "not_applicable"),
+                new ReadLine("Korting", null, null, -100, "discount", "not_applicable"),
+            ]),
+            Catalog)!;
+
+        Assert.Equal([125, -150, -1000, 1250, -200, 400, -100], checkedReceipt.Lines.Select(l => l.TotalCents).ToArray());
+        // a price per piece is a price, whichever way the line went
+        Assert.Equal(25, checkedReceipt.Lines[1].UnitCents);
+        Assert.Equal(1000, checkedReceipt.Lines[2].UnitCents);
+        Assert.True(checkedReceipt.Reconciled);
     }
 
     /// <summary>a weight or a volume says its unit; a count, and a quantity the reader did not give, say none.</summary>
@@ -486,6 +552,33 @@ public class ReceiptReadEndpointsTests
         Assert.Equal("homeGoods", Read(toy, Bag(25, kind: "fee")).Lines[1].Key);
     }
 
+    /// <summary>The line between a cheap and a dear bag is two of the receipt's own currency, in its own minor units.</summary>
+    [Theory]
+    [InlineData("JPY", 1, 2)]
+    [InlineData("EUR", 199, 200)]
+    [InlineData("KWD", 1999, 2000)]
+    public void A_carrier_bag_is_cheap_or_dear_by_the_receipts_own_currency(string currency, int cheap, int dear)
+    {
+        static string BagKey(string currency, int bag) => ReceiptReadCheck.Normalize(
+            new ReadReceipt("Shop", "2026-11-12", currency, null, [Product("Bouwset kasteel", 4999, "hobby"), Bag(bag)]), Catalog)!.Lines[1].Key!;
+
+        Assert.Equal("entertainmentOther", BagKey(currency, cheap));
+        Assert.Equal("homeGoods", BagKey(currency, dear));
+    }
+
+    /// <summary>A unit price the receipt leaves out is the line's total per unit, in the receipt's own minor units.</summary>
+    [Theory]
+    [InlineData("JPY", 1000, 3, 333)]
+    [InlineData("EUR", 1000, 3, 333)]
+    [InlineData("KWD", 1000, 0.8, 1250)]
+    public void A_unit_price_left_out_is_the_total_per_unit_in_minor_units(string currency, int total, decimal quantity, int unit)
+    {
+        var read = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Shop", "2026-11-12", currency, null, [new ReadLine("Made-up rice", quantity, null, total, "item", "category", "hobby")]), Catalog)!;
+
+        Assert.Equal(unit, Assert.Single(read.Lines).UnitCents);
+    }
+
     /// <summary>The app gets the bag's final category and nothing that says it was a bag.</summary>
     [Fact]
     public async Task A_read_carrier_bag_reaches_the_app_as_its_final_category_only()
@@ -507,6 +600,9 @@ public class ReceiptReadEndpointsTests
         Assert.Equal("Shop", read.Merchant);
         Assert.Equal(new ReadLine("Bananen", 0.85m, 199, 169, "item", "category", "groceryFruit", null, "kg"), read.Lines![0]);
         Assert.Equal(("lines", 0), (read.Lines[1].DiscountOf!.Scope, Assert.Single(read.Lines[1].DiscountOf!.Lines!)));
+        var unread = ClaudeReceiptReader.Parse(
+            """{"merchant":null,"date":null,"currency":null,"total_cents":null,"lines":[{"name":"Brood","quantity":null,"quantity_unit":null,"unit_cents":null,"total_cents":null,"kind":"item","result":"category","category":"groceryBread","discount_of":null}]}""")!;
+        Assert.Equal(((int?)null, (int?)null), (unread.TotalCents, Assert.Single(unread.Lines!).TotalCents));
         Assert.Null(ClaudeReceiptReader.Parse("I could not read this receipt."));
         Assert.Null(ClaudeReceiptReader.Parse(""));
 
@@ -740,6 +836,46 @@ public class ReceiptReadEndpointsTests
             ClaudeReceiptReader.ReceiptText(Basket, AskedLines));
     }
 
+    [Theory]
+    [InlineData("JPY", "Total paid: 2468 ", "0 | item | MADE-UP TEA | 2 | 1234 | 2468 | -10")]
+    [InlineData("EUR", "Total paid: 24.68 ", "0 | item | MADE-UP TEA | 2 | 12.34 | 24.68 | -0.10")]
+    [InlineData("KWD", "Total paid: 2.468 ", "0 | item | MADE-UP TEA | 2 | 1.234 | 2.468 | -0.010")]
+    public void The_receipt_text_prints_amounts_with_the_decimals_of_the_receipts_currency(string currency, string total, string line)
+    {
+        var receipt = new ReceiptContext("Made-up shop", "2026-03-02", null, currency, 2468, true, [new(0, "item", "MADE-UP TEA", 2, null, 1234, 2468, -10)], []);
+
+        var text = ClaudeReceiptReader.ReceiptText(receipt, [0]);
+
+        Assert.Contains($"Currency: {currency}   {total}", text);
+        Assert.Contains(line + "\n", text);
+    }
+
+    /// <summary>The answer is in minor units of the receipt's own currency, with a worked example for each number of decimals.</summary>
+    [Fact]
+    public async Task A_read_asks_for_money_in_minor_units_of_the_receipts_currency()
+    {
+        var (reader, provider, _) = Reader(EmptyRead);
+
+        await reader.ReadAsync([new ReceiptPhoto([1], "image/jpeg")], Catalog, null, CancellationToken.None);
+
+        var body = Assert.Single(provider.Bodies);
+        var task = body.GetProperty("system")[1].GetProperty("text").GetString()!;
+        Assert.Contains("minor units of the receipt's currency", task);
+        Assert.Contains("1234 yen is 1234", task);
+        Assert.Contains("12.50 euro is 1250", task);
+        Assert.Contains("1.250 Kuwaiti dinar is 1250", task);
+        Assert.DoesNotContain("cents", task.Replace("_cents", "", StringComparison.Ordinal));
+        var schema = body.GetProperty("output_config").GetProperty("format").GetProperty("schema");
+        var line = schema.GetProperty("properties").GetProperty("lines").GetProperty("items").GetProperty("properties");
+        foreach (var amount in new[] { schema.GetProperty("properties").GetProperty("total_cents"), line.GetProperty("unit_cents"), line.GetProperty("total_cents") })
+        {
+            Assert.Contains("minor units of the receipt's currency", amount.GetProperty("description").GetString());
+            // a figure the model cannot read may be left out rather than guessed
+            Assert.Equal(["integer", "null"], amount.GetProperty("type").EnumerateArray().Select(t => t.GetString()));
+        }
+        Assert.Contains("never a guess", task);
+    }
+
     /// <summary>a refusal or an answer cut off is no answer at all — every asked line then failed.</summary>
     [Fact]
     public async Task A_declined_or_cut_off_answer_is_no_answer()
@@ -750,5 +886,60 @@ public class ReceiptReadEndpointsTests
         Assert.Null(await cut.ReadAsync([new ReceiptPhoto([1], "image/jpeg")], Catalog, null, CancellationToken.None));
         var (garbled, _, _) = Reader("not json");
         Assert.Null(await garbled.AnswerLinesAsync(Basket, AskedLines, Catalog, null, CancellationToken.None));
+        // an answer the provider could not hold to the list may read as valid and name anything
+        var (unheld, _, _) = Reader("""{"lines":[{"line":5,"result":"category","category":"electronics","discount_of":null}]}""", "schema_enforcement_failed");
+        Assert.Null(await unheld.AnswerLinesAsync(Basket, AskedLines, Catalog, null, CancellationToken.None));
+    }
+
+    /// <summary>A model the provider re-runs a declined request for is asked with that fallback, by whatever name it was chosen.</summary>
+    [Theory]
+    [InlineData("claude-opus-5-6")]
+    [InlineData("claude-sonnet-5-6")]
+    [InlineData("claude-opus-5-5")]
+    public async Task A_model_with_the_providers_fallback_is_asked_with_it(string model)
+    {
+        var (reader, provider, _) = Reader(EmptyRead);
+
+        await reader.ReadAsync([new ReceiptPhoto([1], "image/jpeg")], Catalog, model, CancellationToken.None);
+
+        var body = Assert.Single(provider.Bodies);
+        Assert.Equal(model, body.GetProperty("model").GetString());
+        Assert.Contains("server-side-fallback-2026-07-01", string.Join(',', provider.Betas));
+        Assert.NotEqual(JsonValueKind.Null, body.GetProperty("fallbacks").ValueKind);
+    }
+
+    private static AppDbContext SettingsDb() =>
+        new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase($"reader-model-{Guid.NewGuid():N}").Options);
+
+    /// <summary>A model chosen by name before its successor came moves to the successor, once per database; a model
+    /// without one stays, and a later choice of the older model is the operator's own.</summary>
+    [Theory]
+    [InlineData("claude-opus-5-5", "claude-opus-5-6")]
+    [InlineData("claude-sonnet-5-5", "claude-sonnet-5-6")]
+    [InlineData("claude-haiku-5-5", "claude-haiku-5-5")]
+    [InlineData("", "")]
+    public async Task A_chosen_model_moves_to_its_successor_once(string stored, string expected)
+    {
+        using var db = SettingsDb();
+        db.AppSettings.Add(new AppSetting { Key = ReceiptReadEndpoints.ModelKey, Value = stored });
+        await db.SaveChangesAsync();
+
+        Assert.Equal(stored != expected, await ReaderModelFold.RunOnceAsync(db, NullLogger.Instance, CancellationToken.None));
+        Assert.Equal(expected, (await db.AppSettings.FindAsync(ReceiptReadEndpoints.ModelKey))!.Value);
+
+        (await db.AppSettings.FindAsync(ReceiptReadEndpoints.ModelKey))!.Value = stored;
+        await db.SaveChangesAsync();
+        Assert.False(await ReaderModelFold.RunOnceAsync(db, NullLogger.Instance, CancellationToken.None));
+        Assert.Equal(stored, (await db.AppSettings.FindAsync(ReceiptReadEndpoints.ModelKey))!.Value);
+    }
+
+    [Fact]
+    public async Task No_chosen_model_stays_the_readers_default()
+    {
+        using var db = SettingsDb();
+
+        Assert.False(await ReaderModelFold.RunOnceAsync(db, NullLogger.Instance, CancellationToken.None));
+
+        Assert.Null(await db.AppSettings.FindAsync(ReceiptReadEndpoints.ModelKey));
     }
 }

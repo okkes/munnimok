@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
@@ -20,6 +20,32 @@ vi.mock('@/lib/image', async (importOriginal) => ({
   downscaleImage: vi.fn(async () => FAKE_PHOTO),
 }));
 
+// the names of an event's spaces are a read of their own: a test holds it back to see what a screen shows until it answers
+const spaceNameRead = vi.hoisted(() => ({ hold: undefined as Promise<void> | undefined }));
+vi.mock('@/application/spaceNames', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/application/spaceNames')>();
+  return {
+    ...real,
+    readSpaceNames: async (...args: Parameters<typeof real.readSpaceNames>) => {
+      await spaceNameRead.hold;
+      return real.readSpaceNames(...args);
+    },
+  };
+});
+
+function holdSpaceNames(): () => void {
+  let release: () => void = () => undefined;
+  spaceNameRead.hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return () => {
+    spaceNameRead.hold = undefined;
+    release();
+  };
+}
+
+const nameBarIn = (el: HTMLElement): Element | null => el.querySelector('[data-testid="space-name-loading"]');
+
 async function createEvent(name: string, from?: string, to?: string, budget?: string) {
   fireEvent.click(await screen.findByTestId('events-add'));
   await screen.findByTestId('eventform-name');
@@ -36,6 +62,7 @@ async function createEvent(name: string, from?: string, to?: string, budget?: st
 
 describe('Events (demo identity)', () => {
   beforeEach(() => {
+    spaceNameRead.hold = undefined;
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
@@ -372,6 +399,64 @@ describe('Events (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('tx-detail-event-row').textContent).toContain('Les Sorbiers'));
   }, 20_000);
 
+  it('#804: an event peeked at in a picker marks a total that holds a converted payment and says what it left out', async () => {
+    const first = renderApp('/events');
+    await screen.findByTestId('screen-events');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-peek'), { trackOutbox: false });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-peek', { name: 'Road trip' });
+    const paid = { accountId: 'demo_main', date: isoDaysAgo(3), merchant: 'Diner', catId: 'restaurants', needsReview: 0 as const, eventId: 'ev-peek' };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'peek-usd', { ...paid, amountCents: -125_00, currency: 'USD' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'peek-gbp', { ...paid, amountCents: -10_00, currency: 'GBP' });
+    await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(5)]: { USD: '1.25' } }, asked: {} } });
+    db.close();
+    first.unmount();
+
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('tx-detail-event-row'));
+    fireEvent.click(await screen.findByTestId('tx-event-ev-peek-peek'));
+    // 125 dollars are 100 euro at the fixing before the day; the pounds have no rate
+    await waitFor(() => expect(screen.getByTestId('tx-event-ev-peek-preview').textContent).toMatch(/≈ €100[.,]00/), { timeout: 8000 });
+    expect(screen.getByTestId('tx-event-ev-peek-preview-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+  }, 25_000);
+
+  it('#804: on the event page every figure that holds a converted payment reads ≈, a row of euros only does not', async () => {
+    const first = renderApp('/events');
+    await screen.findByTestId('screen-events');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx-detail'), { trackOutbox: false });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-fxd', { name: 'City break', from: isoDaysAgo(4), to: isoDaysAgo(2) });
+    const paid = { accountId: 'demo_main', date: isoDaysAgo(3), merchant: 'Bistro', needsReview: 0 as const, eventId: 'ev-fxd' };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'fxd-dinner', { ...paid, catId: 'restaurants', amountCents: -20_00, currency: 'EUR' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'fxd-room', { ...paid, catId: 'hotel', amountCents: -60_00, currency: 'EUR' });
+    db.close();
+    first.unmount();
+
+    // all in euros: nothing is marked
+    const second = renderApp('/events/ev-fxd');
+    await waitFor(() => expect(screen.getByTestId('eventdetail-cat-consumption').textContent).toMatch(/€20[.,]00/), { timeout: 8000 });
+    await waitFor(() => expect(screen.getByTestId('eventdetail-dates').textContent).toMatch(/€26[.,]67 \/ day/));
+    expect(screen.getByTestId('eventdetail-cats').textContent).not.toContain('≈');
+    expect(screen.getByTestId('eventdetail-dates').textContent).not.toContain('≈');
+    second.unmount();
+
+    const again = new MunniDB('munni_demo');
+    const repo2 = new Repo(new DexieBackend(again), new HlcClock('seed-fx-detail2'), { trackOutbox: false });
+    await repo2.upsert('transaction', DEMO_SPACE_ID, 'fxd-lunch', { ...paid, catId: 'restaurants', amountCents: -12_50, currency: 'USD' });
+    await again.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(5)]: { USD: '1.25' } }, asked: {} } });
+    again.close();
+    renderApp('/events/ev-fxd');
+    // 12.50 dollars are 10 euro: the restaurant row holds them, the hotel row is euros only
+    await waitFor(() => expect(screen.getByTestId('eventdetail-cat-consumption').textContent).toMatch(/≈ €30[.,]00/), { timeout: 8000 });
+    expect(screen.getByTestId('eventdetail-cat-holiday').textContent).not.toContain('≈');
+    expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/≈ €90[.,]00/);
+    expect(screen.getByTestId('eventdetail-dates').textContent).toMatch(/≈ €30[.,]00 \/ day/);
+    fireEvent.click(screen.getByTestId('eventdetail-cat-consumption'));
+    await waitFor(() => expect(screen.getByTestId('eventdetail-subcat-restaurants').textContent).toMatch(/≈ €30[.,]00/));
+  }, 30_000);
+
   it('#493 (user ss): a paid-back expense and the credit that paid it read as settled in the event', async () => {
     renderApp('/events');
     await screen.findByTestId('screen-events');
@@ -537,7 +622,8 @@ describe('Events (demo identity)', () => {
     const check = new MunniDB(USER_TEST_DB);
     const queued = await check.outbox.toArray();
     expect(new Set(queued.map((op) => op.spaceId))).toEqual(new Set([eventScopeId('ev-trip'), 's-user']));
-    expect(queued.find((op) => op.spaceId === 's-user')).toMatchObject({ entity: 'event', entityId: 'ev-trip', deleted: true });
+    // the space's queue also holds the hand-kept account's opening, written at the same start
+    expect(queued.find((op) => op.spaceId === 's-user' && op.entity === 'event')).toMatchObject({ entityId: 'ev-trip', deleted: true });
     check.close();
   }, 20_000);
 
@@ -765,6 +851,8 @@ describe('Events (demo identity)', () => {
     cleanup();
     renderApp('/events');
     await waitFor(() => expect(screen.getByTestId('event-total-ev-lake').textContent).toMatch(/€65[.,]00/), { timeout: 8000 });
+    // the card's total leaves the pounds out as well, and says so
+    expect(screen.getByTestId('event-not-counted-ev-lake').textContent).toBe('1 amount without an exchange rate is not counted');
 
     // from Family: the boat is its own row, with its own category; the Demo claim of it is not shown again
     const check = new MunniDB('munni_demo');
@@ -781,7 +869,8 @@ describe('Events (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/€65[.,]00/));
   }, 45_000);
 
-  it('a payment another space holds in the event split differently says so, cannot be picked for it, and is left as it is until it is split alike', async () => {
+  /** the boat both spaces show, split 60/40 by Demo with the 60 in the shared event; looked at from Family */
+  async function seedBoatHeldByDemo() {
     renderApp('/events');
     await screen.findByTestId('screen-events');
     const db = new MunniDB('munni_demo');
@@ -792,7 +881,6 @@ describe('Events (demo identity)', () => {
       await repo.upsert('accountLink', space, accountLinkId(space, 'feed-joint'), { feedSpaceId: 'feed-joint', accountId: 'acct-joint', historyFrom: isoDaysAgo(400) });
     }
     await repo.upsert('transaction', 'feed-joint', 'tx-boat', { accountId: 'acct-joint', date: isoDaysAgo(3), amountCents: -10_000, currency: 'EUR', merchant: 'Boat rental', needsReview: 0 });
-    // Demo split the boat 60/40 and put the 60 in the event
     await repo.upsert('txMeta', DEMO_SPACE_ID, txMetaId(DEMO_SPACE_ID, 'tx-boat'), {
       txId: 'tx-boat', needsReview: 0, catId: 'transport', cats: null as never,
       splits: [{ id: 'a', catId: 'transport', amountCents: 6_000, eventId: 'ev-lake' }, { id: 'b', catId: 'restaurants', amountCents: 4_000 }],
@@ -802,8 +890,25 @@ describe('Events (demo identity)', () => {
     await db.meta.put({ key: 'activeSpaceId', value: 'family' });
     db.close();
     cleanup();
+  }
+  const heldLine = 'Demo has this payment in this event, split differently. To add it here, split it so a part has the same amount as there.';
 
-    const line = 'Demo has this payment in this event, split differently. To add it here, split it so a part has the same amount as there.';
+  it('the picker lists its payments while the event’s spaces are still read: the space that holds one is a placeholder until its name is in', async () => {
+    await seedBoatHeldByDemo();
+    const release = holdSpaceNames();
+    renderApp('/events/ev-lake/add');
+    const held = await screen.findByTestId('eventpick-held-tx-boat', {}, { timeout: 15_000 });
+    expect(nameBarIn(held)).toBeTruthy();
+    expect(held.textContent).toBe(heldLine.replace('Demo', ''));
+    expect((screen.getByTestId('eventpick-tx-boat') as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await waitFor(() => expect(screen.getByTestId('eventpick-held-tx-boat').textContent).toBe(heldLine));
+    expect(screen.queryByTestId('space-name-loading')).toBeNull();
+  }, 30_000);
+
+  it('a payment another space holds in the event split differently says so, cannot be picked for it, and is left as it is until it is split alike', async () => {
+    await seedBoatHeldByDemo();
+    const line = heldLine;
     renderApp('/events/ev-lake/add');
     expect((await screen.findByTestId('eventpick-held-tx-boat', {}, { timeout: 15_000 })).textContent).toBe(line);
     expect((screen.getByTestId('eventpick-tx-boat') as HTMLButtonElement).disabled).toBe(true);
@@ -819,7 +924,9 @@ describe('Events (demo identity)', () => {
     expect((await screen.findByTestId('tx-event-ev-lake-held')).textContent).toBe(line);
     expect((screen.getByTestId('tx-event-ev-lake') as HTMLButtonElement).disabled).toBe(true);
     const check = new MunniDB('munni_demo');
-    expect(await check.txMeta.get(txMetaId('family', 'tx-boat'))).toBeUndefined();
+    // the automatic fill may have put its own category on the row by now: the event and a split are what must not be there
+    const untouched = await check.txMeta.get(txMetaId('family', 'tx-boat'));
+    expect([untouched?.eventId, untouched?.splits]).toEqual([undefined, undefined]);
     // split the same way here, the 60 joins the event and the line goes
     await new Repo(new DexieBackend(check), new HlcClock('family-person'), { trackOutbox: false }).upsert('txMeta', 'family', txMetaId('family', 'tx-boat'), {
       txId: 'tx-boat', needsReview: 0, cats: null as never,
@@ -1088,20 +1195,21 @@ describe('another space’s payment in a shared event opens read-only (demo iden
   const PHOTO = 'data:image/jpeg;base64,aGFyYm91cg==';
 
   beforeEach(() => {
+    spaceNameRead.hold = undefined;
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
   });
 
   /** the event shared between Demo and Family, Family's payment in it as Family's writers wrote it: this device holds
-   *  none of Family's own rows, only what the event holds */
-  async function seedFamilyClaim(write: (repo: Repo) => Promise<void> = async () => undefined) {
+   *  none of Family's own rows, only what the event holds; a link written without a name names no space */
+  async function seedFamilyClaim(write: (repo: Repo) => Promise<void> = async () => undefined, link: { spaceName?: string } = { spaceName: 'Family' }) {
     renderApp('/events');
     await screen.findByTestId('screen-events');
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('family-writer'), { trackOutbox: false });
     await saveEvent(repo, DEMO_SPACE_ID, E, { name: 'Lake weekend' });
-    await repo.upsert('eventSpace', SCOPE, eventSpaceId(E, 'family'), { eventId: E, linkedSpaceId: 'family', spaceName: 'Family' });
+    await repo.upsert('eventSpace', SCOPE, eventSpaceId(E, 'family'), { eventId: E, linkedSpaceId: 'family', ...link });
     await repo.upsert('eventTx', SCOPE, FUEL, {
       eventId: E, txId: 'tx-fuel', key: '2500#0', claimSpaceId: 'family', home: 'family', txAbsCents: 2_500, absCents: 2_500, at: '2026-07-01T10:00:00.000Z',
       title: 'Harbour lunch', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', txType: 'expense', spentCents: 2_500, receivedCents: 0,
@@ -1110,7 +1218,7 @@ describe('another space’s payment in a shared event opens read-only (demo iden
         description: 'Card payment at the harbour',
         category: { nameKey: 'cat.restaurants', icon: 'room-service-outline' },
         notes: 'Split with the neighbours',
-        receipts: [{ merchant: 'Harbour cafe', date: isoDaysAgo(2), totalCents: 2_500, items: [{ name: 'Fish soup', qty: 2, cents: 1_800 }, { name: 'Lemonade', cents: 700 }, { name: 'Mussels', qty: 0.5, unit: 'kg', cents: 0 }], fileIds: [PICTURE] }],
+        receipts: [{ merchant: 'Harbour cafe', date: isoDaysAgo(2), totalCents: 2_500, items: [{ name: 'Fish soup', qty: 2, cents: 1_800 }, { name: 'Lemonade', cents: 700, sure: 'est' }, { name: 'Mussels', qty: 0.5, unit: 'kg', cents: 0 }, { name: 'Olives' }], fileIds: [PICTURE] }],
         reimbursements: [{ label: 'Neighbours pay back', cents: 1_000, date: isoDaysAgo(1) }],
       },
     });
@@ -1119,6 +1227,72 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     db.close();
     cleanup();
   }
+
+  it('#804: another space’s payment counted from dollars marks its slice and the spent figures ≈; one in euros does not', async () => {
+    await seedFamilyClaim();
+    renderApp(`/events/${E}`);
+    await waitFor(() => expect(screen.getByTestId('eventdetail-from-family').textContent).toMatch(/€25[.,]00/), { timeout: 8000 });
+    expect(screen.getByTestId('eventdetail-from-family').textContent).not.toContain('≈');
+    expect(screen.getByTestId('eventdetail-total').textContent).not.toContain('≈');
+    cleanup();
+
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('family-writer-2'), { trackOutbox: false });
+    await repo.upsert('eventTx', SCOPE, FUEL, { currency: 'USD' });
+    await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(5)]: { USD: '1.25' } }, asked: {} } });
+    db.close();
+    renderApp(`/events/${E}`);
+    // 25 dollars are 20 euro
+    await waitFor(() => expect(screen.getByTestId('eventdetail-from-family').textContent).toMatch(/≈ €20[.,]00/), { timeout: 8000 });
+    expect(screen.getByTestId('eventdetail-total').textContent).toMatch(/≈ €20[.,]00/);
+  }, 25_000);
+
+  it('#804: an estimate set in euros, seen from a dollar space, reads at the latest rate marked ≈; with no rate it is named in euros', async () => {
+    const first = renderApp('/events');
+    await screen.findByTestId('screen-events');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx'), { trackOutbox: false });
+    await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { currency: 'USD' });
+    await saveEvent(repo, DEMO_SPACE_ID, 'ev-fx', { name: 'Coast trip', budgetCents: 60_000, budgetCurrency: 'EUR' });
+    db.close();
+    first.unmount();
+
+    const second = renderApp('/events');
+    // while the space is still being read the estimate shows as the space's own money, bar included: wait for both
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('event-budget-ev-fx').textContent).toMatch(/€600[.,]00/);
+        expect(screen.queryByTestId('event-progress-ev-fx')).toBeNull();
+      },
+      { timeout: 8000 },
+    );
+    second.unmount();
+
+    const again = new MunniDB('munni_demo');
+    await again.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(1)]: { USD: '1.25' } }, asked: {} } });
+    again.close();
+    renderApp('/events/ev-fx');
+    await waitFor(() => expect(screen.getByTestId('eventdetail-budget').textContent).toMatch(/≈ \$750[.,]00/), { timeout: 8000 });
+  }, 25_000);
+
+  it('#804: a receipt in lira on a euro payment is shown in lira on its details, the money paid back in its own currency', async () => {
+    await seedFamilyClaim(async (repo) => {
+      await repo.upsert('eventTx', SCOPE, FUEL, {
+        card: {
+          receipts: [{ merchant: 'Harbour bazaar', date: isoDaysAgo(2), totalCents: 45_000, currency: 'TRY', items: [{ name: 'Tea set', cents: 45_000 }] }],
+          reimbursements: [{ label: 'Neighbours pay back', cents: 1_000, currency: 'EUR', date: isoDaysAgo(1) }],
+        },
+      });
+    });
+    renderApp(`/events/${E}`);
+    fireEvent.click(await screen.findByTestId(`eventdetail-other-${FUEL}`, {}, { timeout: 8000 }));
+    await waitFor(() => expect(screen.getByTestId('eventpay-receipt-0-total').textContent).toMatch(/450[.,]00/));
+    expect(screen.getByTestId('eventpay-receipt-0-total').textContent).not.toContain('€');
+    expect(screen.getByTestId('eventpay-receipt-0-item-0-amount').textContent).not.toContain('€');
+    expect(screen.getByTestId('eventpay-reimb-0').textContent).toMatch(/\+€10[.,]00/);
+    expect(screen.getByTestId('eventpay-amount').textContent).toMatch(/€25[.,]00/);
+  });
 
   it('tapped, the row opens the payment’s details; the picture is the only thing that answers a tap, and back closes each step', async () => {
     await seedFamilyClaim();
@@ -1136,6 +1310,9 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     expect(screen.getByTestId('eventpay-receipt-0').textContent).toContain('Harbour cafe');
     expect(screen.getByTestId('eventpay-receipt-0-item-0').textContent).toMatch(/Fish soup2×€18[.,]00/);
     expect(screen.getByTestId('eventpay-receipt-0-item-2').textContent).toMatch(/Mussels0[.,]5 kg/);
+    // #797: a price worked out says so, one the receipt does not state is a dash with words, never 0,00
+    expect(screen.getByTestId('eventpay-receipt-0-item-1-amount').textContent).toMatch(/^≈ €7[.,]00/);
+    expect(screen.getByTestId('eventpay-receipt-0-item-3-amount').textContent).toBe('—Not known');
     expect(screen.getByTestId('eventpay-reimb-0').textContent).toMatch(/Neighbours pay back.*\+€10[.,]00/);
     // nothing on it opens another payment, a receipt or an editor: only the way back and the picture
     const pressable = [...page.querySelectorAll('button, a, input, textarea, select')].map((control) => control.getAttribute('data-testid'));
@@ -1150,6 +1327,67 @@ describe('another space’s payment in a shared event opens read-only (demo iden
     expect(screen.getByTestId('screen-event-payment')).toBeTruthy();
     app.router.history.back();
     await screen.findByTestId('screen-event-detail');
+  }, 30_000);
+
+  it('until the event’s spaces are read, a placeholder stands where another space is named on the event and its payment; once read, the payment names it at once', async () => {
+    await seedFamilyClaim();
+    const release = holdSpaceNames();
+    renderApp(`/events/${E}`);
+    const pill = await screen.findByTestId(`eventdetail-other-space-${FUEL}`, {}, { timeout: 8000 });
+    expect(nameBarIn(pill)).toBeTruthy();
+    expect(pill.textContent).toBe('');
+    const from = screen.getByTestId('eventdetail-from-family');
+    expect(nameBarIn(from)).toBeTruthy();
+    expect(from.textContent).not.toContain('another space');
+    fireEvent.click(from);
+    await waitFor(() => expect(nameBarIn(screen.getByTestId('eventdetail-filter-clear'))).toBeTruthy());
+    release();
+    await waitFor(() => expect(screen.getByTestId('eventdetail-filter-clear').textContent).toBe('From Family'));
+    expect(screen.getByTestId(`eventdetail-other-space-${FUEL}`).textContent).toBe('Family');
+
+    // read once, the name is there on the next screen before that screen's own read answers
+    const releaseAgain = holdSpaceNames();
+    fireEvent.click(screen.getByTestId(`eventdetail-other-${FUEL}`));
+    const belongs = await screen.findByTestId('eventpay-belongs');
+    expect(belongs.textContent).toBe('This payment belongs to Family. It is shown here as it is there, and it cannot be changed here.');
+    expect(screen.getByTestId('eventpay-space').textContent).toBe('Family');
+    releaseAgain();
+  }, 30_000);
+
+  it('the payment’s page shows itself while its space’s name is read, a placeholder in the name’s place; a space with no name to show is “another space”', async () => {
+    await seedFamilyClaim(undefined, {});
+    const release = holdSpaceNames();
+    renderApp(`/events/${E}/payment/${FUEL}`);
+    const belongs = await screen.findByTestId('eventpay-belongs', {}, { timeout: 8000 });
+    expect(nameBarIn(belongs)).toBeTruthy();
+    expect(belongs.textContent).toBe('This payment belongs to . It is shown here as it is there, and it cannot be changed here.');
+    // read aloud, the gap in the sentence says that the name is loading
+    expect(within(belongs).getByRole('status', { name: 'Loading…' })).toBe(nameBarIn(belongs));
+    expect(nameBarIn(screen.getByTestId('eventpay-space'))).toBeTruthy();
+    expect(screen.getByTestId('eventpay-amount').textContent).toMatch(/€25[.,]00/);
+    release();
+    await waitFor(() =>
+      expect(screen.getByTestId('eventpay-belongs').textContent).toBe('This payment belongs to another space. It is shown here as it is there, and it cannot be changed here.'),
+    );
+    expect(screen.getByTestId('eventpay-space').textContent).toBe('another space');
+  }, 30_000);
+
+  it('the switch to the payment’s space works while that space’s name is still read', async () => {
+    await seedFamilyClaim(async (repo) => {
+      await repo.upsert('space', 'family', 'family', { name: 'Family', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+      await repo.upsert('account', 'family', 'family-wallet', { name: 'Family wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+      await repo.upsert('transaction', 'family', 'tx-fuel', {
+        accountId: 'family-wallet', date: isoDaysAgo(2), amountCents: -2_500, currency: 'EUR', merchant: 'Harbour lunch', catId: 'restaurants', needsReview: 0, eventId: E,
+      });
+    });
+    const release = holdSpaceNames();
+    renderApp(`/events/${E}/payment/${FUEL}`);
+    const button = await screen.findByTestId('eventpay-switch', {}, { timeout: 8000 });
+    expect(nameBarIn(button)).toBeTruthy();
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(button);
+    expect((await screen.findByTestId('tx-detail-title', {}, { timeout: 8000 })).textContent).toContain('Harbour lunch');
+    release();
   }, 30_000);
 
   it('a member of the payment’s space switches there from the page and lands on the payment itself', async () => {

@@ -157,16 +157,54 @@ if [ "$MODE" = "seed" ]; then
   exit 0
 fi
 
-# without a token, DROP any credential the daemon holds: the images are public, and a login left by a
+# without a token and its user, DROP any credential the daemon holds: the images are public, and a login left by a
 # revoked token makes every pull answer "denied: denied" (#365: the NAS ran weeks behind, deploys green)
-if [ -n "$GHCR_PAT" ]; then
-  if ! printf '%s' "$GHCR_PAT" | docker login ghcr.io -u "${GHCR_USER:-okkes}" --password-stdin; then
+if [ -n "$GHCR_PAT" ] && [ -n "$GHCR_USER" ]; then
+  if ! printf '%s' "$GHCR_PAT" | docker login ghcr.io -u "$GHCR_USER" --password-stdin; then
     echo "ghcr login failed — dropping the stored credential, pulling anonymously"
     docker logout ghcr.io >/dev/null 2>&1 || true
   fi
 else
   docker logout ghcr.io >/dev/null 2>&1 || true
 fi
+
+# compose up returns once the containers exist: a start that fails afterwards (a migration that throws) would
+# still count as applied. The services whose check is written in this stack's own file are asked until all are
+# well; an image's built-in check and a service without one are not ours to wait on
+HEALTH_LIMIT="${MUNNI_HEALTH_LIMIT:-600}"
+checked_services() {
+  awk '/^  [a-z0-9-]+:[ \r]*$/ { svc = $1; sub(/:.*$/, "", svc) } /^    healthcheck:/ { print svc }' "$COMPOSE_FILE"
+}
+# "service state health" per container; a template of compose ps is not on every NAS, inspect is
+container_states() {
+  for id in $(compose ps -aq 2>/dev/null); do
+    docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}-{{end}}' "$id" 2>/dev/null || true
+  done
+}
+unwell() {
+  states="$(container_states)"
+  for svc in $(checked_services); do
+    found="$(printf '%s\n' "$states" | awk -v svc="$svc" '$1 == svc { print $2 " " $3; exit }')"
+    case "$found" in
+      "running healthy") : ;;
+      "") echo "$svc(absent)" ;;
+      *) echo "$svc($(echo "$found" | tr ' ' '/'))" ;;
+    esac
+  done
+}
+wait_well() {
+  waited=0
+  while :; do
+    left="$(unwell | tr '\n' ' ')"
+    [ -z "$left" ] && return 0
+    if [ "$waited" -ge "$HEALTH_LIMIT" ]; then
+      echo "not well ${HEALTH_LIMIT}s after the start: $left— this deploy does not count as applied"
+      return 1
+    fi
+    sleep 5
+    waited=$(( waited + 5 ))
+  done
+}
 
 if ! compose pull; then
   echo "image pull failed — the registry refused (see above); nothing changed, the poller retries next cycle"
@@ -178,6 +216,7 @@ UP_RC=0
 # --remove-orphans: a service that left the stack must leave the NAS, or its container keeps restarting
 compose up -d --remove-orphans || UP_RC=$?
 [ "$UP_RC" -eq 0 ] && { logto_seed; glitchtip_seed; }
+if [ "$UP_RC" -eq 0 ] && ! wait_well; then UP_RC=1; fi
 docker image prune -f
 
 # status dump, read via File Station / the NAS-diagnostics workflow
@@ -194,6 +233,11 @@ sleep 20
              compose logs --tail=60 "$svc" 2>&1 ;;
         esac
       done
+  for item in $(unwell); do
+    svc="${item%%(*}"
+    echo "--- $item is not well, last 60 log lines ---"
+    compose logs --tail=60 "$svc" 2>&1
+  done
   for svc in $(compose ps --services 2>/dev/null | grep -E '^(api|logto)' || true); do
     echo "--- $svc last 40 log lines ---"
     compose logs --tail=40 "$svc" 2>&1

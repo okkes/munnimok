@@ -1158,6 +1158,35 @@ namespace Munni.Api.Migrations
                     b.ToTable("PushSubscriptions");
                 });
 
+            modelBuilder.Entity("Munni.Api.Rates.ExchangeRate", b =>
+                {
+                    b.Property<string>("Source")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Currency")
+                        .HasMaxLength(3)
+                        .HasColumnType("character(3)")
+                        .IsFixedLength();
+
+                    b.Property<DateTimeOffset>("FetchedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("PerEur")
+                        .HasPrecision(20, 10)
+                        .HasColumnType("numeric(20,10)");
+
+                    b.HasKey("Source", "Day", "Currency");
+
+                    b.HasIndex("Currency", "Day")
+                        .IsDescending(false, true);
+
+                    b.ToTable("ExchangeRates");
+                });
+
             modelBuilder.Entity("Munni.Api.Shopping.CachedProductCategory", b =>
                 {
                     b.Property<string>("Provider")
@@ -1224,6 +1253,48 @@ namespace Munni.Api.Migrations
                     b.HasKey("SpaceId", "ReceiptId");
 
                     b.ToTable("ReceiptProvenance", (string)null);
+                });
+
+            modelBuilder.Entity("Munni.Api.Social.AccountErasure", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("ControlPlaneDone")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("DataDone")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("DeleteIdentity")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("FinishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IdentityDone")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Sub")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("AccountErasures");
                 });
 
             modelBuilder.Entity("Munni.Api.Social.Friendship", b =>

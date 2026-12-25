@@ -3,6 +3,7 @@ import { consentState, groupBySource, sourceOf, UNATTRIBUTED } from './consents'
 import type { RemoteConsent } from './consents';
 import { labFor } from './platformHealth';
 import type { PlatformHealth } from './platformHealth';
+import { Tile } from './Tile';
 
 /** null = still loading; 'unreachable' = the party's inventory did not answer */
 type Inventory = RemoteConsent[] | 'unreachable' | null;
@@ -95,15 +96,6 @@ export function ConsentsScreen({
         </p>
       </section>
     </>
-  );
-}
-
-function Tile({ label, value, warn = false }: Readonly<{ label: string; value: string; warn?: boolean }>) {
-  return (
-    <div className={`tile ${warn ? 'tile-warn' : ''}`}>
-      <div className="tile-value">{value}</div>
-      <div className="tile-label">{label}</div>
-    </div>
   );
 }
 

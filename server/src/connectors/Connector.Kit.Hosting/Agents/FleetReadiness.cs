@@ -1,12 +1,12 @@
 using System.Data.Common;
 using Connector.Kit.Hosting.Data;
-using Connector.Kit.Manifests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Connector.Kit.Hosting.Agents;
 
-public sealed class FleetReadiness(IServiceScopeFactory scopes)
+public sealed class FleetReadiness(IServiceScopeFactory scopes, IOptions<ConnectorOptions> options)
 {
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(3);
 
@@ -29,14 +29,16 @@ public sealed class FleetReadiness(IServiceScopeFactory scopes)
     private async Task<bool> OnItsOwnAsync(DateTimeOffset now)
     {
         await using var scope = scopes.CreateAsyncScope();
-        return await OnlineAsync(scope.ServiceProvider.GetRequiredService<ConnectorDbContext>(), now);
+        return await OnlineAsync(scope.ServiceProvider.GetRequiredService<ConnectorDbContext>(), options.Value.EffectiveFleetSubjects, now);
     }
 
-    /// a household's agent never counts
-    public static Task<bool> OnlineAsync(ConnectorDbContext db, DateTimeOffset now)
+    /// a household's agent never counts, whatever class it declares: the fleet is who enrolled it
+    public static Task<bool> OnlineAsync(ConnectorDbContext db, IReadOnlyList<string> fleetSubjects, DateTimeOffset now)
     {
         ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(fleetSubjects);
         var since = AgentLiveness.OnlineSince(now);
-        return db.Agents.AsNoTracking().AnyAsync(a => a.Class == AgentClass.Pooled && !a.Revoked && a.LastHeartbeatAt > since);
+        return db.Agents.AsNoTracking().AnyAsync(
+            a => a.OwnerSubject != null && fleetSubjects.Contains(a.OwnerSubject) && !a.Revoked && a.LastHeartbeatAt > since);
     }
 }

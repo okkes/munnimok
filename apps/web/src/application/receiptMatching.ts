@@ -1,16 +1,18 @@
 import { useEffect, useMemo } from 'react';
 import { useData } from '@/app/data';
-import { readSessionIdentity, useSession } from '@/app/session';
+import { readSessionIdentity } from '@/app/session';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { useQuery } from '@/db/useQuery';
 import type { ReceiptLinkRow, ReceiptRow, TransactionRow } from '@/db/types';
-import { MATCH_DAYS, bestMatch, expensesByCost, foreignReceiptDays } from '@/domain/storeReceipts';
+import { MATCH_DAYS, bestMatch, expensesByCost, foreignReceiptDays, knownTotal } from '@/domain/storeReceipts';
 import type { AccountTailOf, ConvertOnDay } from '@/domain/storeReceipts';
 import { receiptLinkId } from '@/domain/feedIds';
 import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import { measure } from '@/lib/perf';
-import { convertOnDay, ensureRates, readManualRates, readRatesCache } from '@/lib/rates';
+import { reportError } from '@/lib/report';
+import { convert } from '@/domain/fx';
+import type { RateBook } from '@/domain/fx';
+import { rateBookFor, refreshRates, useRateBook } from './fxBook';
 import { linkedTxIds, receiptsInSpace, writeProposedLinks } from './receiptLinks';
 
 // #648: a receipt lives once, in a feed a space reads (or in the space); the matcher runs per space over the receipts
@@ -51,32 +53,54 @@ async function accountTailResolver(store: StorageBackend): Promise<AccountTailOf
   return (tx: TransactionRow) => ibanByAccount.get(tx.accountId);
 }
 
-// #712: a receipt in another currency is compared through its day's ECB rate; only a signed-in identity can fetch one,
-// an offline profile has the pairs it pinned. Nothing known = the receipt is not matched by itself
-export async function receiptConverter(store: StorageBackend, days: readonly string[]): Promise<ConvertOnDay> {
-  if (days.length > 0 && readSessionIdentity()?.kind === 'user') await ensureRates(store, days).catch(() => undefined);
-  const [cache, manual] = await Promise.all([readRatesCache(store), readManualRates(store)]);
-  return convertOnDay(cache, manual);
+// #712: a receipt in another currency is compared through the rate of its own day; no rate known = the receipt is not
+// matched by itself, never compared as if the figures were one currency
+const throughBook =
+  (book: RateBook): ConvertOnDay =>
+  (cents, from, to, date) => {
+    const got = convert({ cents, currency: from }, to, date, book);
+    return got.kind === 'noRate' ? null : got.cents;
+  };
+
+const daysKey = (days: readonly string[]): string => [...new Set(days)].sort((a, b) => a.localeCompare(b)).join(',');
+
+// the book walks the device's holdings only now and then: a foreign receipt that just arrived is asked for at once,
+// the same days not again within the pause
+const ASK_AGAIN_MS = 10 * 60 * 1000;
+const lastAsk = new WeakMap<object, { key: string; at: number }>();
+
+async function askFor(store: StorageBackend, days: readonly string[]): Promise<void> {
+  const key = daysKey(days);
+  if (!key) return;
+  const last = lastAsk.get(store);
+  const now = Date.now();
+  if (last?.key === key && now - last.at < ASK_AGAIN_MS) return;
+  lastAsk.set(store, { key, at: now });
+  await refreshRates(store, { from: key.slice(0, 10), currencies: [] }).catch(() => undefined);
 }
 
-/** the same rates on a screen; the days asked are fetched where this identity may call out */
+export async function receiptConverter(store: StorageBackend, days: readonly string[]): Promise<ConvertOnDay> {
+  await askFor(store, days);
+  return throughBook(await rateBookFor(store));
+}
+
+/** the same rates on a screen */
 export function useReceiptConverter(days: readonly string[] = []): ConvertOnDay {
   const { store } = useData();
-  const online = useSession((s) => s.identity?.kind === 'user');
-  // shared and kept over a remount (the rates are the device's, not a space's): a review card mounts once per payment,
-  // and its filing by a foreign receipt's lines must not wait a read
-  const cache = useQuery(store, async () => readRatesCache(store), [], undefined, 'rates:cache');
-  const manual = useQuery(store, async () => readManualRates(store), [], undefined, 'rates:manual');
-  const wanted = [...new Set(days)].sort((a, b) => a.localeCompare(b)).join(',');
+  const book = useRateBook();
+  const wanted = daysKey(days);
   useEffect(() => {
-    if (online && wanted) void ensureRates(store, wanted.split(',')).catch(() => undefined);
-  }, [store, online, wanted]);
-  return useMemo(() => convertOnDay(cache ?? { days: {} }, manual ?? {}), [cache, manual]);
+    if (wanted) void askFor(store, wanted.split(','));
+  }, [store, wanted]);
+  return useMemo(() => throughBook(book), [book]);
 }
 
-/** a photo nobody gave an amount yet has nothing to be recognised by; a receipt attached or asked about is settled */
+/** a receipt without a known total (and a photo nobody gave an amount yet) has nothing to be recognised by: it waits
+ *  for a person to attach it; a receipt attached or asked about is settled */
+const hasAmount = (receipt: ReceiptRow): boolean => knownTotal(receipt) !== null;
+
 const awaitsMatch = (receipt: ReceiptRow, link: ReceiptLinkRow | undefined): boolean =>
-  receipt.deleted === 0 && !(receipt.source === 'photo' && receipt.totalCents <= 0) && !link?.txId && !link?.proposedTxId;
+  receipt.deleted === 0 && hasAmount(receipt) && !link?.txId && !link?.proposedTxId;
 
 // a rung-1 single becomes a PROPOSAL, never an attachment: a matcher-attached receipt read as "it just linked itself"
 // a transaction still to review carries it into its review card; a reviewed one is listed under Matches to check and on Home
@@ -197,7 +221,7 @@ export interface MatchScheduler {
 
 export function createMatchScheduler(
   run: (spaceIds: readonly string[] | undefined) => Promise<unknown>,
-  options: { delayMs?: number; idle?: IdleFn } = {},
+  options: { delayMs?: number; idle?: IdleFn; scope?: string } = {},
 ): MatchScheduler {
   const delayMs = options.delayMs ?? MATCH_DEBOUNCE_MS;
   const idle = options.idle ?? whenIdle;
@@ -214,7 +238,8 @@ export function createMatchScheduler(
     while (pending && !disposed) {
       const spaceIds = pending === 'all' ? undefined : [...pending];
       pending = null;
-      await run(spaceIds).catch(() => undefined);
+      // a pass runs in the background with nobody to tell: monitoring hears it, the next ask runs a fresh one
+      await run(spaceIds).catch((err: unknown) => reportError(options.scope ?? 'receipt-match', err));
     }
   };
   const fire = () => {

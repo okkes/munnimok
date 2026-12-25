@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { localDate } from '@/domain/periods';
 import { globalWeekStart } from '@/lib/weekStart';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate } from '@tanstack/react-router';
@@ -15,8 +16,8 @@ import { SharedSpaceBadge } from './SpaceSwitcher';
 import { takeSpacesCreateIntent } from './spacesHandoff';
 import { useAttentionMap } from '@/application/spaceAttention';
 import { DEFAULT_HISTORY_MONTHS, SPACE_COLORS, SPACE_ICONS, isoMonthsAgo } from './spaceDefaults';
-import { PERIOD_KEYS, PeriodControls } from './PeriodSettingsScreen';
-import { CURRENCIES } from '@/domain/countries';
+import { PERIOD_KEYS, PeriodControls, clampWeekday, weekdayName } from './PeriodSettingsScreen';
+import { LedgerCurrencySheet } from './LedgerCurrencySheet';
 import type { SpacePeriodType } from '@/db/types';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -24,7 +25,6 @@ import { Button } from '@/ui/Button';
 import { ColorPicker } from '@/ui/ColorPicker';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
-import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
 import { minaSuggestedSpaceName } from '@/features/mina/steps';
@@ -131,8 +131,7 @@ export function SpacesScreen() {
   const periodSummary = () => {
     const label = t(PERIOD_KEYS[periodType]);
     if (periodType === 'month') return `${label} · ${periodDay}`;
-    const weekday = new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short' }).format(new Date(2020, 0, 5 + Math.min(Math.max(periodDay, 1), 7)));
-    return `${label} · ${weekday}`;
+    return `${label} · ${weekdayName(clampWeekday(periodDay), lang)}`;
   };
 
   return (
@@ -297,7 +296,7 @@ export function SpacesScreen() {
                 testId: 'space-create-history',
                 icon: 'history',
                 label: t('space.historyStart'),
-                value: new Date(historyStart).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' }),
+                value: localDate(historyStart).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' }),
                 open: () => setHistoryOpen(true),
               },
             ] as const
@@ -353,27 +352,13 @@ export function SpacesScreen() {
           />
         </div>
       </Sheet>
-      <Sheet open={currencyOpen} onOpenChange={setCurrencyOpen} title={t('space.ledgerCurrency')} size="form" dragHandle>
-        <div className="flex flex-col gap-3 pt-1">
-          <p className="text-[12px] text-ink-3">{t('space.ledgerCurrencyInfo')}</p>
-          <div className="flex flex-wrap gap-2">
-            {CURRENCIES.map((c) => (
-              <Chip
-                key={c}
-                className="font-mono"
-                testId={`space-create-currency-${c}`}
-                selected={currency === c}
-                onClick={() => {
-                  setCurrency(c);
-                  setCurrencyOpen(false);
-                }}
-              >
-                {c}
-              </Chip>
-            ))}
-          </div>
-        </div>
-      </Sheet>
+      <LedgerCurrencySheet
+        open={currencyOpen}
+        onOpenChange={setCurrencyOpen}
+        value={currency}
+        onPick={setCurrency}
+        testIdPrefix="space-create-currency"
+      />
       <Sheet open={historyOpen} onOpenChange={setHistoryOpen} title={t('space.historyStart')} size="form">
         <div className="flex flex-col gap-3 pt-1">
           <p className="text-[12px] text-ink-3">{t('space.historyStartSub')}</p>

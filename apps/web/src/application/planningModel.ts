@@ -19,9 +19,11 @@ import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
 import type { Catalog } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
 import { isDebtTracked } from '@/domain/debts';
-import { goalPaidTxs } from '@/domain/goals';
-import { nextPeriod, periodHistory } from '@/domain/periods';
+import { goalPaidTxs, goalsAllocated } from '@/domain/goals';
+import { localIsoDay, nextPeriod, periodHistory } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
+import type { RateBook } from '@/domain/fx';
+import type { SpaceLens } from '@/domain/spaceLens';
 import { slackCents,
   OPTIONAL_SEGMENTS,
   SEGMENT_ORDER,
@@ -29,6 +31,7 @@ import { slackCents,
   categoryReservations,
   estimateTarget,
   eventNetBefore,
+  eventsLeftOutBefore,
   goalRealizedCents,
   debtDueLater,
   isLongCadence,
@@ -37,7 +40,7 @@ import { slackCents,
   planFundedFraction,
   planId,
   planPoolAccounts,
-  poolCents,
+  poolTotal,
   subjectFamily,
   subjectView,
   unplannedKey,
@@ -45,6 +48,7 @@ import { slackCents,
 } from '@/domain/planning';
 import type {
   PeriodLedger,
+  PlanTotal,
   RelevanceSources,
   Reservation,
   SliceOwners,
@@ -55,6 +59,7 @@ import type {
   UnplannedRow,
 } from '@/domain/planning';
 import { CATALOG_BASELINE } from '@/generated/catalogBaseline';
+import { storedRateBook } from './storedRates';
 
 // the rows and model every reader shares (tab, home block, dot, picker, service worker alert) so surfaces agree;
 // no React in here: the worker imports it
@@ -74,10 +79,6 @@ export interface PlanningData {
   contributions: GoalContributionRow[];
   catalog: Catalog;
 }
-
-const pad = (n: number) => String(n).padStart(2, '0');
-/** LOCAL calendar day (toISOString is UTC — wrong during the first local hours of a day) */
-export const localIsoToday = (d = new Date()): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 
 export const parseLocalDate = (iso: string): Date => {
   const [y, m, d] = iso.split('-').map(Number);
@@ -110,8 +111,6 @@ export async function loadPlanningRows(store: StorageBackend, spaceId: string): 
   ]);
   const vis = visibleCategoryRows(live(allSpaces), live(allCats), spaceId);
   const doc = (docRow?.value as CatalogDoc | undefined) ?? CATALOG_BASELINE;
-  const allocated = new Map<string, number>();
-  for (const c of live(contributions)) allocated.set(c.goalId, (allocated.get(c.goalId) ?? 0) + c.amountCents);
   return {
     space,
     plans: live(plans),
@@ -121,7 +120,7 @@ export async function loadPlanningRows(store: StorageBackend, spaceId: string): 
     budgets: live(budgets),
     recurrings: live(recurrings),
     events: live(events),
-    goals: live(goals).map((g) => ({ ...g, allocatedCents: allocated.get(g.id) ?? 0 })),
+    goals: goalsAllocated(live(goals), live(contributions)),
     contributions: live(contributions),
     catalog: buildCatalog(vis.rows, vis.sharedScope, vis.hiddenMains, doc),
   };
@@ -139,6 +138,8 @@ export type PlanEditability = 'full' | 'moveOnly' | 'readOnly';
 
 export interface PlanningModel {
   data: PlanningData;
+  /** the space's currency, the plan's money, and the rates other currencies reach it by */
+  lens: SpaceLens;
   today: string;
   period: Period;
   previousPeriod: Period;
@@ -148,6 +149,8 @@ export interface PlanningModel {
   sandbox: PlanRow | null;
   blueprints: PlanRow[];
   poolCents: number;
+  /** the pool with what it holds converted and what it left out for want of a rate */
+  pool: PlanTotal;
   poolAccounts: SpaceAccount[];
   poolIds: ReadonlySet<string>;
   relevance: RelevanceSources;
@@ -170,6 +173,8 @@ export interface PlanningModel {
   segmentsOf: (plan: PlanRow) => PlanSegmentConfig[];
   /** what the plan's period STARTED with: the pool now plus what the period already spent (see toAllocateOf) */
   startedWithOf: (plan: PlanRow) => number;
+  /** what started-with and to-allocate hold: an amount converted from another currency, amounts left out for want of a rate */
+  moneyOf: (plan: PlanRow) => { estimated: boolean; spentEstimated: boolean; notCounted: number };
   toAllocateOf: (plan: PlanRow) => number;
   reservationsOf: (plan: PlanRow) => Map<string, Reservation>;
   /** money outside every subject (unmirrored sources, unanswered category spending), with its one-off funding (#494) */
@@ -290,7 +295,7 @@ function fundedOnlyRow(key: string, data: PlanningData, loansById: ReadonlyMap<s
   }
 }
 
-export function buildPlanning(data: PlanningData, today = localIsoToday()): PlanningModel {
+export function buildPlanning(data: PlanningData, lens: SpaceLens, today = localIsoDay()): PlanningModel {
   const space = data.space ?? DEFAULT_SPACE;
   const history = periodHistory(space.periodType, space.periodDay, PAST_PERIODS + 1, parseLocalDate(today));
   const period = history.at(-1)!;
@@ -336,13 +341,23 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
   const ledgerFor = (forPeriod: Period): PeriodLedger => {
     const cached = ledgers.get(forPeriod.start);
     if (cached) return cached;
-    const ledger = periodLedger(data.txs, forPeriod, owners);
+    const ledger = periodLedger(data.txs, forPeriod, owners, lens);
     ledgers.set(forPeriod.start, ledger);
     return ledger;
   };
 
   const periodOf = (plan: PlanRow): Period =>
     plan.periodStart ? periodHistory(space.periodType, space.periodDay, 1, parseLocalDate(plan.periodStart))[0] : period;
+  // an event's target leans on what it cost before the period: a payment that figure had to leave out is told with the rest
+  const leftOutBefore = new Map<string, number>();
+  const eventsLeftOut = (plan: PlanRow): number => {
+    const known = leftOutBefore.get(plan.id);
+    if (known !== undefined) return known;
+    const planned = new Set((subjectsByPlan.get(plan.id) ?? []).filter((s) => s.deleted === 0 && s.segment === 'events' && !!s.sourceId).map((s) => s.sourceId!));
+    const count = eventsLeftOutBefore(data.txs, planned, periodOf(plan).start, owners, lens);
+    leftOutBefore.set(plan.id, count);
+    return count;
+  };
   const chain = [...actualByStart.values()].sort((a, b) => a.periodStart!.localeCompare(b.periodStart!));
   const realizedOf = (subject: PlanSubjectRow, forPeriod: Period): number => {
     const sourceId = subject.sourceId ?? '';
@@ -389,9 +404,10 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
     const key = `${forPeriod.start}:${fresh ? 1 : 0}`;
     const cached = contexts.get(key);
     if (cached) return cached;
-    const spentBefore = new Map<string, number>();
+    const spentBefore = new Map<string, { cents: number; estimated: boolean }>();
     const ctx: SubjectContext = {
       space,
+      lens,
       period: forPeriod,
       ledger: ledgerFor(forPeriod),
       catalog: data.catalog,
@@ -405,7 +421,7 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
       eventSpentBefore: (eventId) => {
         const known = spentBefore.get(eventId);
         if (known !== undefined) return known;
-        const net = eventNetBefore(data.txs, eventId, forPeriod.start, owners);
+        const net = eventNetBefore(data.txs, eventId, forPeriod.start, owners, lens);
         spentBefore.set(eventId, net);
         return net;
       },
@@ -451,7 +467,8 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
       };
     });
   const aheadFundedCents = ahead.reduce((sum, a) => sum + a.fundedCents, 0);
-  const pool = poolCents(data.accounts, data.space);
+  const poolNow = poolTotal(data.accounts, data.space, lens);
+  const pool = poolNow.cents;
 
   // the Unplanned rows read the very sources the subjects read (#557: archived loans, stopped
   // recurring costs, archived goals and events included), so no money drops out when a subject goes
@@ -523,6 +540,7 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
 
   return {
     data,
+    lens,
     today,
     period,
     previousPeriod,
@@ -532,6 +550,7 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
     sandbox,
     blueprints,
     poolCents: pool,
+    pool: poolNow,
     poolAccounts,
     poolIds,
     relevance: { recurringsById, loansById, budgetsById, eventsById, goalsById, poolIds },
@@ -550,6 +569,11 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
     viewsOf,
     segmentsOf: (p) => segmentsOf(p),
     startedWithOf,
+    moneyOf: (p) => {
+      const ledger = ledgerFor(periodOf(p));
+      const spentEstimated = ledger.estimated.size > 0;
+      return { estimated: poolNow.estimated || spentEstimated, spentEstimated, notCounted: poolNow.notCounted + ledger.notCounted + eventsLeftOut(p) };
+    },
     toAllocateOf: (p) => startedWithOf(p) - fundedOf(p) - aheadHeldExcept(p),
     reservationsOf,
     unplannedOf,
@@ -558,6 +582,14 @@ export function buildPlanning(data: PlanningData, today = localIsoToday()): Plan
     contextFor: (forPeriod) => contextFor(forPeriod, actualByStart.get(forPeriod.start)?.fresh === 1),
     attention: currentViews.filter((v) => v.status === 'overspent'),
   };
+}
+
+/** the plan's lens: the space's currency, which a plan is kept in, and the given rates */
+export const planLens = (data: Pick<PlanningData, 'space'>, book: RateBook): SpaceLens => ({ currency: data.space?.currency ?? 'EUR', book });
+
+/** a pass that must not load the page or ask the server converts by the rates the device keeps */
+export async function storedPlanLens(store: StorageBackend, data: Pick<PlanningData, 'space'>, today: string): Promise<SpaceLens> {
+  return planLens(data, await storedRateBook(store, today));
 }
 
 export async function hasCurrentPlan(store: StorageBackend, spaceId: string): Promise<boolean> {
@@ -589,7 +621,7 @@ function familyOf(subject: PlanSubjectRow, data: PlanningData, budgetsById: Read
 export function availabilityByCat(model: PlanningModel): Map<string, CategoryAvailability> {
   const out = new Map<string, CategoryAvailability>();
   if (!model.plan) return out;
-  const currency = model.data.space?.currency ?? 'EUR';
+  const currency = model.lens.currency;
   const views = new Map(model.viewsOf(model.plan).map((v) => [v.subject.id, v]));
   // a category answers to the subject that holds it — the one that came into the plan first (#535)
   for (const [catId, holder] of model.reservationsOf(model.plan)) {

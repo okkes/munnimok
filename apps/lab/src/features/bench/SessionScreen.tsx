@@ -5,7 +5,7 @@ import type { ScreenProps } from '../../app/LabApp';
 import { hrefOf, navigate, useRouteQuery } from '../../app/router';
 import { ago, when } from '../../lib/format';
 import type { FetchView, JobList, JobView, LabSessionRow, OperatorJob, ParamSpec, ProviderEntry, SessionView } from '../../types';
-import { cellText, columnsOf, fetchParams, paramsBody, SIGNING_IN, TERMINAL } from './benchFacts';
+import { columnsOf, fetchParams, figureText, paramsBody, SIGNING_IN, TERMINAL } from './benchFacts';
 import { sessionChip } from './BenchScreen';
 import { EXPLORE, RunCard } from './ConnectScreen';
 
@@ -93,10 +93,6 @@ export function SessionScreen({ id, call, busy, act }: Readonly<{ id: string } &
       if (TERMINAL.has(view.state)) {
         setFetchError(view.error ? `${view.error.code} (${view.error.userAction})` : view.state);
         break;
-      }
-      if (view.state === 'awaiting_input') {
-        await sleep(JOB_POLL_MS);
-        continue;
       }
       await sleep(JOB_POLL_MS);
     }
@@ -328,7 +324,7 @@ function FetchedRecords({ page }: Readonly<{ page: Page }>) {
               <tr key={rowKey(r, i)}>
                 {columns.map((c) => (
                   <td key={c} className="mono">
-                    {cellText(r[c])}
+                    {figureText(r, c)}
                   </td>
                 ))}
               </tr>

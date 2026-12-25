@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Connector.Kit.Errors;
 using Connector.Kit.Normalization;
+using ShopConnector.Adapters.Support;
 
 namespace ShopConnector.Adapters.Coolblue;
 
@@ -20,9 +21,11 @@ internal sealed record CoolblueListing
 internal readonly record struct CoolblueInvoiceLink(string Href, string InvoiceId);
 
 /// No unit price: the page states none, and dividing one out of a total is wrong as soon as a line carries a discount.
-internal readonly record struct CoolblueLine(string Name, Money Total, decimal Quantity, string? ProductId = null);
+/// A total the page does not state beside the product, or one that cannot be read, is null: the line is kept for its name.
+internal readonly record struct CoolblueLine(string Name, Money? Total, decimal Quantity, string? ProductId = null);
 
-internal readonly record struct CoolblueOrder(Money Total, IReadOnlyList<ReceiptItem> Items);
+/// A null total is an order whose own page stated none that could be read: kept without it.
+internal readonly record struct CoolblueOrder(Money? Total, IReadOnlyList<ReceiptItem> Items);
 
 /// Copy keys, never prose: the connector cannot know the reader's language, and an English literal reaching a screen
 /// becomes an untranslatable API.
@@ -60,7 +63,7 @@ internal static partial class CoolblueHtmlOrders
 
     /// Anchored at the start: the card reads "Besteld op : 22 september 2025", so only the separator may sit between label
     /// and date; a search would accept a date from further down the card.
-    [GeneratedRegex(@"^[\s:]*(?<date>\d{1,2}\s+\p{L}+\s+\d{4})")]
+    [GeneratedRegex(@"^[\s:]*(?<date>\d{1,2}\s+\p{L}+\.?\s+\d{4})")]
     private static partial Regex DateAfterLabel { get; }
 
     /// Emotion's generated CSS, stripped whole: text inside a style element survives a tag strip, and a money pattern
@@ -188,12 +191,14 @@ internal static partial class CoolblueHtmlOrders
                 {
                     // unit DECLARED, never inferred from the value's shape: this provider writes whole euros as "463,-", which once came
                     // back negative
-                    return new Money
-                    {
-                        Value = MoneyParser.ToMinor(
-                            amount.Groups["money"].Value, options.TotalUnitOrThrow(), "order total"),
-                        Currency = options.Currency,
-                    };
+                    return new Money(
+                        MoneyParser.ToMinor(
+                            amount.Groups["money"].Value,
+                            options.TotalUnitOrThrow(),
+                            "order total",
+                            MoneyFormat.DecimalComma,
+                            currency: options.Currency),
+                        options.Currency);
                 }
 
                 at = from;
@@ -204,6 +209,23 @@ internal static partial class CoolblueHtmlOrders
             $"{CoolblueAdapter.ProviderId}: the order details page states no total; " +
             $"looked for [{string.Join(", ", options.TotalLabels)}] with a value within " +
             $"{LabelWindow} characters of one");
+    }
+
+    /// The total where the page states one that can be read, else null: one order's odd page costs its total, not the run.
+    /// An undeclared unit is the deployment's fault and never a page's, so it is still thrown.
+    public static Money? TotalIfStated(string body, CoolblueOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        _ = options.TotalUnitOrThrow();
+
+        try
+        {
+            return ParseTotal(body, options);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
     }
 
     /// An h3 wrapping a link: the tag is semantic and the href real; the /product/ link tells an ordered product from other
@@ -222,8 +244,9 @@ internal static partial class CoolblueHtmlOrders
     private static partial Regex QuantityPrefix { get; }
 
     /// Unicode escapes on purpose: the euro sign and the nbsp after it are invisible in a diff, and an editor normalising
-    /// the nbsp would break every amount.
-    [GeneratedRegex(@"[>\s]\s*(?<money>\u20AC?[\s\u00A0]*\d[\d.,\s\u00A0]*(?:,-|\.-|,\d{2}|\.\d{2})?)\s*<")]
+    /// the nbsp would break every amount. A price carries the euro sign or its cents (",-" or ",95"): a bare number beside it
+    /// is a count or an order number.
+    [GeneratedRegex(@"[>\s]\s*(?<money>\u20AC[\s\u00A0]*\d[\d.,\s\u00A0]*(?:,-|\.-|,\d{2}|\.\d{2})?|\d[\d.\s\u00A0]*(?:,-|,\d{2}))\s*<")]
     private static partial Regex RenderedAmount { get; }
 
     /// Bounded by "Je bestelling" above and "Adres- en betaalinformatie" below: past it the page lists ACCESSORY
@@ -255,27 +278,38 @@ internal static partial class CoolblueHtmlOrders
             var after = heading.Index + heading.Length;
             var window = section[after..Math.Min(section.Length, after + LabelWindow)];
 
+            // a product with no price beside it, or one that cannot be read, is no free gift and no dropped line: it stays
+            // for its name, its price missing
             var amount = RenderedAmount.Match(window);
-            if (!amount.Success)
-            {
-                // a product with no price is a shape change, not a free gift: refusing stops a receipt reporting fewer lines than charged
-                throw ConnectorException.ProviderChanged(
-                    $"{CoolblueAdapter.ProviderId}: the product '{name}' states no price within " +
-                    $"{LabelWindow} characters of its heading");
-            }
 
             lines.Add(new CoolblueLine(
                 name,
-                new Money
-                {
-                    Value = MoneyParser.ToMinor(amount.Groups["money"].Value, unit, "line total"),
-                    Currency = options.Currency,
-                },
+                amount.Success ? LineTotal(amount.Groups["money"].Value, unit, options.Currency) : null,
                 quantity,
                 ProductNumber(anchor.Groups["href"].Value, options)));
         }
 
+        if (ChangedDocument.NoneReadable(lines, line => line.Total is not null))
+        {
+            // several products and no price among them is the page's shape moving, not a basket of unknown prices
+            throw ConnectorException.ProviderChanged(
+                $"{CoolblueAdapter.ProviderId}: no product states a price within {LabelWindow} characters of its heading; " +
+                $"the first is '{lines[0].Name}'");
+        }
+
         return lines;
+    }
+
+    private static Money? LineTotal(string text, MoneyUnit unit, string currency)
+    {
+        try
+        {
+            return new Money(MoneyParser.ToMinor(text, unit, "line total", MoneyFormat.DecimalComma, currency: currency), currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
     }
 
     /// The number after the product marker (/product/940557/...). It is the product's, not the line's: the product's
@@ -371,20 +405,31 @@ internal static partial class CoolblueHtmlOrders
         return found;
     }
 
+    [GeneratedRegex(@"^(?<day>[0-9]{1,2})\s+(?<month>\p{L}+)\.?\s+(?<year>[0-9]{4})$", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex SpelledDate { get; }
+
     /// A month NAME in Dutch, with no machine-readable form anywhere on the page.
     private static DateTimeOffset ParseDutchDate(string raw, TimeZoneInfo zone, string orderId)
     {
-        var dutch = CultureInfo.GetCultureInfo("nl-NL");
-
-        if (!DateTime.TryParseExact(
-                HtmlText(raw), "d MMMM yyyy", dutch, DateTimeStyles.None, out var parsed))
+        if (Day(SpelledDate.Match(HtmlText(raw))) is not { } parsed)
         {
             throw ConnectorException.ProviderChanged(
-                $"{CoolblueAdapter.ProviderId}: order '{orderId}' states an unreadable date '{raw}'");
+                $"{CoolblueAdapter.ProviderId}: order '{orderId}' states an unreadable date shaped '{TextShape.Of(raw)}'");
         }
 
         // midnight in the shop's zone, not the agent's: the 1st must not become the 31st on a connector running in London
         return new DateTimeOffset(parsed, zone.GetUtcOffset(parsed));
+    }
+
+    private static DateTime? Day(Match spelled)
+    {
+        if (!spelled.Success || MonthNames.Of(spelled.Groups["month"].Value) is not { } month) return null;
+
+        var year = int.Parse(spelled.Groups["year"].Value, CultureInfo.InvariantCulture);
+        var day = int.Parse(spelled.Groups["day"].Value, CultureInfo.InvariantCulture);
+        if (year < 1900 || day < 1 || day > DateTime.DaysInMonth(year, month)) return null;
+
+        return new DateTime(year, month, day, 0, 0, 0, DateTimeKind.Unspecified);
     }
 
     [GeneratedRegex("<[^>]+>", RegexOptions.None, matchTimeoutMilliseconds: 1000)]

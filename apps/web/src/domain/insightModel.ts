@@ -1,6 +1,7 @@
 import type { AccountRow, BudgetRow, RecurringRow, SpacePeriodType, TxView, WeekStart } from '@/db/types';
 import type { TranslationKey } from '@/i18n';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, mainCatOf } from './categories';
+import type { RateBook } from './fx';
 import type { Period } from './periods';
 import { txSliceViews } from './txSlices';
 
@@ -76,6 +77,8 @@ export interface InsightInputs {
   today: string;
   /** the space's ledger currency — sums never mix in another one */
   currency: string;
+  /** the rates an amount of another currency reaches `currency` by; one without a rate is not counted */
+  book: RateBook;
   /** the space's first weekday + period shape — budget cycles depend on them (#369, #370) */
   space?: { weekStart?: WeekStart; periodType: SpacePeriodType; periodDay: number } | null;
 }

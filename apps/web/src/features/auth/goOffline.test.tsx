@@ -8,6 +8,7 @@ import type { MunniDB } from '@/db/schema';
 import { USER_TEST_DB, USER_TEST_SUB, renderAppAsUser } from '@/test/harness';
 import { useSession, identityKey } from '@/app/session';
 import { listOfflineProfiles } from './offlineProfiles';
+import { pendingConversion } from './goOfflineProgress';
 
 // the device's profile registry can refuse a write (storage full, or blocked by the browser)
 const registry = vi.hoisted(() => ({ refuses: false }));
@@ -125,6 +126,7 @@ describe('Go offline (user identity, scripted server)', () => {
         // an event goes with the space it was in; the kept space keeps its own
         expect(await db.eventInfos.get('ev-family')).toBeUndefined();
         expect((await db.eventInfos.get('ev-mine'))?.name).toBe('Own trip');
+        expect((await db.activities.toArray()).filter((a) => a.kind === 'goOffline').map((a) => a.spaceId)).toEqual(['s-user']);
       },
       { timeout: 5000 },
     );
@@ -179,30 +181,116 @@ describe('Go offline (user identity, scripted server)', () => {
     db.close();
   }, 20_000);
 
-  it('a conversion that cannot finish on this device changes nothing on the server and says so: still signed in, no profile left behind', async () => {
+  it('a device step that fails after the server confirmed stays where it was and finishes on try again', async () => {
     await seedPartnerAccount();
     const calls: string[] = [];
     registry.refuses = true;
     try {
-      const { fetchMock } = renderAppAsUser('/settings/go-offline', withPartnerFeed(calls));
-      const rounds = () => fetchMock.mock.calls.filter(([input]) => String(input).includes('/sync/heads')).length;
-
+      renderAppAsUser('/settings/go-offline', withPartnerFeed(calls));
       await screen.findByTestId('screen-go-offline');
       await screen.findByTestId('gooffline-keep-sh-1', {}, { timeout: 5000 });
       fireEvent.click(screen.getByTestId('gooffline-open-confirm'));
-      const before = rounds();
       fireEvent.click(await screen.findByTestId('gooffline-confirm', {}, { timeout: 5000 }));
 
+      expect(await screen.findByTestId('gooffline-step-device', {}, { timeout: 8000 })).toBeTruthy();
       await screen.findByTestId('gooffline-failed', {}, { timeout: 8000 });
-      expect(useSession.getState().identity?.kind).toBe('user');
-      expect(calls).not.toContain('delete-me');
+      expect(calls).toEqual(['delete-me']);
       expect(listOfflineProfiles()).toHaveLength(0);
-      expect((screen.getByTestId('gooffline-open-confirm') as HTMLButtonElement).disabled).toBe(false);
-      // still a member everywhere: sync goes on
-      await waitFor(() => expect(rounds()).toBeGreaterThan(before));
+      expect(pendingConversion({ kind: 'user', sub: USER_TEST_SUB })?.step).toBe('device');
     } finally {
       registry.refuses = false;
     }
+    fireEvent.click(screen.getByTestId('gooffline-retry'));
+    await waitFor(() => expect(useSession.getState().identity?.kind).toBe('offline'), { timeout: 8000 });
+    expect(calls).toEqual(['delete-me']);
+    expect(pendingConversion({ kind: 'user', sub: USER_TEST_SUB })).toBeNull();
+  }, 20_000);
+
+  it('without a connection nothing starts: the screen says so and offers to try again', async () => {
+    await seedStore();
+    const calls: string[] = [];
+    renderAppAsUser('/settings/go-offline', { spaces: [{ id: 's-user', name: 'Personal' }], api: api(calls) });
+    await screen.findByTestId('screen-go-offline');
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      fireEvent.click(screen.getByTestId('gooffline-open-confirm'));
+      fireEvent.click(await screen.findByTestId('gooffline-confirm', {}, { timeout: 5000 }));
+      expect(await screen.findByTestId('gooffline-no-connection', {}, { timeout: 8000 })).toBeTruthy();
+      expect(screen.getByTestId('gooffline-retry')).toBeTruthy();
+      expect(useSession.getState().identity?.kind).toBe('user');
+      expect(calls).not.toContain('delete-me');
+      expect(listOfflineProfiles()).toHaveLength(0);
+      expect(pendingConversion({ kind: 'user', sub: USER_TEST_SUB })).toBeNull();
+    } finally {
+      online.mockRestore();
+    }
+  }, 20_000);
+
+  it('a server that refuses the deletion leaves the account as it was and says so', async () => {
+    await seedStore();
+    const calls: string[] = [];
+    renderAppAsUser('/settings/go-offline', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: { ...api(calls), 'DELETE /me': () => new Response(null, { status: 500 }) },
+    });
+    await screen.findByTestId('screen-go-offline');
+    fireEvent.click(screen.getByTestId('gooffline-open-confirm'));
+    fireEvent.click(await screen.findByTestId('gooffline-confirm', {}, { timeout: 5000 }));
+
+    expect(await screen.findByTestId('gooffline-refused', {}, { timeout: 8000 })).toBeTruthy();
+    expect(useSession.getState().identity?.kind).toBe('user');
+    expect(listOfflineProfiles()).toHaveLength(0);
+    expect(pendingConversion({ kind: 'user', sub: USER_TEST_SUB })).toBeNull();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB(USER_TEST_DB);
+    expect((await db.accounts.get('feedacct-1'))?.source).toBe('connector');
+    expect((await db.spaces.get('sh-1'))?.name).toBe('Family');
+    db.close();
+  }, 20_000);
+
+  it('a deletion that got no answer is not counted: the step stays and is asked again', async () => {
+    await seedStore();
+    const calls: string[] = [];
+    renderAppAsUser('/settings/go-offline', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        ...api(calls),
+        'DELETE /me': () => {
+          throw new TypeError('Failed to fetch');
+        },
+      },
+    });
+    await screen.findByTestId('screen-go-offline');
+    fireEvent.click(screen.getByTestId('gooffline-open-confirm'));
+    fireEvent.click(await screen.findByTestId('gooffline-confirm', {}, { timeout: 5000 }));
+
+    expect(await screen.findByTestId('gooffline-unconfirmed', {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.getByTestId('gooffline-step-server')).toBeTruthy();
+    expect(useSession.getState().identity?.kind).toBe('user');
+    expect(listOfflineProfiles()).toHaveLength(0);
+    expect(pendingConversion({ kind: 'user', sub: USER_TEST_SUB })?.step).toBe('server');
+  }, 20_000);
+
+  it('a conversion interrupted after the server confirmed is finished at the next start', async () => {
+    await seedStore();
+    localStorage.setItem(
+      'munni_go_offline',
+      JSON.stringify({ sub: USER_TEST_SUB, storeKey: `user_${USER_TEST_SUB}`, step: 'device', dropSpaceIds: ['sh-1'], profileName: 'Mine' }),
+    );
+    const calls: string[] = [];
+    renderAppAsUser('/home', { spaces: [{ id: 's-user', name: 'Personal' }], api: api(calls) });
+
+    await waitFor(() => expect(useSession.getState().identity?.kind).toBe('offline'), { timeout: 8000 });
+    expect(calls).not.toContain('delete-me');
+    expect(listOfflineProfiles()[0]?.name).toBe('Mine');
+    expect(pendingConversion({ kind: 'user', sub: USER_TEST_SUB })).toBeNull();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB(USER_TEST_DB);
+    await waitFor(async () => {
+      expect((await db.accounts.get('feedacct-1'))?.source).toBe('manual');
+      expect(await db.spaces.get('sh-1')).toBeUndefined();
+    });
+    db.close();
   }, 20_000);
 
   it('the same login signing in again leaves the profile’s data alone: the fresh account gets a store of its own', async () => {

@@ -11,6 +11,7 @@ import {
   debtSetAside,
   eventSetAside,
   goalSetAside,
+  offerTargetCents,
   paceOffers,
   sameOffers,
   paceOf,
@@ -22,6 +23,7 @@ import {
   eventInPeriod,
   eventNetBefore,
   eventTargetCents,
+  eventsLeftOutBefore,
   familySpentCents,
   fillInOrder,
   goalTargetCents,
@@ -38,6 +40,7 @@ import {
   planId,
   planPoolAccounts,
   poolCents,
+  poolTotal,
   recommendSubjects,
   recurringTargetCents,
   sliceOwner,
@@ -56,8 +59,11 @@ import {
   canSkipPeriod,
 } from './planning';
 import type { PeriodLedger, SliceOwners, SubjectContext, SubjectView } from './planning';
-import { eventTotals } from './events';
+import { OWN_CURRENCY, eventTotals } from './events';
 import type { TxSliceView } from './txSlices';
+import { NO_RATES, datedBook } from '@/test/rateBooks';
+
+const LENS = { currency: 'EUR', book: NO_RATES };
 
 const space = { periodType: 'month' as const, periodDay: 1 };
 const period = { start: '2026-10-01', end: '2026-10-31' };
@@ -91,7 +97,7 @@ const account = (over: Partial<AccountRow>): AccountRow =>
 
 /** no source owns anything: every expense slice is category spending */
 const NO_OWNERS: SliceOwners = { recurringIds: new Set(), loanIds: new Set(), eventIds: new Set(), poolIds: new Set() };
-const ledgerOf = (txs: TxView[], over: Partial<SliceOwners> = {}, forPeriod = period): PeriodLedger => periodLedger(txs, forPeriod, { ...NO_OWNERS, ...over });
+const ledgerOf = (txs: TxView[], over: Partial<SliceOwners> = {}, forPeriod = period): PeriodLedger => periodLedger(txs, forPeriod, { ...NO_OWNERS, ...over }, LENS);
 
 const event = (over: Partial<EventRow>): EventRow => ({ id: 'ev', name: 'Trip', ...envelope, ...over }) as EventRow;
 
@@ -156,9 +162,33 @@ describe('the pool', () => {
       account({ id: 'old', type: 'checking', archived: 1, balanceCents: 99_00 }),
     ];
     expect(planPoolAccounts(accounts, null).map((a) => a.id)).toEqual(['c', 'cash', 'wallet']);
-    expect(poolCents(accounts, null)).toBe(525_00);
+    expect(poolCents(accounts, null, LENS)).toBe(525_00);
     // a picked list stands as picked — the wallet stays out of it unless ticked
-    expect(poolCents(accounts, { planPoolAccountIds: ['sav', 'c'] })).toBe(1500_00);
+    expect(poolCents(accounts, { planPoolAccountIds: ['sav', 'c'] }, LENS)).toBe(1500_00);
+  });
+
+  describe('in more than one currency', () => {
+    const eur = { currency: 'EUR', book: datedBook({ '2026-10-09': { USD: 1.25, JPY: 160, KWD: 0.33 } }) };
+    const euro = account({ id: 'c', balanceCents: 500_00 });
+
+    it('a dollar account in a euro plan counts at the newest rate, and the pool says it holds an estimate', () => {
+      const accounts = [euro, account({ id: 'usd', currency: 'USD', balanceCents: 125_00 })];
+      expect(poolTotal(accounts, null, eur)).toEqual({ cents: 600_00, estimated: true, notCounted: 0 });
+    });
+
+    it('without a rate the dollar account is left out and counted, never added as it stands', () => {
+      const accounts = [euro, account({ id: 'usd', currency: 'USD', balanceCents: 125_00 })];
+      expect(poolTotal(accounts, null, LENS)).toEqual({ cents: 500_00, estimated: false, notCounted: 1 });
+    });
+
+    it('yen and dinar beside euro, each read in its own minor units', () => {
+      const accounts = [euro, account({ id: 'yen', currency: 'JPY', balanceCents: 16_000 }), account({ id: 'kwd', currency: 'KWD', balanceCents: 33_000 })];
+      expect(poolTotal(accounts, null, eur)).toEqual({ cents: 700_00, estimated: true, notCounted: 0 });
+    });
+
+    it('a pool all in euro reads as before: nothing estimated, nothing left out', () => {
+      expect(poolTotal([euro, account({ id: 'cash', type: 'cash', balanceCents: 20_00 })], null, eur)).toEqual({ cents: 520_00, estimated: false, notCounted: 0 });
+    });
   });
 });
 
@@ -254,7 +284,7 @@ describe('realization: one owner per slice (#557)', () => {
     expect(ledger.byDebt.get('loan')).toBe(500);
     expect(ledger.byEvent.get('ev')).toBe(2500);
     expect(ledger.byEvent.get('ev2')).toBe(0);
-    expect(eventNetBefore([tx({ id: 'a', amountCents: -700, eventId: 'ev', date: '2026-09-20' }), ...txs], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) })).toBe(700);
+    expect(eventNetBefore([tx({ id: 'a', amountCents: -700, eventId: 'ev', date: '2026-09-20' }), ...txs], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) }, LENS)).toEqual({ cents: 700, estimated: false });
   });
 
   it('what was paid back and settled is no event spending: the plan reads an event as the event’s own screen does (#493)', () => {
@@ -263,15 +293,104 @@ describe('realization: one owner per slice (#557)', () => {
     const dinner = tx({ id: 'd', amountCents: -100_00, catId: 'sub_food_a', eventId: 'ev', cats: [{ catId: 'sub_food_a', amountCents: 40_00 }, { catId: 'reimbursed', amountCents: 60_00 }] });
     const settledEarlier = tx({ id: 'b', date: '2026-09-20', amountCents: -50_00, catId: 'sub_food_a', eventId: 'ev', cats: [{ catId: 'reimbursed', amountCents: 50_00 }] });
     expect(sliceOwner(slice({ eventId: 'ev', catId: 'reimbursed' }), owners)).toBeNull();
-    expect(periodLedger([dinner], period, eventOwners).byEvent.get('ev')).toBe(40_00);
-    expect(eventNetBefore([dinner, settledEarlier], 'ev', period.start, eventOwners)).toBe(0);
-    expect(eventTotals([dinner], 'ev').netCents).toBe(40_00);
+    expect(periodLedger([dinner], period, eventOwners, LENS).byEvent.get('ev')).toBe(40_00);
+    expect(eventNetBefore([dinner, settledEarlier], 'ev', period.start, eventOwners, LENS)).toEqual({ cents: 0, estimated: false });
+    expect(eventTotals([dinner], 'ev', OWN_CURRENCY).netCents).toBe(40_00);
+  });
+
+  describe('payments in more than one currency', () => {
+    const book = datedBook({ '2026-10-01': { USD: 1.25 }, '2026-10-20': { USD: 1 } });
+    const eur = { currency: 'EUR', book };
+    const lunch = tx({ id: 'e', catId: 'sub_food_a', amountCents: -20_00 });
+    // at the fixing of its own day, not the newest: 125 dollars are 100 euro
+    const dinner = tx({ id: 'u', catId: 'sub_food_a', currency: 'USD', amountCents: -125_00, date: '2026-10-10' });
+
+    it('a dollar payment counts converted at its own date, and its owner’s figure says it holds an estimate', () => {
+      const ledger = periodLedger([lunch, dinner], period, NO_OWNERS, eur);
+      expect(ledger.byCategory.get('sub_food_a')).toBe(120_00);
+      expect(ledger.estimated.has('category:sub_food_a')).toBe(true);
+      expect(ledger.notCounted).toBe(0);
+    });
+
+    it('without a rate the dollar payment is left out of every figure and counted', () => {
+      const ledger = periodLedger([lunch, dinner, tx({ id: 'u2', currency: 'USD', amountCents: -10_00, recurringId: 'rec' })], period, { ...NO_OWNERS, recurringIds: new Set(['rec']) }, LENS);
+      expect(ledger.byCategory.get('sub_food_a')).toBe(20_00);
+      expect(ledger.byRecurring.get('rec')).toBeUndefined();
+      expect(ledger.estimated.size).toBe(0);
+      expect(ledger.notCounted).toBe(2);
+      expect(eventNetBefore([tx({ id: 'x', currency: 'USD', amountCents: -10_00, eventId: 'ev', date: '2026-09-20' })], 'ev', period.start, { ...NO_OWNERS, eventIds: new Set(['ev']) }, LENS)).toEqual({ cents: 0, estimated: false });
+    });
+
+    it('what a planned event cost before says when it holds an earlier payment converted from another currency', () => {
+      const eventOwners = { ...NO_OWNERS, eventIds: new Set(['ev']) };
+      const rated = { currency: 'EUR', book: datedBook({ '2026-09-01': { USD: 1.25 } }) };
+      const earlier = [tx({ id: 'x', currency: 'USD', amountCents: -10_00, eventId: 'ev', date: '2026-09-20' }), tx({ id: 'y', amountCents: -5_00, eventId: 'ev', date: '2026-09-21' })];
+      expect(eventNetBefore(earlier, 'ev', period.start, eventOwners, rated)).toEqual({ cents: 13_00, estimated: true });
+      expect(eventNetBefore(earlier.slice(1), 'ev', period.start, eventOwners, rated)).toEqual({ cents: 5_00, estimated: false });
+    });
+
+    it('an earlier payment on a planned event that has no rate is counted too, once a payment', () => {
+      const eventOwners = { ...NO_OWNERS, eventIds: new Set(['ev', 'ev2']) };
+      const dollars = (id: string, over: Partial<TxView> = {}) => tx({ id, currency: 'USD', amountCents: -10_00, eventId: 'ev', date: '2026-09-20', ...over });
+      const txs = [dollars('x'), dollars('other', { eventId: 'ev2' }), dollars('now', { date: '2026-10-05' }), tx({ id: 'eur', amountCents: -5_00, eventId: 'ev', date: '2026-09-21' })];
+      expect(eventsLeftOutBefore(txs, new Set(['ev']), period.start, eventOwners, LENS)).toBe(1);
+      expect(eventsLeftOutBefore(txs, new Set(['ev', 'ev2']), period.start, eventOwners, LENS)).toBe(2);
+      expect(eventsLeftOutBefore(txs, new Set(['ev']), period.start, eventOwners, { currency: 'EUR', book: datedBook({ '2026-09-01': { USD: 1.25 } }) })).toBe(0);
+      expect(eventsLeftOutBefore(txs, new Set(), period.start, eventOwners, LENS)).toBe(0);
+    });
+
+    it('a ledger all in euro holds nothing estimated and leaves nothing out', () => {
+      const ledger = periodLedger([lunch], period, NO_OWNERS, eur);
+      expect(ledger.byCategory.get('sub_food_a')).toBe(20_00);
+      expect(ledger.estimated.size).toBe(0);
+      expect(ledger.notCounted).toBe(0);
+    });
   });
 });
 
 describe('targets', () => {
   const budget = (every: BudgetRow['every'], amountCents: number): BudgetRow =>
     ({ id: 'b', name: 'B', amountCents, every, anchor: '2026-01-05', catIds: ['fun'], active: 1, ...envelope }) as BudgetRow;
+
+  describe('kept in another currency', () => {
+    const eur = { currency: 'EUR', book: datedBook({ '2026-10-09': { USD: 1.25, JPY: 160 } }) };
+    const streaming = { active: 1 as const, amountCents: 12_50, currency: 'USD', every: 'month' as const, dueDay: 25 };
+
+    it('a dollar subscription is set aside in a euro plan at the newest rate, and says it is worked out', () => {
+      expect(recurringSetAside(streaming, space, period, 0, eur)).toMatchObject({ amountCents: 10_00, estimated: true });
+      expect(recurringTargetCents(streaming, space, period, 0, eur)).toBe(10_00);
+      // a yen cost in its own minor units: 1,600 yen is ten euro
+      expect(recurringTargetCents({ ...streaming, amountCents: 1600, currency: 'JPY' }, space, period, 0, eur)).toBe(10_00);
+    });
+
+    it('without a rate nothing is set aside as if it were euro: there is no target', () => {
+      expect(recurringSetAside(streaming, space, period, 0, LENS)).toBeNull();
+      expect(recurringTargetCents(streaming, space, period, 0, LENS)).toBeNull();
+      expect(debtTargetCents({ paymentCents: 125_00, currency: 'USD', paymentEvery: 'month', paymentDay: 10 }, space, period, 0, LENS)).toBeNull();
+    });
+
+    it('a dollar loan payment is set aside in euro', () => {
+      const loan = { paymentCents: 125_00, currency: 'USD', paymentEvery: 'month' as const, paymentEveryN: 1, paymentDay: 10 };
+      expect(debtSetAside(loan, space, period, 0, eur)).toMatchObject({ amountCents: 100_00, estimated: true });
+      expect(debtTargetCents(loan, space, period, 0, eur)).toBe(100_00);
+    });
+
+    it('an event whose estimate is in dollars is set aside in euro; without a rate there is no target, never the dollar figure', () => {
+      const trip = { from: '2026-10-20', to: '2026-10-25', budgetCents: 500_00, budgetCurrency: 'USD' };
+      expect(eventSetAside(trip, null, space, period, 0, 0, eur)).toMatchObject({ amountCents: 400_00, estimated: true });
+      expect(eventTargetCents(trip, null, { space, period, lens: eur }, 0, 100_00)).toBe(300_00);
+      expect(eventSetAside(trip, null, space, period, 0, 0, LENS)).toBeNull();
+      expect(eventTargetCents(trip, null, { space, period, lens: LENS }, 0, 0)).toBeNull();
+      // the person's own total is the plan's money already: no rate is needed
+      expect(eventTargetCents(trip, 350_00, { space, period, lens: LENS }, 0, 0)).toBe(350_00);
+    });
+
+    it('costs in the plan’s own currency are set aside as before, with nothing marked as worked out', () => {
+      const rent = { active: 1 as const, amountCents: 900_00, currency: 'EUR', every: 'month' as const, dueDay: 25 };
+      expect(recurringSetAside(rent, space, period, 0, eur)).not.toHaveProperty('estimated');
+      expect(recurringTargetCents(rent, space, period, 0, eur)).toBe(900_00);
+    });
+  });
 
   it('scales a budget to the plan’s period: a weekly budget on a monthly plan is the weeks that start inside it; a monthly budget on a weekly plan a week’s share', () => {
     const weekly = budgetTargetCents(budget('week', 50_00), period);
@@ -284,6 +403,30 @@ describe('targets', () => {
     expect(budgetTargetCents(budget('period', 120_00), period)).toEqual({ cents: 120_00, cycles: 1 });
   });
 
+  it('a monthly budget on a monthly plan is its whole amount, however long the month is', () => {
+    const months = [
+      { start: '2026-04-01', end: '2026-04-30' },
+      { start: '2026-02-01', end: '2026-02-28' },
+      { start: '2028-02-01', end: '2028-02-29' },
+      { start: '2026-03-01', end: '2026-03-31' },
+      { start: '2026-12-25', end: '2027-01-24' },
+      { start: '2027-02-25', end: '2027-03-24' },
+    ];
+    for (const month of months) expect(budgetTargetCents(budget('month', 300_00), month)).toEqual({ cents: 300_00, cycles: 1 });
+    expect(budgetTargetCents(budget('month', 0), months[0]).cents).toBe(0);
+    expect(budgetTargetCents(budget('month', 9_999_999_99), months[1]).cents).toBe(9_999_999_99);
+  });
+
+  it('a period shorter than the budget’s cycle takes its share, and one as long holds it whole', () => {
+    const week = { start: '2026-10-05', end: '2026-10-11' };
+    const fortnight = { start: '2026-10-05', end: '2026-10-18' };
+    expect(budgetTargetCents(budget('2weeks', 100_00), week)).toEqual({ cents: 50_00, cycles: 1 });
+    expect(budgetTargetCents(budget('week', 50_00), week)).toEqual({ cents: 50_00, cycles: 1 });
+    expect(budgetTargetCents(budget('2weeks', 100_00), fortnight)).toEqual({ cents: 100_00, cycles: 1 });
+    expect(budgetTargetCents(budget('month', 300_00), fortnight).cents).toBe(Math.round((300_00 * 14) / 30.44));
+    expect(budgetTargetCents(budget('week', 50_00), fortnight)).toEqual({ cents: 100_00, cycles: 2 });
+  });
+
   it('spreads an amount due later over the periods left, what was set aside taken off', () => {
     expect(spreadTargetCents(1200_00, 0, 4)).toBe(300_00);
     expect(spreadTargetCents(1200_00, 900_00, 1)).toBe(300_00);
@@ -292,15 +435,15 @@ describe('targets', () => {
 
   it('a yearly bill five periods out wants a fifth now; a monthly one all of it; a loan payment follows its due day', () => {
     const insurance = { active: 1 as const, amountCents: 1200_00, every: 'year' as const, dueDay: 15, dueMonth: 2 };
-    expect(recurringTargetCents(insurance, space, period, 0)).toBe(240_00);
+    expect(recurringTargetCents(insurance, space, period, 0, LENS)).toBe(240_00);
     const rent = { active: 1 as const, amountCents: 900_00, every: 'month' as const, dueDay: 25 };
-    expect(recurringTargetCents(rent, space, period, 0)).toBe(900_00);
-    expect(debtTargetCents({ paymentCents: 250_00, paymentEvery: 'month', paymentDay: 10 }, space, period, 0)).toBe(250_00);
-    expect(debtTargetCents({ paymentCents: 0 }, space, period, 0)).toBe(0);
+    expect(recurringTargetCents(rent, space, period, 0, LENS)).toBe(900_00);
+    expect(debtTargetCents({ paymentCents: 250_00, paymentEvery: 'month', paymentDay: 10 }, space, period, 0, LENS)).toBe(250_00);
+    expect(debtTargetCents({ paymentCents: 0 }, space, period, 0, LENS)).toBe(0);
     // a weekly cost falls due four Mondays in October: every one of them is the target
     const weekly = { active: 1 as const, amountCents: 15_00, every: 'week' as const, dueDay: 1, since: '2026-09-07' };
-    expect(recurringTargetCents(weekly, space, period, 0)).toBe(60_00);
-    expect(recurringTargetCents(weekly, space, period, 20_00)).toBe(40_00);
+    expect(recurringTargetCents(weekly, space, period, 0, LENS)).toBe(60_00);
+    expect(recurringTargetCents(weekly, space, period, 20_00, LENS)).toBe(40_00);
   });
 
   // #692 (the user's own example): €1,000 once a year in a monthly plan; four periods went by, this is the fifth of twelve
@@ -309,50 +452,55 @@ describe('targets', () => {
   const may = { start: '2027-05-01', end: '2027-05-31' };
 
   it('a cost’s cycle runs from the period after its last payment to the one it is due in', () => {
-    expect(costCycle(yearly, space, period)).toEqual({ periods: 12, periodNo: 5, periodsLeft: 8, evenCents: 83_33 });
-    expect(costCycle(yearly, space, may)).toMatchObject({ periodNo: 12, periodsLeft: 1 });
+    expect(costCycle(yearly, space, period, LENS)).toEqual({ periods: 12, periodNo: 5, periodsLeft: 8, evenCents: 83_33 });
+    expect(costCycle(yearly, space, may, LENS)).toMatchObject({ periodNo: 12, periodsLeft: 1 });
     // the period type the user's own space has: the 21st to the 20th
     const from21 = { periodType: 'month' as const, periodDay: 21 };
-    expect(costCycle({ ...yearly, dueMonth: 6, dueDay: 10 }, from21, { start: '2026-11-21', end: '2026-12-20' })).toMatchObject({ periods: 12, periodNo: 6, periodsLeft: 7 });
-    expect(costCycle({ ...yearly, active: 0 }, space, period)).toBeNull();
+    expect(costCycle({ ...yearly, dueMonth: 6, dueDay: 10 }, from21, { start: '2026-11-21', end: '2026-12-20' }, LENS)).toMatchObject({ periods: 12, periodNo: 6, periodsLeft: 7 });
+    expect(costCycle({ ...yearly, active: 0 }, space, period, LENS)).toBeNull();
   });
 
   it('spread: what is still to save over the periods left — nothing set aside yet, or some', () => {
-    expect(recurringTargetCents(yearly, space, period, 0)).toBe(125_00);
-    expect(recurringTargetCents(yearly, space, period, 300_00)).toBe(87_50);
+    expect(recurringTargetCents(yearly, space, period, 0, LENS)).toBe(125_00);
+    expect(recurringTargetCents(yearly, space, period, 300_00, LENS)).toBe(87_50);
   });
 
   it('catch up: everything the periods so far would have set aside, then one even share a period', () => {
-    expect(recurringTargetCents(yearly, space, period, 0, 'catchUp')).toBe(416_67);
-    expect(recurringTargetCents(yearly, space, november, 416_67, 'catchUp')).toBe(83_33);
+    expect(recurringTargetCents(yearly, space, period, 0, LENS, 'catchUp')).toBe(416_67);
+    expect(recurringTargetCents(yearly, space, november, 416_67, LENS, 'catchUp')).toBe(83_33);
     // some of it was set aside already: only the distance to the even schedule is asked
-    expect(recurringTargetCents(yearly, space, period, 300_00, 'catchUp')).toBe(116_67);
+    expect(recurringTargetCents(yearly, space, period, 300_00, LENS, 'catchUp')).toBe(116_67);
     // ahead of the schedule asks for nothing, and the period it is due in for all that is missing
-    expect(recurringTargetCents(yearly, space, period, 600_00, 'catchUp')).toBe(0);
-    expect(recurringTargetCents(yearly, space, may, 916_67, 'catchUp')).toBe(83_33);
+    expect(recurringTargetCents(yearly, space, period, 600_00, LENS, 'catchUp')).toBe(0);
+    expect(recurringTargetCents(yearly, space, may, 916_67, LENS, 'catchUp')).toBe(83_33);
     // the way is the plan's: it is read from the subject, and absent it spreads
     expect(paceOf({ pace: 'catchUp' })).toBe('catchUp');
     expect(paceOf({})).toBe('spread');
-    expect(recurringTargetCents(yearly, space, period, 0)).toBe(125_00);
+    expect(recurringTargetCents(yearly, space, period, 0, LENS)).toBe(125_00);
   });
 
   it('the two ways side by side — and no choice where all of it is due now or every period', () => {
-    const aside = recurringSetAside(yearly, space, period, 300_00);
+    const aside = recurringSetAside(yearly, space, period, 300_00, LENS);
     expect(aside).toEqual({ amountCents: 1000_00, heldCents: 300_00, due: '2027-05-20', cycle: { periods: 12, periodNo: 5, periodsLeft: 8, evenCents: 83_33 } });
     expect(paceOffers(aside)).toEqual([
       { pace: 'spread', nowCents: 87_50, laterCents: 87_50 },
       { pace: 'catchUp', nowCents: 116_67, laterCents: 83_33 },
     ]);
-    expect(paceOffers(recurringSetAside(yearly, space, may, 0))).toBeNull();
-    expect(paceOffers(recurringSetAside({ active: 1 as const, amountCents: 900_00, every: 'month' as const, dueDay: 25 }, space, period, 0))).toBeNull();
+    expect(paceOffers(recurringSetAside(yearly, space, may, 0, LENS))).toBeNull();
+    expect(paceOffers(recurringSetAside({ active: 1 as const, amountCents: 900_00, every: 'month' as const, dueDay: 25 }, space, period, 0, LENS))).toBeNull();
     expect(paceOffers(null)).toBeNull();
+  });
+
+  it('a target on the other way is the share of that way plus what earlier periods carried in', () => {
+    expect(offerTargetCents({ carriedCents: 40_00 }, { nowCents: 116_67 })).toBe(156_67);
+    expect(offerTargetCents({ carriedCents: 0 }, { nowCents: 87_50 })).toBe(87_50);
   });
 
   it('#692 (user 2026-11-27): on pace the two ways ask for the same, and that is no choice', () => {
     // behind: catching up asks for more now
-    expect(sameOffers(paceOffers(recurringSetAside(yearly, space, period, 300_00))!)).toBe(false);
+    expect(sameOffers(paceOffers(recurringSetAside(yearly, space, period, 300_00, LENS))!)).toBe(false);
     // four of twelve shares are held as the fifth period begins: both ways are one share now and after
-    const onPace = paceOffers(recurringSetAside(yearly, space, period, 333_34))!;
+    const onPace = paceOffers(recurringSetAside(yearly, space, period, 333_34, LENS))!;
     expect(onPace.map((offer) => [offer.nowCents, offer.laterCents])).toEqual([[83_33, 83_33], [83_33, 83_33]]);
     expect(sameOffers(onPace)).toBe(true);
     // a cent apart is the two roundings; two cents is a difference
@@ -364,22 +512,22 @@ describe('targets', () => {
   it('#692: a loan payment that is not due every period is set aside the same two ways, and keeps what is set aside', () => {
     // €300 every three months on the 10th: January, April, July, October — September is the second of three periods
     const quarterly = { paymentCents: 300_00, paymentEvery: 'month' as const, paymentEveryN: 3, paymentDay: 10 };
-    const due = debtSetAside(quarterly, space, period, 0);
+    const due = debtSetAside(quarterly, space, period, 0, LENS);
     expect(due?.cycle.periodsLeft).toBeGreaterThanOrEqual(1);
     const cycle = due!.cycle;
     expect(cycle.periods).toBe(3);
-    expect(debtTargetCents(quarterly, space, period, 0)).toBe(Math.round(300_00 / cycle.periodsLeft));
-    expect(debtTargetCents(quarterly, space, period, 0, 'catchUp')).toBe(Math.round((300_00 * cycle.periodNo) / 3));
+    expect(debtTargetCents(quarterly, space, period, 0, LENS)).toBe(Math.round(300_00 / cycle.periodsLeft));
+    expect(debtTargetCents(quarterly, space, period, 0, LENS, 'catchUp')).toBe(Math.round((300_00 * cycle.periodNo) / 3));
     expect(debtDueLater(quarterly, period)).toBe(cycle.periodsLeft > 1);
     // a monthly payment is due inside every period: nothing to choose, nothing kept
     const monthly = { paymentCents: 200_00, paymentEvery: 'month' as const, paymentEveryN: 1, paymentDay: 10 };
-    expect(paceOffers(debtSetAside(monthly, space, period, 0))).toBeNull();
+    expect(paceOffers(debtSetAside(monthly, space, period, 0, LENS))).toBeNull();
     expect(debtDueLater(monthly, period)).toBe(false);
-    expect(debtTargetCents(monthly, space, period, 0, 'catchUp')).toBe(200_00);
+    expect(debtTargetCents(monthly, space, period, 0, LENS, 'catchUp')).toBe(200_00);
     // no payment, or no day it is due on: nothing to save toward
-    expect(debtSetAside({ paymentCents: 0, paymentEvery: 'month', paymentEveryN: 1, paymentDay: 10 }, space, period, 0)).toBeNull();
-    expect(debtSetAside({ paymentCents: 100_00, paymentEvery: 'month', paymentEveryN: 1 }, space, period, 0)).toBeNull();
-    expect(debtTargetCents({ paymentCents: 100_00, paymentEvery: 'month', paymentEveryN: 1 }, space, period, 0)).toBe(100_00);
+    expect(debtSetAside({ paymentCents: 0, paymentEvery: 'month', paymentEveryN: 1, paymentDay: 10 }, space, period, 0, LENS)).toBeNull();
+    expect(debtSetAside({ paymentCents: 100_00, paymentEvery: 'month', paymentEveryN: 1 }, space, period, 0, LENS)).toBeNull();
+    expect(debtTargetCents({ paymentCents: 100_00, paymentEvery: 'month', paymentEveryN: 1 }, space, period, 0, LENS)).toBe(100_00);
   });
 
   it('#692: a goal and an event count their periods from the one they were made in', () => {
@@ -389,7 +537,7 @@ describe('targets', () => {
     const goal = { targetCents: 1200_00, targetDate: may.end, fieldVersions: made(yearBefore) };
     const aside = goalSetAside(goal, 0, space, period)!;
     expect(aside.roundUp).toBe(true);
-    expect(aside.cycle.periodsLeft).toBe(costCycle(yearly, space, period)!.periodsLeft);
+    expect(aside.cycle.periodsLeft).toBe(costCycle(yearly, space, period, LENS)!.periodsLeft);
     expect(aside.cycle.periods).toBeGreaterThanOrEqual(aside.cycle.periodsLeft);
     expect(paceShareCents(aside, 'spread')).toBe(Math.ceil(1200_00 / aside.cycle.periodsLeft));
     expect(paceShareCents(aside, 'catchUp')).toBe(Math.round((1200_00 * aside.cycle.periodNo) / aside.cycle.periods));
@@ -403,11 +551,11 @@ describe('targets', () => {
     expect(goalSetAside({ targetCents: 1200_00, targetDate: null }, 0, space, period)).toBeNull();
 
     const trip = { from: may.start, to: may.end, budgetCents: 800_00, fieldVersions: made(yearBefore) };
-    const event = eventSetAside(trip, null, space, period, 100_00, 50_00)!;
+    const event = eventSetAside(trip, null, space, period, 100_00, 50_00, LENS)!;
     expect(event).toMatchObject({ amountCents: 750_00, heldCents: 100_00, due: may.start });
-    expect(eventSetAside(trip, 400_00, space, period, 0, 0)?.amountCents).toBe(400_00);
-    expect(eventSetAside({ budgetCents: 800_00 }, null, space, period, 0, 0)).toBeNull();
-    expect(eventSetAside({ from: may.start }, null, space, period, 0, 0)).toBeNull();
+    expect(eventSetAside(trip, 400_00, space, period, 0, 0, LENS)?.amountCents).toBe(400_00);
+    expect(eventSetAside({ budgetCents: 800_00 }, null, space, period, 0, 0, LENS)).toBeNull();
+    expect(eventSetAside({ from: may.start }, null, space, period, 0, 0, LENS)).toBeNull();
   });
 
   it('spending outside every subject gathers under its main, subs broken out, locked families left alone', () => {
@@ -494,6 +642,16 @@ describe('targets', () => {
       const november = { start: '2026-11-01', end: '2026-11-30' };
       expect(unplannedSources([], sources, ledgerOf([], {}, november), november)).toEqual([]);
     });
+
+    it('a row whose spending holds a payment converted from another currency says so; rows all in euro say nothing', () => {
+      const book = datedBook({ '2026-10-01': { USD: 1.25 } });
+      const owners = { ...NO_OWNERS, recurringIds: new Set(['rec1', 'rec2']), loanIds: new Set(['loan']), eventIds: new Set(['ev1']) };
+      const dollars = [...txs, tx({ id: 'u2', date: '2026-10-04', currency: 'USD', amountCents: -12_50, catId: 'groceries' }), tx({ id: 'n3', currency: 'USD', amountCents: -12_50, recurringId: 'rec1' })];
+      const rows = unplannedRows([], sources, periodLedger(dollars, period, owners, { currency: 'EUR', book }), period, new Set(), flat);
+      expect(rows.filter((r) => r.estimated).map(unplannedKey)).toEqual(['recurring:rec1', 'category:consumption']);
+      expect(rows.find((r) => r.kind === 'category')?.cents).toBe(50_00);
+      expect(unplannedRows([], sources, ledger, period, new Set(), flat).some((r) => 'estimated' in r)).toBe(false);
+    });
   });
 
   it('a goal spreads what is left over the periods before its date; an undated goal has no target', () => {
@@ -505,12 +663,12 @@ describe('targets', () => {
   it('an event spreads its estimate — or the person’s own total — over the periods until it starts, what it cost and what was set aside taken off (#504)', () => {
     // a trip in January, estimated at €1,200: four periods from October → a quarter now
     const trip = { from: '2027-01-10', to: '2027-01-20', budgetCents: 1200_00 };
-    expect(eventTargetCents(trip, null, space, period, 0, 0)).toBe(300_00);
-    expect(eventTargetCents(trip, 800_00, space, period, 0, 0)).toBe(200_00);
-    expect(eventTargetCents(trip, null, space, period, 200_00, 200_00)).toBe(200_00);
-    expect(eventTargetCents({ from: '2026-09-25', to: '2026-10-05', budgetCents: 500_00 }, null, space, period, 0, 100_00)).toBe(400_00);
-    expect(eventTargetCents({ budgetCents: 500_00 }, null, space, period, 0, 0)).toBe(500_00);
-    expect(eventTargetCents({ from: '2027-01-10' }, undefined, space, period, 0, 0)).toBeNull();
+    expect(eventTargetCents(trip, null, { space, period, lens: LENS }, 0, 0)).toBe(300_00);
+    expect(eventTargetCents(trip, 800_00, { space, period, lens: LENS }, 0, 0)).toBe(200_00);
+    expect(eventTargetCents(trip, null, { space, period, lens: LENS }, 200_00, 200_00)).toBe(200_00);
+    expect(eventTargetCents({ from: '2026-09-25', to: '2026-10-05', budgetCents: 500_00 }, null, { space, period, lens: LENS }, 0, 100_00)).toBe(400_00);
+    expect(eventTargetCents({ budgetCents: 500_00 }, null, { space, period, lens: LENS }, 0, 0)).toBe(500_00);
+    expect(eventTargetCents({ from: '2027-01-10' }, undefined, { space, period, lens: LENS }, 0, 0)).toBeNull();
   });
 
   it('an event belongs to the periods it reaches, not after (the ticket’s example: Jun 15 – Jul 12 on periods starting the 21st)', () => {
@@ -550,6 +708,7 @@ describe('status', () => {
 describe('the subject view', () => {
   const ctx = (over: Partial<SubjectContext> = {}): SubjectContext => ({
     space,
+    lens: LENS,
     period,
     ledger: ledgerOf([]),
     catalog,
@@ -560,7 +719,7 @@ describe('the subject view', () => {
     goalsById: new Map(),
     contributions: [],
     poolIds: new Set(),
-    eventSpentBefore: () => 0,
+    eventSpentBefore: () => ({ cents: 0, estimated: false }),
     carriedBySource: new Map(),
     budgetOpts: {},
     ...over,
@@ -604,6 +763,77 @@ describe('the subject view', () => {
     const family = account({ id: 'fam', type: 'loan', paymentCents: 0, balanceCents: -1000_00 });
     const view = subjectView(subject({ segment: 'debts', sourceId: 'fam', fundedCents: 50_00 }), ctx({ loansById: new Map([['fam', family]]) }));
     expect(view).toMatchObject({ targetCents: null, fundedCents: 50_00, status: 'funded', inPool: false });
+  });
+
+  describe('a loan in dollars funded from a euro plan', () => {
+    const eur = { currency: 'EUR', book: datedBook({ '2026-10-09': { USD: 1.25 } }) };
+    // 250 dollars still owed (200 euro), 125 dollars a month (100 euro)
+    const loan = account({ id: 'usdLoan', type: 'loan', currency: 'USD', balanceCents: -250_00, paymentCents: 125_00, paymentEvery: 'month', paymentEveryN: 1, paymentDay: 10 });
+    const ahead = { start: '2026-11-01', end: '2026-11-30' };
+    const loans = new Map([['usdLoan', loan]]);
+
+    it('ahead, what is still owed is weighed in euro against what the plan set aside before — never the dollar figure as it stands', () => {
+      const view = subjectView(
+        subject({ segment: 'debts', sourceId: 'usdLoan' }),
+        ctx({ lens: eur, period: ahead, loansById: loans, ahead: true, debtFundedBefore: () => 150_00 }),
+      );
+      // 200 euro owed less 150 euro held before leaves 50 euro; the dollar figures would have asked for 100
+      expect(view.targetCents).toBe(50_00);
+      expect(view.targetEstimated).toBe(true);
+      expect(view.noRate).toBeNull();
+      const settled = subjectView(subject({ segment: 'debts', sourceId: 'usdLoan' }), ctx({ lens: eur, period: ahead, loansById: loans, ahead: true, debtFundedBefore: () => 200_00 }));
+      expect(settled.status).toBe('settled');
+    });
+
+    it('without a rate nothing is compared: no target, never settled, and the payment is named in its own currency', () => {
+      const view = subjectView(
+        subject({ segment: 'debts', sourceId: 'usdLoan', fundedCents: 30_00 }),
+        ctx({ period: ahead, loansById: loans, ahead: true, debtFundedBefore: () => 250_00 }),
+      );
+      expect(view).toMatchObject({ targetCents: null, fundedCents: 30_00, status: 'funded', settledAhead: false, targetEstimated: false });
+      expect(view.noRate).toEqual({ cents: 125_00, currency: 'USD' });
+    });
+
+    it('a dollar recurring cost without a rate is named the same way', () => {
+      const cost = { id: 'tv', name: 'TV', kind: 'fixed', amountCents: 12_50, currency: 'USD', every: 'month', dueDay: 25, active: 1, ...envelope } as RecurringRow;
+      const view = subjectView(subject({ segment: 'recurring', sourceId: 'tv' }), ctx({ recurringsById: new Map([['tv', cost]]) }));
+      expect(view).toMatchObject({ targetCents: null, status: 'neutral', noRate: { cents: 12_50, currency: 'USD' } });
+    });
+
+    it('an event subject whose estimate has no rate names it in its own currency and asks nothing; one with a rate reads ≈', () => {
+      const trip = event({ id: 'ev', from: '2026-10-20', budgetCents: 500_00, budgetCurrency: 'USD' });
+      const events = new Map([['ev', trip]]);
+      const unrated = subjectView(subject({ segment: 'events', sourceId: 'ev', fundedCents: 20_00 }), ctx({ eventsById: events }));
+      expect(unrated).toMatchObject({ targetCents: null, status: 'funded', noRate: { cents: 500_00, currency: 'USD' }, targetEstimated: false });
+      const rated = subjectView(subject({ segment: 'events', sourceId: 'ev' }), ctx({ lens: eur, eventsById: events }));
+      expect(rated).toMatchObject({ targetCents: 400_00, targetEstimated: true, noRate: null });
+      // what it cost before in dollars comes off the estimate in euro: the target holds a converted amount
+      const spentBefore = (estimated: boolean) => () => ({ cents: 138_25, estimated });
+      const euros = new Map([['ev', event({ id: 'ev', from: '2026-10-20', budgetCents: 600_00, budgetCurrency: 'EUR' })]]);
+      expect(subjectView(subject({ segment: 'events', sourceId: 'ev' }), ctx({ lens: eur, eventsById: euros, eventSpentBefore: spentBefore(true) }))).toMatchObject({ targetCents: 461_75, targetEstimated: true });
+      expect(subjectView(subject({ segment: 'events', sourceId: 'ev' }), ctx({ lens: eur, eventsById: euros, eventSpentBefore: spentBefore(false) }))).toMatchObject({ targetCents: 461_75, targetEstimated: false });
+      // the person's own total needs no rate
+      expect(subjectView(subject({ segment: 'events', sourceId: 'ev', targetCents: 300_00 }), ctx({ eventsById: events }))).toMatchObject({ targetCents: 300_00, noRate: null });
+    });
+
+    it('what a subject spent says when it holds a payment converted from another currency', () => {
+      const book = datedBook({ '2026-10-01': { USD: 1.25 } });
+      const owners = { ...NO_OWNERS, recurringIds: new Set(['tv']) };
+      const paid = [tx({ id: 'p1', currency: 'USD', amountCents: -12_50, recurringId: 'tv' }), tx({ id: 'p2', currency: 'USD', amountCents: -25_00, catId: 'sub_food_a' })];
+      const ledger = periodLedger(paid, period, owners, { currency: 'EUR', book });
+      const cost = { id: 'tv', name: 'TV', kind: 'fixed', amountCents: 10_00, every: 'month', dueDay: 25, active: 1, ...envelope } as RecurringRow;
+      const c = ctx({ lens: { currency: 'EUR', book }, ledger, recurringsById: new Map([['tv', cost]]) });
+      expect(subjectView(subject({ segment: 'recurring', sourceId: 'tv' }), c)).toMatchObject({ realizedCents: 10_00, realizedEstimated: true });
+      expect(subjectView(subject({ catIds: ['food'] }), c)).toMatchObject({ realizedCents: 20_00, realizedEstimated: true });
+      // spending in euro only: nothing to mark
+      expect(subjectView(subject({ catIds: ['food'] }), ctx({ ledger: ledgerOf([tx({ catId: 'sub_food_a' })]) })).realizedEstimated).toBe(false);
+    });
+
+    it('a euro loan reads as before: nothing worked out, nothing unnamed', () => {
+      const euroLoan = { ...loan, currency: 'EUR' };
+      const view = subjectView(subject({ segment: 'debts', sourceId: 'usdLoan' }), ctx({ lens: eur, period: ahead, loansById: new Map([['usdLoan', euroLoan]]), ahead: true, debtFundedBefore: () => 150_00 }));
+      expect(view).toMatchObject({ targetCents: 100_00, targetEstimated: false, noRate: null });
+    });
   });
 
   it('dueThisPeriod: a yearly cost spread over months and a goal far off may be skipped; a monthly cost and a goal due now may not', () => {
@@ -782,6 +1012,7 @@ describe('estimates, blueprints, the recommendation', () => {
       events: [event({ id: 'trip', name: 'Trip', from: '2027-01-10', budgetCents: 600_00 }), event({ id: 'old', name: 'Old', from: '2026-08-01', budgetCents: 100_00 }), event({ id: 'vague', name: 'Vague' })],
       goals: [{ id: 'g', name: 'Car', targetCents: 1000_00, allocatedCents: 0, ...envelope } as GoalRow],
       space,
+      lens: LENS,
       period,
     };
     const rich = recommendSubjects({ ...input, incomeCents: 5000_00 });

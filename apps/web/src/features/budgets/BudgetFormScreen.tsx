@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
@@ -13,6 +14,7 @@ import { budgetFamily, carryCapFor, categoryConflicts, periodMaxOf } from '@/dom
 import { LOCKED_MAIN_IDS } from '@/domain/categories';
 import type { BudgetCarryMode, BudgetEvery, BudgetRow } from '@/db/types';
 import { catName, useCategories } from '@/features/categories/useCategories';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
@@ -77,11 +79,13 @@ export function BudgetFormScreen() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
+  // a budget is kept in its space's currency: the form fills once the space is read
+  const currency = space?.currency ?? 'EUR';
   useEffect(() => {
-    if (!editing || loaded) return;
+    if (!editing || loaded || !space) return;
     setName(editing.name);
     setIcon(editing.icon ?? BUDGET_ICONS[0]);
-    setAmount((editing.amountCents / 100).toFixed(2));
+    setAmount(centsToInput(editing.amountCents, '.', currency));
     setEvery(editing.every);
     setAnchor(editing.anchor);
     setResetDayText(editing.resetDay ? String(editing.resetDay) : '');
@@ -91,10 +95,10 @@ export function BudgetFormScreen() {
     setCarryPeriods(editing.carryPeriods ?? 1);
     setCarryPeriodsText(String(editing.carryPeriods ?? 1));
     const periodMax = periodMaxOf(editing);
-    setCarryCap(periodMax === null ? '' : (periodMax / 100).toFixed(2));
+    setCarryCap(periodMax === null ? '' : centsToInput(periodMax, '.', currency));
     setNotifyAtPct(editing.notifyAtPct ?? 0);
     setLoaded(true);
-  }, [editing, loaded]);
+  }, [editing, loaded, space, currency]);
 
   const otherBudgets = useMemo(
     () => (budgets ?? []).filter((b): b is BudgetRow => b.id !== budgetId),
@@ -137,13 +141,14 @@ export function BudgetFormScreen() {
     setCatIds((prev) => (allFree ? prev.filter((x) => !free.includes(x)) : [...new Set([...prev, ...free])]));
   };
 
-  const amountCents = Math.round(Number.parseFloat(amount.replace(',', '.')) * 100);
+  const amountCents = parseCents(amount, currency) ?? Number.NaN;
   // #534: the maximum is the most a period may hold — one that leaves nothing above the amount would pile nothing up
-  const periodMaxCents = Math.round(Number.parseFloat(carryCap.replace(',', '.')) * 100);
+  const periodMaxCents = parseCents(carryCap, currency) ?? Number.NaN;
   const capped = carryOver && carryMode === 'cap';
   const maxFits = !capped || (Number.isFinite(periodMaxCents) && periodMaxCents > amountCents);
   const valid = name.trim().length > 0 && Number.isFinite(amountCents) && amountCents > 0 && catIds.length > 0 && !!anchor && maxFits;
   const [attempted, setAttempted] = useState(false);
+  const once = useSingleFlight();
   const [blockerField, blockerText] = ((): [string, string] => {
     if (!attempted || valid) return ['', ''];
     if (!name.trim()) return ['name', t('form.needName')];
@@ -156,9 +161,9 @@ export function BudgetFormScreen() {
   const baselineRef = useRef<string | null>(null);
   if (baselineRef.current === null && (!budgetId || loaded)) baselineRef.current = draftPrint;
   const formDirty = baselineRef.current !== null && draftPrint !== baselineRef.current;
-  const { guardedBack, sheet: discardSheet } = useDiscardGuard(formDirty, () => window.history.back());
+  const { guardedBack, sheet: discardSheet } = useDiscardGuard(formDirty);
 
-  const save = async () => {
+  const save = () => once(async () => {
     if (!valid) return;
     const resetDay = Math.min(28, Math.max(1, Number(resetDayText) || 0));
     await ops.save(editing?.id ?? null, {
@@ -179,7 +184,7 @@ export function BudgetFormScreen() {
     });
     if (editing) await navigate({ to: '/budgets/$budgetId', params: { budgetId: editing.id }, replace: true });
     else await navigate({ to: '/budgets', replace: true });
-  };
+  });
 
   const removeBudget = async () => {
     if (!editing) return;
@@ -190,8 +195,6 @@ export function BudgetFormScreen() {
     await ops.remove(editing.id);
     await navigate({ to: '/budgets', replace: true });
   };
-
-  const currency = space?.currency ?? 'EUR';
 
   const renderCatRow = (id: string, indent: boolean) => {
     const cat = cats.byId(id);
@@ -267,7 +270,7 @@ export function BudgetFormScreen() {
             data-testid="budgetform-amount"
             value={amount}
             onValue={setAmount}
-            placeholder="0.00"
+            placeholder={amountPlaceholder(currency, '.')}
             className="h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4"
           />
           <FormBlockerNote show={blockerField === 'amount'} text={blockerText} testId="budgetform-blocker" />
@@ -414,7 +417,7 @@ export function BudgetFormScreen() {
                   data-testid="budgetform-carrycap"
                   value={carryCap}
                   onValue={setCarryCap}
-                  placeholder="0.00"
+                  placeholder={amountPlaceholder(currency, '.')}
                   className="h-10 w-28 rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                 />
               )}

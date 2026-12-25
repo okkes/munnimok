@@ -34,6 +34,7 @@ public sealed class ConnectorSyncService(
     // and a debt without them read as €0
     private static readonly string[] WantedIncludes = ["items", "invoice", "ledger"];
 
+    private const string TransactionShape = "transaction";
     private const string SessionField = "session";
     private const string ResourceField = "resource";
     private const string CompleteField = "complete";
@@ -105,7 +106,7 @@ public sealed class ConnectorSyncService(
         // a backfill pass past the party's history (or before its own since) has nothing left to ask for
         if (run.Request.Until is { } until && !Reaches(resource, run.Manifest, run.Request.Since, until, relay.Time.GetUtcNow())) return null;
         // a connection that only stands by keeps none of its rows: the accounts pass before told which it reaches
-        if (shape == "transaction" && await Accounts.AccountSourceBook.StandsByOnlyAsync(relay.Db, run.UserId, run.Provider, run.Request.ConnectionId, ct)) return null;
+        if (shape == TransactionShape && await Accounts.AccountSourceBook.StandsByOnlyAsync(relay.Db, run.UserId, run.Provider, run.Request.ConnectionId, ct)) return null;
 
         var query = QueryFor(resource, run.Manifest, run.Request.Since, run.Request.Until);
         var fetch = await relay.Client.GetAsync($"v1/{run.Provider}/{resourceId}{query}", new ConnectorCall
@@ -125,13 +126,14 @@ public sealed class ConnectorSyncService(
         {
             run.Partial = true;
             run.NoteOldest(OldestOf(page["data"] as JsonArray, Day(run.Request.Until)));
+            if (shape == TransactionShape) await ingest.TrackPendingAsync(run.Pending, ct);
             return null;
         }
 
         // a complete pass over the transactions settles the pending mirror (§15): what the
         // party stopped reporting is tombstoned; an incomplete pass settles nothing — and
         // neither does a backfill pass, whose window ends long before today's pending rows
-        if (shape == "transaction" && run.Request.Until is null)
+        if (shape == TransactionShape && run.Request.Until is null)
         {
             var carried = ConnectorIngest.AccountIdsOf(page["data"] as JsonArray);
             await ingest.SettlePendingAsync(run.UserId, run.Provider, run.Request.ConnectionId, carried, run.Pending, ct);
@@ -257,10 +259,14 @@ public sealed class ConnectorSyncService(
     {
         var landed = await LandJobPageAsync(page, ct);
         // a backfill pass (#460) reads older history only: today's pending rows are outside its window
-        if (!backfill && ShapeOf(page.Manifest, page.Job) == "transaction" && page.Job[CompleteField]?.GetValue<bool>() != false)
+        if (!backfill && ShapeOf(page.Manifest, page.Job) == TransactionShape && page.Job[CompleteField]?.GetValue<bool>() != false)
         {
             var carried = ConnectorIngest.AccountIdsOf(page.Job["data"] as JsonArray);
             await ingest.SettlePendingAsync(page.UserId, page.Provider, page.ConnectionId, carried, landed?.PendingRows ?? [], ct);
+        }
+        else if (landed is { PendingRows.Count: > 0 })
+        {
+            await ingest.TrackPendingAsync(landed.PendingRows, ct);
         }
         return landed;
     }

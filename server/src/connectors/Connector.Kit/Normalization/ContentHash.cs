@@ -33,8 +33,8 @@ public static class ContentHash
             receipt.ExternalId,
             receipt.Merchant.Id,
             receipt.PurchasedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
-            receipt.Total.Value.ToString(CultureInfo.InvariantCulture),
-            receipt.Total.Currency,
+            receipt.Total?.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
+            receipt.Total?.Currency ?? receipt.Currency ?? string.Empty,
             receipt.Items.Count.ToString(CultureInfo.InvariantCulture),
         };
 
@@ -42,7 +42,7 @@ public static class ContentHash
         foreach (var item in receipt.Items)
         {
             parts.Add(item.Name);
-            parts.Add(item.Total.Value.ToString(CultureInfo.InvariantCulture));
+            parts.Add(item.Total?.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
             parts.Add((item.Quantity ?? 0m).ToString(CultureInfo.InvariantCulture));
         }
 
@@ -55,6 +55,28 @@ public static class ContentHash
                 parts.Add(item.ProductId ?? string.Empty);
                 parts.Add(item.QuantityUnit ?? string.Empty);
             }
+        }
+
+        // the same rule for what a line says beside its total: plain product lines keep their old hash, and a tail of four
+        // parts a line cannot pass for the two-part tail above
+        if (receipt.Items.Any(item => item.Kind != ReceiptLineKind.Product || item.UnitPrice is not null || item.Discount is not null))
+        {
+            foreach (var item in receipt.Items)
+            {
+                parts.Add(item.Kind.ToString());
+                parts.Add(item.UnitPrice?.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+                parts.Add(item.Discount?.Amount.Value.ToString(CultureInfo.InvariantCulture) ?? string.Empty);
+                parts.Add(item.Discount?.Label ?? string.Empty);
+            }
+        }
+
+        // what each figure is, only when one is not stated: a receipt of stated figures keeps its old hash, and a figure that
+        // becomes known or turns from worked out to stated moves it. The leading word keeps this tail apart from the others
+        if (receipt.Total is null || receipt.TotalIsDerived || receipt.Items.Any(item => item.Total is null || item.TotalIsDerived))
+        {
+            parts.Add("figures");
+            parts.Add(FigureState(receipt.Total, receipt.TotalIsDerived));
+            parts.AddRange(receipt.Items.Select(item => FigureState(item.Total, item.TotalIsDerived)));
         }
 
         return Compute([.. parts]);
@@ -144,6 +166,13 @@ public static class ContentHash
 
         return Compute([.. parts]);
     }
+
+    private static string FigureState(Money? figure, bool derived) => (figure, derived) switch
+    {
+        (null, _) => "none",
+        (_, true) => "derived",
+        _ => "stated",
+    };
 
     // length-prefixed so ("ab","c") and ("a","bc") cannot collide
     private static string Compute(params string[] parts)

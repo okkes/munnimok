@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NativeKeep } from '@/lib/platform';
 import { forgetDeviceId, getClock, getDeviceId, settleDeviceId } from './device';
 
@@ -42,6 +42,21 @@ describe('device identity', () => {
     expect(after).not.toBe(before);
     expect(after).toMatch(/^[0-9a-f]{12}$/);
     expect(getClock().now().endsWith(after)).toBe(true);
+  });
+
+  it('the clock keeps stamping and observing when storage refuses to keep its state', () => {
+    const clock = getClock();
+    const first = clock.now();
+    const refuse = vi.spyOn(localStorage, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    try {
+      const second = clock.now();
+      expect(second > first).toBe(true);
+      expect(() => clock.observe(second)).not.toThrow();
+    } finally {
+      refuse.mockRestore();
+    }
   });
 });
 

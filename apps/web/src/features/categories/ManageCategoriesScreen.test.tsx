@@ -444,14 +444,15 @@ describe('category impact warnings (demo identity)', { timeout: 15_000 }, () => 
     fireEvent.click(row);
     fireEvent.click(await screen.findByTestId('catform-delete'));
     const warning = await screen.findByTestId('cats-impact-text');
-    expect(warning.textContent).toContain('1 transaction');
+    expect(warning.textContent).toBe('1 transaction uses this category and will be moved to Uncategorized, flagged for review.');
 
     fireEvent.click(screen.getByTestId('cats-impact-confirm'));
     await waitFor(() => expect(screen.queryByText('Doomed')).toBeNull());
 
     const check = new MunniDB('munni_demo');
     const tx = await check.transactions.get('dm6');
-    expect(tx?.catId).toBe('uncategorized');
+    // the row waits again, and a waiting row takes munni's own guess within a moment: only the dead category is sure to be gone
+    expect(tx?.catId).not.toBe(catId);
     expect(tx?.needsReview).toBe(1);
     check.close();
   });

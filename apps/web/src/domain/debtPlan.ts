@@ -1,7 +1,13 @@
 import type { AccountRow } from '@/db/types';
-import { hasNoFixedPayment, monthlyPaymentCents, paymentsPerYear } from './debts';
+import { minorOfMajor } from './currency';
+import { convert } from './fx';
+import type { Money, RateBook } from './fx';
+import { estimatePaymentPlan, hasNoFixedPayment, monthlyPaymentCents, paymentsPerYear } from './debts';
+import type { PaymentEstimate } from './debts';
 
-// payoff engine (#413): pure, cents, monthly; the pool (extra, one-off, freed minimums) feeds the first debt still owing
+// payoff engine (#413): pure, cents; the list card, the loan's page and the planner all walk it. Months are its steps,
+// inside them each debt pays on its own cadence (a weekly loan four or five times) with that period's interest
+// the pool (extra, one-off, freed minimums) feeds the first debt still owing
 // baseline = minimums only, no rollover; with the rollover switch off and no extras the plan IS the baseline
 // one debt's card is simulateDebtAlone: a change on one debt must never move another's graph
 
@@ -24,9 +30,14 @@ export interface PlanDebt {
   aprKnown: boolean;
   /** the loan's own payment, normalized to a month; 0 when it has none */
   minMonthlyCents: number;
+  /** the payment as the loan pays it, with its payments a year; without them minMonthlyCents is paid once a month */
+  paymentCents?: number;
+  perYear?: number;
   stress?: DebtStress;
   /** #683: paid back whenever — no minimum to fall short of, so never flagged as stuck */
   noFixedPayment?: true;
+  /** the currency its amounts are in; without one they count as hundredths */
+  currency?: string;
 }
 
 export interface PlanOptions {
@@ -82,6 +93,8 @@ export function orderDebts(debts: readonly PlanDebt[], strategy: PayoffStrategy)
 
 interface Live {
   debt: PlanDebt;
+  payment: number;
+  perYear: number;
   balance: number;
   interest: number;
   paid: number;
@@ -89,25 +102,41 @@ interface Live {
   extra: number;
 }
 
-const monthlyInterest = (balance: number, aprPct: number) => Math.round((balance * aprPct) / 100 / 12);
+// rate times balance first: dividing the rate first drifts off the exact half-cent (18.9% on €19,243.18 lost 2 cents)
+const periodInterest = (balance: number, aprPct: number, perYear: number) => Math.round((balance * aprPct) / 100 / perYear);
 
-/** interest on opening balances, then each live debt's minimum + aimed extra; returns what is left for the pool */
-function accrueAndPayMinimums(live: Live[], rollover: boolean): number {
+const cadenceOf = (debt: PlanDebt): { payment: number; perYear: number } =>
+  debt.perYear !== undefined && debt.perYear > 0 && debt.paymentCents !== undefined
+    ? { payment: Math.max(0, debt.paymentCents), perYear: debt.perYear }
+    : { payment: Math.max(0, debt.minMonthlyCents), perYear: 12 };
+
+// the epsilon keeps 52/3 a year from losing a payment to float noise at a month's edge
+const paidBy = (perYear: number, month: number) => Math.floor((month * perYear) / 12 + 1e-9);
+const paymentsIn = (perYear: number, month: number) => paidBy(perYear, month) - paidBy(perYear, month - 1);
+
+/** each payment due this month on the balance it finds, interest first; then the aimed extra; returns what is left for the pool */
+function accrueAndPayMinimums(live: Live[], rollover: boolean, month: number): number {
   let freed = 0;
   for (const l of live) {
-    const own = Math.max(0, l.debt.minMonthlyCents) + l.extra;
+    const due = paymentsIn(l.perYear, month);
     if (l.balance <= 0) {
-      // a debt already gone: its minimum and its own extra keep flowing into the plan
-      if (rollover) freed += own;
+      // a debt already gone: its payments and its own extra keep flowing into the plan
+      if (rollover) freed += due * l.payment + l.extra;
       continue;
     }
-    const accrued = monthlyInterest(l.balance, l.debt.aprPct);
-    l.balance += accrued;
-    l.interest += accrued;
-    const pay = Math.min(l.balance, own);
+    for (let i = 0; i < due; i++) {
+      const accrued = periodInterest(l.balance, l.debt.aprPct, l.perYear);
+      l.balance += accrued;
+      l.interest += accrued;
+      const pay = Math.min(l.balance, l.payment);
+      l.balance -= pay;
+      l.paid += pay;
+      if (rollover) freed += l.payment - pay;
+    }
+    const pay = Math.min(l.balance, l.extra);
     l.balance -= pay;
     l.paid += pay;
-    if (rollover) freed += own - pay;
+    if (rollover) freed += l.extra - pay;
   }
   return freed;
 }
@@ -136,10 +165,11 @@ const outcomeOf = (l: Live, index: number): DebtOutcome => ({
   interestCents: l.interest,
   paidCents: l.paid,
   order: index + 1,
+  // a year of its own payments and extra against a year of interest: the same test for any cadence
   stuck:
     !l.debt.noFixedPayment &&
     l.paidOffMonth === null &&
-    Math.max(0, l.debt.minMonthlyCents) + l.extra <= monthlyInterest(l.debt.balanceCents, l.debt.aprPct),
+    l.payment * l.perYear + l.extra * 12 <= periodInterest(l.debt.balanceCents, l.debt.aprPct, l.perYear) * l.perYear,
 });
 
 const ownExtra = (extras: Record<string, number> | undefined, id: string): number => Math.max(0, Math.round(extras?.[id] ?? 0));
@@ -152,6 +182,7 @@ export function simulatePlan(debts: readonly PlanDebt[], options: PlanOptions): 
   const ordered = orderDebts(debts.filter((d) => d.balanceCents > 0), options.strategy);
   const live: Live[] = ordered.map((debt) => ({
     debt,
+    ...cadenceOf(debt),
     balance: debt.balanceCents,
     interest: 0,
     paid: 0,
@@ -162,12 +193,14 @@ export function simulatePlan(debts: readonly PlanDebt[], options: PlanOptions): 
   const total = () => live.reduce((sum, l) => sum + l.balance, 0);
   const balances = [total()];
   const balancesByDebt: Record<string, number[]> = Object.fromEntries(live.map((l) => [l.debt.id, [l.balance]]));
+  // a loan paid every two years stands still for 23 months and is no less alive for it
+  const flatLimit = Math.max(12, ...live.map((l) => Math.ceil(12 / l.perYear) + 1));
   let month = 0;
   let flat = 0;
   while (total() > 0 && month < horizon) {
     month += 1;
     const before = total();
-    const pool = (month === 1 ? lump : 0) + extra + accrueAndPayMinimums(live, rollover);
+    const pool = (month === 1 ? lump : 0) + extra + accrueAndPayMinimums(live, rollover, month);
     spendPool(live, pool);
     markPaidOff(live, month);
     const after = total();
@@ -175,7 +208,7 @@ export function simulatePlan(debts: readonly PlanDebt[], options: PlanOptions): 
     for (const l of live) balancesByDebt[l.debt.id].push(l.balance);
     // nothing shrinks for a year: the payments do not beat the interest — stop pretending
     flat = after >= before ? flat + 1 : 0;
-    if (flat >= 12) break;
+    if (flat >= flatLimit) break;
   }
   return {
     months: total() <= 0 ? month : null,
@@ -212,6 +245,57 @@ export function simulateDebtAlone(debt: PlanDebt, extraMonthlyCents = 0, maxMont
     stuck: r.debts[0]?.stuck ?? false,
     monthlyCents: Math.max(0, debt.minMonthlyCents) + extra,
   };
+}
+
+export interface PayoffProjection {
+  months: number;
+  endMonth: string;
+  totalInterestCents: number;
+}
+
+/** one loan alone on its own cadence; null when there is no payment or it never pays the loan off */
+export function projectPayoff(
+  remainingCents: number,
+  paymentCents: number | undefined,
+  interestPctYear: number | undefined,
+  today: string,
+  perYear = 12,
+): PayoffProjection | null {
+  if (!paymentCents || paymentCents <= 0 || remainingCents <= 0 || perYear <= 0) return null;
+  const alone = simulateDebtAlone({
+    id: 'loan',
+    name: '',
+    balanceCents: remainingCents,
+    aprPct: Math.max(0, interestPctYear ?? 0),
+    aprKnown: interestPctYear !== undefined,
+    minMonthlyCents: Math.round((paymentCents * perYear) / 12),
+    paymentCents,
+    perYear,
+  });
+  if (alone.months === null) return null;
+  return { months: alone.months, endMonth: monthAfter(today, alone.months), totalInterestCents: alone.interestCents };
+}
+
+export interface LoanPayoff {
+  /** the plan read from its payments, when the loan has none of its own */
+  estimate: PaymentEstimate | null;
+  projection: PayoffProjection | null;
+}
+
+// the stored plan wins; with an empty payment field 3+ payments give an estimate, never stored. #683: a loan paid back
+// whenever has no plan to estimate. The list card and the loan's page read this one answer
+export function loanPayoff(
+  account: Pick<AccountRow, 'paymentCents' | 'paymentEvery' | 'paymentEveryN' | 'interestPctYear'>,
+  remainingCents: number,
+  payments: readonly { date: string; amountCents: number }[],
+  today: string,
+): LoanPayoff {
+  if (account.paymentCents) {
+    const perYear = paymentsPerYear(account.paymentEvery, account.paymentEveryN);
+    return { estimate: null, projection: projectPayoff(remainingCents, account.paymentCents, account.interestPctYear, today, perYear) };
+  }
+  const estimate = hasNoFixedPayment(account) ? null : estimatePaymentPlan(payments);
+  return { estimate, projection: estimate && projectPayoff(remainingCents, estimate.paymentCents, account.interestPctYear, today, estimate.perYear) };
 }
 
 export interface RaisedPayment {
@@ -375,35 +459,82 @@ export function monthsUntil(today: string, yyyymm: string): number {
   return (ty - y) * 12 + (tm - m);
 }
 
-// more extra never ends later: a halving search finds the smallest whole-euro extra; null when the month is already here
-function smallestExtra(endsBy: (extraCents: number) => number | null, targetMonths: number, ceilingCents: number): number | null {
+// more extra never ends later: a halving search finds the smallest extra in whole units; null when the month is already here
+function smallestExtra(
+  endsBy: (extraCents: number) => number | null,
+  targetMonths: number,
+  ceilingCents: number,
+  currency: string | undefined,
+): number | null {
   if (targetMonths < 1) return null;
   const done = (extraCents: number) => {
     const months = endsBy(extraCents);
     return months !== null && months <= targetMonths;
   };
   if (done(0)) return 0;
-  let high = Math.max(1, Math.ceil(ceilingCents / 100));
-  if (!done(high * 100)) return null;
+  const unit = minorOfMajor(1, currency);
+  let high = Math.max(1, Math.ceil(ceilingCents / unit));
+  if (!done(high * unit)) return null;
   let low = 0;
   while (high - low > 1) {
     const mid = Math.floor((low + high) / 2);
-    if (done(mid * 100)) high = mid;
+    if (done(mid * unit)) high = mid;
     else low = mid;
   }
-  return high * 100;
+  return high * unit;
 }
+
+/** the one currency every debt is in; none when they differ, and the search keeps hundredths */
+const planCurrency = (debts: readonly PlanDebt[]): string | undefined => {
+  const first = debts[0]?.currency;
+  return debts.every((d) => d.currency === first) ? first : undefined;
+};
 
 /** everything owed plus a month of interest: paid as one extra, any walk ends in its first month */
 const ceilingOf = (debts: readonly PlanDebt[]): number =>
-  debts.reduce((sum, d) => sum + Math.max(0, d.balanceCents) + monthlyInterest(Math.max(0, d.balanceCents), d.aprPct), 0);
+  debts.reduce((sum, d) => {
+    const owed = Math.max(0, d.balanceCents);
+    const { perYear } = cadenceOf(d);
+    return sum + owed + periodInterest(owed, d.aprPct, perYear) * Math.max(1, Math.ceil(perYear / 12));
+  }, 0);
 
 /** #514: the extra one debt needs, walked alone, to be paid off by then */
 export const extraForDebtBy = (debt: PlanDebt, targetMonths: number): number | null =>
-  smallestExtra((extra) => simulateDebtAlone(debt, extra).months, targetMonths, ceilingOf([debt]));
+  smallestExtra((extra) => simulateDebtAlone(debt, extra).months, targetMonths, ceilingOf([debt]), debt.currency);
 
 export const extraForPlanBy = (debts: readonly PlanDebt[], options: PlanOptions, targetMonths: number): number | null =>
-  smallestExtra((extra) => simulatePlan(debts, { ...options, extraMonthlyCents: extra }).months, targetMonths, ceilingOf(debts));
+  smallestExtra((extra) => simulatePlan(debts, { ...options, extraMonthlyCents: extra }).months, targetMonths, ceilingOf(debts), planCurrency(debts));
+
+export interface PlanDebtsIn {
+  debts: PlanDebt[];
+  /** a figure was converted at a rate */
+  estimated: boolean;
+  /** what a loan still owes where no rate reaches the plan's currency: left out of the plan */
+  missing: Money[];
+}
+
+/** the plan's debts in one currency, the space's: a plan shares one pool of money between them, so a loan in another
+ *  currency is converted at the latest rate, and one without a rate is left out and named rather than walked as it stands */
+export function planDebtsIn(loans: readonly { account: AccountRow; remainingCents: number }[], to: string, book: RateBook): PlanDebtsIn {
+  const out: PlanDebtsIn = { debts: [], estimated: false, missing: [] };
+  for (const debt of toPlanDebts(loans)) {
+    const from = debt.currency ?? to;
+    const inPlan = (cents: number): number | null => {
+      const moved = convert({ cents, currency: from }, to, 'latest', book);
+      return moved.kind === 'noRate' ? null : moved.cents;
+    };
+    const balance = inPlan(debt.balanceCents);
+    const minimum = inPlan(debt.minMonthlyCents);
+    const payment = debt.paymentCents === undefined ? undefined : inPlan(debt.paymentCents);
+    if (balance === null || minimum === null || payment === null) {
+      out.missing.push({ cents: debt.balanceCents, currency: from });
+      continue;
+    }
+    out.estimated = out.estimated || from.toUpperCase() !== to.toUpperCase();
+    out.debts.push({ ...debt, balanceCents: balance, minMonthlyCents: minimum, ...(payment === undefined ? {} : { paymentCents: payment }), currency: to });
+  }
+  return out;
+}
 
 export function toPlanDebts(loans: readonly { account: AccountRow; remainingCents: number }[]): PlanDebt[] {
   return loans
@@ -415,7 +546,10 @@ export function toPlanDebts(loans: readonly { account: AccountRow; remainingCent
       aprPct: Math.max(0, account.interestPctYear ?? 0),
       aprKnown: account.interestPctYear !== undefined,
       minMonthlyCents: monthlyPaymentCents(account),
+      paymentCents: Math.max(0, account.paymentCents ?? 0),
+      perYear: paymentsPerYear(account.paymentEvery, account.paymentEveryN),
       stress: account.debtStress,
+      currency: account.currency,
       ...(hasNoFixedPayment(account) ? { noFixedPayment: true as const } : {}),
     }));
 }

@@ -33,7 +33,8 @@ if (stateFile && ['api', 'secret', 'variable'].includes(basename(args[0] ?? ''))
   } else if (args[1] === 'set') {
     const kind = args[0] === 'secret' ? 'secrets' : 'variables';
     const env = opt('--env');
-    const value = opt('--body');
+    // like gh: without --body the value is read from stdin
+    const value = opt('--body') ?? readFileSync(0, 'utf8');
     if (env) {
       if (!envs[env]) fail(`Not Found (HTTP 404) — no environment ${env}`);
       envs[env][kind][args[2]] = value;

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- only for a family that signs its own sslip.io hosts: the build copies this over the flavor's config together with
+     that family's root (res/raw/family_ca.pem), so the app trusts those hosts with no manual install; user CAs stay
+     trusted as the fallback after the root is minted again. Cleartext off. Every other build keeps src/main's file. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="@raw/family_ca" />
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

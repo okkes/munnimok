@@ -1,7 +1,68 @@
 import type { TransactionRow, TxReimbursement, TxSplit, TxSplitCat } from '@/db/types';
 import { EXPECTED_REIMBURSE_ID, RECEIVED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
 
-// the expense owns the links; amounts are positive integer cents
+// the expense owns the links; amounts are positive integers in minor units. A link holds the expense's side in the
+// expense's currency (`amountCents`) and, only between two currencies, the credit's side in the credit's (`creditCents`).
+// A link made before between two currencies holds one number whose currency nobody can know: its amounts are to confirm.
+
+/** the currencies of the two payments a link stands between; the credit's is undefined when its row is not in sight */
+export interface LinkEnds {
+  expenseCurrency: string;
+  creditCurrency: string | undefined;
+}
+
+const sameCurrency = (a: string, b: string): boolean => a.trim().toUpperCase() === b.trim().toUpperCase();
+
+/** what this link takes from the expense, in the expense's currency; null = amounts to confirm */
+export function linkExpenseCents(link: TxReimbursement, ends: LinkEnds): number | null {
+  if (link.creditCents !== undefined || ends.creditCurrency === undefined) return link.amountCents;
+  return sameCurrency(ends.expenseCurrency, ends.creditCurrency) ? link.amountCents : null;
+}
+
+/** what this link takes from the credit, in the credit's currency; null = amounts to confirm */
+export function linkCreditCents(link: TxReimbursement, ends: LinkEnds): number | null {
+  if (link.creditCents !== undefined) return link.creditCents;
+  if (ends.creditCurrency === undefined) return link.amountCents;
+  return sameCurrency(ends.expenseCurrency, ends.creditCurrency) ? link.amountCents : null;
+}
+
+/** the currency of a payment by its id, undefined when it is not in sight */
+export type CurrencyOf = (txId: string) => string | undefined;
+
+export function currencyIndex(rows: readonly Pick<TransactionRow, 'id' | 'currency'>[]): CurrencyOf {
+  const byId = new Map(rows.map((row) => [row.id, row.currency]));
+  return (txId) => byId.get(txId);
+}
+
+type ExpenseRow = Pick<TransactionRow, 'amountCents' | 'currency' | 'reimbursements'>;
+
+const endsOf = (expense: Pick<TransactionRow, 'currency'>, link: TxReimbursement, currencyOf: CurrencyOf): LinkEnds => ({
+  expenseCurrency: expense.currency,
+  creditCurrency: link.creditCurrency ?? currencyOf(link.txId),
+});
+
+/** what came back against the expense, in its own currency; a link whose amounts are to confirm counts as nothing */
+export function reimbursedCentsOf(expense: Pick<TransactionRow, 'currency' | 'reimbursements'>, currencyOf: CurrencyOf): number {
+  return (expense.reimbursements ?? []).reduce((sum, link) => sum + (linkExpenseCents(link, endsOf(expense, link, currencyOf)) ?? 0), 0);
+}
+
+export function openCentsOf(expense: ExpenseRow, currencyOf: CurrencyOf): number {
+  if (expense.amountCents >= 0) return 0;
+  return Math.max(0, Math.abs(expense.amountCents) - reimbursedCentsOf(expense, currencyOf));
+}
+
+export function netCentsOf(expense: ExpenseRow, currencyOf: CurrencyOf): number {
+  if (expense.amountCents >= 0) return expense.amountCents;
+  return Math.min(0, expense.amountCents + reimbursedCentsOf(expense, currencyOf));
+}
+
+/** the links of an expense the person still has to give both amounts for */
+export function linksToConfirm(expense: Pick<TransactionRow, 'currency' | 'reimbursements'>, currencyOf: CurrencyOf): TxReimbursement[] {
+  return (expense.reimbursements ?? []).filter((link) => linkExpenseCents(link, endsOf(expense, link, currencyOf)) === null);
+}
+
+// The row-only readers below cannot see the credit's currency: an older link between two currencies reads as written.
+// Every reader that has the space's rows uses the readers above.
 
 export function totalReimbursedCents(tx: Pick<TransactionRow, 'reimbursements'>): number {
   return (tx.reimbursements ?? []).reduce((sum, r) => sum + r.amountCents, 0);
@@ -17,56 +78,125 @@ export function remainingCents(tx: Pick<TransactionRow, 'amountCents' | 'reimbur
   return Math.max(0, Math.abs(tx.amountCents) - totalReimbursedCents(tx));
 }
 
-export function clampReimbursement(
-  expense: Pick<TransactionRow, 'amountCents' | 'reimbursements'>,
-  creditAmountCents: number,
-  requestedCents: number,
-): number {
-  if (expense.amountCents >= 0 || creditAmountCents <= 0 || requestedCents <= 0) return 0;
-  return Math.min(requestedCents, remainingCents(expense), creditAmountCents);
+/** what each side of a link may take */
+export interface LinkSides {
+  expenseCents: number;
+  creditCents: number;
 }
 
-/** keyed per (credit, part, credit part): one credit can pay different parts back (#126) */
-export function withLink(
-  reimbursements: TxReimbursement[] | undefined,
-  txId: string,
-  amountCents: number,
-  partId?: string,
-  creditPartId?: string,
-): TxReimbursement[] {
-  const rest = (reimbursements ?? []).filter((r) => r.txId !== txId || r.partId !== partId || r.creditPartId !== creditPartId);
-  return amountCents > 0
-    ? [...rest, { txId, amountCents, ...(partId ? { partId } : {}), ...(creditPartId ? { creditPartId } : {}) }]
-    : rest;
+const NO_LINK: LinkSides = { expenseCents: 0, creditCents: 0 };
+
+/** each side held to its own payment: the expense's to what it has open, the credit's to what it can still give. Across
+ *  currencies a side cut back takes the other with it in proportion, rounded once, so the pair keeps the rate it was typed at */
+export function clampLinkSides(requested: LinkSides, room: LinkSides, oneCurrency: boolean): LinkSides {
+  if (Math.min(requested.expenseCents, requested.creditCents, room.expenseCents, room.creditCents) <= 0) return NO_LINK;
+  if (oneCurrency) {
+    const cents = Math.min(requested.expenseCents, room.expenseCents, room.creditCents);
+    return { expenseCents: cents, creditCents: cents };
+  }
+  const expenseShare = room.expenseCents / requested.expenseCents;
+  const creditShare = room.creditCents / requested.creditCents;
+  if (expenseShare >= 1 && creditShare >= 1) return { ...requested };
+  const sides =
+    expenseShare <= creditShare
+      ? { expenseCents: room.expenseCents, creditCents: Math.min(room.creditCents, Math.round(requested.creditCents * expenseShare)) }
+      : { expenseCents: Math.min(room.expenseCents, Math.round(requested.expenseCents * creditShare)), creditCents: room.creditCents };
+  return sides.expenseCents > 0 && sides.creditCents > 0 ? sides : NO_LINK;
 }
 
-/** derived: the expense rows own the links, the credit carries nothing itself */
-export function givenCents(
-  allTxs: readonly Pick<TransactionRow, 'reimbursements'>[],
-  creditId: string,
-): number {
+/** keyed per (credit, part, credit part): one credit can pay different parts back (#126); a zero amount removes it */
+export function withLink(reimbursements: TxReimbursement[] | undefined, link: TxReimbursement): TxReimbursement[] {
+  const rest = (reimbursements ?? []).filter((r) => r.txId !== link.txId || r.partId !== link.partId || r.creditPartId !== link.creditPartId);
+  if (link.amountCents <= 0) return rest;
+  const { partId, creditPartId, creditCents, creditCurrency, fx, ...core } = link;
+  return [
+    ...rest,
+    {
+      ...core,
+      ...(partId ? { partId } : {}),
+      ...(creditPartId ? { creditPartId } : {}),
+      ...(creditCents === undefined ? {} : { creditCents, creditCurrency }),
+      ...(fx ? { fx } : {}),
+    },
+  ];
+}
+
+/** the link as the person confirmed it: the same amounts, no estimate mark */
+export function confirmedLink(link: TxReimbursement): TxReimbursement {
+  const { fx, ...kept } = link;
+  return fx ? kept : link;
+}
+
+/** the same link: one pair of payments, one part on each side */
+export const sameLinkKey = (a: TxReimbursement, b: TxReimbursement): boolean =>
+  a.txId === b.txId && a.partId === b.partId && a.creditPartId === b.creditPartId;
+
+/** a second link of the same pair adds to the first; a link whose amounts were to confirm is answered by the next, not
+ *  added to. The sum stays an estimate while any part of it is one */
+export function mergedLink(prev: TxReimbursement | undefined, next: TxReimbursement, ends: LinkEnds): TxReimbursement {
+  if (!prev || linkExpenseCents(prev, ends) === null) return next;
+  const amountCents = prev.amountCents + next.amountCents;
+  const fx = next.fx ?? prev.fx;
+  if (next.creditCents === undefined) return { ...next, amountCents, ...(fx ? { fx } : {}) };
+  const creditCents = (linkCreditCents(prev, ends) ?? 0) + next.creditCents;
+  return { ...next, amountCents, creditCents, ...(fx ? { fx } : {}) };
+}
+
+/** the links moved onto a row of another size: the expense's sides are capped in order, a credit's side shrinks in the
+ *  same proportion, rounded once; a link left with nothing on either side is dropped */
+export function carriedLinks(links: readonly TxReimbursement[], targetAbs: number): TxReimbursement[] {
+  let left = targetAbs;
+  const out: TxReimbursement[] = [];
+  for (const link of links) {
+    const cents = Math.min(link.amountCents, left);
+    if (cents <= 0) break;
+    left -= cents;
+    if (link.creditCents === undefined || cents === link.amountCents) {
+      out.push({ ...link, amountCents: cents });
+      continue;
+    }
+    const creditCents = Math.round((link.creditCents * cents) / link.amountCents);
+    if (creditCents > 0) out.push({ ...link, amountCents: cents, creditCents });
+  }
+  return out;
+}
+
+/** a row as the credit side reads it: its currency tells each link's side; rows without one read as written */
+type LinkRow = Pick<TransactionRow, 'reimbursements'> & Partial<Pick<TransactionRow, 'id' | 'currency'>>;
+
+function creditSideSum(allTxs: readonly LinkRow[], creditId: string, counts: (link: TxReimbursement) => boolean): number {
+  const creditCurrency = allTxs.find((row) => row.id === creditId)?.currency;
   let sum = 0;
   for (const tx of allTxs) {
     for (const link of tx.reimbursements ?? []) {
-      if (link.txId === creditId) sum += link.amountCents;
+      if (link.txId !== creditId || !counts(link)) continue;
+      const ends = { expenseCurrency: tx.currency ?? creditCurrency ?? '', creditCurrency };
+      sum += linkCreditCents(link, ends) ?? 0;
     }
   }
   return sum;
+}
+
+/** derived: the expense rows own the links, the credit carries nothing itself; in the credit's own currency */
+export function givenCents(allTxs: readonly LinkRow[], creditId: string): number {
+  return creditSideSum(allTxs, creditId, () => true);
+}
+
+/** what every credit of a list gave, each in its own currency: one pass where a list nets all its credits */
+export function givenByCredit(rows: readonly Pick<TransactionRow, 'id' | 'currency' | 'reimbursements'>[]): Map<string, number> {
+  const given = new Map<string, number>();
+  const currencyOf = currencyIndex(rows);
+  for (const row of rows) {
+    for (const link of row.reimbursements ?? []) {
+      given.set(link.txId, (given.get(link.txId) ?? 0) + (linkCreditCents(link, endsOf(row, link, currencyOf)) ?? 0));
+    }
+  }
+  return given;
 }
 
 /** #197: only links naming the part explicitly; whole-credit links never count here */
-export function creditPartGivenCents(
-  allTxs: readonly Pick<TransactionRow, 'reimbursements'>[],
-  creditId: string,
-  creditPartId: string,
-): number {
-  let sum = 0;
-  for (const tx of allTxs) {
-    for (const link of tx.reimbursements ?? []) {
-      if (link.txId === creditId && link.creditPartId === creditPartId) sum += link.amountCents;
-    }
-  }
-  return sum;
+export function creditPartGivenCents(allTxs: readonly LinkRow[], creditId: string, creditPartId: string): number {
+  return creditSideSum(allTxs, creditId, (link) => link.creditPartId === creditPartId);
 }
 
 export function netCreditCents(tx: Pick<TransactionRow, 'amountCents'>, given: number): number {
@@ -108,6 +238,13 @@ export function settledCats(
     ? tx.cats.map((c) => ({ catId: c.catId, amountCents: c.amountCents }))
     : [{ catId: primary, amountCents: grossAbs }];
   return settlePartition(seeded, primary, grossAbs, reimbursedCents, nameOf);
+}
+
+/** One category picked for a whole row or part that was partly paid back: the pick holds the rest, the paid-back slice
+ *  keeps its amount. Fully paid back leaves no rest entry, as settledCats does. */
+export function catsAroundSettled(amountCents: number, settledCents: number, catId: string): TxSplitCat[] {
+  const rest = Math.max(0, Math.abs(amountCents) - settledCents);
+  return [...(rest > 0 ? [{ catId, amountCents: rest }] : []), { catId: REIMBURSED_ID, amountCents: settledCents }];
 }
 
 function settlePartition<T extends { catId: string; amountCents: number }>(
@@ -223,18 +360,20 @@ export function reimbSettleFields(
   };
 }
 
-/** container-level cents (a link made before the row was split) land on the largest open part */
+/** container-level cents (a link made before the row was split) land on the largest open part; `centsOf` reads the
+ *  side the row stands on */
 export function reimbCentsByPart(
   links: readonly TxReimbursement[],
   key: 'partId' | 'creditPartId',
   splits: readonly TxSplit[] | undefined,
+  centsOf: (link: TxReimbursement) => number,
 ): Map<string, number> {
   const map = new Map<string, number>();
   let loose = 0;
   for (const link of links) {
     const id = link[key];
-    if (id) map.set(id, (map.get(id) ?? 0) + link.amountCents);
-    else loose += link.amountCents;
+    if (id) map.set(id, (map.get(id) ?? 0) + centsOf(link));
+    else loose += centsOf(link);
   }
   if (loose > 0) {
     const target = largestOpenPartId(splits, map);

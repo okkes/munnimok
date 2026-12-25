@@ -4,6 +4,7 @@ import type { InsightInputs } from './insightModel';
 import { categoryDrift, expensiveWeekday, noSpendDays, spendingPace } from './insightSpending';
 import { periodHistory } from './periods';
 import { addDays } from './recurring';
+import { NO_RATES } from '@/test/rateBooks';
 
 let seq = 0;
 const tx = (partial: Partial<TxView>): TxView =>
@@ -49,6 +50,7 @@ const inputs = (txs: TxView[], today: string, partial: Partial<InsightInputs> = 
     periods: periodHistory('month', 1, 7, new Date(y, m - 1, d, 12)),
     today,
     currency: 'EUR',
+    book: NO_RATES,
     space: { periodType: 'month', periodDay: 1 },
     ...partial,
   };

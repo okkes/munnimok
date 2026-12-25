@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useQuery } from '@/db/useQuery';
+import { localDate } from '@/domain/periods';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { logActivity } from '@/application/activity';
-import { useLoanStatuses } from '@/application/debts';
-import { cameBackInFull, loanOverpaidOf, overpaidByPayment } from '@/application/loanBalance';
+import { loanPaymentsIn, loanPaymentsOf, useLoanStatuses } from '@/application/debts';
+import { loanOverpaidOf, overpaidByPayment } from '@/application/loanBalance';
+import { useRateBook } from '@/application/fxBook';
 import { useSpaceHistoryTransactions } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
-import { estimatePaymentPlan, hasNoFixedPayment, paymentsPerYear, projectPayoff } from '@/domain/debts';
-import { merchantKey } from '@/domain/merchantKey';
+import { hasNoFixedPayment } from '@/domain/debts';
+import { loanPayoff } from '@/domain/debtPlan';
 import type { AccountRow } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { EditAccountSheet } from '@/features/accounts/EditAccountSheet';
@@ -28,14 +29,14 @@ import { OthersLoanNote, useLoanWritable } from './sharedLoan';
 export function DebtDetailScreen() {
   const { t, lang } = useLang();
   const navigate = useNavigate();
-  const { store, repo, spaceId } = useData();
+  const { store, repo } = useData();
   const { debtId } = useParams({ strict: false }) as { debtId: string };
   const statuses = useLoanStatuses();
   // the full history: the match sheet links pre-start payments, and a list that hid them would look like the link vanished
   const txs = useSpaceHistoryTransactions();
-  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   const [matchOpen, setMatchOpen] = useState(false);
+  const [wayOutFailed, setWayOutFailed] = useState(false);
   const canEdit = useCanEdit(); // #505
   const loanWritable = useLoanWritable();
 
@@ -46,49 +47,37 @@ export function DebtDetailScreen() {
   }, [statuses, status, navigate]);
   const today = localToday();
 
-  // payments: rows on the account, unpeered transfers naming it as counterparty, handoff loans' debt payments by merchant
-  // a peered source leg is represented by its mirror on the account: listing both double-counts
-  const payments = useMemo(() => {
-    if (!status || !txs) return [];
-    const { account } = status;
-    return txs
-      .filter((tx) => {
-        if (tx.deleted !== 0) return false;
-        if (tx.accountId === account.id) return true;
-        if (tx.linkedAccountId === account.id) return !tx.transferPeerId && !cameBackInFull(tx);
-        return !!account.merchantKey && tx.txType === 'debtPayment' && merchantKey(tx.merchant) === account.merchantKey;
-      })
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .slice(0, 50);
-  }, [status, txs]);
+  const payments = useMemo(() => (status && txs ? loanPaymentsOf(status.account, txs) : []), [status, txs]);
 
   // #693: the payments that took the loan past zero, with the part of each that was too much — read from every row of
   // the loan, not the newest fifty the list shows
-  const overBy = useMemo(() => (status && txs ? overpaidByPayment(status.account, txs) : new Map<string, number>()), [status, txs]);
-  const overpaidCents = useMemo(() => (status && txs ? loanOverpaidOf(status.account, txs) : 0), [status, txs]);
+  const rates = useRateBook();
+  const overBy = useMemo(() => (status && txs ? overpaidByPayment(status.account, txs, rates) : new Map<string, number>()), [status, txs, rates]);
+  const overpaidCents = useMemo(() => (status && txs ? loanOverpaidOf(status.account, txs, rates) : 0), [status, txs, rates]);
 
   const { fmt, fmtSensitive } = useDisplayMoney();
   if (!status) return <div className="h-full" data-testid="screen-debt-detail" />;
 
   const { account, remainingCents, progress } = status;
   const canChange = loanWritable(account);
-  const currency = space?.currency ?? 'EUR';
-  const money = (cents: number) => fmt(cents, currency);
+  // every figure here is the loan's own: in the currency the loan is kept in, whatever the space counts in
+  const money = (cents: number) => fmt(cents, account.currency);
   // #530: what is owed and the loan's size hide with the sensitive figures; payments stay
-  const owed = (cents: number) => fmtSensitive(cents, currency);
-  // the explicit plan wins; with empty fields, 3+ payments give an estimate that is never stored
-  // #683: a loan paid back whenever has no plan to estimate: its payments are whatever came
+  const owed = (cents: number) => fmtSensitive(cents, account.currency);
   const whenever = hasNoFixedPayment(account);
-  const estimate = account.paymentCents || whenever ? null : estimatePaymentPlan(payments);
-  const projection = account.paymentCents
-    ? projectPayoff(remainingCents, account.paymentCents, account.interestPctYear, today, paymentsPerYear(account.paymentEvery, account.paymentEveryN))
-    : projectPayoff(remainingCents, estimate?.paymentCents, account.interestPctYear, today, estimate?.perYear ?? 12);
+  const { estimate, projection } = loanPayoff(account, remainingCents, loanPaymentsIn(account, payments, rates), today);
 
   // a paid-off loan archives (history kept); a credit card just stops tracking, it is still a live account
   const isCredit = account.type === 'credit';
-  const wayOut = () => {
+  const wayOut = async () => {
     const fields = isCredit ? { trackAsDebt: 0 as const } : { archived: account.archived === 1 ? (0 as const) : (1 as const) };
-    void repo.upsert('account', account.spaceId, account.id, fields);
+    setWayOutFailed(false);
+    try {
+      await repo.upsert('account', account.spaceId, account.id, fields);
+    } catch {
+      setWayOutFailed(true);
+      return;
+    }
     void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
   };
   const wayOutLabel = () => {
@@ -146,7 +135,7 @@ export function DebtDetailScreen() {
               {projection && (
                 <span data-testid="debtdetail-projection">
                   {t('debts.projection', {
-                    date: new Date(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'long', year: 'numeric' }),
+                    date: localDate(`${projection.endMonth}-01`).toLocaleDateString(LOCALES[lang], { month: 'long', year: 'numeric' }),
                     interest: money(projection.totalInterestCents),
                   })}
                 </span>
@@ -215,9 +204,14 @@ export function DebtDetailScreen() {
         )}
 
         {canChange && (
-          <Button variant="outline" className="mt-5 w-full" data-testid="debtdetail-archive" onClick={wayOut}>
+          <Button variant="outline" className="mt-5 w-full" data-testid="debtdetail-archive" onClick={() => void wayOut()}>
             <Icon name={isCredit ? 'eye-off-outline' : 'flag-checkered'} size={16} /> {wayOutLabel()}
           </Button>
+        )}
+        {wayOutFailed && (
+          <p className="mt-2 px-1 text-[12px] leading-snug text-negative" role="alert" data-testid="debtdetail-archive-failed">
+            {t('acct.saveFailed')}
+          </p>
         )}
         {canEdit && !canChange && <OthersLoanNote account={account} testId="debtdetail-owner-note" className="mt-5 px-1 text-center" />}
       </div>

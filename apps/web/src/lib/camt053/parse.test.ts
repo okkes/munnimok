@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseCamt053 } from './parse';
 import { predictCategory } from '@/domain/predictCategory';
@@ -171,6 +173,60 @@ describe('parseCamt053 — ASN-style exports', () => {
   });
 });
 
+describe('parseCamt053 — amounts in their own currency', () => {
+  // made-up statement: one entry per currency, none with a bank reference, so each falls back to the built ref
+  const statementIn = (accountCurrency: string, amount: string, entryCurrency = accountCurrency, closing = amount) => `<?xml version="1.0"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.02">
+  <BkToCstmrStmt>
+    <Stmt>
+      <Acct><Id><IBAN>XX00TEST0000000001</IBAN></Id><Ccy>${accountCurrency}</Ccy></Acct>
+      <Bal>
+        <Tp><CdOrPrtry><Cd>CLBD</Cd></CdOrPrtry></Tp>
+        <Amt Ccy="${accountCurrency}">${closing}</Amt><CdtDbtInd>CRDT</CdtDbtInd>
+      </Bal>
+      <Ntry>
+        <Amt Ccy="${entryCurrency}">${amount}</Amt>
+        <CdtDbtInd>DBIT</CdtDbtInd>
+        <BookgDt><Dt>2026-05-04</Dt></BookgDt>
+        <AddtlNtryInf>Test Shop &gt;Test City</AddtlNtryInf>
+      </Ntry>
+    </Stmt>
+  </BkToCstmrStmt>
+</Document>`;
+
+  it('reads a yen, a euro and a dinar amount in minor units of that currency', () => {
+    const [yen] = parseCamt053(statementIn('JPY', '1234'));
+    expect(yen.entries[0]).toMatchObject({ amountCents: -1234, currency: 'JPY' });
+    expect(yen.closingBalanceCents).toBe(1234);
+
+    const [euro] = parseCamt053(statementIn('EUR', '12.34'));
+    expect(euro.entries[0]).toMatchObject({ amountCents: -1234, currency: 'EUR' });
+    expect(euro.closingBalanceCents).toBe(1234);
+
+    const [dinar] = parseCamt053(statementIn('KWD', '1.234'));
+    expect(dinar.entries[0]).toMatchObject({ amountCents: -1234, currency: 'KWD' });
+    expect(dinar.closingBalanceCents).toBe(1234);
+  });
+
+  it('scales an entry by the currency it states, not the account’s', () => {
+    const [card] = parseCamt053(statementIn('EUR', '1234', 'JPY', '50.00'));
+    expect(card.entries[0]).toMatchObject({ amountCents: -1234, currency: 'JPY' });
+    expect(card.closingBalanceCents).toBe(5000);
+  });
+
+  it('rounds a digit past the currency’s minor unit half away from zero', () => {
+    expect(parseCamt053(statementIn('JPY', '1234.5'))[0].entries[0].amountCents).toBe(-1235);
+    expect(parseCamt053(statementIn('KWD', '0.0015'))[0].entries[0].amountCents).toBe(-2);
+  });
+
+  // pinned from the reader as it was before amounts followed their currency: a file imported again keeps its refs
+  it('keeps the built reference of an entry in hundredths of the major unit', () => {
+    expect(parseCamt053(statementIn('JPY', '1234'))[0].entries[0].ref).toBe('2026-05-04:123400:Test Shop:Test Shop >Test City');
+    expect(parseCamt053(statementIn('EUR', '12.34'))[0].entries[0].ref).toBe('2026-05-04:1234:Test Shop:Test Shop >Test City');
+    expect(parseCamt053(statementIn('KWD', '1.234'))[0].entries[0].ref).toBe('2026-05-04:123:Test Shop:Test Shop >Test City');
+  });
+});
+
 describe('predictCategory on parsed entries', () => {
   it('categorizes a Dutch grocery debit', () => {
     const [stmt] = parseCamt053(FIXTURE);
@@ -186,4 +242,60 @@ describe('predictCategory on parsed entries', () => {
     expect(catId).toBe('salary');
   });
 
+});
+
+// the reading all three CAMT.053 readers are held to: docs/connectors/camt053.md
+describe('the shared CAMT.053 fixtures', () => {
+  const dir = path.resolve(__dirname, '../../../../../docs/connectors/camt053-fixtures');
+  interface Expected {
+    amountCents: number;
+    currency: string;
+    date: string;
+    counterpartyName: string | null;
+    counterpartyIban: string | null;
+    description: string;
+    ref: { file: string; derived: boolean; bank: string[] };
+    keptException: string | null;
+  }
+  const expected = JSON.parse(readFileSync(path.join(dir, 'entries.expected.json'), 'utf8')) as {
+    iban: string;
+    currency: string;
+    closingBalanceCents: number;
+    entries: Expected[];
+  };
+
+  it('reads every entry as the specification says, kept exceptions included', () => {
+    const [statement] = parseCamt053(readFileSync(path.join(dir, 'entries.xml'), 'utf8'));
+
+    expect(statement.iban).toBe(expected.iban);
+    expect(statement.currency).toBe(expected.currency);
+    expect(statement.closingBalanceCents).toBe(expected.closingBalanceCents);
+    expect(
+      statement.entries.map((e) => ({
+        amountCents: e.amountCents,
+        currency: e.currency,
+        date: e.date,
+        counterpartyName: e.counterpartyName ?? null,
+        counterpartyIban: e.counterpartyIban ?? null,
+        description: e.description,
+        ref: e.ref,
+        derived: e.refDerived,
+        bank: e.bankRefs,
+      })),
+    ).toEqual(
+      expected.entries.map(({ ref, keptException: _, ...rest }) => ({ ...rest, ref: ref.file, derived: ref.derived, bank: ref.bank })),
+    );
+  });
+
+  it('numbers identical built references in the order of the file and keeps the first one bare', () => {
+    const xml = readFileSync(path.join(dir, 'entries.xml'), 'utf8');
+    const kiosk = xml.split('<Ntry>').find((part) => part.includes('Test Kiosk'))!.split('</Ntry>')[0];
+    const [statement] = parseCamt053(xml.replace('</Stmt>', `<Ntry>${kiosk}</Ntry></Stmt>`));
+
+    expect(statement.entries.filter((e) => e.counterpartyName === 'Test Kiosk').map((e) => e.ref)).toEqual([
+      '2026-01-08:150:Test Kiosk:Test coffee',
+      '2026-01-08:150:Test Kiosk:Test coffee#2',
+      '2026-01-08:150:Test Kiosk:Test coffee#3',
+    ]);
+  });
 });

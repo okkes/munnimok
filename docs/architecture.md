@@ -281,6 +281,26 @@ whatever screen you're watching refreshes in place.
   party calls on the api and the connector — under the same gates, with
   every id scrubbed; what is traced where, the rates, the dev budgets and
   how to read a slow Confirm: [observability.md](observability.md).
+- Exchange rates are the one dataset that belongs to nobody: the ECB's
+  daily fixings (units per euro, ten decimals, the day and the source)
+  in the `ExchangeRates` table, filled by `RatesFetchService` (the full
+  history into an empty table, the last 90 days after a start or a
+  skipped day, then each day's fixing after 16:30 Frankfurt time,
+  asked again every half hour until it is out). All routes are signed
+  in and spend from the person's ordinary budget; each currency answers
+  from its newest fixing on or before the day, never an older one than
+  seven days, so a currency the ECB stopped publishing is absent:
+  - `GET /rates` and `GET /rates?date=YYYY-MM-DD` →
+    `{ date, base: "EUR", rates: { USD: 1.085, EUR: 1 } }` (numbers);
+    404 when no currency answers that day, 502 until the first fetch.
+  - `GET /rates/range?from=…&to=…&currencies=USD,TRY` →
+    `{ source: "ECB", base: "EUR", from, to, days: [{ date, rates: { USD: "1.085" } }] }`
+    (decimal text): every fixing day of the range oldest first, led by
+    the one that answers `from` when `from` has none; at most 1,100 days
+    and 40 codes, else 400; 503 until the first fetch.
+  - The public `GET /health` names the newest fixing day held as
+    `ratesDay` (null until the first fetch), so a fill that stopped is
+    seen from outside.
 
 ## 7b. Connections on your other devices (E2EE, opt-in)
 
@@ -380,6 +400,7 @@ escrow, no server-side recovery, no honeypot.
 | API endpoints | `server/src/Munni.Api/*` (vertical slices) |
 | Sync fold/merge (C# twin of the client) | `server/src/Munni.Api/Sync/*` |
 | Connector relay, ingest + schedule (banks included) | `server/src/Munni.Api/Connectors/*` |
+| Exchange rates: the table, its daily fetch and the `/rates` routes | `server/src/Munni.Api/Rates/*` |
 | The connector platform (control plane, adapters, agent) | `server/src/connectors/*` |
 | Compose stacks + runbook | `deploy/` |
 | Docs | `docs/` holds living documentation only; a design lives in its GitHub ticket, and retired design docs stay in git history |

@@ -8,6 +8,7 @@ import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { setShownBalance } from '@/test/balances';
 
 async function createGoal(name: string, target: string) {
   fireEvent.click(await screen.findByTestId('goals-add'));
@@ -40,6 +41,25 @@ describe('Goals (demo identity)', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
   });
+
+  it('a savings account in dollars counts converted and marks the pool ≈; one with no rate is left out and the header says so', async () => {
+    const first = renderApp('/goals');
+    await screen.findByTestId('screen-goals');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const { localToday } = await import('@/application/recurring');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx'), { trackOutbox: false });
+    await repo.upsert('account', DEMO_SPACE_ID, 'usd_save', { name: 'Dollar savings', type: 'savings', source: 'camt053', currency: 'USD', balanceCents: 12_500 });
+    await repo.upsert('account', DEMO_SPACE_ID, 'chf_save', { name: 'Franc savings', type: 'savings', source: 'camt053', currency: 'CHF', balanceCents: 40_000 });
+    await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [localToday()]: { USD: '1.25' } }, asked: {} } });
+    db.close();
+    first.unmount();
+
+    renderApp('/goals');
+    await waitFor(() => expect(screen.getByTestId('goals-overview-saved').textContent).toContain('≈ €8,250.00'), { timeout: 8000 });
+    expect(screen.getByTestId('goals-overview-allocated').textContent).not.toContain('≈');
+    expect(screen.getByTestId('goals-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+  }, 20_000);
 
   it('creates a goal; the header shows the savings honesty numbers', async () => {
     renderApp('/goals');
@@ -84,6 +104,24 @@ describe('Goals (demo identity)', () => {
     expect(screen.getByTestId('goaldetail-pace').textContent).toMatch(/€500[.,]00 per month, 2 more times/);
   }, 15_000);
 
+  it('Fund tapped twice sets the amount aside once', async () => {
+    renderApp('/goals');
+    await screen.findByTestId('screen-goals');
+    fireEvent.click(await createGoal('Bike', '500'));
+    await screen.findByTestId('goaldetail-hero');
+
+    fireEvent.click(screen.getByTestId('goaldetail-fund'));
+    fireEvent.change(await screen.findByTestId('goalfund-amount'), { target: { value: '100' } });
+    fireEvent.click(screen.getByTestId('goalfund-save'));
+    fireEvent.click(screen.getByTestId('goalfund-save'));
+    await waitFor(() => expect(screen.getByTestId('goaldetail-allocated').textContent).toMatch(/€[1-9]/), { timeout: 5000 });
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.goalContributions.toArray()).map((c) => c.amountCents)).toEqual([10_000]));
+    expect(screen.getByTestId('goaldetail-allocated').textContent).toMatch(/€100[.,]00/);
+    db.close();
+  }, 15_000);
+
   it('funding and withdrawing move the allocation and write history', async () => {
     renderApp('/goals');
     await screen.findByTestId('screen-goals');
@@ -117,7 +155,7 @@ describe('Goals (demo identity)', () => {
     await fund('goaldetail-fund', '8000', /€8[.,]000[.,]00/);
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    await db.accounts.update('demo_save', { balanceCents: 500_000 });
+    await setShownBalance(db, 'demo_save', 500_000);
     db.close();
 
     cleanup();
@@ -135,7 +173,7 @@ describe('Goals (demo identity)', () => {
     await fund('goaldetail-fund', '8000', /€8[.,]000[.,]00/);
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    await db.accounts.update('demo_save', { balanceCents: 200_000 });
+    await setShownBalance(db, 'demo_save', 200_000);
     db.close();
 
     cleanup();

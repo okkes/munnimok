@@ -49,6 +49,49 @@ what the field is:
 A unit is stated only when quantity × unit price gives the line's total
 within a cent, so the quantity is the weight itself.
 
+### An amount that cannot be read
+
+A receipt is worth importing for its merchant, its day and its lines even
+when one of its amounts cannot be read, so every shop adapter follows one
+rule (contract.md names the three kinds of figure):
+
+- One amount that is absent, or that cannot be read with certainty, is
+  **missing**: the receipt or the line is kept without it, never with a zero
+  and never with a guess, and the run's notes name the receipt. An amount in
+  another currency than the shop's counts as unreadable.
+- A line discount that is there and cannot be read leaves the line without a
+  discount: a part-sum is never sent.
+- A charge or an order discount the shop states as a row of its own (Amazon's
+  postage, promotion and voucher rows) is a line of the fee or discount kind,
+  never a product priced at zero; one whose amount cannot be read stays as its
+  line with the price missing.
+- A line total multiplied from a price per piece that no amount can hold is
+  missing, never a figure wrapped round to another.
+- Several rows of one document with no readable amount among them (a page of
+  orders, the lines of one receipt) are the document's shape moving. The run
+  ends as `provider_changed`, naming the field and the shape of the text,
+  never the value. One row alone never ends a run
+  (`Support/ChangedDocument`).
+- Where an order's total has a page of its own (Coolblue's order page,
+  Amazon's invoice), two orders in a row without a stated total, before any
+  order of the run gave one, end the run the same way instead of spending a
+  request on every order to import a history without totals.
+
+A receipt total that is missing is worked out where the lines can carry it,
+and is then marked as estimated (`total_is_derived`):
+
+| Provider | A receipt whose total is missing |
+| --- | --- |
+| Albert Heijn, Lidl Plus, MediaMarkt, Jumbo store receipts | the sum of its lines as an estimate when every line has a price; else no total |
+| Jumbo online orders | the same from the order's lines when lines were asked for; without them no total, and no detail call is made for it |
+| Amazon.nl | the list card's total, else the invoice's; with neither the sum of the invoice's lines as an estimate, else no total |
+| bol.com, the two older formats, which state an order total | no total: the stated total is not replaced by a sum of ours |
+| bol.com, the format without an order total | always our sum, marked as estimated; no total when a line has no price |
+| Coolblue | no total: some orders itemise less than was charged, so the sum of the lines is no estimate of it |
+
+A line's total that is multiplied from a price per piece (Amazon.nl, bol.com,
+a Jumbo deposit) carries the same mark on the line.
+
 Jumbo's login is a hybrid and both credentials are optional; read the pack's
 README before enabling it — Auth0 raises a Turnstile on a risk score, the
 adapter checks for the wall before typing the password, and a walled day

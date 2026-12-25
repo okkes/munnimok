@@ -15,6 +15,7 @@ import { Sheet } from '@/ui/Sheet';
 import { callbackUri } from './logto';
 import { useStartSignIn } from './startSignIn';
 import { clearDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
+import { settlePendingWipe } from './pendingWipe';
 import { addFilledProfile, addOfflineProfile, listOfflineProfiles } from './offlineProfiles';
 import type { OfflineProfile } from './offlineProfiles';
 import type { OpenedBackup, Progress } from '@/application/backupFile';
@@ -163,7 +164,7 @@ function LangPill() {
         {LANG_NAMES[lang]}
         <Icon name={open ? 'chevron-up' : 'chevron-down'} size={14} color="var(--m-ink-3)" />
       </button>
-      <Sheet open={open} onOpenChange={setOpen} title={t('login.language')} size="compact">
+      <Sheet historyEntry={false} open={open} onOpenChange={setOpen} title={t('login.language')} size="compact">
         <div className="overflow-hidden rounded-card border border-line bg-surface">
           {LANGS.map((code) => (
             <button
@@ -206,7 +207,7 @@ function DisconnectedNotice() {
     window.history.back();
   };
   return (
-    <Sheet
+    <Sheet historyEntry={false}
       open={open}
       onOpenChange={(next) => !next && dismiss()}
       title={t('login.disconnectedTitle')}
@@ -245,6 +246,10 @@ export function LoginScreen() {
   // a step on top of the profiles closes alone
   const onTop = useRef(false);
   onTop.current = restoring || profilesAsk;
+
+  useEffect(() => {
+    void import('@/app/data').then(({ destroyIdentityData }) => settlePendingWipe(destroyIdentityData));
+  }, []);
 
   useEffect(() => {
     if (!offlineView) return;

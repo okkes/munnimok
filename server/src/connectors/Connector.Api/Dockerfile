@@ -13,6 +13,7 @@ WORKDIR /src
 
 # restore from project files alone; every project in the reference chain must be listed
 COPY src/connectors/Directory.Build.props src/connectors/Directory.Packages.props src/connectors/
+COPY src/Munni.Currency/Munni.Currency.csproj src/Munni.Currency/
 COPY src/connectors/Connector.Kit/Connector.Kit.csproj src/connectors/Connector.Kit/
 COPY src/connectors/Connector.Kit.Hosting/Connector.Kit.Hosting.csproj src/connectors/Connector.Kit.Hosting/
 COPY src/connectors/BankConnector.Adapters/BankConnector.Adapters.csproj src/connectors/BankConnector.Adapters/
@@ -24,6 +25,8 @@ RUN dotnet restore src/connectors/Connector.Api/Connector.Api.csproj
 COPY src/connectors/ src/connectors/
 # a source file the munni API compiles too (whose forwarded address is believed)
 COPY src/Shared/ src/Shared/
+# the currency table the munni API references too
+COPY src/Munni.Currency/ src/Munni.Currency/
 RUN dotnet publish src/connectors/Connector.Api/Connector.Api.csproj \
     -c Release -o /app --no-restore -p:ContinuousIntegrationBuild=true
 

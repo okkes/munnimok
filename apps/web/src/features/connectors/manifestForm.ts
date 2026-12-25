@@ -91,8 +91,6 @@ export function formSteps(manifest: ProviderManifest, provided: ProvidedConfig =
   return steps;
 }
 
-export const allFields = (manifest: ProviderManifest): FormField[] => formSteps(manifest).flatMap((s) => s.fields);
-
 export function validateValues(fields: readonly FormField[], values: Readonly<Record<string, string>>): Record<string, FieldProblem> {
   const problems: Record<string, FieldProblem> = {};
   for (const field of fields) {
@@ -149,8 +147,6 @@ export const approvalInApp = (challenge: Pick<ChallengeView, 'type' | 'promptKey
 export const progressKey = (step: string): TranslationKey => copyKey(`connect.progress.${step}`, 'connect.progress.queued');
 export const stateKey = (state: string): TranslationKey => copyKey(`connect.state.${state}`, 'connect.state.failed');
 export const errorKey = (code: string | undefined): TranslationKey => copyKey(code ? `connect.error.${code}` : undefined, 'connect.error.internal');
-export const actionKey = (action: string | undefined): TranslationKey | null =>
-  action && action !== 'none' ? copyKey(`connect.action.${action}`, 'connect.action.retry') : null;
 export const challengeKey = (type: ChallengeType, promptKey: string | undefined): TranslationKey =>
   copyKey(promptKey, copyKey(`connect.challenge.${type}`, 'connect.challenge.image'));
 
@@ -182,6 +178,3 @@ export const failedWith = (state: string): ErrorEnvelope => {
     messageKey: `connect.error.${code}`,
   };
 };
-
-export const minIntervalMs = (manifest: ProviderManifest | undefined): number =>
-  (manifest?.limits.minIntervalSeconds ?? 0) * 1000;

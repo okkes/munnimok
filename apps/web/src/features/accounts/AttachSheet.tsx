@@ -8,7 +8,6 @@ import { setSpaceAttachIntent } from './openHandoff';
 import { detachFeedFromSpace } from '@/application/accountAttach';
 import { purgeAccountRemnants } from '@/application/accountPurge';
 import { logActivity } from '@/application/activity';
-import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { useData } from '@/app/data';
 import { useReadOnlySpaceIds, useSpaceRoles } from '@/app/useCanEdit';
@@ -26,6 +25,7 @@ import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
 import { AccountConnections } from './AccountConnections';
+import { rollbackImportBatch } from './importCamt';
 import { connectorsAvailable } from '@/application/connections';
 import { SameAccountNote } from './SameAccountAsk';
 import { LoanFactsCard } from '@/features/debts/LoanFactsCard';
@@ -144,6 +144,7 @@ export function AttachSheet({
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
   const [detachSpaceId, setDetachSpaceId] = useState<string | null>(null);
+  const [detachFailed, setDetachFailed] = useState(false);
   const [name, setName] = useState('');
   const [logoOpen, setLogoOpen] = useState(false);
   const [renameAsk, setRenameAsk] = useState<string | null>(null);
@@ -187,7 +188,8 @@ export function AttachSheet({
             to: tx.date,
             importedBy: tx.importedBy,
           };
-          batch.count++;
+          // the correction a statement brought is no row of the file
+          if (tx.adjustment !== 1) batch.count++;
           if (tx.date < batch.from) batch.from = tx.date;
           if (tx.date > batch.to) batch.to = tx.date;
           byBatch.set(tx.importBatchId, batch);
@@ -199,12 +201,7 @@ export function AttachSheet({
   const [rollbackBatch, setRollbackBatch] = useState<ImportBatchView | null>(null);
   const rollback = async () => {
     if (!rollbackBatch) return;
-    // a batch removes only rows it created: rows an upload merely re-encountered keep their first batch id
-    for (const tx of await store.allRows('transaction')) {
-      if (tx.deleted === 0 && tx.importBatchId === rollbackBatch.id) await repo.remove('transaction', tx.spaceId, tx.id);
-    }
-    // #617: a reimbursement that named one of those rows is none any more
-    await settleSpaceReimbursements(store, repo, spaceId).catch(() => undefined);
+    await rollbackImportBatch(repo, spaceId, rollbackBatch.id);
     void logActivity(store, repo, spaceId, 'importRollback', `${rollbackBatch.count}`);
     setRollbackBatch(null);
   };
@@ -276,11 +273,12 @@ export function AttachSheet({
   const detach = async () => {
     if (busy || !detachSpaceId) return;
     setBusy(detachSpaceId);
+    setDetachFailed(false);
     try {
       await detachFeedFromSpace(store, repo, detachSpaceId, feedSpaceId, account.id);
       setDetachSpaceId(null);
     } catch {
-      // offline or forbidden — the list simply doesn't change
+      setDetachFailed(true);
     } finally {
       setBusy(null);
     }
@@ -492,13 +490,18 @@ export function AttachSheet({
     />
     <DangerConfirmSheet
       open={detachSpaceId !== null}
-      onOpenChange={(o) => !o && setDetachSpaceId(null)}
+      onOpenChange={(o) => {
+        if (o) return;
+        setDetachSpaceId(null);
+        setDetachFailed(false);
+      }}
       title={t('acct.detachConfirmTitle')}
       body={t('acct.detachConfirmBodySpace', {
         account: account.name,
         space: (spaces ?? []).find((s) => s.id === detachSpaceId)?.name ?? '',
       })}
       busy={busy !== null}
+      error={detachFailed ? t('acct.detachFailed') : null}
       onConfirm={() => void detach()}
       testId="attach-detach"
     />

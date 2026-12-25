@@ -1,4 +1,5 @@
 import { CATEGORY_BY_ID } from '@/domain/categories';
+import { localIsoDay } from '@/domain/periods';
 import { kindOf } from '@/domain/txKind';
 import type { TxType } from './types';
 import type { Repo } from './repo';
@@ -11,8 +12,7 @@ const SEED_FLAG = 'seeded_demo_v6';
 // local date, matching the local-time period math in domain/periods.ts —
 // a daysAgo:0 row must always fall inside the current local budget period
 export const isoDaysAgo = (daysAgo: number): string => {
-  const d = new Date(Date.now() - daysAgo * 86_400_000);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return localIsoDay(new Date(Date.now() - daysAgo * 86_400_000));
 };
 
 const txTypeFor = (catId: string): TxType => CATEGORY_BY_ID.get(catId)?.txTypes[0] ?? 'expense';
@@ -102,6 +102,9 @@ export async function seedDemoIfNeeded(repo: Repo): Promise<void> {
     const { seedRichDemo } = await import('./demo-rich');
     await seedRichDemo(repo);
   }
+  // the demo's hand-kept accounts were seeded as stored totals: each gets its opening before the first screen reads it
+  const { moveManualOpenings } = await import('@/application/manualOpenings');
+  await moveManualOpenings(repo.store, repo, { unseen: 'write' });
 
   await repo.store.metaPut(SEED_FLAG, Date.now());
 }

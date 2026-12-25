@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Munni.Api.Sync;
 using Xunit;
 
@@ -59,5 +60,28 @@ public class SyncEventsTests : IClassFixture<SyncApiFactory>
         Assert.NotNull(dataLine);
         Assert.Contains(mySpace, dataLine);
         Assert.DoesNotContain(strangerSpace, dataLine);
+    }
+
+    /// <summary>a stream is admitted when it opens and never again: it ends by itself, so a device that was
+    /// disconnected or a member who was removed has to prove itself once more.</summary>
+    [Fact]
+    public async Task A_stream_ends_by_itself_so_its_device_proves_itself_again()
+    {
+        using var shortLived = _factory.WithWebHostBuilder(host => host.UseSetting("Sync:EventStreamSeconds", "1"));
+        var device = shortLived.CreateClient();
+        device.DefaultRequestHeaders.Add("X-User-Sub", $"sse-life-{Guid.NewGuid():N}");
+        device.DefaultRequestHeaders.Add("X-Munni-Device", "test-device");
+
+        using var stream = await device.GetStreamAsync("/sync/events");
+        using var reader = new StreamReader(stream);
+        Assert.Equal(": connected", await reader.ReadLineAsync());
+
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        string? line;
+        do line = await reader.ReadLineAsync(patience.Token);
+        while (line is not null);
+
+        Assert.False(patience.IsCancellationRequested);
+        Assert.Equal(TimeSpan.FromMinutes(15), SyncEndpoints.StreamLifetime(new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build()));
     }
 }

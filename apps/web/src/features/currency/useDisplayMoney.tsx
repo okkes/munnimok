@@ -1,19 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useMemo } from 'react';
+import { createContext, useCallback, useContext, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery } from '@/db/useQuery';
 import { useData } from '@/app/data';
-import { useSession } from '@/app/session';
+import { useRateBook } from '@/application/fxBook';
+import { convert } from '@/domain/fx';
+import type { RateBook } from '@/domain/fx';
 import { useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { fmtCents } from '@/lib/money';
-import { ensureRates, fmtDisplay, readManualRates, readRatesCache } from '@/lib/rates';
-import type { DisplayContext } from '@/lib/rates';
 import { MASK, useHideSensitive } from '@/features/privacy/sensitive';
 
 export interface DisplayMoney {
   displayCurrency: string | null;
-  display: DisplayContext | null;
   fmt: (cents: number, currency: string, opts?: { sign?: boolean; date?: string }) => string;
-  ensureDates: (dates: readonly string[]) => void;
+  /** asks nothing: the rate book's range fill already holds every day the device holds */
   /** #530: the device hides the sensitive figures */
   hideSensitive: boolean;
   /** `fmt` for a sensitive figure (balances and totals built from them): stars while hidden;
@@ -23,37 +23,41 @@ export interface DisplayMoney {
   sensitive: <A extends unknown[]>(format: (...args: A) => string) => (...args: A) => string;
 }
 
+/** an amount in the display currency: a dated row at its own day's rate, a balance at the latest, an estimate marked ≈;
+ *  with no rate the amount stays in its own currency */
+export function fmtThroughLens(
+  cents: number,
+  currency: string,
+  lang: Lang,
+  target: string | null,
+  book: RateBook,
+  opts?: { sign?: boolean; date?: string },
+): string {
+  if (!target || !Number.isFinite(cents)) return fmtCents(cents, currency, lang, opts);
+  const out = convert({ cents, currency }, target, opts?.date ?? 'latest', book);
+  if (out.kind === 'estimated') return `≈ ${fmtCents(out.cents, target, lang, opts)}`;
+  return out.kind === 'noRate' ? fmtCents(cents, currency, lang, opts) : fmtCents(out.cents, target, lang, opts);
+}
+
+
 // subscriptions live once in the provider: per-row hooks re-read the rates cache on every write and slowed sync pulls
-// offline identities never call out: they use pinned manual pairs
 function useDisplayMoneyStandalone(): DisplayMoney {
   const { lang } = useLang();
   const { store } = useData();
-  const identity = useSession((s) => s.identity);
   const profile = useQuery(
     store,
     async () => (await store.metaGet('profile'))?.value as { displayCurrency?: string } | undefined,
     [],
   );
   const displayCurrency = profile?.displayCurrency ?? null;
-  const cache = useQuery(store, async () => readRatesCache(store), []);
-  const manual = useQuery(store, async () => readManualRates(store), []);
-  const online = identity?.kind === 'user';
-
-  useEffect(() => {
-    if (!displayCurrency || !online) return;
-    void ensureRates(store, ['latest']).catch(() => undefined);
-  }, [displayCurrency, online, store]);
-
-  const display: DisplayContext | null = useMemo(
-    () => (displayCurrency && cache ? { currency: displayCurrency, cache, manual: manual ?? {} } : null),
-    [displayCurrency, cache, manual],
-  );
+  const book = useRateBook();
 
   const fmt = useCallback(
     (cents: number, currency: string, opts?: { sign?: boolean; date?: string }) =>
-      fmtDisplay(cents, currency, lang, display, opts),
-    [display, lang],
+      fmtThroughLens(cents, currency, lang, displayCurrency, book, opts),
+    [book, displayCurrency, lang],
   );
+
   const hideSensitive = useHideSensitive((s) => s.on);
   const fmtSensitive = useCallback<DisplayMoney['fmtSensitive']>(
     (cents, currency, opts) => {
@@ -68,18 +72,9 @@ function useDisplayMoneyStandalone(): DisplayMoney {
     [hideSensitive],
   );
 
-  /** rows convert at their own day's fixing, so lists pass their visible dates */
-  const ensureDates = useCallback(
-    (dates: readonly string[]) => {
-      if (!displayCurrency || !online || dates.length === 0) return;
-      void ensureRates(store, dates).catch(() => undefined);
-    },
-    [displayCurrency, online, store],
-  );
-
   return useMemo(
-    () => ({ displayCurrency, display, fmt, ensureDates, hideSensitive, fmtSensitive, sensitive }),
-    [displayCurrency, display, fmt, ensureDates, hideSensitive, fmtSensitive, sensitive],
+    () => ({ displayCurrency, fmt, hideSensitive, fmtSensitive, sensitive }),
+    [displayCurrency, fmt, hideSensitive, fmtSensitive, sensitive],
   );
 }
 
@@ -99,9 +94,7 @@ export function useDisplayMoney(): DisplayMoney {
     const fmt: DisplayMoney['fmt'] = (cents, currency, opts) => fmtCents(cents, currency, lang, opts);
     return {
       displayCurrency: null,
-      display: null,
       fmt,
-      ensureDates: () => undefined,
       hideSensitive: false,
       fmtSensitive: fmt,
       sensitive: (format) => format,

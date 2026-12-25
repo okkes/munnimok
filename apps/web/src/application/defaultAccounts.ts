@@ -39,6 +39,7 @@ export async function ensureCashWallet(store: StorageBackend, repo: Repo, spaceI
     source: 'manual',
     currency: space?.currency ?? 'EUR',
     balanceCents: 0,
+    openingCents: 0,
     defaultFor: 'cash',
   });
   return id;

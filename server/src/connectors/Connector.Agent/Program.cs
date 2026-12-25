@@ -47,14 +47,17 @@ var shops = builder.Configuration.GetSection("ShopAdapters").Get<ShopAdapterOpti
 var registries = builder.Configuration.GetSection("RegistryAdapters").Get<RegistryAdapterOptions>()
                  ?? new RegistryAdapterOptions();
 
+// a stand-in accepts any sign-in and hands out made-up records: off unless this environment asks for them
+var standIns = builder.Configuration.GetValue("Connectors:StandIns", false);
+
 builder.Services.AddConnectorAgent(builder.Configuration, agent =>
 {
     // every adapter is advertised to every connector this agent serves: a lease takes the connector's own catalogue
     // filtered by capabilities.CanServe (EfLeasedJobQueue.TryLeaseAsync), so unknown ids are harmless; per-connector
     // lists would make this image know which provider belongs to which product
-    foreach (var adapter in BankAdapters.All(banks)) agent.AddAdapter(adapter);
-    foreach (var adapter in ShopAdapters.All(shops)) agent.AddAdapter(adapter);
-    foreach (var adapter in RegistryAdapters.All(registries)) agent.AddAdapter(adapter);
+    foreach (var adapter in BankAdapters.Hosted(standIns, banks)) agent.AddAdapter(adapter);
+    foreach (var adapter in ShopAdapters.Hosted(standIns, shops)) agent.AddAdapter(adapter);
+    foreach (var adapter in RegistryAdapters.Hosted(standIns, registries)) agent.AddAdapter(adapter);
 });
 
 // drain window plus abort grace must fit the host's shutdown timeout (default 30s), or a dropped login leaves a browser open

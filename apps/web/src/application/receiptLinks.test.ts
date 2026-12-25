@@ -14,6 +14,7 @@ import {
   detachReceiptFrom,
   includedFeeds,
   isLinkedTo,
+  joinReceipt,
   linkAsEntry,
   linkedTxIds,
   receiptsInSpace,
@@ -21,6 +22,7 @@ import {
   releaseLink,
   shownReceipt,
   spaceReceipts,
+  txReceiptEntries,
   writeProposedLink,
   writeReceiptLink,
 } from './receiptLinks';
@@ -63,6 +65,13 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     expect(linkedTxIds({ alsoTxIds: ['b'] })).toEqual([]);
     expect(isLinkedTo({ txId: 'a', alsoTxIds: ['b'] }, 'b')).toBe(true);
     expect(isLinkedTo({ txId: 'a' }, 'b')).toBe(false);
+  });
+
+  it('#797: a link read with its receipt carries whether the total was worked out, beside the total', () => {
+    const link = { id: 'l', spaceId: 's', receiptId: 'r', feedSpaceId: 's', deleted: 0, fieldVersions: {} } as unknown as ReceiptLinkRow;
+    const stored = { id: 'r', spaceId: 's', source: 'mock', date: '2026-07-03', totalCents: 700, totalSure: 'est', deleted: 0, fieldVersions: {} } as unknown as ReceiptRow;
+    expect(joinReceipt(link, stored)).toMatchObject({ totalCents: 700, totalSure: 'est' });
+    expect(joinReceipt(link, { ...stored, totalCents: null, totalSure: undefined }).totalCents).toBeNull();
   });
 
   it('attaching: the first transaction writes a link naming the receipt and where it lives, a second joins alsoTxIds, the same one again changes nothing', async () => {
@@ -133,15 +142,16 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     expect((await backend.get('receipt', photo.receiptId))?.deleted).toBe(1);
   });
 
-  it('a removed photo that an edit made elsewhere brings back still has its picture (#630)', async () => {
+  it('a deleted photo takes its picture along, also when an edit made elsewhere brings the row back', async () => {
     const photo = await seedOwnPhoto('pay-1');
     await releaseLink(repo, SPACE, (await backend.get('receiptLink', photo.linkId))!, ['pay-1']);
+    expect(await backend.get('receiptFile', photo.imageId)).toMatchObject({ deleted: 1, dataUrl: '' });
 
     // another device read the photo's lines while this one removed it: the later write wins, the row is back
     await repo.upsert('receipt', SPACE, photo.receiptId, { items: [{ name: 'Brood', totalCents: 1500 }] });
 
-    expect(await backend.get('receipt', photo.receiptId)).toMatchObject({ deleted: 0, imageId: photo.imageId });
-    expect(await backend.get('receiptFile', photo.imageId)).toMatchObject({ deleted: 0, dataUrl: 'data:image/jpeg;base64,ZmFrZQ==' });
+    expect((await backend.get('receipt', photo.receiptId))?.deleted).toBe(0);
+    expect(await backend.get('receiptFile', photo.imageId)).toMatchObject({ deleted: 1, dataUrl: '' });
   });
 
   it('the space own receipt and its link go with its last transaction, and remember no rejected ones on the way', async () => {
@@ -153,6 +163,22 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     await detachReceiptFrom(repo, SPACE, kept!, 'pay-1');
     expect((await backend.get('receiptLink', photo.linkId))?.deleted).toBe(1);
     expect((await backend.get('receipt', photo.receiptId))?.deleted).toBe(1);
+  });
+
+  it('#806: a payment reads every receipt it holds, the oldest receipt first, then by id; another payment’s and a removed link stay out', async () => {
+    const late = await seedReceipt('rcp-c', FEED, '2026-05-29');
+    const early = await seedReceipt('rcp-z', FEED, '2026-05-27');
+    const sameDay = await seedReceipt('rcp-b', FEED, '2026-05-29');
+    const elsewhere = await seedReceipt('rcp-a', FEED, '2026-05-20');
+    const gone = await seedReceipt('rcp-d', FEED, '2026-05-21');
+    for (const receipt of [late, early, sameDay, gone]) await attachReceiptTo(repo, SPACE, receipt, 'pay-1');
+    await attachReceiptTo(repo, SPACE, elsewhere, 'pay-2');
+    await repo.remove('receiptLink', SPACE, receiptLinkId(SPACE, gone.id));
+
+    const entries = await txReceiptEntries(backend, SPACE, 'pay-1');
+    expect(entries.map((entry) => entry.data.id)).toEqual(['rcp-z', 'rcp-b', 'rcp-c']);
+    expect(entries[0]).toMatchObject({ kind: 'link', linkId: receiptLinkId(SPACE, 'rcp-z'), txIds: ['pay-1'] });
+    expect(await txReceiptEntries(backend, SPACE, 'pay-3')).toEqual([]);
   });
 
   it('a re-link after a remove starts clean: the revived tombstone keeps none of its old attachments', async () => {

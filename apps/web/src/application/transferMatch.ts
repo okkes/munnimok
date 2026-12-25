@@ -32,6 +32,7 @@ async function linkSpacePairs(store: StorageBackend, repo: Repo, spaceId: string
     accountId: tx.accountId,
     amountCents: tx.amountCents,
     date: tx.date,
+    currency: tx.currency,
     linkedAccountId: tx.linkedAccountId,
     transferPeerId: tx.transferPeerId,
   });
@@ -53,6 +54,7 @@ async function linkSpacePairs(store: StorageBackend, repo: Repo, spaceId: string
       (inc) =>
         !paired.has(inc.id) &&
         inc.accountId === out.linkedAccountId &&
+        inc.currency === out.currency &&
         inc.amountCents === Math.abs(out.amountCents) &&
         Math.abs(Date.parse(inc.date) - Date.parse(out.date)) <= 2 * 86_400_000,
     );
@@ -97,8 +99,11 @@ async function writePair(typeOf: TypeOf, repo: Repo, out: SpaceTx | undefined, i
       ...(family !== 'transfer' && counterType ? { catId: movementCatFor(counterType, leg.amountCents) } : {}),
     };
   };
-  await writeTxTransform(repo, out, { ...enrich(out, inc), transferPeerId: inc.id });
-  await writeTxTransform(repo, inc, { ...enrich(inc, out), ...incExtra, transferPeerId: out.id });
+  // both legs or neither: a leg left naming its peer alone is never offered to the matcher again
+  await repo.together(async (set) => {
+    await writeTxTransform(set, out, { ...enrich(out, inc), transferPeerId: inc.id });
+    await writeTxTransform(set, inc, { ...enrich(inc, out), ...incExtra, transferPeerId: out.id });
+  });
 }
 
 // the mirror leg is minted by the writeTxTransform choke point when a manual counter account is linked (mirrorMint.ts)

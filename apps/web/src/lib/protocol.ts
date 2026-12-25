@@ -18,15 +18,34 @@
 // again, where no app reads them, and asks a route the server no longer has
 // v11 (#752): the app names its protocol on every request and the server's sync routes check it — a v10 client synced
 // when its own question got no answer, and an outdated one then skipped rows of kinds it did not know
-export const CLIENT_PROTOCOL = 11;
+// v12 (#795): a shop connection that was disconnected stays as an ended record with its receipts — a v11 client shows
+// it as connected and, where it still holds the sign-in, goes on importing
+// v13 (#793): a hand-kept account's balance is its opening plus its own rows — a v12 client still moves a stored total
+// that nothing reads, and shows that total
+// v14 (#799): an amount is kept in the minor units of its own currency — a v13 client writes hundredths for every
+// currency and reads a yen or dinar amount a hundred times or a tenth of what it is
+// v15 (#797): the server answers a spent share "later" (429) or "never as it is" (413) in one shape — a v14 client reads
+// the first as the server's general pause and stops pulling too, and after the second for a new space takes the
+// refused pull that follows as being removed from it, and erases the space from the device
+// v16 (#797): a receipt's total or a line's price may be missing, and one that was worked out says so — a v15 client
+// reads a missing figure as nothing owed, matches and files by it, and shows a worked-out one as printed
+// v17 (#804): a reimbursement between two currencies holds an amount for each payment — a v16 client rewrites a
+// payment's links without the second amount and reads the first as both payments', in two currencies
+// v18 (#804): a recurring cost, an event's estimate and a shared payment's receipts name their own currency, and a
+// payment's row on an account kept in another currency is in that account's — a v17 client reads each as the space's
+// or the payment's money and writes it back so
+// v19 (#820): the entry munni makes on a hand-kept account for a payment has an id of the payment and the account — a
+// v18 client makes it under the payment's id alone, where two spaces that name accounts of their own overwrite each other.
+// (#804) an account names one currency for good, and a payment its bank states none for is kept in its account's
+export const CLIENT_PROTOCOL = 19;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';
 /** the word of that 426 — and of the handshake's own verdict */
 export const CLIENT_OUTDATED = 'client-outdated';
-/** oldest server protocol this client can safely talk to — v10: a v9 server
- *  answers a receipt's lines by name and knows no answer per line, so this
- *  client would ask it a route it does not have */
-export const MIN_SERVER_PROTOCOL = 10;
+/** oldest server protocol this client can safely talk to — its own: this app's rows are in the shape of its one-time
+ *  moves (amounts in minor units, a receipt without a total), and a server put back to an older build, or one half-way
+ *  a deploy, would hand them to apps that misread them. Raised with every step that changes what is stored */
+export const MIN_SERVER_PROTOCOL = 19;
 
 export type ProtocolIssue = typeof CLIENT_OUTDATED | 'server-outdated';
 

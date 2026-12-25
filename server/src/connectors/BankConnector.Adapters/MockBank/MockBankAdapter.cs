@@ -19,7 +19,7 @@ public abstract class MockBankAdapter : IProviderAdapter
     // a fixed last day emptied every window once it fell behind
     protected virtual MockBankLedger LedgerThrough(DateOnly today) => MockBankLedger.Through(today);
 
-    protected DateOnly Today => DateOnly.FromDateTime(Time.GetUtcNow().UtcDateTime);
+    protected DateOnly Today => DutchClock.Today(Time);
 
     // overrides the per-fetch record ceiling; null outside tests, where a small one makes a pass partial on purpose
     public int? RecordCap { get; init; }

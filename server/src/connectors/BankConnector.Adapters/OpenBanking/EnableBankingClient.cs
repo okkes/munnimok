@@ -51,21 +51,21 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
         [property: JsonPropertyName("identification_hash")] string? IdentificationHash = null);
 
     private sealed record EbAmount(
-        [property: JsonPropertyName("amount")] string Amount,
-        [property: JsonPropertyName("currency")] string Currency);
+        [property: JsonPropertyName("amount")] string? Amount,
+        [property: JsonPropertyName("currency")] string? Currency);
 
     private sealed record EbBalance(
-        [property: JsonPropertyName("balance_amount")] EbAmount BalanceAmount,
+        [property: JsonPropertyName("balance_amount")] EbAmount? BalanceAmount,
         [property: JsonPropertyName("balance_type")] string? BalanceType,
         [property: JsonPropertyName("reference_date")] string? ReferenceDate);
 
-    private sealed record EbBalances([property: JsonPropertyName("balances")] List<EbBalance> Balances);
+    private sealed record EbBalances([property: JsonPropertyName("balances")] List<EbBalance>? Balances);
 
     private sealed record EbParty([property: JsonPropertyName("name")] string? Name);
 
     private sealed record EbTransaction(
         [property: JsonPropertyName("entry_reference")] string? EntryReference,
-        [property: JsonPropertyName("transaction_amount")] EbAmount TransactionAmount,
+        [property: JsonPropertyName("transaction_amount")] EbAmount? TransactionAmount,
         [property: JsonPropertyName("credit_debit_indicator")] string? CreditDebitIndicator,
         [property: JsonPropertyName("status")] string? Status,
         [property: JsonPropertyName("booking_date")] string? BookingDate,
@@ -78,7 +78,7 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
         [property: JsonPropertyName("debtor_account")] EbAccountId? DebtorAccount);
 
     private sealed record EbTransactions(
-        [property: JsonPropertyName("transactions")] List<EbTransaction> Transactions,
+        [property: JsonPropertyName("transactions")] List<EbTransaction>? Transactions,
         [property: JsonPropertyName("continuation_key")] string? ContinuationKey);
 
     public async Task<IReadOnlyList<Aspsp>> AspspsAsync(HttpClient http, string country, CancellationToken ct) =>
@@ -111,8 +111,7 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
             }
             throw Failure(response.StatusCode, "session", body, consentScoped: false);
         }
-        var session = await response.Content.ReadFromJsonAsync<SessionResponse>(ct).ConfigureAwait(false)
-                      ?? throw ConnectorException.ProviderChanged($"{ProviderId}: the session came back empty");
+        var session = await OpenBankingJson.ReadAsync<SessionResponse>(response, ProviderId, "the session", ct).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(session.SessionId))
         {
             throw ConnectorException.ProviderChanged($"{ProviderId}: the session carries no id");
@@ -138,7 +137,14 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
     public async Task<IReadOnlyList<(string Type, string Amount, string Currency, string? Date)>> BalancesAsync(HttpClient http, string accountId, CancellationToken ct)
     {
         var result = await SendAsync<EbBalances>(http, HttpMethod.Get, $"accounts/{Uri.EscapeDataString(accountId)}/balances", null, "balances", true, ct).ConfigureAwait(false);
-        return [.. result.Balances.Select(b => (MapBalanceType(b.BalanceType), b.BalanceAmount.Amount, b.BalanceAmount.Currency, b.ReferenceDate))];
+        return [.. OpenBankingJson.Present(result.Balances, ProviderId, "the balance list").Select(Balance)];
+    }
+
+    private static (string Type, string Amount, string Currency, string? Date) Balance(EbBalance balance)
+    {
+        var amount = balance.BalanceAmount;
+        OpenBankingJson.RequireAmount(amount?.Amount, amount?.Currency, ProviderId, "a balance");
+        return (MapBalanceType(balance.BalanceType), amount.Amount, amount.Currency, balance.ReferenceDate);
     }
 
     // continuation-key pagination, capped; not Complete when the cap stopped the walk with a page still offered
@@ -157,6 +163,8 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
         HttpClient http, string accountId, DateOnly? from, DateOnly? to, CancellationToken ct)
     {
         var rows = new List<AggregatorTransaction>();
+        // one count for the whole walk, not per page: an identical pair split by a page still gets two references
+        var occurrences = new Dictionary<string, int>(StringComparer.Ordinal);
         string? continuation = null;
         for (var page = 0; page < MaxPages; page++)
         {
@@ -166,53 +174,72 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
             if (continuation is not null) query.Add($"continuation_key={Uri.EscapeDataString(continuation)}");
             var path = $"accounts/{Uri.EscapeDataString(accountId)}/transactions{(query.Count > 0 ? "?" + string.Join('&', query) : string.Empty)}";
             var result = await SendAsync<EbTransactions>(http, HttpMethod.Get, path, null, "transactions", true, ct).ConfigureAwait(false);
-            rows.AddRange(result.Transactions.Select(Row));
+            rows.AddRange(OpenBankingJson.Present(result.Transactions, ProviderId, "the transaction list").Select(tx => Row(tx, occurrences)));
             continuation = result.ContinuationKey;
             if (continuation is null) break;
         }
         return (rows, continuation is null);
     }
 
-    private static string MapBalanceType(string? type) => type?.ToUpperInvariant() switch
+    internal static string MapBalanceType(string? type) => type?.ToUpperInvariant() switch
     {
         "CLBD" => "closingBooked",
         "ITBD" => "interimBooked",
+        "XPCD" => "expected",
+        "ITAV" => "interimAvailable",
+        "CLAV" => "closingAvailable",
+        "OPBD" => "openingBooked",
+        "OPAV" => "openingAvailable",
+        "PRCD" => "previouslyClosedBooked",
+        "FWAV" => "forwardAvailable",
         var other => other ?? string.Empty,
     };
 
-    // amounts come unsigned with a direction; banks omitting the reference or booking day (wallets) get a reference
-    // derived from stable facts, kept to the byte from the old api, so every re-fetch maps to the same row
-    private static AggregatorTransaction Row(EbTransaction tx)
+    // amounts come unsigned with a direction; the bank's entry_reference first, and only for banks that omit it
+    // (wallets) a reference derived from the row's facts, marked so the ingest can follow it when those facts move
+    private static AggregatorTransaction Row(EbTransaction tx, Dictionary<string, int> occurrences)
     {
+        var stated = tx.TransactionAmount;
+        OpenBankingJson.RequireAmount(stated?.Amount, stated?.Currency, ProviderId, "a transaction");
         var debit = string.Equals(tx.CreditDebitIndicator, "DBIT", StringComparison.OrdinalIgnoreCase);
-        var amount = debit && !tx.TransactionAmount.Amount.StartsWith('-') ? "-" + tx.TransactionAmount.Amount : tx.TransactionAmount.Amount;
+        var amount = debit && !stated.Amount.StartsWith('-') ? "-" + stated.Amount : stated.Amount;
         var bookingDate = tx.BookingDate ?? tx.ValueDate ?? tx.TransactionDate;
         var remittance = tx.RemittanceInformation is { Count: > 0 } lines ? string.Join(' ', lines) : null;
-        var reference = string.IsNullOrWhiteSpace(tx.EntryReference)
-            ? SyntheticReference(bookingDate, amount, tx, remittance)
+        var pending = string.Equals(tx.Status, "PDNG", StringComparison.OrdinalIgnoreCase);
+        var derived = string.IsNullOrWhiteSpace(tx.EntryReference);
+        var reference = derived
+            ? SyntheticReference(bookingDate, amount, stated.Currency, tx, remittance, pending, occurrences)
             : tx.EntryReference;
         return new AggregatorTransaction
         {
             Reference = reference,
+            ReferenceIsDerived = derived,
             BookingDate = bookingDate,
             ValueDate = tx.ValueDate,
             Amount = amount,
-            Currency = tx.TransactionAmount.Currency,
+            Currency = stated.Currency,
             CreditorName = tx.Creditor?.Name,
             DebtorName = tx.Debtor?.Name,
             CreditorIban = tx.CreditorAccount?.Iban,
             DebtorIban = tx.DebtorAccount?.Iban,
             Remittance = remittance,
-            Pending = string.Equals(tx.Status, "PDNG", StringComparison.OrdinalIgnoreCase),
+            Pending = pending,
         };
     }
 
-    private static string SyntheticReference(string? date, string amount, EbTransaction tx, string? remittance)
+    // the first of a kind keeps the bare hash rows were already stored under, so they do not move; a twin in the same
+    // walk is numbered behind it. Pending and booked count apart: their ids differ, so one never renumbers the other
+    private static string SyntheticReference(
+        string? date, string amount, string currency, EbTransaction tx, string? remittance, bool pending, Dictionary<string, int> occurrences)
     {
-        var seed = string.Join('|', date, amount, tx.TransactionAmount.Currency,
+        var seed = string.Join('|', date, amount, currency,
             tx.Creditor?.Name, tx.Debtor?.Name, tx.CreditorAccount?.Iban, tx.DebtorAccount?.Iban, remittance);
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes(seed));
-        return "eb:" + Convert.ToHexString(hash)[..24].ToLowerInvariant();
+        var reference = "eb:" + Convert.ToHexString(hash)[..24].ToLowerInvariant();
+        var counted = (pending ? "pending:" : string.Empty) + reference;
+        occurrences.TryGetValue(counted, out var occurrence);
+        occurrences[counted] = occurrence + 1;
+        return occurrence == 0 ? reference : $"{reference}#{occurrence.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
     private string Jwt()
@@ -221,13 +248,7 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
         {
             var now = time.GetUtcNow();
             if (_jwt is not null && now < _jwtExpires) return _jwt;
-            if (_key is null)
-            {
-                var rsa = RSA.Create();
-                // environment files carry the PEM as one line with \n escapes
-                rsa.ImportFromPem((options.PrivateKeyPem ?? string.Empty).Replace("\\n", "\n", StringComparison.Ordinal));
-                _key = rsa;
-            }
+            _key ??= ApplicationKey();
             var header = Base64Url(JsonSerializer.SerializeToUtf8Bytes(new { alg = "RS256", typ = "JWT", kid = options.ApplicationId }));
             var payload = Base64Url(JsonSerializer.SerializeToUtf8Bytes(new
             {
@@ -240,6 +261,23 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
             _jwt = $"{header}.{payload}.{Base64Url(signature)}";
             _jwtExpires = now.AddMinutes(55);
             return _jwt;
+        }
+    }
+
+    // the operator's key, not a person's consent: unavailable at this party until the key is mended, and nothing is sent
+    private RSA ApplicationKey()
+    {
+        var rsa = RSA.Create();
+        try
+        {
+            // environment files carry the PEM as one line with \n escapes
+            rsa.ImportFromPem((options.PrivateKeyPem ?? string.Empty).Replace("\\n", "\n", StringComparison.Ordinal));
+            return rsa;
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException)
+        {
+            rsa.Dispose();
+            throw new ConnectorException(ErrorCode.ProviderUnavailable, $"{ProviderId}: the application key could not be read", ex);
         }
     }
 
@@ -266,8 +304,7 @@ internal sealed class EnableBankingClient(EnableBankingOptions options, TimeProv
     {
         using var response = await SendAsync(http, method, path, body, ct).ConfigureAwait(false);
         await EnsureAsync(response, what, consentScoped, ct).ConfigureAwait(false);
-        return await response.Content.ReadFromJsonAsync<T>(ct).ConfigureAwait(false)
-               ?? throw ConnectorException.ProviderChanged($"{ProviderId}: {what} came back empty");
+        return await OpenBankingJson.ReadAsync<T>(response, ProviderId, what, ct).ConfigureAwait(false);
     }
 
     /// <summary>Enable Banking explains its refusals (inactive application, unregistered redirect, IP allowlist); the text is kept for the operator.</summary>

@@ -4,41 +4,64 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
+import { cursorKey } from '@/sync/drain';
 import { HlcClock } from '@/sync/hlc';
-import { visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
-import { accountLinkId, mirrorTxId, txMetaId } from '@/domain/feedIds';
+import { historyTransactions, visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
+import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
 import type { AccountRow, AccountType } from '@/db/types';
 import { reconcileSpaceLinks } from './accountAttach';
 import { repairDanglingCounterparties } from './accountRelease';
 import {
-  MergeNeedsConnection,
+  GIVE_UP_DAYS,
+  GIVE_UP_TRIES,
+  RETRY_FIRST_GAP_MS,
   applyAccountMerge,
   deleteOldData,
+  finishMergesOnServer,
+  finishMergesThenMirror,
+  leaveMergeAsOthersHaveIt,
   overlapOfAccounts,
   planMerge,
   replacedPairs,
+  retryMergesNow,
+  spacesAwaitingMerge,
   stayingSide,
   takePairApart,
+  unfinishedMerges,
+  watchMergeRetries,
 } from './accountMerge';
 import type { MergeSide } from './accountMerge';
+import { shownBalanceIn } from '@/test/balances';
 
 // the server's attachments, as the merge leaves them for the next start to read
-const server = vi.hoisted(() => ({ links: [] as (ServerSpaceLink & { spaceId: string })[], down: false }));
-vi.mock('@/features/accounts/feedGateway', () => ({
-  fetchSpaceLinks: vi.fn(async (spaceId: string) => server.links.filter((l) => l.spaceId === spaceId)),
-  attachAccount: vi.fn(async (spaceId: string, feedSpaceId: string, accountId: string, historyFrom?: string, type?: AccountType) => {
-    if (server.down) throw new Error('offline');
-    if (server.links.some((l) => l.spaceId === spaceId && l.feedSpaceId === feedSpaceId && l.accountId === accountId)) return;
-    server.links.push({ id: `srv-${spaceId}-${accountId}`, spaceId, feedSpaceId, accountId, historyFrom: historyFrom ?? '', type: type ?? 'checking' });
-  }),
-  detachAccount: vi.fn(async (spaceId: string, id: string) => {
-    const at = server.links.findIndex((l) => l.spaceId === spaceId && l.id === id);
-    if (at >= 0) server.links.splice(at, 1);
-    return true;
-  }),
-}));
+const server = vi.hoisted(() => ({ links: [] as (ServerSpaceLink & { spaceId: string })[], down: false, refuse: 0, attaches: 0 }));
+vi.mock('@/features/accounts/feedGateway', () => {
+  class AttachRefused extends Error {
+    constructor(readonly status: number) {
+      super(`attach failed (${status})`);
+    }
+  }
+  return {
+    AttachRefused,
+    fetchSpaceLinks: vi.fn(async (spaceId: string) => server.links.filter((l) => l.spaceId === spaceId)),
+    attachAccount: vi.fn(async (spaceId: string, feedSpaceId: string, accountId: string, historyFrom?: string, type?: AccountType) => {
+      server.attaches += 1;
+      if (server.down) throw new TypeError('Failed to fetch');
+      if (server.refuse) throw new AttachRefused(server.refuse);
+      // the server answers a repeated attach as it answered the first: the link is there, nothing changes
+      if (server.links.some((l) => l.spaceId === spaceId && l.feedSpaceId === feedSpaceId && l.accountId === accountId)) return;
+      server.links.push({ id: `srv-${spaceId}-${accountId}`, spaceId, feedSpaceId, accountId, historyFrom: historyFrom ?? '', type: type ?? 'checking' });
+    }),
+    detachAccount: vi.fn(async (spaceId: string, id: string) => {
+      const at = server.links.findIndex((l) => l.spaceId === spaceId && l.id === id);
+      if (at >= 0) server.links.splice(at, 1);
+      return true;
+    }),
+  };
+});
 
+const DAY = 86_400_000;
 const FEED = 'feed-1';
 const SPACE = 'space-1';
 const READ = 'space-read';
@@ -48,6 +71,8 @@ afterEach(async () => {
   for (const s of stores.splice(0)) await s.destroy();
   server.links.splice(0);
   server.down = false;
+  server.refuse = 0;
+  server.attaches = 0;
 });
 
 function device(name: string, readOnly?: string) {
@@ -61,13 +86,15 @@ function device(name: string, readOnly?: string) {
 const ids = (rows: { id: string }[]) => rows.map((r) => r.id).sort((a, b) => a.localeCompare(b));
 
 /** a statement-fed account beside the bank's in one feed; the space shows the file's, on the server too */
-async function sameFeed() {
+async function sameFeed({ known = true }: { known?: boolean } = {}) {
   const { store, repo, seeder } = device('same');
+  // the server has answered for the space before: what it refuses there is its last word
+  if (known) await store.metaPut(cursorKey(SPACE), 1);
   await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', balanceBandAccounts: ['IA', 'SAV'], trendGraphs: [{ id: 'g', name: 'G', catIds: [], accountIds: ['IA', 'BA'] }] } as never);
   await seeder.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
   await seeder.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
-  await seeder.upsert('account', SPACE, 'SAV', { name: 'Savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 100_000 });
-  await seeder.upsert('account', SPACE, 'WAL', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+  await seeder.upsert('account', SPACE, 'SAV', { name: 'Savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 100_000, openingCents: 100_000 });
+  await seeder.upsert('account', SPACE, 'WAL', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
   const bank = { accountId: 'BA', currency: 'EUR', needsReview: 1 as const };
   const imp = { ...bank, accountId: 'IA' };
   await seeder.upsert('transaction', FEED, 'ML0', { ...bank, date: '2026-06-01', amountCents: -100, merchant: 'X', importRef: 'REF-M0' });
@@ -121,7 +148,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
   it('moves the space on the server first, then folds: the history reads as the bank account’s, the doubles hide behind it', async () => {
     const { store, repo } = await sameFeed();
     const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
-    expect(outcome).toEqual({ replaced: 2, kept: 1, unconfirmed: 0, spaces: 1 });
+    expect(outcome).toEqual({ replaced: 2, kept: 1, unconfirmed: 0, spaces: 1, serverWaiting: 0, serverFailed: 0 });
     expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
     // the next start reads the bank account from the server and keeps it
     await reconcileSpaceLinks(store, repo, SPACE);
@@ -146,12 +173,12 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     const { store, repo } = await sameFeed();
     await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
     // the matched row's pair: the bank row carries the link and mints its own leg, the import's leg goes
-    expect(await store.get('txMeta', txMetaId(SPACE, 'ML5'))).toMatchObject({ linkedAccountId: 'SAV', transferPeerId: mirrorTxId('ML5') });
-    expect(await store.get('transaction', mirrorTxId('ML5'))).toMatchObject({ accountId: 'SAV', linkedAccountId: 'BA', deleted: 0 });
-    expect((await store.get('transaction', mirrorTxId('MI5')))?.deleted).toBe(1);
-    expect((await store.get('account', 'SAV'))?.balanceCents).toBe(105_700);
+    expect(await store.get('txMeta', txMetaId(SPACE, 'ML5'))).toMatchObject({ linkedAccountId: 'SAV', transferPeerId: mintId('ML5', 'SAV') });
+    expect(await store.get('transaction', mintId('ML5', 'SAV'))).toMatchObject({ accountId: 'SAV', linkedAccountId: 'BA', deleted: 0 });
+    expect((await store.get('transaction', mintId('MI5', 'SAV')))?.deleted).toBe(1);
+    expect((await shownBalanceIn(store, 'SAV'))).toBe(105_700);
     // the history row keeps its pair, whose leg now names the staying account
-    expect(await store.get('transaction', mirrorTxId('MI3'))).toMatchObject({ linkedAccountId: 'BA', transferPeerId: 'MI3', deleted: 0 });
+    expect(await store.get('transaction', mintId('MI3', 'SAV'))).toMatchObject({ linkedAccountId: 'BA', transferPeerId: 'MI3', deleted: 0 });
     expect((await store.get('transaction', 'R1'))?.linkedAccountId).toBe('BA');
     expect((await store.get('transaction', 'R2'))?.splits?.find((p) => p.id === 'p1')?.linkedAccountId).toBe('BA');
     expect((await store.get('recurring', 'REC'))?.linkedAccountId).toBe('BA');
@@ -206,14 +233,261 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect((await store.get('account', 'IA'))?.mergedFrom).toBe('2026-06-14');
   });
 
-  it('a server out of reach merges nothing', async () => {
+  it('a write that fails half-way leaves nothing of the merge stored and nothing queued, here or on the server', async () => {
     const { store, repo } = await sameFeed();
-    server.down = true;
-    // the attach of the same feed's account goes through the server first
-    await expect(applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true })).rejects.toBeInstanceOf(MergeNeedsConnection);
+    const queued = (await store.outboxAll()).length;
+    const upsert = Repo.prototype.upsert;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<Repo['upsert']>) {
+      if (args[0] === 'holding') return Promise.reject(new Error('storage full'));
+      return upsert.apply(this, args);
+    });
+    await expect(applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true })).rejects.toThrow('storage full');
+    failing.mockRestore();
     expect((await store.get('account', 'IA'))?.mergedInto).toBeUndefined();
     expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
     expect((await store.get('transaction', 'MI1'))?.replacedBy).toBeUndefined();
+    expect((await store.get('space', SPACE))?.balanceBandAccounts).toEqual(['IA', 'SAV']);
+    expect(await store.outboxAll()).toHaveLength(queued);
+    expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
+    expect(await finishMergesOnServer(store, repo)).toBe(0);
+  });
+
+  it('a server out of reach: the merge lands here, and the server’s part is finished at the next start', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    expect(outcome).toMatchObject({ replaced: 2, spaces: 1, serverWaiting: 1, serverFailed: 0 });
+    expect((await store.get('account', 'IA'))?.mergedInto).toBe('BA');
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
+    expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
+    expect(await spacesAwaitingMerge(store)).toEqual([SPACE]);
+    const [step] = await unfinishedMerges(store);
+    expect(step).toMatchObject({ spaceId: SPACE, oldId: 'IA', stayId: 'BA', state: 'waiting', tries: 1 });
+    // still out of reach: the step stays recorded
+    const later = step.lastTryAt! + RETRY_FIRST_GAP_MS;
+    expect(await finishMergesOnServer(store, repo, { now: later })).toBe(1);
+
+    server.down = false;
+    expect(await finishMergesOnServer(store, repo, { now: later + 2 * RETRY_FIRST_GAP_MS })).toBe(0);
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+    expect(await spacesAwaitingMerge(store)).toEqual([]);
+    expect(await unfinishedMerges(store)).toEqual([]);
+    await reconcileSpaceLinks(store, repo, SPACE);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
+  });
+
+  it('a step out of reach is asked again only after a gap that grows with every try, never at once', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    const first = (await unfinishedMerges(store))[0].lastTryAt!;
+    const asked = server.attaches;
+    // a start or a returning connection right after the try leaves the step alone
+    expect(await finishMergesOnServer(store, repo, { now: first + 1000 })).toBe(1);
+    expect(server.attaches).toBe(asked);
+    await finishMergesOnServer(store, repo, { now: first + RETRY_FIRST_GAP_MS });
+    expect(server.attaches).toBe(asked + 1);
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ tries: 2, lastTryAt: first + RETRY_FIRST_GAP_MS });
+    // the second gap is twice the first
+    await finishMergesOnServer(store, repo, { now: first + 2 * RETRY_FIRST_GAP_MS });
+    expect(server.attaches).toBe(asked + 1);
+    await finishMergesOnServer(store, repo, { now: first + 3 * RETRY_FIRST_GAP_MS });
+    expect(server.attaches).toBe(asked + 2);
+  });
+
+  it('a connection that returns asks a waiting step again once its gap has passed', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    const tried = (await unfinishedMerges(store))[0].lastTryAt!;
+    const stop = watchMergeRetries(store, repo);
+    try {
+      server.down = false;
+      vi.spyOn(Date, 'now').mockReturnValue(tried + RETRY_FIRST_GAP_MS);
+      globalThis.dispatchEvent(new Event('online'));
+      await vi.waitFor(async () => expect(await unfinishedMerges(store)).toEqual([]));
+      expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+    } finally {
+      stop();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('an answer that tries cannot change ends the step at once, says so in the space, and the start leaves the merge standing', async () => {
+    const { store, repo } = await sameFeed();
+    server.refuse = 403;
+    const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    expect(outcome).toMatchObject({ serverWaiting: 0, serverFailed: 1 });
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ spaceId: SPACE, oldId: 'IA', stayId: 'BA', state: 'failed', why: 'refused' });
+    await vi.waitFor(async () => {
+      const lines = (await store.bySpace('activity', SPACE)).filter((a) => a.kind === 'accountMergeUnfinished');
+      expect(lines.map((a) => [a.detail, a.detail2])).toEqual([['Import', 'Bank']]);
+    });
+    // never asked again by itself, however much later
+    const asked = server.attaches;
+    expect(await finishMergesOnServer(store, repo, { now: Date.now() + 30 * DAY })).toBe(1);
+    expect(server.attaches).toBe(asked);
+    // the next start does not mirror the server's old link back over the merge
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
+    expect((await store.get('account', 'IA'))?.mergedInto).toBe('BA');
+  });
+
+  it('a busy server, an outdated app, a server error or a lost connection wait; a refusal or a conflict ends the step', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    server.down = false;
+    for (const status of [426, 429, 500, 503, 408]) {
+      server.refuse = status;
+      await retryMergesNow(store, repo, 'IA');
+      expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'waiting' });
+    }
+    for (const status of [404, 409]) {
+      server.refuse = status;
+      await retryMergesNow(store, repo, 'IA');
+      expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'failed', why: 'refused' });
+    }
+  });
+
+  it('a refusal in a space the server has not answered for yet waits: the space itself may still be on its way there', async () => {
+    const { store, repo } = await sameFeed({ known: false });
+    server.refuse = 403;
+    const outcome = await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    expect(outcome).toMatchObject({ serverWaiting: 1, serverFailed: 0 });
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'waiting', tries: 1 });
+    expect((await store.bySpace('activity', SPACE)).filter((a) => a.kind === 'accountMergeUnfinished')).toEqual([]);
+    // the space has landed there: the same answer is now about the request
+    await store.metaPut(cursorKey(SPACE), 1);
+    await retryMergesNow(store, repo, 'IA');
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'failed', why: 'refused' });
+  });
+
+  it('a step failing on the connection for many tries and many days ends as failed; trying again now finishes it', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    let now = (await unfinishedMerges(store))[0].lastTryAt!;
+    // many tries inside a short time: still waiting
+    for (let i = 1; i < GIVE_UP_TRIES; i++) {
+      now += 13 * 3_600_000;
+      await finishMergesOnServer(store, repo, { now });
+    }
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'waiting', tries: GIVE_UP_TRIES });
+    now += GIVE_UP_DAYS * DAY;
+    await finishMergesOnServer(store, repo, { now });
+    expect((await unfinishedMerges(store))[0]).toMatchObject({ state: 'failed', why: 'tooLong' });
+
+    server.down = false;
+    expect(await retryMergesNow(store, repo, 'IA')).toBe(0);
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+    expect(await unfinishedMerges(store)).toEqual([]);
+  });
+
+  it('a step the server already took counts as done when it is sent again', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    // the server took the move, the answer was lost on the way back
+    server.down = false;
+    server.links.splice(0, server.links.length, { id: 'srv-ba', spaceId: SPACE, feedSpaceId: FEED, accountId: 'BA', historyFrom: '2020-01-01', type: 'checking' });
+    expect(await retryMergesNow(store, repo, 'IA')).toBe(0);
+    expect(server.links.map((l) => l.id)).toEqual(['srv-ba']);
+    expect(await unfinishedMerges(store)).toEqual([]);
+  });
+
+  it('leaving it as the other devices have it: the space shows the old account again and nothing waits any more', async () => {
+    const { store, repo } = await sameFeed();
+    server.refuse = 403;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    server.refuse = 0;
+    await leaveMergeAsOthersHaveIt(store, repo, 'IA');
+    expect(await unfinishedMerges(store)).toEqual([]);
+    expect(await spacesAwaitingMerge(store)).toEqual([]);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
+    // the payments the merge matched are the bank account's now, which this space no longer shows: its own records of them stay
+    expect(ids(await visibleTransactions(store, SPACE)).filter((id) => id.startsWith('MI'))).toEqual(['MI1', 'MI2', 'MI3', 'MI5']);
+    await vi.waitFor(async () => {
+      const lines = (await store.bySpace('activity', SPACE)).filter((a) => a.kind === 'accountMergeLeft');
+      expect(lines.map((a) => [a.detail, a.detail2])).toEqual([['Import', 'Bank']]);
+    });
+    // a later start leaves it so, and the server keeps the old account there
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
+    expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
+  });
+
+  it('another device of the person, without the merge’s record, keeps the merge at its start and has the server finish it', async () => {
+    // the merge's rows and links arrived by sync: the record of what the server still has to do stayed on the first device
+    const { store, repo } = await sameFeed();
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: false });
+    expect(await unfinishedMerges(store)).toEqual([]);
+    expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
+
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('BA');
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+  });
+
+  it('a space that shows the old account is mirrored as before, merged account or not', async () => {
+    const { store, repo, seeder } = device('shows-old');
+    await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    await seeder.upsert('space', READ, READ, { name: 'R', kind: 'shared', currency: 'EUR', periodType: 'month' });
+    await seeder.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    await seeder.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, mergedInto: 'BA' });
+    await seeder.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01' });
+    server.links.push(
+      { id: 'srv-ia', spaceId: SPACE, feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01', type: 'checking' },
+      { id: 'srv-ia-2', spaceId: READ, feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01', type: 'checking' },
+    );
+    await reconcileSpaceLinks(store, repo, SPACE);
+    await reconcileSpaceLinks(store, repo, READ);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
+    // a space without a link of that feed gets the server's
+    expect((await store.get('accountLink', accountLinkId(READ, FEED)))?.accountId).toBe('IA');
+    expect(server.attaches).toBe(0);
+    expect(server.links.map((l) => l.id)).toEqual(['srv-ia', 'srv-ia-2']);
+  });
+
+  it('a chain of merges stands at a start: the account the space shows takes the place of the first one on the server', async () => {
+    const { store, repo, seeder } = device('chain');
+    await seeder.upsert('space', SPACE, SPACE, { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month' });
+    const account = { type: 'checking' as const, currency: 'EUR', balanceCents: 0 };
+    await seeder.upsert('account', FEED, 'A', { ...account, name: 'First file', source: 'camt053', mergedInto: 'B' });
+    await seeder.upsert('account', FEED, 'B', { ...account, name: 'Second file', source: 'camt053', mergedInto: 'C' });
+    await seeder.upsert('account', FEED, 'C', { ...account, name: 'Bank', source: 'connector' });
+    await seeder.upsert('accountLink', SPACE, accountLinkId(SPACE, FEED), { feedSpaceId: FEED, accountId: 'C', historyFrom: '2020-01-01' });
+    server.links.push({ id: 'srv-a', spaceId: SPACE, feedSpaceId: FEED, accountId: 'A', historyFrom: '2020-01-01', type: 'checking' });
+    await reconcileSpaceLinks(store, repo, SPACE);
+    expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('C');
+    expect(server.links.map((l) => l.accountId)).toEqual(['C']);
+  });
+
+  it('a step another device already finished on the server ends as done here', async () => {
+    const first = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(first.store, first.repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    const tried = (await unfinishedMerges(first.store))[0].lastTryAt!;
+    server.down = false;
+
+    const second = await sameFeed();
+    server.links.splice(1);
+    await applyAccountMerge(second.store, second.repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: false });
+    await finishMergesThenMirror(second.store, second.repo, [SPACE]);
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+
+    // the first device's try: the attach is there already, the old link gone: the server is as asked
+    expect(await finishMergesOnServer(first.store, first.repo, { now: tried + RETRY_FIRST_GAP_MS })).toBe(0);
+    expect(await unfinishedMerges(first.store)).toEqual([]);
+    expect(server.links.map((l) => l.accountId)).toEqual(['BA']);
+  });
+
+  it('a profile that does not sync records no step and shows none waiting', async () => {
+    const { store, repo } = await sameFeed();
+    server.down = true;
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: false });
+    expect(await unfinishedMerges(store)).toEqual([]);
+    expect(server.attaches).toBe(0);
   });
 
   it('a space the person only reads is left to its writers', async () => {
@@ -231,6 +505,9 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect((await store.get('space', READ))?.balanceBandAccounts).toEqual(['IA']);
     expect(await store.get('txMeta', txMetaId(READ, 'I1'))).toMatchObject({ notes: 'theirs', deleted: 0 });
     expect((await store.outboxAll()).some((op) => op.spaceId === READ)).toBe(false);
+    // its payment was matched with the bank's, which that space does not show: it keeps its own record of it
+    expect(ids(await visibleTransactions(store, READ))).toEqual(['I1']);
+    expect(ids(await historyTransactions(store, READ))).toEqual(['I1']);
   });
 });
 
@@ -255,6 +532,21 @@ describe('two accounts of two feeds: a wallet connected again, a private copy be
     await seeder.upsert('txMeta', SPACE, txMetaId(SPACE, 'O1'), { txId: 'O1', needsReview: 0, catId: 'subscriptions' });
     return { store, repo };
   }
+
+  it('another device of the person, without the merge’s record, has the server attach the staying account of the other feed', async () => {
+    const { store, repo } = await twoFeeds();
+    await applyAccountMerge(store, repo, { oldAccountId: 'OLD', stayAccountId: 'NEW' }, { syncing: false });
+    expect(server.links.map((l) => l.accountId)).toEqual(['OLD']);
+
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect(server.links.map((l) => `${l.feedSpaceId}:${l.accountId}`).sort((a, b) => a.localeCompare(b))).toEqual([`${NEW_FEED}:NEW`, `${OLD_FEED}:OLD`]);
+    expect(server.links.find((l) => l.accountId === 'NEW')?.historyFrom).toBe('2026-01-01');
+    expect((await visibleAccounts(store, SPACE)).map((a) => a.id)).toEqual(['NEW']);
+    // asked once: the next start finds it there
+    const asked = server.attaches;
+    await finishMergesThenMirror(store, repo, [SPACE]);
+    expect(server.attaches).toBe(asked);
+  });
 
   it('the space gets the staying account beside the old one’s link, which now only lets it read the history', async () => {
     const { store, repo } = await twoFeeds();

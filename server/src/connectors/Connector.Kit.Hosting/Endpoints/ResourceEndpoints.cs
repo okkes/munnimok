@@ -13,6 +13,7 @@ using Connector.Kit.Hosting.Tickets;
 using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
 using Connector.Kit.Security;
+using Connector.Kit.Sessions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -184,6 +185,15 @@ public sealed class FetchRunner(
 
         var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == grant.SessionId, ct)
                       ?? throw ConnectorException.SessionExpired("session no longer exists");
+
+        // a ticket outlives the run that ended its session: without this each later fetch is another refused call upstream.
+        // Running and AwaitingInput stay open: a fetch of the same pass may be answering a question on this session
+        if (session.State is SessionState.NeedsReauth or SessionState.Blocked
+            || SessionStateMachine.IsTerminal(session.State)
+            || session.ExpiresAt <= time.GetUtcNow())
+        {
+            throw ConnectorException.SessionExpired($"session is {session.State}");
+        }
 
         await interval.RequireElapsedAsync(
             RequestContext.TriggerOf(http), manifest, session.Subject, JobKind.Fetch, resource.Id, session.Id, ct);

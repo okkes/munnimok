@@ -6,11 +6,14 @@ import type { PlanRow, PlanSubjectRow } from '@/db/types';
 import type { PlanEditability, PlanningModel, PlanningOps } from '@/application/planning';
 import { parseLocalDate } from '@/application/planningModel';
 import type { Overlap, PaceOffer, PlanPace, SetAside, SubjectView } from '@/domain/planning';
-import { canSkipPeriod, coverCandidates, paceOf, paceOffers, planBarParts, sameOffers, shortfallCents, slackCents, subjectFamily } from '@/domain/planning';
+import { canSkipPeriod, coverCandidates, offerTargetCents, paceOf, paceOffers, planBarParts, sameOffers, shortfallCents, slackCents, subjectFamily } from '@/domain/planning';
 import { useData } from '@/app/data';
 import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { parseCents } from '@/lib/money';
+import { markEstimated } from '@/features/currency/NotCountedNote';
+import { eventBudgetIn } from '@/domain/events';
+import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Collapse } from '@/ui/Collapse';
@@ -54,7 +57,7 @@ function useOpenSource() {
   };
 }
 
-const centsText = (cents: number | null): string => (cents === null ? '' : (cents / 100).toFixed(2));
+const centsText = (cents: number | null, currency: string): string => (cents === null ? '' : centsToInput(cents, '.', currency));
 
 /** the sign a currency is written with ("€"); its code where the locale knows none */
 function currencySign(currency: string, locale: string): string {
@@ -70,14 +73,17 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
   const { t } = useLang();
   const event = model.data.events.find((e) => e.id === view.subject.sourceId);
   const own = view.subject.targetCents ?? null;
-  const [draft, setDraft] = useState(centsText(own));
-  useEffect(() => setDraft(centsText(own)), [own]);
-  const typed = draft.trim() ? parseCents(draft) : null;
+  const [draft, setDraft] = useState(centsText(own, currency));
+  useEffect(() => setDraft(centsText(own, currency)), [own, currency]);
+  const typed = draft.trim() ? parseCents(draft, currency) : null;
   const valid = draft.trim() === '' || (typed !== null && typed >= 0);
-  const estimate = event?.budgetCents ?? null;
+  // the estimate keeps the currency it was set in: read in the plan's money, or named as it stands where there is no rate
+  const seen = event ? eventBudgetIn(event, model.lens.currency, model.lens.book) : null;
+  const estimate = seen?.cents ?? null;
   let note = t('plan.event.noEstimate');
   if (own !== null) note = t('plan.event.ownTotal');
-  else if (estimate !== null) note = t('plan.event.fromEstimate', { amount: fmt(estimate, currency) });
+  else if (seen && estimate === null) note = t('plan.event.estimateNoRate', { amount: fmt(seen.own.cents, seen.own.currency), currency });
+  else if (estimate !== null) note = t('plan.event.fromEstimate', { amount: markEstimated(fmt(estimate, currency), seen?.estimated === true) });
   return (
     <div data-testid="plan-event-total">
       <div className="px-1 text-[13px] font-semibold text-ink-2">{t('plan.event.total', { currency })}</div>
@@ -86,7 +92,7 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
           data-testid="plan-event-total-input"
           inputMode="decimal"
           value={draft}
-          placeholder={estimate === null ? '0.00' : centsText(estimate)}
+          placeholder={estimate === null ? amountPlaceholder(currency, '.') : centsText(estimate, currency)}
           onChange={(e) => setDraft(e.target.value)}
           className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
         />
@@ -319,11 +325,16 @@ function ActionTile({ icon, label, testId, disabled, onClick }: Readonly<{ icon:
   );
 }
 
-/** what the bar's second figure says: what was spent beyond the funding, funded beyond the target, or still not funded */
-function secondFigure(parts: ReturnType<typeof planBarParts>): { key: TranslationKey; cents: number; color: string } {
-  if (parts.overCents > 0) return { key: 'plan.bar.over', cents: parts.overCents, color: 'var(--m-negative)' };
-  if (parts.aboveCents > 0) return { key: 'plan.bar.above', cents: parts.aboveCents, color: 'var(--m-info)' };
-  return { key: 'plan.bar.gap', cents: parts.gapCents, color: 'var(--m-warning)' };
+/** what the bar's second figure says: what was spent beyond the funding, funded beyond the target, or still not funded;
+ *  `estimated` where the spending or the target it is measured against holds a converted amount */
+function secondFigure(
+  parts: ReturnType<typeof planBarParts>,
+  marks: { target: boolean; spent: boolean },
+): { key: TranslationKey; cents: number; color: string; estimated: boolean } {
+  if (parts.overCents > 0) return { key: 'plan.bar.over', cents: parts.overCents, color: 'var(--m-negative)', estimated: marks.spent };
+  // from here the funding covers the spending: above is measured from the larger of target and spending, the gap from the target
+  if (parts.aboveCents > 0) return { key: 'plan.bar.above', cents: parts.aboveCents, color: 'var(--m-info)', estimated: parts.pastTargetCents > 0 ? marks.spent : marks.target };
+  return { key: 'plan.bar.gap', cents: parts.gapCents, color: 'var(--m-warning)', estimated: marks.target && parts.gapCents > 0 };
 }
 
 /** #692: a plan subject on a page of its own — what it holds, what that leaves in the pool, and how money that leaves in
@@ -357,17 +368,17 @@ export function SubjectScreen({
   const poolMoney = useDisplayMoney().sensitive(fmt);
   const { subject } = view;
   const savedPace = paceOf(subject);
-  const [draft, setDraft] = useState(() => centsText(view.fundedCents));
+  const [draft, setDraft] = useState(() => centsText(view.fundedCents, currency));
   const [pace, setPace] = useState<PlanPace>(savedPace);
   const [coverOpen, setCoverOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
-  useEffect(() => setDraft(centsText(view.fundedCents)), [subject.id, view.fundedCents]);
+  useEffect(() => setDraft(centsText(view.fundedCents, currency)), [subject.id, view.fundedCents, currency]);
   useEffect(() => setPace(savedPace), [subject.id, savedPace]);
 
   const canMove = editability !== 'readOnly';
   const canEdit = editability === 'full';
   const money: Money = (cents) => fmt(cents, currency);
-  const typed = parseCents(draft);
+  const typed = parseCents(draft, currency);
   const amount = typed ?? view.fundedCents;
   // only where the money leaves in a later period: due in this one, all of it is wanted now and there is nothing to choose
   const offers = view.orphaned || view.inPool ? null : paceOffers(view.setAside);
@@ -376,23 +387,26 @@ export function SubjectScreen({
   const even = !!offers && sameOffers(offers);
   const wanted: PlanPace = even ? 'spread' : pace;
   const offer = offers?.find((o) => o.pace === wanted);
-  const target = offer && wanted !== savedPace ? view.carriedCents + offer.nowCents : view.targetCents;
+  const target = offer && wanted !== savedPace ? offerTargetCents(view, offer) : view.targetCents;
   const dirty = (typed !== null && typed !== view.fundedCents) || (!even && pace !== savedPace);
   const parts = planBarParts({ targetCents: target, fundedCents: amount, realizedCents: view.realizedCents });
-  const second = secondFigure(parts);
+  const second = secondFigure(parts, { target: view.targetEstimated === true, spent: view.realizedEstimated === true });
   const toAllocate = model.toAllocateOf(plan);
   const needsMoney = view.status === 'overspent' || shortfallCents(view) > 0;
   // spent past its target (or with none), filling to the target would leave the spending unfunded
   const fillToSpent = view.realizedCents > Math.max(0, target ?? 0);
   const fillTo = fillToSpent ? view.realizedCents : target;
 
+  // closing goes one step back in history: run twice, a second tap would leave the plan as well
+  const once = useSingleFlight();
   const save = () => {
     if (typed === null) return;
-    const write = async () => {
-      if (wanted !== savedPace) await ops.setPace(subject.id, wanted);
-      if (typed !== view.fundedCents) await ops.fund(subject.id, typed);
-      onClose();
-    };
+    const write = () =>
+      once(async () => {
+        if (wanted !== savedPace) await ops.setPace(subject.id, wanted);
+        if (typed !== view.fundedCents) await ops.fund(subject.id, typed);
+        onClose();
+      });
     // beyond the pool asks once a day: only the part the pool must still give counts
     overBudget.guard(toAllocate, typed - view.fundedCents, () => void write());
   };
@@ -423,10 +437,15 @@ export function SubjectScreen({
               <h2 className="text-[13px] font-semibold text-ink-2">{t('plan.subject.setAside')}</h2>
               {target !== null && (
                 <span className="text-[12px] text-ink-3" data-testid="plan-page-target">
-                  {t('plan.fund.chipTarget')} <span className="m-num font-semibold text-ink">{money(target)}</span>
+                  {t('plan.fund.chipTarget')} <span className="m-num font-semibold text-ink">{markEstimated(money(target), view.targetEstimated === true)}</span>
                 </span>
               )}
             </div>
+            {view.noRate && (
+              <p className="mt-1 px-1 text-[12px] text-ink-3" data-testid="plan-page-norate">
+                {t('plan.subject.noRate', { amount: fmt(view.noRate.cents, view.noRate.currency), currency })}
+              </p>
+            )}
             <label className="mt-1.5 flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3.5 focus-within:border-accent">
               <span className="text-[22px] font-medium text-ink-4">{currencySign(currency, LOCALES[lang])}</span>
               <DecimalInput
@@ -440,14 +459,14 @@ export function SubjectScreen({
                 className="m-num min-w-0 flex-1 border-none bg-transparent p-0 text-[28px] leading-tight font-semibold text-ink outline-none"
               />
             </label>
-            {canMove && <AmountChips view={view} model={model} fmt={fmt} currency={currency} selectedCents={typed} onPick={(cents) => setDraft(centsText(cents))} />}
+            {canMove && <AmountChips view={view} model={model} fmt={fmt} currency={currency} selectedCents={typed} onPick={(cents) => setDraft(centsText(cents, currency))} />}
             <div className="mt-3 flex items-center justify-between gap-3 px-1 text-[13px]">
               <span className="flex items-center gap-2 text-ink-3">
                 <Icon name="wallet-outline" size={18} />
                 {t('plan.subject.poolLeft')}
               </span>
               <span className="m-num font-semibold text-accent-deep" data-testid="plan-page-pool">
-                {poolMoney(toAllocate - (amount - view.fundedCents), currency)}
+                {markEstimated(poolMoney(toAllocate - (amount - view.fundedCents), currency), model.moneyOf(plan).estimated)}
               </span>
             </div>
             <div className="mt-3">
@@ -459,7 +478,7 @@ export function SubjectScreen({
                   <span aria-hidden className="h-2 w-2 rounded-full" style={{ background: 'var(--m-accent-deep)' }} />
                   {t('plan.bar.spent')}
                 </div>
-                <div className="m-num mt-0.5 text-[16px] font-semibold text-ink">{money(view.realizedCents)}</div>
+                <div className="m-num mt-0.5 text-[16px] font-semibold text-ink">{markEstimated(money(view.realizedCents), view.realizedEstimated === true)}</div>
               </div>
               <div data-testid="plan-page-second">
                 <div className="flex items-center gap-1.5 text-[12px] text-ink-3">
@@ -467,7 +486,7 @@ export function SubjectScreen({
                   {t(second.key)}
                 </div>
                 <div className="m-num mt-0.5 text-[16px] font-semibold" style={{ color: second.color }}>
-                  {money(second.cents)}
+                  {markEstimated(money(second.cents), second.estimated)}
                 </div>
               </div>
             </div>
@@ -475,13 +494,13 @@ export function SubjectScreen({
 
           {canMove && (
             <div className="flex gap-2">
-              <ActionTile icon="undo-variant" label={t('plan.fund.empty')} testId="plan-fund-empty" disabled={amount === 0} onClick={() => setDraft(centsText(0))} />
+              <ActionTile icon="undo-variant" label={t('plan.fund.empty')} testId="plan-fund-empty" disabled={amount === 0} onClick={() => setDraft(centsText(0, currency))} />
               <ActionTile
                 icon={fillToSpent ? 'cash-minus' : 'bullseye'}
                 label={t(fillToSpent ? 'plan.fund.fillSpent' : 'plan.fund.fill')}
                 testId="plan-fund-fill"
                 disabled={fillTo === null || fillTo <= 0 || amount === fillTo}
-                onClick={() => setDraft(centsText(fillTo))}
+                onClick={() => setDraft(centsText(fillTo, currency))}
               />
               {/* while the pool still has money the pool pays: taking from another subject is for when it is empty */}
               <ActionTile icon="swap-horizontal" label={t('plan.cover.title')} testId="plan-fund-cover" disabled={toAllocate > 0 || !needsMoney} onClick={() => setCoverOpen(true)} />

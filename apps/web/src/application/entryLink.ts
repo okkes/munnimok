@@ -1,8 +1,9 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { accountFolds, isShownRow, readsThrough, spaceAccountLinks, visibleTransactions } from '@/db/joined';
+import { spaceAccountLinks, spaceReadRows, visibleTransactions } from '@/db/joined';
 import type { AccountRow, EntryBankBefore, TransactionRow } from '@/db/types';
 import { autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
+import { inAccountCurrency } from '@/domain/manualBalance';
 import { isIngCardRow } from '@/domain/rowMatch';
 import { GIVE_UP_MS, tombstoneMs } from './reservedCarry';
 import { carry, storyIn, uncarry } from './rowCarry';
@@ -34,39 +35,41 @@ export async function linkEntry(store: StorageBackend, repo: Repo, spaceId: stri
   const held = await storyIn(store, spaceId, bank.raw);
   const needsReview = auto ? 1 : (held?.needsReview ?? 1);
   const viewed = await visibleTransactions(store, spaceId);
-  const { before } = await carry(store, repo, spaceId, { from: entry, to: bank.raw }, viewed, { story: storyOf(entry), needsReview });
-  const bankBefore: EntryBankBefore = { ...storyOf(before), needsReview: before.needsReview ?? 1 };
-  await repo.upsert('transaction', spaceId, entry.id, { bankTxId: bank.raw.id, bankBefore });
+  // the story's move and the entry's mark stand or fall together: half of a link shows the payment twice, or nowhere
+  await repo.together(async (set) => {
+    const { before } = await carry(set.store, set, spaceId, { from: entry, to: bank.raw }, viewed, { story: storyOf(entry), needsReview });
+    const bankBefore: EntryBankBefore = { ...storyOf(before), needsReview: before.needsReview ?? 1 };
+    await set.upsert('transaction', spaceId, entry.id, { bankTxId: bank.raw.id, bankBefore });
+  });
 }
 
 // the story goes back to the entry as it stands, the bank's row to its pre-link state; the pair is never remade without asking
-export async function unlinkEntry(store: StorageBackend, repo: Repo, spaceId: string, entry: TransactionRow, bank: BankRowRef | undefined): Promise<void> {
+export async function unlinkEntry(repo: Repo, spaceId: string, entry: TransactionRow, bank: BankRowRef | undefined): Promise<void> {
   const bankId = entry.bankTxId;
   if (!bankId) return;
-  if (bank) {
-    const before: StoryState = { ...entry.bankBefore, needsReview: entry.bankBefore?.needsReview ?? 1 };
-    await uncarry(store, repo, { spaceId, fromId: entry.id, toId: bank.raw.id, before, wrote: [...STORY_KEYS, 'needsReview'] });
-  }
-  await repo.upsert('transaction', spaceId, entry.id, {
-    bankTxId: null,
-    bankBefore: null,
-    noBankTxIds: [...new Set([...(entry.noBankTxIds ?? []), bankId])],
+  await repo.together(async (set) => {
+    if (bank) {
+      const before: StoryState = { ...entry.bankBefore, needsReview: entry.bankBefore?.needsReview ?? 1 };
+      await uncarry(set.store, set, { spaceId, fromId: entry.id, toId: bank.raw.id, before, wrote: [...STORY_KEYS, 'needsReview'] });
+    }
+    await set.upsert('transaction', spaceId, entry.id, {
+      bankTxId: null,
+      bankBefore: null,
+      noBankTxIds: [...new Set([...(entry.noBankTxIds ?? []), bankId])],
+    });
   });
 }
 
 export async function bankRowsOf(store: StorageBackend, spaceId: string, accounts: ReadonlyMap<string, AccountRow>): Promise<Map<string, BankRowRef>> {
   const rows = new Map<string, BankRowRef>();
-  for (const raw of await store.bySpace('transaction', spaceId)) {
+  const { own, linked, folds } = await spaceReadRows(store, spaceId);
+  for (const raw of own) {
     const account = accounts.get(raw.accountId);
-    if (isShownRow(raw) && account && account.source !== 'manual' && !isEntry(raw, account)) rows.set(raw.id, { raw });
+    if (account && account.source !== 'manual' && !isEntry(raw, account)) rows.set(raw.id, { raw });
   }
-  const links = await spaceAccountLinks(store, spaceId);
-  const folds = await accountFolds(store, links);
-  for (const link of links) {
-    for (const raw of await store.bySpace('transaction', link.feedSpaceId)) {
-      // a merged account's row is the staying account's here, as the lists show it
-      if (isShownRow(raw) && readsThrough(raw, link, folds)) rows.set(raw.id, { raw: { ...raw, accountId: folds.get(raw.accountId) ?? raw.accountId }, feedSpaceId: link.feedSpaceId });
-    }
+  for (const { link, rows: feed } of linked) {
+    // a merged account's row is the staying account's here, as the lists show it
+    for (const raw of feed) rows.set(raw.id, { raw: { ...raw, accountId: folds.get(raw.accountId) ?? raw.accountId }, feedSpaceId: link.feedSpaceId });
   }
   return rows;
 }
@@ -94,7 +97,7 @@ export async function bankFitFor(
 export async function entriesOnTopOf(store: StorageBackend, account: AccountRow): Promise<number> {
   let cents = 0;
   for (const row of await store.allRows('transaction')) {
-    if (row.deleted !== 0 || row.accountId !== account.id || row.inBalance !== 1 || !row.enteredAt) continue;
+    if (row.deleted !== 0 || row.accountId !== account.id || row.inBalance !== 1 || !row.enteredAt || !inAccountCurrency(account, row)) continue;
     const linked = row.bankTxId ? await store.get('transaction', row.bankTxId) : undefined;
     if (countsInBalance(row, account, linked?.deleted === 0 ? linked : null)) cents += row.amountCents;
   }
@@ -124,7 +127,7 @@ async function freedFromGoneRow({ store, repo, spaceId, now }: SpaceAt, entry: T
   const gone = await store.get('transaction', bankId);
   if (gone?.pending === 1 && now - tombstoneMs(gone) <= GIVE_UP_MS) return false;
   const feedSpaceId = gone && gone.spaceId !== spaceId ? gone.spaceId : undefined;
-  await unlinkEntry(store, repo, spaceId, entry, gone ? { raw: gone, feedSpaceId } : undefined);
+  await unlinkEntry(repo, spaceId, entry, gone ? { raw: gone, feedSpaceId } : undefined);
   return true;
 }
 

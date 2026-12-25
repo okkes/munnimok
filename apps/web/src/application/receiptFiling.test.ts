@@ -130,6 +130,27 @@ describe('a payment filed by its receipt', () => {
     expect(await fileByReceipt(store, repo, SPACE, 't9', known)).toBe(false);
   });
 
+  it('#806: two receipts that together state the payment’s amount file it by the lines of both, each keeping its own picks', async () => {
+    await payment('t10', -3310, { needsReview: 1 });
+    await receipt('r10', 't10', 2310);
+    await receipt('r11', 't10', 1000, { date: '2026-11-13', ...answered([{ name: 'Made-up tea', totalCents: 1000 }], { 0: 'coffee' }) });
+    expect(await fileByReceipt(store, repo, SPACE, 't10', known)).toBe(true);
+    const tx = await viewed('t10');
+    expect(tx.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
+      { catId: 'sweets', amountCents: 722 },
+      { catId: 'coffee', amountCents: 1000 },
+      { catId: 'groceries', amountCents: 1588 },
+    ]);
+    expect((await linkOf('r10'))?.picks).toEqual({ t10: [{ line: 1, catId: 'sweets', amountCents: 722 }] });
+    expect((await linkOf('r11'))?.picks).toEqual({ t10: [{ line: 0, catId: 'coffee', amountCents: 1000 }] });
+
+    // together a cent short of the payment: the person files it
+    await payment('t11', -3311, { needsReview: 1 });
+    await receipt('r12', 't11', 2310);
+    await receipt('r13', 't11', 1000, { date: '2026-11-13', ...answered([{ name: 'Made-up tea', totalCents: 1000 }], { 0: 'coffee' }) });
+    expect(await fileByReceipt(store, repo, SPACE, 't11', known)).toBe(false);
+  });
+
   it('a different amount, no receipt, or a category that is gone: nothing is filed', async () => {
     await payment('t4', -2500, { needsReview: 1 });
     await receipt('r4', 't4', 2310);

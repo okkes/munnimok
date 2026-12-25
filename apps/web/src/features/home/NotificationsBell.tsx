@@ -62,6 +62,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   detach: { key: 'act.detach', icon: 'link-off' },
   accountAdd: { key: 'act.accountAdd', icon: 'bank-outline' },
   accountEdit: { key: 'act.accountEdit', icon: 'bank-outline' },
+  balanceAdjust: { key: 'act.balanceAdjust', icon: 'scale-balance' },
   accountRemove: { key: 'act.accountRemove', icon: 'bank-remove' },
   budgetAdd: { key: 'act.budgetAdd', icon: 'chart-donut' },
   budgetEdit: { key: 'act.budgetEdit', icon: 'chart-donut' },
@@ -89,6 +90,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   entryUnlink: { key: 'act.entryUnlink', icon: 'link-variant-off' },
   debtAdd: { key: 'act.debtAdd', icon: 'scale-balance' },
   debtEdit: { key: 'act.debtEdit', icon: 'scale-balance' },
+  debtPayment: { key: 'act.debtPayment', icon: 'scale-balance' },
   debtRemove: { key: 'act.debtRemove', icon: 'scale-balance' },
   planStart: { key: 'act.planStart', icon: 'clipboard-text-outline' },
   planFund: { key: 'act.planFund', icon: 'clipboard-text-outline' },
@@ -134,17 +136,24 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   storeConnect: { key: 'act.storeConnect', icon: 'storefront-outline' },
   storeEdit: { key: 'act.storeEdit', icon: 'storefront-outline' },
   storeRemove: { key: 'act.storeRemove', icon: 'storefront-outline' },
+  storeEnd: { key: 'act.storeEnd', icon: 'storefront-outline' },
+  storeDelete: { key: 'act.storeDelete', icon: 'storefront-outline' },
   storeAttach: { key: 'act.storeAttach', icon: 'storefront-outline' },
   storeDetach: { key: 'act.storeDetach', icon: 'storefront-outline' },
   deviceRevoke: { key: 'act.deviceRevoke', icon: 'cellphone-remove' },
   deviceAfresh: { key: 'act.deviceAfresh', icon: 'restart' },
+  syncResend: { key: 'act.syncResend', icon: 'cloud-upload-outline' },
+  syncDismiss: { key: 'act.syncDismiss', icon: 'cloud-off-outline' },
   backupOpened: { key: 'act.backupOpened', icon: 'file-lock-open-outline' },
+  goOffline: { key: 'act.goOffline', icon: 'cloud-off-outline' },
   reconcile: { key: 'act.reconcile', icon: 'bank-check' },
   rowsReplaced: { key: 'act.rowsReplaced', icon: 'source-merge' },
   rowsRestored: { key: 'act.rowsRestored', icon: 'call-split' },
   accountJoin: { key: 'act.accountJoin', icon: 'bank-plus' },
   accountDisconnect: { key: 'act.accountDisconnect', icon: 'bank-minus' },
   accountMerge: { key: 'act.accountMerge', icon: 'source-merge' },
+  accountMergeUnfinished: { key: 'act.accountMergeUnfinished', icon: 'alert-circle-outline' },
+  accountMergeLeft: { key: 'act.accountMergeLeft', icon: 'call-split' },
   oldDataDeleted: { key: 'act.oldDataDeleted', icon: 'delete-outline' },
   sourcePrimary: { key: 'act.sourcePrimary', icon: 'swap-horizontal' },
   sourceSwitch: { key: 'act.sourceSwitch', icon: 'swap-horizontal' },
@@ -161,6 +170,7 @@ const GENERIC_VISUAL: { key: TranslationKey; icon: string } = { key: 'act.generi
 const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debts' | '/insights' | '/planning' | '/connections' | '/accounts' }> = {
   whatsnew: { icon: 'bullhorn-variant-outline' },
   recurringDue: { icon: 'autorenew', to: '/recurring' },
+  recurringRefiled: { icon: 'autorenew', to: '/recurring' },
   debtRate: { icon: 'scale-balance', to: '/debts' },
   digest: { icon: 'lightbulb-on-outline', to: '/insights' },
   planOverspent: { icon: 'clipboard-alert-outline', to: '/planning' },
@@ -210,6 +220,7 @@ function inboxLine(t: TFunc, entry: InboxEntry): string {
   const p = entry.payload ?? {};
   if (entry.kind === 'whatsnew') return t('notif.whatsnewRow', { version: p.version ?? '' });
   if (entry.kind === 'recurringDue') return t('notif.recurringDueRow', { name: p.name ?? '', date: p.date ?? '' });
+  if (entry.kind === 'recurringRefiled') return t('notif.recurringRefiledRow', { name: p.name ?? '', n: p.n ?? '' });
   if (entry.kind === 'debtRate') return t('debts.rateReminderBody', { name: p.name ?? '' });
   if (entry.kind === 'planOverspent') return t('notif.planOverspentRow', { names: p.names ?? '' });
   if (entry.kind === 'syncFailed') return t('notif.syncFailedRow', { name: p.name ?? '', what: t(errorKey(p.code)) });
@@ -399,7 +410,7 @@ export function NotificationsBell() {
         {count > 0 && (
           <span
             data-testid="home-notifications-badge"
-            className="absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-negative px-1 text-[9px] font-bold text-white"
+            className="absolute top-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-full bg-negative px-1 text-[9px] font-bold text-on-negative"
           >
             {count > 9 ? '9+' : count}
           </span>

@@ -55,9 +55,6 @@ public static class AccountSourceBook
             source.ConnectionId is { } connection ? new ConnectionKey(source.UserId, source.Provider, connection) : null;
     }
 
-    /// <summary>Session states after which a connection fetches nothing until its person signs in again.</summary>
-    private static readonly HashSet<string> EndedStates = new(StringComparer.Ordinal) { "needs_reauth", "blocked", "failed", "expired", "disabled" };
-
     // the place is the control plane's word from the machine's enrolment, never the class an agent declares
     public static (string Kind, string Proof) Classify(string provider, string? ranOn)
     {
@@ -475,7 +472,7 @@ public static class AccountSourceBook
         }
         var sessions = await query.Select(s => new { s.UserId, s.Provider, s.ConnectionId, s.State }).ToListAsync(ct);
         var bound = sessions.Select(s => new ConnectionKey(s.UserId, s.Provider, s.ConnectionId)).ToHashSet();
-        var able = sessions.Where(s => !EndedStates.Contains(s.State)).Select(s => new ConnectionKey(s.UserId, s.Provider, s.ConnectionId)).ToHashSet();
+        var able = sessions.Where(s => !SessionStates.Ended.Contains(s.State)).Select(s => new ConnectionKey(s.UserId, s.Provider, s.ConnectionId)).ToHashSet();
         return new Health(bound, able);
     }
 

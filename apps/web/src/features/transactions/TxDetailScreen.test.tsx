@@ -1,15 +1,16 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
-import { accountLinkId, mirrorTxId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, legacyMintId, mintId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { normalizeReimbursements } from '@/application/catalogMaintenance';
+import { shownBalance } from '@/test/balances';
 
 /** #348: the add screen asks the category first; Set aside names its pot (the demo savings) */
 async function pickSetAsideOnForm() {
@@ -156,6 +157,88 @@ describe('TxDetailScreen (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('a second tap on Delete gives the balance back once and tells the history once', async () => {
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('screen-tx-detail');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const row = (await db.transactions.get('dm6'))!;
+    const before = (await shownBalance(db, row.accountId))!;
+    const told = async () => (await db.activities.toArray()).filter((entry) => entry.kind === 'txDelete').length;
+    const toldBefore = await told();
+
+    fireEvent.click(await screen.findByTestId('tx-detail-delete'));
+    const confirm = await screen.findByTestId('tx-delete-confirm');
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+
+    await waitFor(async () => expect((await db.transactions.get('dm6'))?.deleted).toBe(1), { timeout: 8000 });
+    await waitFor(async () => expect(await told()).toBeGreaterThan(toldBefore), { timeout: 8000 });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await shownBalance(db, row.accountId))!).toBe(before - row.amountCents);
+    expect(await told()).toBe(toldBefore + 1);
+    db.close();
+  }, 20_000);
+
+  it('deleting a hand entry on a statement-imported account leaves the statement balance as it was, as adding it did', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('stmt'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'stmt-acct', {
+      name: 'Statement account', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 100_000,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'hand-entry', {
+      accountId: 'stmt-acct', date: '2026-07-14', amountCents: -5_000, currency: 'EUR',
+      merchant: 'Corner shop', catId: 'groceries', needsReview: 0,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/hand-entry');
+    await screen.findByTestId('screen-tx-detail');
+
+    fireEvent.click(await screen.findByTestId('tx-detail-delete'));
+    fireEvent.click(await screen.findByTestId('tx-delete-confirm'));
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.transactions.get('hand-entry'))?.deleted).toBe(1), { timeout: 8000 });
+    expect((await shownBalance(db, 'stmt-acct'))).toBe(100_000);
+    db.close();
+  }, 20_000);
+
+  it('deleting a loan leg whose payment the loan\'s known balance already held leaves the loan as linking it did', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('loanleg'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'held-loan', {
+      name: 'Held loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -1_000_000, openingCents: -1_000_000, balanceAsOf: '2026-06-01',
+    });
+    const leg = legacyMintId('early-pay');
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'early-pay', {
+      accountId: 'demo_main', date: '2026-05-15', amountCents: -50_000, currency: 'EUR',
+      merchant: 'Loan payment', catId: 'debtPayment', needsReview: 0, linkedAccountId: 'held-loan', transferPeerId: leg,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, leg, {
+      accountId: 'held-loan', date: '2026-05-15', amountCents: 50_000, currency: 'EUR',
+      merchant: 'Loan payment', catId: 'debtPayment', needsReview: 0, linkedAccountId: 'demo_main', transferPeerId: 'early-pay',
+    });
+    seed.close();
+    cleanup();
+    renderApp(`/transactions/${leg}`);
+    await screen.findByTestId('screen-tx-detail');
+
+    fireEvent.click(await screen.findByTestId('tx-detail-delete'));
+    fireEvent.click(await screen.findByTestId('tx-delete-confirm'));
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.transactions.get(leg))?.deleted).toBe(1), { timeout: 8000 });
+    expect((await shownBalance(db, 'held-loan'))).toBe(-1_000_000);
+    db.close();
+  }, 20_000);
+
   it('#228: deleting a manual row retires its row-key mint with its money', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');
@@ -180,10 +263,10 @@ describe('TxDetailScreen (demo identity)', () => {
     await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('demo_save'));
     fireEvent.click(screen.getByTestId('part-cat-save'));
 
-    const mid = mirrorTxId('dm6');
+    const mid = mintId('dm6', 'demo_save');
     await waitFor(async () => {
       expect((await db.transactions.get(mid))?.deleted).toBe(0);
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBase + 5240);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBase + 5240);
     }, { timeout: 8000 });
 
     fireEvent.click(await screen.findByTestId('tx-detail-delete'));
@@ -191,7 +274,7 @@ describe('TxDetailScreen (demo identity)', () => {
     await waitFor(async () => {
       expect((await db.transactions.get('dm6'))?.deleted).toBe(1);
       expect((await db.transactions.get(mid))?.deleted).toBe(1);
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBase);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBase);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -203,7 +286,7 @@ describe('TxDetailScreen (demo identity)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('legcount'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'loan509', {
-      name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -500_000, balanceAsOf: '2026-06-01',
+      name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -500_000, openingCents: -500_000, balanceAsOf: '2026-06-01',
     });
     // a payment from before the loan's balance date: its leg moved nothing
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'pay509', {
@@ -213,12 +296,12 @@ describe('TxDetailScreen (demo identity)', () => {
     await writeTxTransform(seedRepo, { id: 'pay509', spaceId: DEMO_SPACE_ID, feedSpaceId: undefined, needsReview: 0 }, { linkedAccountId: 'loan509' });
     seed.close();
     cleanup();
-    renderApp(`/transactions/${mirrorTxId('pay509')}`);
+    renderApp(`/transactions/${mintId('pay509', 'loan509')}`);
     await screen.findByTestId('screen-tx-detail');
     fireEvent.click(await screen.findByTestId('tx-detail-loan-count', {}, { timeout: 8000 }));
     const db = new MunniDB('munni_demo');
     await waitFor(async () => {
-      expect((await db.accounts.get('loan509'))?.balanceCents).toBe(-490_000);
+      expect((await shownBalance(db, 'loan509'))).toBe(-490_000);
       expect((await db.transactions.get('pay509'))?.loanCounted).toBe(1);
     }, { timeout: 8000 });
     await waitFor(() => expect(screen.queryByTestId('tx-detail-loan-count')).toBeNull());
@@ -247,8 +330,8 @@ describe('TxDetailScreen (demo identity)', () => {
       // the bijection's re-pick rule: the savings pick means Set aside
       expect(tx?.catId).toBe('savingDeposit');
       expect(tx?.linkedAccountId).toBe('demo_save');
-      expect(tx?.transferPeerId).toBe(mirrorTxId('dm6'));
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBase + 5240);
+      expect(tx?.transferPeerId).toBe(mintId('dm6', 'demo_save'));
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBase + 5240);
     }, { timeout: 8000 });
     await waitFor(() => expect(screen.getByTestId('tx-detail-counter-row').textContent).toContain('Demo Savings'));
     // #696: with an account on the other side it is drawn as a movement — money left this account (From, the green
@@ -267,7 +350,7 @@ describe('TxDetailScreen (demo identity)', () => {
 
     // the other side of the same movement: the savings account's own leg received it
     cleanup();
-    renderApp(`/transactions/${mirrorTxId('dm6')}`);
+    renderApp(`/transactions/${mintId('dm6', 'demo_save')}`);
     await screen.findByTestId('tx-detail-movement', {}, { timeout: 8000 });
     const arrived = screen.getByTestId('tx-detail-account-row');
     expect(arrived.getAttribute('data-side')).toBe('to');
@@ -285,8 +368,8 @@ describe('TxDetailScreen (demo identity)', () => {
       const tx = await db.transactions.get('dm6');
       expect(tx?.catId).toBe('uncategorized');
       expect(tx?.linkedAccountId ?? undefined).toBeUndefined();
-      expect((await db.transactions.get(mirrorTxId('dm6')))?.deleted).toBe(1);
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBase);
+      expect((await db.transactions.get(mintId('dm6', 'demo_save')))?.deleted).toBe(1);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBase);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -318,7 +401,7 @@ describe('TxDetailScreen (demo identity)', () => {
     await waitFor(async () => {
       const stored = (await db.transactions.get('tx-cnt'))?.splits?.find((p) => p.id === 'cp2');
       expect(stored?.linkedAccountId).toBe('demo_save');
-      const mid = mirrorTxId(partMirrorSourceId('tx-cnt', 'cp2'));
+      const mid = mintId(partMirrorSourceId('tx-cnt', 'cp2'), 'demo_save');
       expect(stored?.transferPeerId).toBe(mid);
       expect(await db.transactions.get(mid)).toMatchObject({ accountId: 'demo_save', amountCents: 2000 });
     }, { timeout: 8000 });
@@ -330,7 +413,7 @@ describe('TxDetailScreen (demo identity)', () => {
       const stored = (await db.transactions.get('tx-cnt'))?.splits?.find((p) => p.id === 'cp2');
       expect(stored?.catId).toBe('uncategorized');
       expect(stored?.linkedAccountId ?? undefined).toBeUndefined();
-      expect((await db.transactions.get(mirrorTxId(partMirrorSourceId('tx-cnt', 'cp2'))))?.deleted).toBe(1);
+      expect((await db.transactions.get(mintId(partMirrorSourceId('tx-cnt', 'cp2'), 'demo_save')))?.deleted).toBe(1);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -365,9 +448,58 @@ describe('TxDetailScreen (demo identity)', () => {
       expect(stored?.linkedAccountId).toBe('demo_save');
       expect(stored?.transferPeerId).toBe('pot-in');
       expect((await db.transactions.get('pot-in'))?.transferPeerId).toBe('tx-pp');
-      expect(await db.transactions.get(mirrorTxId(partMirrorSourceId('tx-pp', 'pp2')))).toBeUndefined();
+      expect(await db.transactions.get(mintId(partMirrorSourceId('tx-pp', 'pp2'), 'demo_save'))).toBeUndefined();
     }, { timeout: 10_000 });
     await waitFor(() => expect(screen.getByTestId('tx-part-countertx-row').textContent).toContain('Pot arrival'));
+    db.close();
+  }, 30_000);
+
+  it('a part and the existing row picked for it are paired together or not at all', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('screen-transactions', {}, { timeout: 10_000 });
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-partpick-half'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'tx-ph', {
+      accountId: 'demo_main', date: '2020-03-05', amountCents: -6000, currency: 'EUR',
+      merchant: 'Split with pot', catId: 'telecom', needsReview: 0,
+      splits: [
+        { id: 'ph1', catId: 'telecom', amountCents: 4000 },
+        { id: 'ph2', catId: 'savingDeposit', txType: 'saving', amountCents: 2000, linkedAccountId: 'demo_save' },
+      ],
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'pot-half', {
+      accountId: 'demo_save', date: '2020-03-05', amountCents: 2000, currency: 'EUR',
+      merchant: 'Pot arrival', catId: 'uncategorized', needsReview: 0,
+    });
+    await screen.findByTestId('tx-parts-tx-ph', {}, { timeout: 10_000 });
+    fireEvent.click(screen.getByTestId('tx-part-row-tx-ph-1'));
+    fireEvent.click(await screen.findByTestId('tx-part-countertx-edit', {}, { timeout: 10_000 }));
+    const pick = (await screen.findByTestId('counter-dup-pot-half', {}, { timeout: 10_000 })).querySelector('button')!;
+
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'pot-half') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(pick);
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the pairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    const stored = (await db.transactions.get('tx-ph'))?.splits?.find((sp) => sp.id === 'ph2');
+    expect(stored?.transferPeerId ?? null).toBeNull();
+    expect((await db.transactions.get('pot-half'))?.transferPeerId ?? null).toBeNull();
+    // said on the part's page; picking again pairs both and the line goes
+    expect((await screen.findByTestId('tx-part-pair-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    fireEvent.click(await screen.findByTestId('tx-part-countertx-edit', {}, { timeout: 10_000 }));
+    fireEvent.click((await screen.findByTestId('counter-dup-pot-half', {}, { timeout: 10_000 })).querySelector('button')!);
+    await waitFor(async () => expect((await db.transactions.get('pot-half'))?.transferPeerId).toBe('tx-ph'), { timeout: 10_000 });
+    await waitFor(() => expect(screen.queryByTestId('tx-part-pair-failed')).toBeNull());
     db.close();
   }, 30_000);
 
@@ -420,7 +552,7 @@ describe('TxDetailScreen (demo identity)', () => {
   }, 30_000);
 
   it('#255 r4: a MINTED part-leg resolves its synthetic back-pointer — rich face + a real landing (the blank-screen glitch)', async () => {
-    const legId = mirrorTxId(partMirrorSourceId('tx-mm', 'mm2'));
+    const legId = legacyMintId(partMirrorSourceId('tx-mm', 'mm2'));
     renderApp(`/transactions/${legId}`);
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-r4m'), { trackOutbox: false });
@@ -483,6 +615,39 @@ describe('TxDetailScreen (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('tx-recurring-none'));
     await waitFor(async () => expect((await db.transactions.get('dm6'))?.recurringId).toBeFalsy(), { timeout: 5000 });
     db.close();
+  }, 15_000);
+
+  it.each([
+    ['JPY', -1234],
+    ['KWD', -1234],
+    ['EUR', -1234],
+  ])('a recurring cost offered on a payment in %s is shown in its own currency, one that names none in the space\'s', async (currency, amountCents) => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('rec-cur'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'acct-cur', {
+      name: 'Travel card', type: 'checking', source: 'manual', currency, balanceCents: 0, openingCents: 0,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'tx-cur', {
+      accountId: 'acct-cur', date: '2026-07-14', amountCents, currency, merchant: 'Hostel', catId: 'groceries', needsReview: 0,
+    });
+    await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-cur', {
+      name: 'Gym', kind: 'subscription', amountCents: 2499, every: 'month', dueDay: 10, active: 1,
+    });
+    await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-usd', {
+      name: 'Cloud', kind: 'subscription', amountCents: 1500, currency: 'USD', every: 'month', dueDay: 11, active: 1,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/tx-cur');
+    await screen.findByTestId('screen-tx-detail');
+
+    fireEvent.click(await screen.findByTestId('tx-detail-recurring-row'));
+    const offered = await screen.findByTestId('tx-recurring-rec-cur');
+    expect(offered.textContent).toContain('€24.99');
+    expect(screen.getByTestId('tx-recurring-rec-usd').textContent).toContain('$15.00');
   }, 15_000);
 });
 
@@ -572,7 +737,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       const tx = await db.transactions.get('dm6');
       expect(tx?.linkedAccountId).toBe('demo_save');
       expect(tx?.catId).toBe('savingDeposit');
-      const mirror = await db.transactions.get(mirrorTxId('dm6'));
+      const mirror = await db.transactions.get(mintId('dm6', 'demo_save'));
       expect(mirror).toMatchObject({ accountId: 'demo_save', amountCents: 5240, catId: 'savingDeposit', transferPeerId: 'dm6' });
     });
     db.close();
@@ -621,7 +786,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       expect(tx?.catId).toBe('savingDeposit');
       expect(tx?.linkedAccountId).toBe('demo_save');
       expect(tx?.cats ?? undefined).toBeUndefined();
-      const mirror = await db.transactions.get(mirrorTxId('dm6'));
+      const mirror = await db.transactions.get(mintId('dm6', 'demo_save'));
       expect(mirror).toMatchObject({ accountId: 'demo_save', amountCents: 5240 });
     }, { timeout: 8000 });
     db.close();
@@ -657,7 +822,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('loanpick'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'lp_loan', {
-      name: 'Phone plan loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -30_000,
+      name: 'Phone plan loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -30_000, openingCents: -30_000,
     });
     seed.close();
 
@@ -679,7 +844,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       const tx = await db.transactions.get('dm6');
       expect(tx?.linkedAccountId).toBe(loanId);
       expect(tx?.catId).toBe('loanRepayment');
-      expect((await db.transactions.get(mirrorTxId('dm6')))?.accountId).toBe(loanId);
+      expect((await db.transactions.get(mintId('dm6', loanId)))?.accountId).toBe(loanId);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -694,7 +859,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('fork-seed'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms1', {
-      name: 'Cash pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000,
+      name: 'Cash pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
     });
     const dm6seed = await seed.transactions.get('dm6');
     // the other leg already lives on the pot: same size, same day, +sign
@@ -702,7 +867,8 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       accountId: 'ms1', date: dm6seed!.date, amountCents: -dm6seed!.amountCents, currency: 'EUR',
       merchant: 'Moved in', catId: 'uncategorized', needsReview: 0,
     });
-    const potBalance = 10_000;
+    // the row already on the pot is part of what it holds
+    const potBalance = 10_000 - dm6seed!.amountCents;
     seed.close();
 
     fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
@@ -727,8 +893,57 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       expect(picked?.transferPeerId).toBe('dm6');
       expect(picked?.catId).toBe('savingDeposit'); // the pot's stamp, by its sign
     }, { timeout: 8000 });
-    expect(await db.transactions.get(mirrorTxId('dm6'))).toBeUndefined();
-    expect((await db.accounts.get('ms1'))?.balanceCents).toBe(potBalance);
+    expect(await db.transactions.get(mintId('dm6', 'ms1'))).toBeUndefined();
+    expect((await shownBalance(db, 'ms1'))).toBe(potBalance);
+    db.close();
+  }, 20_000);
+
+  it('picking the existing row pairs both sides or neither: the picked row failing to be written leaves the row as it was', async () => {
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('screen-tx-detail');
+    const seed = new MunniDB('munni_demo');
+    await waitFor(() => expect((globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain).toBeTruthy());
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('fork-half'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms1', {
+      name: 'Cash pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
+    });
+    const dm6seed = await seed.transactions.get('dm6');
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dup1', {
+      accountId: 'ms1', date: dm6seed!.date, amountCents: -dm6seed!.amountCents, currency: 'EUR',
+      merchant: 'Moved in', catId: 'uncategorized', needsReview: 0,
+    });
+    seed.close();
+
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    await screen.findByTestId('counter-accounts');
+    fireEvent.click(await screen.findByTestId('counter-pick-ms1'));
+    await screen.findByTestId('counter-fork');
+    fireEvent.click((await screen.findByTestId('counter-dup-dup1')).querySelector('button')!);
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('ms1'));
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'dup1') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('part-cat-save'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the pairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    const src = await db.transactions.get('dm6');
+    expect(src?.linkedAccountId ?? null).toBe(dm6seed!.linkedAccountId ?? null);
+    expect(src?.transferPeerId ?? null).toBeNull();
+    expect((await db.transactions.get('dup1'))?.transferPeerId ?? null).toBeNull();
     db.close();
   }, 20_000);
 
@@ -739,7 +954,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('queue-seed'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'qs1', {
-      name: 'Queue pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000,
+      name: 'Queue pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
     });
     // two same-merchant expenses + one pot twin EACH
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dt1', {
@@ -792,13 +1007,74 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     db.close();
   }, 25_000);
 
+  it('the per-sibling counter queue pairs each sibling with its pick or not at all', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('queue-half'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'qs1', {
+      name: 'Queue pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 10_000, openingCents: 10_000,
+    });
+    const shop = { accountId: 'demo_main', amountCents: -500, currency: 'EUR', merchant: 'Queue Shop', catId: 'uncategorized', needsReview: 0 as const };
+    const pot = { accountId: 'qs1', amountCents: 500, currency: 'EUR', catId: 'uncategorized', needsReview: 0 as const };
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dt1', { ...shop, date: '2026-02-01' });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dt2', { ...shop, date: '2026-02-02' });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'qc1', { ...pot, date: '2026-02-01', merchant: 'Pot in one' });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'qc2', { ...pot, date: '2026-02-02', merchant: 'Pot in two' });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/dt1');
+    await screen.findByTestId('screen-tx-detail');
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    await screen.findByTestId('counter-accounts');
+    fireEvent.click(await screen.findByTestId('counter-pick-qs1'));
+    await screen.findByTestId('counter-fork');
+    fireEvent.click((await screen.findByTestId('counter-dup-qc1')).querySelector('button')!);
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('qs1'));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    fireEvent.click(await screen.findByTestId('tx-detail-bulk-apply'));
+    await screen.findByTestId('counter-queue-context');
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.transactions.get('dt1'))?.transferPeerId).toBe('qc1'), { timeout: 8000 });
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'qc2') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click((await screen.findByTestId('counter-dup-qc2')).querySelector('button')!);
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the pairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    const sibling = await db.transactions.get('dt2');
+    expect(sibling?.transferPeerId ?? null).toBeNull();
+    expect(sibling?.linkedAccountId ?? null).toBeNull();
+    expect((await db.transactions.get('qc2'))?.transferPeerId ?? null).toBeNull();
+    // said on the queue itself, which stays on that payment: a second pick pairs the two
+    expect((await screen.findByTestId('counter-queue-failed')).textContent).toContain('Not saved');
+    expect(screen.getByTestId('counter-queue-context').textContent).toContain('1/1');
+    fireEvent.click((await screen.findByTestId('counter-dup-qc2')).querySelector('button')!);
+    await waitFor(async () => expect((await db.transactions.get('dt2'))?.transferPeerId).toBe('qc2'), { timeout: 8000 });
+    expect((await db.transactions.get('qc2'))?.transferPeerId).toBe('dt2');
+    db.close();
+  }, 25_000);
+
   it('#133 B: the fork can also CREATE the counterpart — the mint, as always', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('fork-mint'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms2', {
-      name: 'Second pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0,
+      name: 'Second pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
     });
     const dm6seed = await seed.transactions.get('dm6');
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'dup2', {
@@ -822,7 +1098,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await waitFor(async () => {
       const src = await db.transactions.get('dm6');
       expect(src?.linkedAccountId).toBe('ms2');
-      expect((await db.transactions.get(mirrorTxId('dm6')))?.accountId).toBe('ms2');
+      expect((await db.transactions.get(mintId('dm6', 'ms2')))?.accountId).toBe('ms2');
     }, { timeout: 8000 });
     expect((await db.transactions.get('dup2'))?.linkedAccountId).toBeUndefined();
     db.close();
@@ -835,7 +1111,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('match-search'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms9', {
-      name: 'Search pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0,
+      name: 'Search pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
     });
     const dm6seed = await seed.transactions.get('dm6');
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'sr1', {
@@ -867,6 +1143,38 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await screen.findByTestId('counter-fork-empty');
   }, 20_000);
 
+  it('the match sheet finds an amount written in its own currency’s decimals', async () => {
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('screen-tx-detail');
+    const seed = new MunniDB('munni_demo');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('match-currency'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'ms9', {
+      name: 'Search pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
+    });
+    const date = (await seed.transactions.get('dm6'))!.date;
+    for (const [id, currency] of [['sr-yen', 'JPY'], ['sr-euro', 'EUR'], ['sr-dinar', 'KWD']]) {
+      await seedRepo.upsert('transaction', DEMO_SPACE_ID, id, {
+        accountId: 'ms9', date, amountCents: 1234, currency, merchant: 'Corner shop', catId: 'uncategorized', needsReview: 0,
+      });
+    }
+    seed.close();
+
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    fireEvent.click(await screen.findByTestId('counter-pick-ms9', {}, { timeout: 8000 }));
+    await screen.findByTestId('counter-match-search', {}, { timeout: 8000 });
+    const found = () => ['sr-yen', 'sr-euro', 'sr-dinar'].filter((id) => document.querySelector(`[data-testid$="-${id}"]`));
+    await waitFor(() => expect(found()).toEqual(['sr-yen', 'sr-euro', 'sr-dinar']));
+    fireEvent.change(screen.getByTestId('counter-match-search'), { target: { value: '1234' } });
+    await waitFor(() => expect(found()).toEqual(['sr-yen']));
+    fireEvent.change(screen.getByTestId('counter-match-search'), { target: { value: '12,34' } });
+    await waitFor(() => expect(found()).toEqual(['sr-euro']));
+    fireEvent.change(screen.getByTestId('counter-match-search'), { target: { value: '1.234' } });
+    await waitFor(() => expect(found()).toEqual(['sr-dinar']));
+  }, 20_000);
+
   it('#546: no default answers a debt pick any more — the ATM pick pins the space\'s cash wallet', async () => {
     renderApp('/transactions/dm6');
     fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
@@ -888,7 +1196,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
       const tx = await db.transactions.get('dm6');
       expect(tx?.catId).toBe('cashWithdraw');
       expect(tx?.linkedAccountId).toBe(wallet);
-      expect((await db.transactions.get(mirrorTxId('dm6')))?.accountId).toBe(wallet);
+      expect((await db.transactions.get(mintId('dm6', wallet)))?.accountId).toBe(wallet);
     }, { timeout: 8000 });
     expect(await db.accounts.get(`defaultacct_debtPayment_${DEMO_SPACE_ID}`)).toBeUndefined();
     db.close();
@@ -902,7 +1210,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('fund-seed'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'fund1', {
-      name: 'Family pot', type: 'funding', source: 'manual', currency: 'EUR', balanceCents: 0,
+      name: 'Family pot', type: 'funding', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
     });
     seed.close();
 
@@ -1001,6 +1309,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     fireEvent.click(picker.querySelector('[data-testid^="reimb-pick-"] [data-testid^="tx-row-"]')!);
     const amountInput = (await screen.findByTestId(/^reimb-amount-/)) as HTMLInputElement;
     expect(amountInput.value).toBe('52,40');
+    expect(amountInput.getAttribute('aria-label')).toBe('Amount to link (EUR)');
 
     fireEvent.change(amountInput, { target: { value: '20,00' } });
     fireEvent.click(screen.getByTestId('reimb-impact-toggle'));
@@ -1221,6 +1530,31 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     await waitFor(() => expect(screen.getByTestId('tx-detail-amount').textContent).toContain('+€2,200.00'));
   }, 15_000);
 
+  it('money that came in and pays back less than it brought is filed once: the start-up pass finds nothing left to change', async () => {
+    const first = renderApp('/transactions/dm1');
+    await screen.findByTestId('tx-detail-amount');
+    const db = new MunniDB('munni_demo');
+    await db.transactions.update('dm1', { catId: 'uncategorized', needsReview: 1 });
+    first.unmount();
+
+    renderApp('/transactions/dm1');
+    fireEvent.click(await screen.findByTestId('reimb-add-out'));
+    const picker = await screen.findByTestId('reimb-link-list');
+    await waitFor(() => expect(picker.querySelector('[data-testid^="reimb-pick-"] [data-testid^="tx-row-"]')).toBeTruthy());
+    fireEvent.click(picker.querySelector('[data-testid^="reimb-pick-"] [data-testid^="tx-row-"]')!);
+    await screen.findByTestId(/^reimb-amount-/);
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(() => expect(screen.getByTestId('tx-detail-original-amount').textContent).toContain('+€2,200.00'), { timeout: 5000 });
+
+    const saved = await db.transactions.get('dm1');
+    expect(saved?.cats?.map((entry) => entry.catId).sort((a, b) => a.localeCompare(b))).toEqual(['reimbursed', 'uncategorized']);
+    // the save and the pass that runs at every start share one answer: a second one flips the row's category after a reload
+    const repo = new Repo(new DexieBackend(db), new HlcClock('settle-once'), { trackOutbox: false });
+    expect(await normalizeReimbursements(new DexieBackend(db), repo)).toBe(0);
+    expect((await db.transactions.get('dm1'))?.catId).toBe(saved?.catId);
+    db.close();
+  }, 15_000);
+
   it('#197: a split expense links per PART from the credit side — the root is never offered', async () => {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-part'), { trackOutbox: false });
@@ -1259,6 +1593,199 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
+
+  it('a split credit\'s parts in the picker wear their own payment\'s currency: yen, dinar and euro side by side', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-cur'), { trackOutbox: false });
+    for (const currency of ['JPY', 'KWD', 'EUR']) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, `csplit-${currency}`, {
+        accountId: 'demo_main', date: '2026-07-02', amountCents: 8000, currency,
+        merchant: `Refund ${currency}`, catId: 'reimburse', needsReview: 0,
+        cats: null as never,
+        splits: [
+          { id: `${currency}-1`, catId: 'reimburse', amountCents: 3000 },
+          { id: `${currency}-2`, catId: 'incomeOther', amountCents: 5000 },
+        ],
+      });
+    }
+    db.close();
+
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('reimb-add'));
+    await screen.findByTestId('reimb-link-list');
+    const partText = async (currency: string) => {
+      await waitFor(() => expect(screen.queryAllByTestId(`reimb-pick-csplit-${currency}-part-0`).length).toBeGreaterThan(0), { timeout: 5000 });
+      return screen.getAllByTestId(`reimb-pick-csplit-${currency}-part-0`).at(-1)!.textContent;
+    };
+    expect(await partText('JPY')).toContain('¥3,000');
+    expect(await partText('KWD')).toMatch(/KWD\s3\.000/);
+    expect(await partText('EUR')).toContain('€30.00');
+  }, 15_000);
+
+  // a refund in dollars on the savings account, and the day's euro fixings the device keeps
+  const seedDollarRefund = async (perEur: string | null) => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-usd'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'usd-refund', {
+      accountId: 'demo_save', date: isoDaysAgo(170), amountCents: 9000, currency: 'USD',
+      merchant: 'Dollar refund', catId: 'reimburse', needsReview: 0,
+    });
+    if (perEur) await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(170)]: { USD: perEur } }, asked: {} } });
+    db.close();
+  };
+  const pickDollarRefund = async () => {
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('reimb-add'));
+    await screen.findByTestId('reimb-link-list');
+    await waitFor(() => expect(screen.queryAllByTestId('reimb-pick-usd-refund-check').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByTestId('reimb-pick-usd-refund-check').at(-1)!);
+  };
+  const storedLink = async () => {
+    const db = new MunniDB('munni_demo');
+    const expense = await db.transactions.get('dm6');
+    const credit = await db.transactions.get('usd-refund');
+    db.close();
+    return { link: expense?.reimbursements?.find((r) => r.txId === 'usd-refund'), expense, credit };
+  };
+
+  it('a euro expense links a dollar refund of another account: each side in its own currency, the dollar side an estimate at the refund’s day until typed over', async () => {
+    await seedDollarRefund('1.1');
+    await pickDollarRefund();
+    expect(((await screen.findByTestId('reimb-amount-usd-refund')) as HTMLInputElement).value).toBe('52,40');
+    const balances = async () => {
+      const db = new MunniDB('munni_demo');
+      const both = [await shownBalance(db, 'demo_main'), await shownBalance(db, 'demo_save')];
+      db.close();
+      return both;
+    };
+    const before = await balances();
+    const counter = (await screen.findByTestId('reimb-counter-usd-refund')) as HTMLInputElement;
+    expect(counter.getAttribute('aria-label')).toBe('In its own currency (USD)');
+    expect(counter.value).toBe('57,64');
+    expect(screen.getByTestId('reimb-counter-usd-refund-estimate').textContent).toContain('1.1');
+    // a new amount on the euro side moves the estimate with it
+    fireEvent.change(screen.getByTestId('reimb-amount-usd-refund'), { target: { value: '20,00' } });
+    await waitFor(() => expect((screen.getByTestId('reimb-counter-usd-refund') as HTMLInputElement).value).toBe('22,00'));
+    fireEvent.click(screen.getByTestId('reimb-save'));
+
+    await waitFor(async () => expect((await storedLink()).link).toBeTruthy());
+    const { link, expense, credit } = await storedLink();
+    expect(link).toEqual({
+      txId: 'usd-refund', amountCents: 2000, creditCents: 2200, creditCurrency: 'USD',
+      fx: { derived: 'creditCents', rate: '1.1', on: isoDaysAgo(170), source: 'ECB' },
+    });
+    expect(expense?.cats?.find((s) => s.catId === 'reimbursed')?.amountCents).toBe(2000);
+    expect(credit?.cats?.find((s) => s.catId === 'reimbursed')?.amountCents).toBe(2200);
+    // linking across two accounts and two currencies moves neither account's balance
+    expect(await balances()).toEqual(before);
+
+    // a later fixing moves nothing that is stored
+    const db = new MunniDB('munni_demo');
+    await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [isoDaysAgo(170)]: { USD: '1.5' } }, asked: {} } });
+    db.close();
+    cleanup();
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('reimb-list');
+    expect((await storedLink()).link).toMatchObject({ amountCents: 2000, creditCents: 2200 });
+  });
+
+  it('typing the dollar side makes it the person’s figure: no estimate is kept', async () => {
+    await seedDollarRefund('1.1');
+    await pickDollarRefund();
+    fireEvent.change(await screen.findByTestId('reimb-counter-usd-refund'), { target: { value: '58,00' } });
+    expect(screen.queryByTestId('reimb-counter-usd-refund-estimate')).toBeNull();
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(async () => expect((await storedLink()).link).toEqual({ txId: 'usd-refund', amountCents: 5240, creditCents: 5800, creditCurrency: 'USD' }));
+  });
+
+  it('with no rate for the refund’s day the dollar side is empty and must be typed; more than the refund holds is refused', async () => {
+    await seedDollarRefund(null);
+    await pickDollarRefund();
+    const counter = (await screen.findByTestId('reimb-counter-usd-refund')) as HTMLInputElement;
+    expect(counter.value).toBe('');
+    // an empty field shows a figure, not its name: the name is longer than the field and ran under the currency
+    expect(counter.placeholder).toBe('0,00');
+    expect((screen.getByTestId('reimb-amount-usd-refund') as HTMLInputElement).placeholder).toBe('0,00');
+    expect(screen.getByTestId('reimb-counter-usd-refund-norate').textContent).toContain('USD');
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    expect(screen.getByTestId('reimb-amount-error').textContent).toBeTruthy();
+    fireEvent.change(counter, { target: { value: '95,00' } });
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    expect(screen.getByTestId('reimb-amount-error').textContent).toContain('$90.00');
+    fireEvent.change(counter, { target: { value: '50,00' } });
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(async () => expect((await storedLink()).link).toEqual({ txId: 'usd-refund', amountCents: 5240, creditCents: 5000, creditCurrency: 'USD' }));
+  });
+
+  it('a link whose second side cannot be written keeps both payments as they were, says so, and keeps the picks', async () => {
+    await seedDollarRefund('1.1');
+    await pickDollarRefund();
+    await screen.findByTestId('reimb-counter-usd-refund');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'usd-refund') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('reimb-save'));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      expect((await screen.findByTestId('reimb-write-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await storedLink()).link).toBeUndefined();
+    expect((screen.getByTestId('reimb-counter-usd-refund') as HTMLInputElement).value).toBe('57,64');
+  });
+
+  // a link written on the expense the way an earlier build or another device left it
+  const linkOnDm6 = async (link: Record<string, unknown>) => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb-link'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'dm6', { reimbursements: [link] } as never);
+    db.close();
+    cleanup();
+  };
+
+  it('a link made earlier between the euro expense and a dollar refund has amounts to confirm on both payments and counts as nothing', async () => {
+    await seedDollarRefund(null);
+    await linkOnDm6({ txId: 'usd-refund', amountCents: 2000 });
+    renderApp('/transactions/dm6');
+    expect((await screen.findByTestId('reimb-confirm-usd-refund')).textContent).toContain('Amounts to confirm');
+    expect(screen.getByTestId('tx-detail-amount').textContent).toContain('-€52.40');
+    cleanup();
+    renderApp('/transactions/usd-refund');
+    expect((await screen.findByTestId('reimb-confirm-out-dm6')).textContent).toContain('Amounts to confirm');
+    expect((await storedLink()).link).toEqual({ txId: 'usd-refund', amountCents: 2000 });
+  });
+
+  it('an estimated dollar side shows on both payments in its own currency until confirmed, and unlinking frees both', async () => {
+    await seedDollarRefund('1.1');
+    const fx = { derived: 'creditCents', rate: '1.1', on: isoDaysAgo(170), source: 'ECB' };
+    await linkOnDm6({ txId: 'usd-refund', amountCents: 2000, creditCents: 2200, creditCurrency: 'USD', fx });
+    renderApp('/transactions/usd-refund');
+    await waitFor(() => expect(screen.getByTestId('reimb-reverse-dm6').textContent).toContain('$22.00'));
+    expect(screen.getByTestId('reimb-estimate-out-dm6')).toBeTruthy();
+    cleanup();
+    renderApp('/transactions/dm6');
+    await waitFor(() => expect(screen.getByTestId('reimb-row-usd-refund').textContent).toContain('$22.00'));
+    expect(screen.getByTestId('reimb-row-usd-refund').textContent).toContain('€20.00');
+    fireEvent.click(screen.getByTestId('reimb-confirm-amounts-usd-refund'));
+    await waitFor(async () => expect((await storedLink()).link).toEqual({ txId: 'usd-refund', amountCents: 2000, creditCents: 2200, creditCurrency: 'USD' }));
+    await waitFor(() => expect(screen.queryByTestId('reimb-estimate-usd-refund')).toBeNull());
+
+    fireEvent.click(screen.getByTestId('reimb-unlink-usd-refund'));
+    await waitFor(async () => {
+      const { link, expense, credit } = await storedLink();
+      expect(link).toBeUndefined();
+      expect(expense?.cats?.find((s) => s.catId === 'reimbursed')).toBeUndefined();
+      expect(credit?.cats?.find((s) => s.catId === 'reimbursed')).toBeUndefined();
+    });
+  });
 
   it('#197 r2 (user: "include the other side too"): a split CREDIT funds per PART — the link carries creditPartId', async () => {
     const db = new MunniDB('munni_demo');
@@ -1382,6 +1909,354 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
   }, 20_000);
 });
 
+describe('#809: the link screen suggests what the person marked as expected back', () => {
+  beforeEach(async () => {
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('the shop paying back exactly the expected amount stands under Suggested; money from before the payment does not', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-809'), { trackOutbox: false });
+    const row = { accountId: 'demo_main', currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'shop-paid', {
+      ...row, date: isoDaysAgo(40), amountCents: -20_000, merchant: 'Example Webshop', catId: 'groceries',
+      cats: [
+        { catId: 'groceries', amountCents: 12_500 },
+        { catId: 'expenseReimburse', amountCents: 7_500 },
+      ],
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'shop-back', { ...row, date: isoDaysAgo(28), amountCents: 7_500, merchant: 'Example Webshop', catId: 'uncategorized' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'early-in', { ...row, date: isoDaysAgo(50), amountCents: 300, merchant: 'Somebody Early', catId: 'reimburse' });
+    db.close();
+
+    renderApp('/transactions/shop-paid');
+    fireEvent.click(await screen.findByTestId('reimb-add', {}, { timeout: 5000 }));
+    const suggested = await screen.findByTestId('reimb-link-suggested', {}, { timeout: 5000 });
+    expect(suggested.textContent).toContain('Example Webshop');
+    expect(suggested.textContent).not.toContain('Somebody Early');
+    // still there to pick by hand
+    expect(screen.getByTestId('reimb-link-list').textContent).toContain('Somebody Early');
+  }, 20_000);
+});
+
+describe('#814: a received reimbursement, in bulk and one by one', () => {
+  beforeEach(async () => {
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  const storedRow = async (id: string) => {
+    const db = new MunniDB('munni_demo');
+    const row = await db.transactions.get(id);
+    db.close();
+    return row;
+  };
+
+  it('filing money that came in as a received reimbursement reaches the matching rows, and none of them keeps an account as its other side', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-814a'), { trackOutbox: false });
+    await repo.upsert('account', DEMO_SPACE_ID, 'own-bank', { name: 'Other Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    // both came in from the person's own other account and were read as a move between accounts
+    const row = { accountId: 'demo_main', currency: 'EUR', needsReview: 0 as const, merchant: 'Sam Example', catId: 'transferIn', linkedAccountId: 'own-bank' };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'rb-a', { ...row, date: isoDaysAgo(30), amountCents: 75_000 });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'rb-b', { ...row, date: isoDaysAgo(20), amountCents: 40_000 });
+    db.close();
+
+    renderApp('/transactions/rb-a');
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-clear-counter'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-reimburse')).at(-1)!);
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+
+    const offer = await screen.findByTestId('tx-detail-bulk-offer', {}, { timeout: 5000 });
+    expect(offer.textContent).toContain('1');
+    fireEvent.click(screen.getByTestId('tx-detail-bulk-apply'));
+
+    await waitFor(async () => expect((await storedRow('rb-b'))?.catId).toBe('reimburse'));
+    expect((await storedRow('rb-b'))?.linkedAccountId ?? undefined).toBeUndefined();
+    expect((await storedRow('rb-a'))?.linkedAccountId ?? undefined).toBeUndefined();
+
+    // the matching row reads as money that came in, with no movement between accounts left on it
+    cleanup();
+    renderApp('/transactions/rb-b');
+    await waitFor(() => expect(screen.getByTestId('tx-detail-category-row').textContent).toContain('Received reimbursement'), { timeout: 5000 });
+    expect(screen.getByTestId('tx-detail-account-row')).toBeTruthy();
+    expect(screen.queryByTestId('tx-detail-awaiting')).toBeNull();
+  }, 25_000);
+
+  it('after money that came in is linked to a payment, the matching rows come up one by one to be linked or skipped', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-814b'), { trackOutbox: false });
+    const row = { accountId: 'demo_main', currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'paid-dinner', { ...row, date: isoDaysAgo(40), amountCents: -5_000, merchant: 'Dinner Place', catId: 'restaurants' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'paid-taxi', { ...row, date: isoDaysAgo(26), amountCents: -3_000, merchant: 'Taxi Example', catId: 'restaurants' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'back-1', { ...row, date: isoDaysAgo(38), amountCents: 5_000, merchant: 'Sam Example', catId: 'uncategorized' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'back-2', { ...row, date: isoDaysAgo(24), amountCents: 3_000, merchant: 'Sam Example', catId: 'uncategorized' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'back-3', { ...row, date: isoDaysAgo(10), amountCents: 2_000, merchant: 'Sam Example', catId: 'uncategorized' });
+    db.close();
+
+    renderApp('/transactions/back-1');
+    fireEvent.click(await screen.findByTestId('reimb-add-out', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('reimb-pick-paid-dinner-check', {}, { timeout: 5000 }));
+    fireEvent.click(screen.getByTestId('reimb-save'));
+
+    // back on the payment's page: the link stands and the two matching rows are offered
+    const offer = await screen.findByTestId('tx-detail-bulk-offer', {}, { timeout: 5000 });
+    expect(offer.dataset.kind).toBe('link');
+    expect(offer.textContent).toContain('2');
+    expect((await storedRow('paid-dinner'))?.reimbursements?.[0]).toMatchObject({ txId: 'back-1', amountCents: 5_000 });
+    fireEvent.click(screen.getByTestId('tx-detail-bulk-apply'));
+
+    // the older one first, in the same picker, with its place in the walk
+    const first = await screen.findByTestId('reimb-walk', {}, { timeout: 5000 });
+    expect(first.textContent).toContain('1 of 2');
+    expect(screen.getByTestId('reimb-link-anchor').textContent).toContain('€30.00');
+    fireEvent.click(await screen.findByTestId('reimb-pick-paid-taxi-check'));
+    fireEvent.click(screen.getByTestId('reimb-save'));
+
+    await waitFor(() => expect(screen.getByTestId('reimb-walk').textContent).toContain('2 of 2'), { timeout: 5000 });
+    expect(screen.getByTestId('reimb-link-anchor').textContent).toContain('€20.00');
+    // nothing picked from the row before is carried along
+    expect((screen.getByTestId('reimb-save') as HTMLButtonElement).disabled).toBe(true);
+    expect((await storedRow('paid-taxi'))?.reimbursements?.[0]).toMatchObject({ txId: 'back-2', amountCents: 3_000 });
+    fireEvent.click(screen.getByTestId('reimb-walk-skip'));
+
+    // the walk ends where it began, and does not offer itself again
+    await waitFor(() => expect(screen.getByTestId('appbar-title').textContent).toContain('Sam Example'), { timeout: 5000 });
+    expect(screen.queryByTestId('screen-reimb-link')).toBeNull();
+    expect(screen.queryByTestId('tx-detail-bulk-offer')).toBeNull();
+    expect((await storedRow('back-3'))?.catId).toBe('uncategorized');
+    expect((await storedRow('back-2'))?.catId).toBe('reimbursed');
+  }, 30_000);
+
+  it('linking a payment to money that came in offers no walk: every other purchase at the shop would come up', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-814c'), { trackOutbox: false });
+    const row = { accountId: 'demo_main', currency: 'EUR', needsReview: 0 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'shop-1', { ...row, date: isoDaysAgo(40), amountCents: -5_000, merchant: 'Example Webshop', catId: 'hobby' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'shop-2', { ...row, date: isoDaysAgo(30), amountCents: -6_000, merchant: 'Example Webshop', catId: 'hobby' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'shop-back', { ...row, date: isoDaysAgo(35), amountCents: 5_000, merchant: 'Example Webshop', catId: 'uncategorized' });
+    db.close();
+
+    renderApp('/transactions/shop-1');
+    fireEvent.click(await screen.findByTestId('reimb-add', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('reimb-pick-shop-back-check', {}, { timeout: 5000 }));
+    fireEvent.click(screen.getByTestId('reimb-save'));
+    await waitFor(async () => expect((await storedRow('shop-1'))?.reimbursements?.[0]).toMatchObject({ txId: 'shop-back' }), { timeout: 5000 });
+    await screen.findByTestId('reimb-list', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('tx-detail-bulk-offer')).toBeNull();
+  }, 25_000);
+});
+
+describe('#815: an account outside the space as the other side of a movement (demo tx dm6, -€52.40)', () => {
+  beforeEach(async () => {
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  // a bank account of the person that this space does not show, and a hand-kept jar in another of their spaces
+  const seedOutside = async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-outside'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-outside', 'out-bank', { name: 'Joint Checking', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('space', 'other-space', 'other-space', { name: 'Family', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 'other-space', 'out-jar', { name: 'Holiday Jar', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    db.close();
+  };
+  const askCounterFor = async (catId: string) => {
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId(`catpicker-${catId}`));
+    await screen.findByTestId('counter-accounts');
+  };
+  const stored = async () => {
+    const db = new MunniDB('munni_demo');
+    const tx = await db.transactions.get('dm6');
+    const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && (row.transferPeerId === 'dm6' || [mintId('dm6', 'out-bank'), mintId('dm6', 'out-jar')].includes(row.id)));
+    db.close();
+    return { tx, legs };
+  };
+
+it('the sheet lists the person’s accounts outside the space under their own heading; one of those is linked by name only', async () => {
+    await seedOutside();
+    await askCounterFor('transferOut');
+    const outside = await screen.findByTestId('counter-outside');
+    expect(within(outside).getByTestId('counter-pick-out-bank').textContent).toContain('Joint Checking');
+    // a plain transfer goes to a payment account: a savings jar is not one, inside the space or outside it
+    expect(within(outside).queryByTestId('counter-pick-out-jar')).toBeNull();
+    expect(screen.getByTestId('counter-outside-title').textContent).toBe('Not in this space');
+    expect(within(screen.getByTestId('counter-accounts')).queryByTestId('counter-pick-out-bank')).toBeNull();
+
+    fireEvent.click(within(outside).getByTestId('counter-pick-out-bank'));
+    // nothing to make or to point at on an account this space does not show
+    expect(screen.queryByTestId('counter-fork')).toBeNull();
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('out-bank'));
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+
+    await waitFor(async () => expect((await stored()).tx?.linkedAccountId).toBe('out-bank'));
+    const { tx, legs } = await stored();
+    expect(tx?.catId).toBe('transferOut');
+    expect(tx?.transferPeerId ?? undefined).toBeUndefined();
+    expect(legs).toEqual([]);
+
+    // the movement names the account and says where it stands; no other row is awaited, offered or asked for
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-account').textContent).toContain('Joint Checking'));
+    expect(screen.getByTestId('tx-detail-linked-outside').textContent).toBe('Not in this space');
+    expect(screen.queryByTestId('tx-detail-awaiting')).toBeNull();
+    expect(screen.queryByTestId('tx-detail-pick-counter')).toBeNull();
+    expect(screen.queryByTestId('tx-detail-create-counter')).toBeNull();
+  }, 20_000);
+
+  it('a hand-kept account of another space gets no row of this payment, and the payment can go back to an expense and name it again', async () => {
+    await seedOutside();
+    // "Set aside" asks for a savings account: the jar is one, the bank account is not
+    await askCounterFor('savingDeposit');
+    const outside = await screen.findByTestId('counter-outside');
+    expect(within(outside).queryByTestId('counter-pick-out-bank')).toBeNull();
+    // the space's own jar stays in the space's list, the other one under the heading
+    expect(within(screen.getByTestId('counter-accounts')).getByTestId('counter-pick-demo_save')).toBeTruthy();
+    expect(within(outside).queryByTestId('counter-pick-demo_save')).toBeNull();
+    expect(within(screen.getByTestId('counter-accounts')).queryByTestId('counter-pick-out-jar')).toBeNull();
+    // a hand-kept account says which of the person's spaces keeps it
+    expect(within(outside).getByTestId('counter-pick-out-jar').textContent).toContain('in Family');
+    fireEvent.click(within(outside).getByTestId('counter-pick-out-jar'));
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('out-jar'));
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+    await waitFor(async () => expect((await stored()).tx?.linkedAccountId).toBe('out-jar'));
+    expect((await stored()).legs).toEqual([]);
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-outside')).toBeTruthy());
+    expect(screen.queryByTestId('tx-detail-create-counter')).toBeNull();
+
+    // an ordinary expense again, and then set aside once more: the jar is still there to pick
+    fireEvent.click(screen.getByTestId('tx-detail-cats-edit'));
+    fireEvent.click((await screen.findAllByTestId('part-cat-0')).at(-1)!);
+    // as with an account of the space: the link narrows the list to what the account can mean, and is let go first
+    fireEvent.click(await screen.findByTestId('catpicker-clear-counter'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-groceries')).at(-1)!);
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+    await waitFor(async () => expect((await stored()).tx?.linkedAccountId ?? undefined).toBeUndefined());
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click((await screen.findAllByTestId('part-cat-0')).at(-1)!);
+    fireEvent.click((await screen.findAllByTestId('catpicker-savingDeposit')).at(-1)!);
+    expect(within(await screen.findByTestId('counter-outside')).getByTestId('counter-pick-out-jar')).toBeTruthy();
+  }, 25_000);
+
+  it('a part that names an account outside the space says so, and gets no row and no counter transaction', async () => {
+    await seedOutside();
+    renderApp('/transactions');
+    await screen.findByTestId('screen-transactions');
+    await waitFor(() => expect((globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain).toBeTruthy());
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-part-out'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'tx-out', {
+      accountId: 'demo_main', date: '2020-03-01', amountCents: -6000, currency: 'EUR',
+      merchant: 'Two stories', catId: 'telecom', needsReview: 0,
+      splits: [
+        { id: 'op1', catId: 'telecom', amountCents: 4000 },
+        { id: 'op2', catId: 'savingDeposit', amountCents: 2000, txType: 'saving' },
+      ],
+    });
+    await screen.findByTestId('tx-parts-tx-out', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('tx-part-row-tx-out-1'));
+    fireEvent.click(await screen.findByTestId('tx-part-counter-row'));
+    fireEvent.click(within(await screen.findByTestId('counter-outside')).getByTestId('counter-pick-out-jar'));
+    expect(screen.queryByTestId('counter-fork')).toBeNull();
+    await waitFor(async () => expect((await db.transactions.get('tx-out'))?.splits?.find((part) => part.id === 'op2')?.linkedAccountId).toBe('out-jar'), { timeout: 8000 });
+    await waitFor(() => expect(screen.getByTestId('tx-part-counter-row').textContent).toContain('Holiday Jar'));
+    expect(screen.getByTestId('tx-part-counter-outside').textContent).toBe('Not in this space');
+    expect(screen.queryByTestId('tx-part-countertx-row')).toBeNull();
+    expect((await db.transactions.get('tx-out'))?.splits?.find((part) => part.id === 'op2')?.transferPeerId ?? undefined).toBeUndefined();
+    expect(await db.transactions.get(mintId(partMirrorSourceId('tx-out', 'op2'), 'out-jar'))).toBeUndefined();
+    db.close();
+  }, 25_000);
+
+  it('an account this device cannot read is named as one outside the space, and nothing is awaited on it', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-unread'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'dm6', { catId: 'transferOut', linkedAccountId: 'somebody-elses-account' });
+    db.close();
+    cleanup();
+    renderApp('/transactions/dm6');
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-account').textContent).toBe('An account outside this space'), { timeout: 5000 });
+    expect(screen.queryByTestId('tx-detail-awaiting')).toBeNull();
+    expect(screen.queryByTestId('tx-detail-create-counter')).toBeNull();
+  }, 15_000);
+
+  it('a payment onto a hand-kept loan kept in another currency asks for the amount on the loan when no rate is known; the typed amount moves it', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx-leg'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    await repo.upsert('account', DEMO_SPACE_ID, 'usd-loan', {
+      name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -100_000, openingCents: -100_000,
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'fx-pay', {
+      accountId: 'demo_main', date: isoDaysAgo(2), amountCents: -5_000, currency: 'EUR', merchant: 'Loan instalment', catId: 'loanRepayment', linkedAccountId: 'usd-loan', needsReview: 0,
+    });
+    cleanup();
+    renderApp('/transactions/fx-pay');
+    expect((await screen.findByTestId('tx-detail-leg-needed', {}, { timeout: 5000 })).textContent).toContain('Dollar loan');
+    expect(screen.getByTestId('tx-detail-leg-cents-norate')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('tx-detail-leg-cents'), { target: { value: '54,10' } });
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-leg-needed')).toBeNull());
+    fireEvent.click(screen.getByTestId('tx-detail-create-counter'));
+    await waitFor(async () => {
+      expect(await db.transactions.get(mintId('fx-pay', 'usd-loan'))).toMatchObject({ accountId: 'usd-loan', amountCents: 5_410, currency: 'USD' });
+      expect(await shownBalance(db, 'usd-loan')).toBe(-94_590);
+    }, { timeout: 5000 });
+    db.close();
+  }, 15_000);
+
+  it('an amount a rate worked out says so: on the row\'s own page with the rate, and where the payment shows it as its other side', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-fx-mark'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    const day = isoDaysAgo(2);
+    const legId = legacyMintId('fx-est');
+    await repo.upsert('account', DEMO_SPACE_ID, 'usd-loan', {
+      name: 'Dollar loan', type: 'loan', source: 'manual', currency: 'USD', balanceCents: -100_000, openingCents: -100_000,
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'fx-est', {
+      accountId: 'demo_main', date: day, amountCents: -20_000, currency: 'EUR', merchant: 'Loan payment', catId: 'loanRepayment', linkedAccountId: 'usd-loan', transferPeerId: legId, needsReview: 0,
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, legId, {
+      accountId: 'usd-loan', date: day, amountCents: 21_700, currency: 'USD', merchant: 'Loan payment', catId: 'loanRepayment', linkedAccountId: 'demo_main', transferPeerId: 'fx-est', needsReview: 0,
+      fx: { derived: 'amountCents', rate: '1.085', on: day, source: 'ECB' },
+    });
+    cleanup();
+    renderApp(`/transactions/${legId}`);
+    await waitFor(() => expect(screen.getByTestId('tx-detail-amount').textContent).toBe('≈ +$217.00'), { timeout: 5000 });
+    const note = screen.getByTestId('tx-detail-estimate').textContent ?? '';
+    expect(note).toContain('Estimate at 1.085 (ECB, ');
+    expect(note).not.toContain(day);
+    expect(screen.queryByTestId('tx-detail-recorded-amount')).toBeNull();
+
+    cleanup();
+    renderApp('/transactions/fx-est');
+    await waitFor(() => expect(screen.getByTestId('tx-detail-peer').textContent).toContain('Dollar loan'), { timeout: 5000 });
+    const peerRow = screen.getByTestId('tx-detail-peer');
+    expect(peerRow.textContent).toContain('≈ +$217.00');
+    expect(peerRow.textContent).not.toContain(day);
+    // the payment itself is what the bank said: no mark, no rate line
+    expect(screen.getByTestId('tx-detail-amount').textContent).toBe('-€200.00');
+    expect(screen.queryByTestId('tx-detail-estimate')).toBeNull();
+    db.close();
+  }, 20_000);
+});
+
 describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
   beforeEach(async () => {
     // the previous spec's boot chain must settle before the db goes away, or its dying writes kill this spec's puts
@@ -1481,6 +2356,124 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     db.close();
   }, 15_000);
 
+  it('a percent split saved again keeps a part’s own spread of categories', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-pctspread'), { trackOutbox: false });
+    const spread = [{ catId: 'groceries', amountCents: 4000 }, { catId: 'restaurants', amountCents: 2000 }];
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'pct413', {
+      accountId: 'demo_main', date: '2020-04-03', amountCents: -10_000, currency: 'EUR', merchant: 'Market hall', catId: 'groceries', needsReview: 0,
+      splits: [
+        { id: 'p1', catId: 'groceries', amountCents: 6000, pct: 60, cats: spread },
+        { id: 'p2', catId: 'clothing', amountCents: 4000, pct: 40 },
+      ],
+    });
+    cleanup();
+
+    renderApp('/transactions/pct413');
+    fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
+    await waitFor(() => expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('60'));
+    fireEvent.change(screen.getByTestId('split-label-1'), { target: { value: 'Shirt' } });
+    fireEvent.click(screen.getByTestId('split-save'));
+    fireEvent.click(await screen.findByTestId('split-apply'));
+    await waitFor(async () => expect((await db.transactions.get('pct413'))?.splits?.[1]?.label).toBe('Shirt'), { timeout: 5000 });
+    expect((await db.transactions.get('pct413'))?.splits?.[0]).toMatchObject({ id: 'p1', amountCents: 6000, pct: 60, cats: spread });
+
+    // to amounts and back to percent: the spread rides along both ways
+    fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
+    await waitFor(() => expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('60'));
+    fireEvent.click(screen.getByTestId('split-mode-amount'));
+    expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('40,00');
+    // 40,00 with the 20,00 beside it and the other part's 40,00: nothing is left over
+    expect(screen.queryByTestId('split-remainder')).toBeNull();
+    fireEvent.click(screen.getByTestId('split-mode-pct'));
+    expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('60');
+    fireEvent.change(screen.getByTestId('split-label-1'), { target: { value: 'Shirts' } });
+    fireEvent.click(screen.getByTestId('split-save'));
+    fireEvent.click(await screen.findByTestId('split-apply'));
+    await waitFor(async () => expect((await db.transactions.get('pct413'))?.splits?.[1]?.label).toBe('Shirts'), { timeout: 5000 });
+    expect((await db.transactions.get('pct413'))?.splits?.[0]).toMatchObject({ amountCents: 6000, pct: 60, cats: spread });
+    db.close();
+  }, 30_000);
+
+  it('amounts switched to percent and back are the same amounts, to the cent', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-thirds'), { trackOutbox: false });
+    const row = { accountId: 'demo_main', date: '2020-04-05', currency: 'EUR', merchant: 'Made-up dinner for three', catId: 'groceries', needsReview: 0 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'thirds', {
+      ...row,
+      amountCents: -10_000,
+      splits: [{ id: 'p1', catId: 'groceries', amountCents: 3333 }, { id: 'p2', catId: 'restaurants', amountCents: 3333 }, { id: 'p3', catId: 'clothing', amountCents: 3334 }],
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'odd-thirds', {
+      ...row,
+      amountCents: -9999,
+      splits: [{ id: 'p1', catId: 'groceries', amountCents: 3333 }, { id: 'p2', catId: 'restaurants', amountCents: 3333 }, { id: 'p3', catId: 'clothing', amountCents: 3333 }],
+    });
+    cleanup();
+    const shown = () => [0, 1, 2].map((i) => (screen.getByTestId(`split-amount-${i}`) as HTMLInputElement).value);
+
+    renderApp('/transactions/thirds');
+    fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
+    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,34']));
+    fireEvent.click(screen.getByTestId('split-mode-pct'));
+    expect(shown()).toEqual(['33,33', '33,33', '33,34']);
+    expect(screen.queryByTestId('split-remainder')).toBeNull();
+    // a change in percent and back again: the amounts follow the percentages, still to the cent
+    fireEvent.change(screen.getByTestId('split-amount-0'), { target: { value: '33,34' } });
+    fireEvent.change(screen.getByTestId('split-amount-2'), { target: { value: '33,33' } });
+    fireEvent.click(screen.getByTestId('split-mode-amount'));
+    expect(shown()).toEqual(['33,34', '33,33', '33,33']);
+    cleanup();
+
+    // thirds of an amount that is no round number: no percentages give these cents back, the amounts themselves do
+    renderApp('/transactions/odd-thirds');
+    fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
+    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,33']));
+    fireEvent.click(screen.getByTestId('split-mode-pct'));
+    expect(screen.queryByTestId('split-remainder')).toBeNull();
+    fireEvent.click(screen.getByTestId('split-mode-amount'));
+    expect(shown()).toEqual(['33,33', '33,33', '33,33']);
+    expect(screen.queryByTestId('split-remainder')).toBeNull();
+    db.close();
+  }, 30_000);
+
+  it('a spread of categories switched to percent and back is the same spread, to the cent', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-catthirds'), { trackOutbox: false });
+    const cats = (a: number, b: number, c: number) => [{ catId: 'groceries', amountCents: a }, { catId: 'restaurants', amountCents: b }, { catId: 'clothing', amountCents: c }];
+    const row = { accountId: 'demo_main', date: '2020-04-06', currency: 'EUR', merchant: 'Made-up market day', catId: 'groceries', needsReview: 0 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'cat-thirds', { ...row, amountCents: -10_000, cats: cats(3333, 3333, 3334) });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'cat-odd-thirds', { ...row, amountCents: -9999, cats: cats(3333, 3333, 3333) });
+    db.close();
+    cleanup();
+    const shown = () => [0, 1, 2].map((i) => (screen.getByTestId(`part-cat-amount-${i}`) as HTMLInputElement).value);
+
+    renderApp('/transactions/cat-thirds');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    await screen.findByTestId('part-cats-editor');
+    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,34']));
+    fireEvent.click(screen.getByTestId('part-cat-mode-pct'));
+    expect(shown()).toEqual(['33,33', '33,33', '33,34']);
+    expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
+    cleanup();
+
+    renderApp('/transactions/cat-odd-thirds');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    await screen.findByTestId('part-cats-editor');
+    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,33']));
+    fireEvent.click(screen.getByTestId('part-cat-mode-pct'));
+    expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
+    fireEvent.click(screen.getByTestId('part-cat-mode-amount'));
+    expect(shown()).toEqual(['33,33', '33,33', '33,33']);
+    expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
+  }, 30_000);
+
   it('percentage mode balances to 100 and stores materialized euro amounts', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');
@@ -1527,6 +2520,53 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     await waitFor(() => expect((screen.getByTestId('part-cat-amount-0') as HTMLInputElement).value).toBe('60'));
     expect((screen.getByTestId('part-cat-amount-1') as HTMLInputElement).value).toBe('40');
   });
+
+  it('a new split part starts and fills in the currency of the payment: yen, euro and dinar', async () => {
+    const cases = [
+      { currency: 'JPY', whole: '1234', zero: '0', typed: '5' },
+      { currency: 'EUR', whole: '12,34', zero: '0,00', typed: '0,05' },
+      { currency: 'KWD', whole: '1,234', zero: '0,000', typed: '0,005' },
+    ];
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('split-currency'), { trackOutbox: false });
+    for (const { currency } of cases) {
+      await seedRepo.upsert('account', DEMO_SPACE_ID, `sp-acc-${currency}`, { name: `Pot ${currency}`, type: 'checking', source: 'manual', balanceCents: 0, currency });
+      await seedRepo.upsert('transaction', DEMO_SPACE_ID, `sp-${currency}`, {
+        accountId: `sp-acc-${currency}`, date: isoDaysAgo(1), currency, needsReview: 0, amountCents: -1234, merchant: 'Corner shop', catId: 'groceries',
+      });
+    }
+    seed.close();
+    for (const { currency, whole, zero, typed } of cases) {
+      cleanup();
+      renderApp(`/transactions/sp-${currency}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-split-row'));
+      fireEvent.click(await screen.findByTestId('split-reset-continue'));
+      const first = (await screen.findByTestId('split-amount-0')) as HTMLInputElement;
+      expect(first.value, currency).toBe(whole);
+      fireEvent.click(screen.getByTestId('split-add-row'));
+      const second = (await screen.findByTestId('split-amount-1')) as HTMLInputElement;
+      expect(second.value, currency).toBe(zero);
+      fireEvent.focus(second);
+      await waitFor(() => expect(second.value).toBe(''));
+      fireEvent.change(second, { target: { value: '5' } });
+      expect(second.value, currency).toBe(typed);
+
+      cleanup();
+      renderApp(`/transactions/sp-${currency}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+      await screen.findByTestId('part-cats-editor');
+      fireEvent.click(screen.getByTestId('part-cat-add'));
+      fireEvent.click(screen.getByTestId('part-cat-1'));
+      fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
+      const part = (await screen.findByTestId('part-cat-amount-1')) as HTMLInputElement;
+      fireEvent.focus(part);
+      await waitFor(() => expect(part.value).toBe(''));
+      fireEvent.change(part, { target: { value: '5' } });
+      expect(part.value, currency).toBe(typed);
+    }
+  }, 40_000);
 
   it('the detail split flow is drafted until complete, then lands in ONE write (#126 r4/r7)', async () => {
     renderApp('/transactions/dm6');
@@ -1668,6 +2708,9 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     expect(screen.getByTestId('tx-part-siblings').textContent).toContain('Telecom');
     fireEvent.click(screen.getByTestId('tx-part-sibling-0'));
     await waitFor(() => expect(screen.getByTestId('tx-part-amount').textContent).toContain('40.00'));
+    // a part nothing pays back keeps the link action and draws no empty card under it
+    expect(screen.getByTestId('tx-part-reimb-link')).toBeTruthy();
+    expect(screen.queryByTestId('tx-part-reimbs')).toBeNull();
 
     // no kind restriction: pulling 'saving' onto this part lands even though the Device plan is saving too (r7)
     fireEvent.click(screen.getByTestId('tx-part-category-row'));
@@ -1811,6 +2854,36 @@ describe('bulk apply from the detail (user request)', () => {
     });
     // offer consumed — but the dismissal render trails the DB write, so wait for it
     await waitFor(() => expect(screen.queryByTestId('tx-detail-bulk-offer')).toBeNull());
+    db.close();
+  }, 15_000);
+
+  it('a decision on money that came in is never offered to payments of the same shop', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-bulk-sign'), { trackOutbox: false });
+    for (const [id, amountCents, catId] of [['sgn-refund', 2000, 'salary'], ['sgn-refund-2', 1500, 'salary'], ['sgn-buy', -4500, 'groceries']] as const) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, id, {
+        accountId: 'demo_main', date: '2026-06-01', amountCents, currency: 'EUR',
+        merchant: 'SIGNSHOP BV', catId, needsReview: 0,
+      });
+    }
+    cleanup();
+
+    renderApp('/transactions/sgn-refund');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-giftReceived'));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+
+    fireEvent.click(await screen.findByTestId('tx-detail-bulk-expand'));
+    await screen.findByTestId('tx-detail-bulk-list');
+    expect(screen.getByTestId('tx-detail-bulk-sgn-refund-2')).toBeTruthy();
+    expect(screen.queryByTestId('tx-detail-bulk-sgn-buy')).toBeNull();
+    fireEvent.click(screen.getByTestId('tx-detail-bulk-apply-sheet'));
+
+    await waitFor(async () => expect(await db.transactions.get('sgn-refund-2')).toMatchObject({ catId: 'giftReceived' }));
+    expect(await db.transactions.get('sgn-buy')).toMatchObject({ catId: 'groceries' });
     db.close();
   }, 15_000);
 
@@ -2023,7 +3096,104 @@ describe('detail sections customize (user request)', () => {
     db.close();
   }, 15_000);
 
-  it('#237: Remove on the unpair question tombstones the generated leg and refunds its balance', async () => {
+  it.each([
+    ['Keep', 'tx-unpair-keep'],
+    ['Remove', 'tx-unpair-remove'],
+  ])('unpairing stands or falls whole (%s): the row failing to be written leaves the pair and the generated leg as they were', async (_, button) => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('unpair-half'), { trackOutbox: false });
+    const leg = legacyMintId('out-half');
+    const day = isoDaysAgo(1);
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'out-half', {
+      accountId: 'demo_main', date: day, amountCents: -4_000, currency: 'EUR',
+      merchant: 'Set aside', catId: 'savingDeposit', needsReview: 0, linkedAccountId: 'demo_save', transferPeerId: leg,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, leg, {
+      accountId: 'demo_save', date: day, amountCents: 4_000, currency: 'EUR',
+      merchant: 'Set aside', catId: 'savingDeposit', needsReview: 0, linkedAccountId: 'demo_main', transferPeerId: 'out-half',
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/out-half');
+    await screen.findByTestId('screen-tx-detail');
+    fireEvent.click(await screen.findByTestId('tx-detail-unpair'));
+    await screen.findByTestId(button);
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'out-half') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId(button));
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the unpairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect(await db.transactions.get('out-half')).toMatchObject({ transferPeerId: leg, linkedAccountId: 'demo_save' });
+    expect(await db.transactions.get(leg)).toMatchObject({ deleted: 0, transferPeerId: 'out-half', linkedAccountId: 'demo_main' });
+    // said on the page; a second try lets the pair go and the line goes with it
+    expect((await screen.findByTestId('tx-detail-pair-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    fireEvent.click(screen.getByTestId('tx-detail-unpair'));
+    fireEvent.click(await screen.findByTestId(button));
+    await waitFor(async () => expect((await db.transactions.get('out-half'))?.transferPeerId ?? null).toBeNull(), { timeout: 8000 });
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-pair-failed')).toBeNull());
+    db.close();
+  }, 25_000);
+
+  it('a category that could not be saved is said under the categories, and a second try files it', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('cat-failed'), { trackOutbox: false });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'cat-fail', {
+      accountId: 'demo_main', date: isoDaysAgo(1), amountCents: -1_250, currency: 'EUR',
+      merchant: 'Lantern Books', catId: 'groceries', needsReview: 0,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/cat-fail');
+    await screen.findByTestId('screen-tx-detail');
+    const pick = async () => {
+      fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+      fireEvent.click(await screen.findByTestId('part-cat-0'));
+      fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
+      fireEvent.click(await screen.findByTestId('part-cat-save'));
+    };
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'cat-fail') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      await pick();
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await db.transactions.get('cat-fail'))?.catId).toBe('groceries');
+    expect((await screen.findByTestId('tx-detail-category-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    await pick();
+    await waitFor(async () => expect((await db.transactions.get('cat-fail'))?.catId).toBe('restaurants'), { timeout: 8000 });
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-category-failed')).toBeNull());
+    db.close();
+  }, 30_000);
+
+  it('#237: Remove on the unpair question tombstones the generated leg and refunds its balance; the leg can be made again', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
     const db = new MunniDB('munni_demo');
@@ -2049,7 +3219,7 @@ describe('detail sections customize (user request)', () => {
       expect(rows).toHaveLength(2);
       outId = rows.find((r) => r.amountCents < 0)!.id;
       mirrorId = rows.find((r) => r.amountCents > 0)!.id;
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBefore + 6100);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBefore + 6100);
     }, { timeout: 5000 });
 
     cleanup();
@@ -2059,14 +3229,23 @@ describe('detail sections customize (user request)', () => {
     fireEvent.click(await screen.findByTestId('tx-unpair-remove'));
     await waitFor(async () => {
       expect((await db.transactions.get(mirrorId))?.deleted).toBe(1);
-      expect((await db.accounts.get('demo_save'))?.balanceCents).toBe(potBefore);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBefore);
       const src = await db.transactions.get(outId);
       expect(src?.transferPeerId).toBeFalsy();
       expect(src?.linkedAccountId).toBe('demo_save');
       expect(src?.catId).toBe('savingDeposit');
     }, { timeout: 5000 });
+
+    // the payment still names the pot, so the screen offers its entry again
+    fireEvent.click(await screen.findByTestId('tx-detail-create-counter'));
+    await waitFor(async () => {
+      const again = await db.transactions.get(mirrorId);
+      expect(again).toMatchObject({ deleted: 0, accountId: 'demo_save', amountCents: 6100 });
+      expect((await db.transactions.get(outId))?.transferPeerId).toBe(mirrorId);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBefore + 6100);
+    }, { timeout: 5000 });
     db.close();
-  }, 20_000);
+  }, 25_000);
 
   it('#775: a loan payment that came back in full says the loan still counts it, and takes it off in one tap', async () => {
     renderApp('/home');
@@ -2075,7 +3254,7 @@ describe('detail sections customize (user request)', () => {
     const db = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(db), new HlcClock('paidback'), { trackOutbox: false });
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'ln775', {
-      name: 'Later betalen', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -6_000,
+      name: 'Later betalen', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -6_000, openingCents: -10_000,
     });
     const row = { date: '2026-07-20', currency: 'EUR', needsReview: 0 as const };
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'in775', {
@@ -2083,9 +3262,9 @@ describe('detail sections customize (user request)', () => {
     });
     await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'out775', {
       ...row, accountId: 'demo_main', amountCents: -4_000, merchant: 'Later betalen', catId: 'loanRepayment',
-      linkedAccountId: 'ln775', transferPeerId: mirrorTxId('out775'), reimbursements: [{ txId: 'in775', amountCents: 4_000 }],
+      linkedAccountId: 'ln775', transferPeerId: legacyMintId('out775'), reimbursements: [{ txId: 'in775', amountCents: 4_000 }],
     });
-    await seedRepo.upsert('transaction', DEMO_SPACE_ID, mirrorTxId('out775'), {
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, legacyMintId('out775'), {
       ...row, accountId: 'ln775', amountCents: 4_000, merchant: 'Later betalen', catId: 'loanRepayment',
       linkedAccountId: 'demo_main', transferPeerId: 'out775',
     });
@@ -2094,8 +3273,8 @@ describe('detail sections customize (user request)', () => {
     fireEvent.click(await screen.findByTestId('tx-detail-paid-back-counted'));
     await screen.findByTestId('tx-detail-paid-back');
     await waitFor(async () => {
-      expect((await db.transactions.get(mirrorTxId('out775')))?.deleted).toBe(1);
-      expect((await db.accounts.get('ln775'))?.balanceCents).toBe(-10_000);
+      expect((await db.transactions.get(legacyMintId('out775')))?.deleted).toBe(1);
+      expect((await shownBalance(db, 'ln775'))).toBe(-10_000);
     }, { timeout: 5000 });
     db.close();
   }, 20_000);
@@ -2134,7 +3313,7 @@ describe('detail sections customize (user request)', () => {
       expect(src?.linkedAccountId).toBeFalsy();
       expect(src?.transferPeerId).toBeFalsy();
       expect(src?.catId).toBe('uncategorized');
-      expect((await db.transactions.get(mirrorTxId('r237d')))?.deleted).toBe(1);
+      expect((await db.transactions.get(mintId('r237d', 'defaultacct_cash_demo_space')))?.deleted).toBe(1);
     }, { timeout: 8000 });
     db.close();
   }, 20_000);
@@ -2184,6 +3363,52 @@ describe('detail sections customize (user request)', () => {
     db.close();
   }, 25_000);
 
+  it('the pick door pairs both rows or neither: the picked row failing to be written leaves the row unpaired', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('wallet-half'), { trackOutbox: false });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'wl', {
+      name: 'Wallet PayPal', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0,
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'bank1', {
+      accountId: 'demo_main', date: '2026-07-14', amountCents: -799, currency: 'EUR',
+      merchant: 'PayPal top-up', catId: 'transferOut', needsReview: 0, linkedAccountId: 'wl',
+    });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'wp1', {
+      accountId: 'wl', date: '2026-07-14', amountCents: -799, currency: 'EUR',
+      merchant: 'Vueling', catId: 'holiday', needsReview: 0,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/transactions/bank1');
+    await screen.findByTestId('screen-tx-detail');
+    await screen.findByTestId('tx-detail-awaiting');
+    fireEvent.click(await screen.findByTestId('tx-detail-pick-counter'));
+    await screen.findByTestId('counter-samesign-hint');
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[2] !== 'wp1') return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click((await screen.findByTestId('counter-dup-wp1')).querySelector('button')!);
+      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
+      // a write of its own takes its turn after the pairing's
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await db.transactions.get('bank1'))?.transferPeerId ?? null).toBeNull();
+    expect((await db.transactions.get('wp1'))?.transferPeerId ?? null).toBeNull();
+    db.close();
+  }, 25_000);
+
   it('#237 r2: picking a FEED-JOINED row writes the reciprocal into the OVERLAY, never the raw row', async () => {
     // pairWithExistingRow resolved the picked row via store.get (the raw feed row): the reciprocal landed on ignored data
     renderApp('/home');
@@ -2228,7 +3453,7 @@ describe('detail sections customize (user request)', () => {
     await screen.findByTestId('screen-tx-detail');
     const peerRow = await screen.findByTestId('tx-detail-peer');
     await waitFor(() => expect(peerRow.textContent).toContain('PayPal top-up'));
-    expect(peerRow.textContent).toContain('2026-07-14');
+    expect(peerRow.textContent).toContain('Tue 14 Jul');
     db.close();
   }, 25_000);
 
@@ -2336,4 +3561,54 @@ describe('detail sections customize (user request)', () => {
     }, { timeout: 8000 });
     db.close();
   }, 25_000);
+});
+
+/** a made-up book: checking, a hand-kept savings pot, one -100.00 payment linked to the pot (its leg minted) */
+async function linkedPaymentBook(dbName: string) {
+  indexedDB.deleteDatabase(dbName);
+  const db = new MunniDB(dbName);
+  const repo = new Repo(new DexieBackend(db), new HlcClock('f412'), { trackOutbox: false });
+  await repo.upsert('space', 'priv', 'priv', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+  await repo.upsert('account', 'priv', 'chk', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+  await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+  await repo.upsert('transaction', 'priv', 'pay', {
+    accountId: 'chk', date: '2026-08-01', amountCents: -10_000, currency: 'EUR', merchant: 'To the pot', catId: 'savingDeposit', needsReview: 0,
+  });
+  const { writeTxTransform } = await import('@/db/joined');
+  const tx = { id: 'pay', spaceId: 'priv', feedSpaceId: undefined, needsReview: 0 as const };
+  await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
+  expect(await db.transactions.get(mintId('pay', 'pot'))).toMatchObject({ accountId: 'pot', amountCents: 10_000 });
+  expect((await shownBalance(db, 'pot'))).toBe(10_000);
+  return { db, repo, tx, writeTxTransform };
+}
+
+/** every live leg munni keeps on the pot, and the pot's stored balance */
+async function potLegs(db: MunniDB) {
+  const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && row.accountId === 'pot');
+  return { amounts: legs.map((row) => row.amountCents).sort((a, b) => a - b), balance: (await shownBalance(db, 'pot')) };
+}
+
+describe('a split of a linked payment: the pot holds what the parts say', () => {
+  it('splitting -100.00 into 60.00 to the pot and 40.00 groceries leaves the pot exactly +60.00', async () => {
+    const { db, repo, tx, writeTxTransform } = await linkedPaymentBook('munni_f412_detail');
+    const splitStage = [
+      { id: 'sp1', catId: 'savingDeposit', amountCents: 6000, txType: 'saving' as const, linkedAccountId: 'pot' },
+      { id: 'sp2', catId: 'groceries', amountCents: 4000 },
+    ];
+    // the fields the detail's Apply lands in one write
+    await writeTxTransform(repo, tx, { splits: splitStage, catId: 'savingDeposit', cats: null as never, needsReview: 0 });
+
+    expect(await potLegs(db)).toEqual({ amounts: [6000], balance: 6000 });
+    const row = await db.transactions.get('pay');
+    expect(row?.linkedAccountId ?? undefined).toBeUndefined();
+    expect(row?.transferPeerId ?? undefined).toBeUndefined();
+    expect(row?.splits?.[0]).toMatchObject({ linkedAccountId: 'pot', transferPeerId: mintId(partMirrorSourceId('pay', 'sp1'), 'pot') });
+
+    // the way back: without parts the row is a plain payment again, linked to nothing until the person links it
+    await writeTxTransform(repo, tx, { splits: null as never, catId: 'groceries' });
+    expect((await db.transactions.get('pay'))?.linkedAccountId ?? undefined).toBeUndefined();
+    await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
+    expect(await db.transactions.get(mintId('pay', 'pot'))).toMatchObject({ deleted: 0, accountId: 'pot', amountCents: 10_000 });
+    db.close();
+  });
 });

@@ -193,6 +193,12 @@ describe('AdminApp (test-auth mode)', () => {
     fireEvent.change(screen.getByTestId('users-search'), { target: { value: 'carol' } });
     expect(screen.getByTestId('admin-users').textContent).not.toContain('Alice');
     expect(screen.getByTestId('admin-users').textContent).toContain('Carol');
+
+    fireEvent.change(screen.getByTestId('users-search'), { target: { value: 'nobody-matches' } });
+    const columns = screen.getByTestId('admin-users').querySelectorAll('thead th').length;
+    const empty = screen.getByTestId('admin-users').querySelector('tbody td');
+    expect(empty?.textContent).toBe('—');
+    expect(empty?.getAttribute('colspan')).toBe(String(columns));
   });
 
   it('diagnose shows the sync chain; failures show a message; the screen survives a reload', async () => {
@@ -229,17 +235,75 @@ describe('AdminApp (test-auth mode)', () => {
     await screen.findByTestId('admin-users');
   });
 
-  it('a failed action surfaces the server error', async () => {
+  it('an action whose reload loses the connection says the API did not answer, and the console is not left busy', async () => {
+    let down = false;
     scriptFetch({
       ...HAPPY_ROUTES(),
-      'PUT /admin/catalog': () => ({ status: 400, body: { error: 'categories, keywords and stores must be arrays' } }),
+      'GET /admin/users': () => {
+        if (down) throw new TypeError('Failed to fetch');
+        return { body: USERS };
+      },
+      'PUT /admin/catalog': () => {
+        down = true;
+        return {};
+      },
     });
     renderAdmin();
     fireEvent.click(await screen.findByTestId('nav-catalog'));
     await screen.findByTestId('catalog-cat-groceries');
     fireEvent.change(screen.getByTestId('catalog-store-ah'), { target: { value: 'albert heijn' } });
     fireEvent.click(screen.getByTestId('catalog-publish'));
-    await waitFor(() => expect(screen.getByTestId('admin-error').textContent).toContain('must be arrays'));
+    await screen.findByText(/did not answer/);
+
+    // back again: the next look loads, and nothing is still held by the action that ran into it
+    down = false;
+    fireEvent.change(screen.getByTestId('admin-sub'), { target: { value: 'sub-bob' } });
+    await waitFor(() => expect(screen.queryByText(/did not answer/)).toBeNull());
+    fireEvent.click(screen.getByTestId('nav-catalog'));
+    expect(((await screen.findByTestId('catalog-add-main')) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a refused catalog publish shows the server reason next to Publish and keeps the edit', async () => {
+    let sent: { expectedVersion?: number } | null = null;
+    scriptFetch({
+      ...HAPPY_ROUTES(),
+      'PUT /admin/catalog': (init) => {
+        sent = JSON.parse(String(init?.body)) as { expectedVersion?: number };
+        return { status: 400, body: { error: 'store "ah" has a pattern that is not a valid regular expression: albert (heijn' } };
+      },
+    });
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-catalog'));
+    await screen.findByTestId('catalog-cat-groceries');
+    fireEvent.change(screen.getByTestId('catalog-store-ah'), { target: { value: 'albert (heijn' } });
+    fireEvent.click(screen.getByTestId('catalog-publish'));
+    await waitFor(() => expect(screen.getByTestId('catalog-refusal').textContent).toContain('not a valid regular expression'));
+    expect(sent!.expectedVersion).toBe(CATALOG.version);
+    expect((screen.getByTestId('catalog-store-ah') as HTMLInputElement).value).toBe('albert (heijn');
+  });
+
+  it('a catalog publish that lost to a newer one asks for a reload, which loads the newer version', async () => {
+    let served = CATALOG;
+    scriptFetch({
+      ...HAPPY_ROUTES(),
+      'GET /catalog': () => ({ body: served }),
+      'PUT /admin/catalog': () => ({ status: 409, body: { error: 'catalog-version-conflict', version: 3 } }),
+    });
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-catalog'));
+    await screen.findByTestId('catalog-cat-groceries');
+    fireEvent.change(screen.getByTestId('catalog-store-ah'), { target: { value: 'albert heijn' } });
+    served = { ...CATALOG, version: 3 };
+    fireEvent.click(screen.getByTestId('catalog-publish'));
+
+    expect((await screen.findByTestId('catalog-refusal')).textContent).toBe(
+      'Someone published a newer version of the catalog while you were editing. Reload the latest version before publishing your changes.',
+    );
+    expect(screen.queryByTestId('catalog-publish')).toBeNull();
+    fireEvent.click(screen.getByTestId('catalog-reload'));
+
+    await waitFor(() => expect(screen.getByTestId('catalog-publish').textContent).toBe('Publish version 4'));
+    expect(screen.queryByTestId('catalog-refusal')).toBeNull();
   });
 
   it('#441: the Connectors tab hands over to the lab with its link', async () => {
@@ -569,7 +633,7 @@ describe('AdminApp (bank connections)', () => {
     { ...SESSION, sessionId: 'ses_a1', userSub: 'sub-alice', userName: 'Alice', connectionId: 'conn-alive-1', state: 'active', keptBundle: true, stale: false, lastScheduleError: null },
     { ...SESSION, sessionId: 'ses_a2', userSub: 'sub-alice', userName: 'Alice', connectionId: 'conn-dead-1' },
     { ...SESSION, sessionId: 'ses_a3', userSub: 'sub-alice', userName: 'Alice', connectionId: 'conn-dead-2', state: 'failed' },
-    { ...SESSION, sessionId: 'ses_b1', userSub: 'sub-bob', userName: 'sub-bob', provider: 'enablebanking', state: 'active', keptBundle: true, stale: false, lastScheduleError: null },
+    { ...SESSION, sessionId: 'ses_b1', userSub: 'sub-bob', userName: 'sub-bob', provider: 'enablebanking', state: 'active', keptBundle: true, stale: false, lastScheduleError: null, accounts: undefined },
   ];
 
   it('lists every open-banking session per user with the stale ones marked; the toggle asks for every party; the filter narrows', async () => {
@@ -593,6 +657,8 @@ describe('AdminApp (bank connections)', () => {
     expect(screen.queryByTestId('session-stale-ses_a1')).toBeNull();
     expect(screen.getByTestId('bank-connections-user-sub-bob').textContent).toContain('Enable Banking');
     expect(screen.getByTestId('bank-connections-tiles').textContent).toContain('Stale');
+    expect(screen.getByTestId('session-accounts-ses_a1').textContent).toBe('2');
+    expect(screen.getByTestId('session-accounts-ses_b1').textContent).toBe('—');
 
     fireEvent.click(screen.getByTestId('bank-connections-all'));
     await waitFor(() => expect(asked).toContain('true'));
@@ -764,6 +830,10 @@ describe('AdminApp (receipt reading, #567)', () => {
     expect((screen.getByTestId('receipt-reading-daily') as HTMLInputElement).value).toBe('20');
     const save = screen.getByTestId('receipt-reading-save') as HTMLButtonElement;
     expect(save.disabled).toBe(true);
+    // prices change at the provider: the screen points there instead of naming figures
+    const offered = [...(screen.getByTestId('receipt-reading-model') as HTMLSelectElement).options].map((o) => o.textContent ?? '');
+    expect(offered.filter((t) => /cent/.test(t))).toEqual([]);
+    expect(screen.getByTestId('receipt-reading-prices').getAttribute('href')).toBe('https://www.anthropic.com/pricing');
 
     fireEvent.change(screen.getByTestId('receipt-reading-model'), { target: { value: 'claude-haiku-5-5' } });
     fireEvent.change(screen.getByTestId('receipt-reading-daily'), { target: { value: 'many' } });
@@ -786,6 +856,14 @@ describe('AdminApp (receipt reading, #567)', () => {
     expect(screen.getByTestId('receipt-reading-off').textContent).toContain('no key for the receipt reader');
     expect(screen.queryByTestId('receipt-reading-month')).toBeNull();
     expect((screen.getByTestId('receipt-reading-model') as HTMLSelectElement).value).toBe('some-other-model');
+
+    cleanup();
+    scriptFetch({
+      ...HAPPY_ROUTES(),
+      'GET /admin/receipt-reading': () => ({ body: { enabled: true, provider: 'anthropic', defaultModel: null, model: null, dailyPerUser: null, monthlyCap: null } }),
+    });
+    await openReceiptReading();
+    expect(screen.getByTestId('receipt-reading-month').textContent).toBe('— receipts read this month · provider: anthropic.');
 
     cleanup();
     scriptFetch(HAPPY_ROUTES());

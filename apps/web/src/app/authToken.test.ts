@@ -63,6 +63,52 @@ describe('authToken bridge', () => {
     expect(await next).toBe('tok-2');
   });
 
+  const LOCK = 'munni:oidc-token';
+  const inLock = async (): Promise<boolean> => ((await navigator.locks.query()).held ?? []).some((lock) => lock.name === LOCK);
+
+  it('a mint that never answers gives the other windows their turn back, and the next refresh waits its turn again', async () => {
+    vi.useFakeTimers();
+    setAccessTokenGetter(() => new Promise<string | undefined>(() => undefined));
+    const first = getAccessToken();
+    await vi.advanceTimersByTimeAsync(TOKEN_MINT_WAIT_MS + 1);
+    expect(await first).toBeUndefined();
+    expect(await inLock()).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(REFRESH_RETRY_AFTER_MS + 1);
+    let locked = false;
+    setAccessTokenGetter(async () => {
+      locked = await inLock();
+      return 'tok-2';
+    });
+    const next = getAccessToken();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await next).toBe('tok-2');
+    expect(locked).toBe(true);
+  });
+
+  it('another window that holds the refresh too long is waited for a while, never refreshed around', async () => {
+    vi.useFakeTimers();
+    let release: () => void = () => undefined;
+    void navigator.locks.request(LOCK, () => new Promise<void>((resolve) => (release = resolve)));
+    await vi.advanceTimersByTimeAsync(1);
+    let locked: boolean[] = [];
+    setAccessTokenGetter(async () => {
+      locked = [...locked, await inLock()];
+      return 'tok-3';
+    });
+    const waiting = getAccessToken();
+    await vi.advanceTimersByTimeAsync(TOKEN_MINT_WAIT_MS + 1);
+    expect(await waiting).toBeUndefined();
+    release();
+    await vi.advanceTimersByTimeAsync(REFRESH_RETRY_AFTER_MS + 1);
+    expect(locked).toEqual([]);
+
+    const next = getAccessToken();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await next).toBe('tok-3');
+    expect(locked).toEqual([true]);
+  });
+
   it('returns undefined while no getter is registered', async () => {
     expect(await getAccessToken()).toBeUndefined();
   });

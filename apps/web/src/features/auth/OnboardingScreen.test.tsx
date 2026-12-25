@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { MunniDB } from '@/db/schema';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 
+vi.mock('@/lib/image', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/image')>();
+  return { ...actual, downscaleImage: vi.fn(actual.downscaleImage) };
+});
+
 describe('OnboardingScreen (demo identity)', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -38,6 +43,22 @@ describe('OnboardingScreen (demo identity)', () => {
 
     fireEvent.click(screen.getByTestId('onboarding-lang-nl'));
     await waitFor(() => expect(localStorage.getItem('munni_lang')).toBe('nl'));
+  });
+
+  it('an unreadable picture keeps the current avatar and the step goes on', async () => {
+    const { downscaleImage } = await import('@/lib/image');
+    vi.mocked(downscaleImage).mockRejectedValueOnce(new Error('not an image'));
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
+    renderApp('/onboarding');
+    await screen.findByTestId('screen-onboarding');
+    fireEvent.change(screen.getByTestId('onboarding-avatar-file'), {
+      target: { files: [new File(['x'], 'broken.png', { type: 'image/png' })] },
+    });
+    await waitFor(() => expect(downscaleImage).toHaveBeenCalled());
+    fireEvent.change(screen.getByTestId('onboarding-name'), { target: { value: 'Test Person' } });
+    fireEvent.click(screen.getByTestId('onboarding-save'));
+    expect(await screen.findByTestId('onboarding-lock-step')).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 
   it('profile (avatar + name + country) persists, lock offer leads home', async () => {
@@ -99,6 +120,7 @@ describe('OnboardingScreen (user identity, scripted server)', () => {
     expect(screen.queryByTestId('onboarding-lock-step')).toBeNull();
     const db = new MunniDB(USER_TEST_DB);
     expect(await db.meta.get('profile')).toBeUndefined();
+    expect(await db.meta.get('profilePending')).toBeUndefined();
     db.close();
   }, 15_000);
 
@@ -134,5 +156,20 @@ describe('OnboardingScreen (user identity, scripted server)', () => {
 
     expect(await screen.findByTestId('onboarding-lock-step')).toBeTruthy();
     expect(screen.queryByTestId('onboarding-save-refused')).toBeNull();
+    const db = new MunniDB(USER_TEST_DB);
+    expect((await db.meta.get('profilePending'))?.value).toMatchObject({ displayName: 'Okkes' });
+    db.close();
   }, 15_000);
+
+  it('a server too slow to answer lets the person on, and the profile stays marked to send', async () => {
+    renderAppAsUser('/onboarding', { api: { 'PUT /me': () => new Promise<never>(() => undefined) } });
+    await screen.findByTestId('screen-onboarding');
+    fireEvent.change(screen.getByTestId('onboarding-name'), { target: { value: 'Okkes' } });
+    fireEvent.click(screen.getByTestId('onboarding-save'));
+
+    expect(await screen.findByTestId('onboarding-lock-step', undefined, { timeout: 8000 })).toBeTruthy();
+    const db = new MunniDB(USER_TEST_DB);
+    expect((await db.meta.get('profilePending'))?.value).toMatchObject({ displayName: 'Okkes', country: expect.any(String) });
+    db.close();
+  }, 20_000);
 });

@@ -8,13 +8,13 @@ import { reportError } from '@/lib/report';
 import { followEvents } from './eventFollow';
 
 /** the space's own word on a payment's event: its row, or its overlay of a bank payment (never the view's derived parts) */
-async function storedWord(repo: Repo, tx: SpaceTx): Promise<Pick<TransactionRow, 'amountCents' | 'eventId' | 'splits'>> {
+async function storedWord(repo: Repo, tx: SpaceTx): Promise<Pick<TransactionRow, 'amountCents' | 'currency' | 'eventId' | 'splits'>> {
   if (!tx.feedSpaceId) {
     const row = await repo.store.get('transaction', tx.id);
-    return { amountCents: tx.amountCents, eventId: row?.eventId, splits: row?.splits };
+    return { amountCents: tx.amountCents, currency: tx.currency, eventId: row?.eventId, splits: row?.splits };
   }
   const meta = await repo.store.get('txMeta', txMetaId(tx.spaceId, tx.id));
-  return meta?.deleted === 0 ? { amountCents: tx.amountCents, eventId: meta.eventId, splits: meta.splits } : { amountCents: tx.amountCents };
+  return meta?.deleted === 0 ? { amountCents: tx.amountCents, currency: tx.currency, eventId: meta.eventId, splits: meta.splits } : { amountCents: tx.amountCents, currency: tx.currency };
 }
 
 export interface UnitPick {

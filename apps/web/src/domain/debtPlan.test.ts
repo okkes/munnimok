@@ -1,3 +1,4 @@
+import type { RateBook } from './fx';
 import { describe, expect, it } from 'vitest';
 import type { AccountRow } from '@/db/types';
 import {
@@ -15,15 +16,19 @@ import {
   monthTicks,
   monthsUntil,
   orderDebts,
+  projectPayoff,
+  loanPayoff,
   raisedPayment,
   sampleWalk,
   simulateBaseline,
   simulateDebtAlone,
   simulatePlan,
   toPlanDebts,
+  planDebtsIn,
   yearTicks,
 } from './debtPlan';
 import type { PlanDebt } from './debtPlan';
+import { paymentsPerYear } from './debts';
 
 const debt = (partial: Partial<PlanDebt> & { id: string }): PlanDebt => ({
   name: partial.id,
@@ -386,9 +391,92 @@ describe('an end date instead of an amount (#514)', () => {
   });
 });
 
+describe('a schedule over many years', () => {
+  const weekly = debt({ id: 'weekly', balanceCents: 1_924_318, aprPct: 18.9, minMonthlyCents: 53_495, paymentCents: 12_345, perYear: 52 });
+  const thirds = debt({ id: 'thirds', balanceCents: 777_777, aprPct: 7.35, minMonthlyCents: 28_889, paymentCents: 20_000, perYear: 52 / 3 });
+  const fingerprint = (r: ReturnType<typeof simulatePlan>) => ({
+    months: r.months,
+    interest: r.totalInterestCents,
+    paid: r.totalPaidCents,
+    balances: r.balances.reduce((sum, b, i) => sum + b * (i + 1), 0),
+    perDebt: r.debts.map((d) => [d.id, d.interestCents, d.paidOffMonth]),
+  });
+
+  it('comes out to the cent as it always did', () => {
+    const plan = simulatePlan([weekly, thirds, ...three], { strategy: 'avalanche', extraMonthlyCents: 3_333, lumpSumCents: 10_001 });
+    expect(fingerprint(plan)).toEqual({
+      months: 42,
+      interest: 1_052_319,
+      paid: 5_204_414,
+      balances: 1_432_750_236,
+      perDebt: [['weekly', 765_414, 41], ['card', 116_972, 42], ['thirds', 73_997, 30], ['car', 95_936, 42], ['family', 0, 30]],
+    });
+    expect(fingerprint(simulatePlan([weekly, thirds, ...three], { strategy: 'snowball', rollover: false }))).toEqual({
+      months: 54,
+      interest: 1_209_546,
+      paid: 5_361_641,
+      balances: 1_815_444_721,
+      perDebt: [['family', 0, 30], ['card', 119_021, 47], ['thirds', 73_997, 30], ['car', 96_215, 44], ['weekly', 920_313, 54]],
+    });
+    expect(fingerprint(simulatePlan([weekly], { strategy: 'avalanche' }))).toEqual({
+      months: 54,
+      interest: 920_313,
+      paid: 2_844_631,
+      balances: 1_163_266_359,
+      perDebt: [['weekly', 920_313, 54]],
+    });
+    expect([extraForDebtBy(weekly, 30), extraForDebtBy(thirds, 18), extraForPlanBy([weekly, thirds, ...three], { strategy: 'tsunami' }, 40)]).toEqual([
+      27_300, 16_900, 8_400,
+    ]);
+  });
+});
+
+describe('the end-date search counts in whole units of the debt’s own currency', () => {
+  const owed = (currency: string, balanceCents: number, minMonthlyCents: number) =>
+    debt({ id: currency, currency, balanceCents, aprPct: 5, minMonthlyCents });
+
+  it.each([
+    ['JPY', 1_000_000, 25_000, 1],
+    ['EUR', 1_000_000, 25_000, 100],
+    ['KWD', 10_000_000, 250_000, 1000],
+  ])('%s: the smallest whole extra, one unit less is not enough', (currency, balance, minimum, unit) => {
+    const loan = owed(currency, balance, minimum);
+    const extra = extraForDebtBy(loan, 24)!;
+    expect(extra % unit).toBe(0);
+    expect(simulateDebtAlone(loan, extra).months!).toBeLessThanOrEqual(24);
+    expect(simulateDebtAlone(loan, extra - unit).months!).toBeGreaterThan(24);
+    const plan = extraForPlanBy([loan], { strategy: 'avalanche' }, 24)!;
+    expect(plan % unit).toBe(0);
+    expect(simulatePlan([loan], { strategy: 'avalanche', extraMonthlyCents: plan - unit }).months!).toBeGreaterThan(24);
+  });
+
+  it('a loan account’s debt carries the account’s currency; a plan of mixed currencies keeps hundredths', () => {
+    const loan = { id: 'k', spaceId: 's', name: 'Loan', type: 'loan', source: 'manual', currency: 'KWD', balanceCents: 0, deleted: 0, fieldVersions: {} } as AccountRow;
+    expect(toPlanDebts([{ account: loan, remainingCents: 5000 }])[0].currency).toBe('KWD');
+    const mixed = [owed('JPY', 1_000_000, 25_000), { ...owed('KWD', 1_000_000, 25_000), id: 'other' }];
+    expect(extraForPlanBy(mixed, { strategy: 'avalanche' }, 24)! % 100).toBe(0);
+  });
+});
+
 describe('from the accounts', () => {
   const account = (partial: Partial<AccountRow>): AccountRow =>
     ({ id: 'x', spaceId: 's', name: 'x', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, deleted: 0, fieldVersions: {}, ...partial }) as AccountRow;
+
+  it('a plan over loans in several currencies is walked in the space\'s currency at the latest rate; a loan without a rate is left out and named', () => {
+    const book: RateBook = { between: (from, to, on) => (from === 'USD' && to === 'EUR' && on === 'latest' ? { rate: 0.8, on: '2026-12-23', source: 'ECB' } : null) };
+    const plan = planDebtsIn([
+      { account: account({ id: 'eur', paymentCents: 10_000 }), remainingCents: 100_000 },
+      { account: account({ id: 'usd', currency: 'USD', paymentCents: 5_000 }), remainingCents: 50_000 },
+      { account: account({ id: 'kwd', currency: 'KWD', paymentCents: 10_000 }), remainingCents: 100_000 },
+    ], 'EUR', book);
+    expect(plan.debts.map((d) => [d.id, d.currency, d.balanceCents, d.minMonthlyCents, d.paymentCents])).toEqual([
+      ['eur', 'EUR', 100_000, 10_000, 10_000],
+      ['usd', 'EUR', 40_000, 4_000, 4_000],
+    ]);
+    expect(plan.estimated).toBe(true);
+    expect(plan.missing).toEqual([{ cents: 100_000, currency: 'KWD' }]);
+    expect(planDebtsIn([{ account: account({ id: 'eur', paymentCents: 10_000 }), remainingCents: 100_000 }], 'EUR', book)).toMatchObject({ estimated: false, missing: [] });
+  });
 
   it('the active tracked loans become plan debts: remaining as the balance, the APR (unknown = 0, said so), the cadence-normalized payment, the weight', () => {
     const debts = toPlanDebts([
@@ -410,5 +498,99 @@ describe('from the accounts', () => {
     const [unanswered] = toPlanDebts([{ account: account({ id: 'u', name: 'Unanswered', interestPctYear: 2 }), remainingCents: 120_000 }]);
     expect(unanswered.noFixedPayment).toBeUndefined();
     expect(simulateDebtAlone(unanswered, 0).stuck).toBe(true);
+  });
+});
+
+describe('one loan, one answer: the list, the detail and the planner', () => {
+  const account = (partial: Partial<AccountRow>): AccountRow =>
+    ({ id: 'loan', spaceId: 's', name: 'Loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, deleted: 0, fieldVersions: {}, ...partial }) as AccountRow;
+  const today = '2026-12-22';
+  const planner = (remainingCents: number, partial: Partial<AccountRow>) => {
+    const [d] = toPlanDebts([{ account: account(partial), remainingCents }]);
+    return simulateDebtAlone(d, 0);
+  };
+  const both = (remainingCents: number, paymentCents: number, interestPctYear: number, at = today) => ({
+    card: projectPayoff(remainingCents, paymentCents, interestPctYear, at),
+    plan: planner(remainingCents, { paymentCents, interestPctYear }),
+  });
+
+  it('a plain monthly loan: both give the same month and the same interest', () => {
+    const { card, plan } = both(2_000_000, 40_000, 6);
+    expect(card).toEqual({ months: 58, endMonth: '2031-10', totalInterestCents: 307_224 });
+    expect(plan).toMatchObject({ months: 58, interestCents: 307_224, paidCents: 2_307_224, stuck: false });
+  });
+
+  it('no interest: the balance over the payment, to the month', () => {
+    const { card, plan } = both(120_000, 10_000, 0);
+    expect(card).toEqual({ months: 12, endMonth: '2027-12', totalInterestCents: 0 });
+    expect(plan).toMatchObject({ months: 12, interestCents: 0 });
+  });
+
+  it('nothing owed: no date on the card, nothing to walk in the plan', () => {
+    expect(projectPayoff(0, 10_000, 6, today)).toBeNull();
+    expect(toPlanDebts([{ account: account({ paymentCents: 10_000, interestPctYear: 6 }), remainingCents: 0 }])).toEqual([]);
+    expect(simulateDebtAlone(debt({ id: 'gone', balanceCents: 0, aprPct: 6 }))).toMatchObject({ months: 0, interestCents: 0, balances: [0] });
+  });
+
+  it('a payment of one cent or of exactly the interest is never paid off; a payment of nothing is "whenever", never stuck', () => {
+    for (const payment of [1, 5_000]) {
+      const { card, plan } = both(1_000_000, payment, 6);
+      expect(card).toBeNull();
+      expect(plan).toMatchObject({ months: null, stuck: true });
+    }
+    const { card, plan } = both(1_000_000, 0, 6);
+    expect(card).toBeNull();
+    expect(plan).toMatchObject({ months: null, stuck: false });
+  });
+
+  it('a very large balance stays in whole cents', () => {
+    const { card, plan } = both(100_000_000_000, 700_000_000, 4);
+    expect(card).toEqual({ months: 195, endMonth: '2043-03', totalInterestCents: 36_018_148_374 });
+    expect(plan).toMatchObject({ months: 195, interestCents: 36_018_148_374 });
+  });
+
+  it('half a cent of interest rounds up to a cent', () => {
+    const { card, plan } = both(100, 50, 6);
+    expect(card).toEqual({ months: 3, endMonth: '2027-03', totalInterestCents: 1 });
+    expect(plan).toMatchObject({ months: 3, interestCents: 1, paidCents: 101 });
+  });
+
+  it('a payoff that crosses the year end lands in the next year', () => {
+    const { card, plan } = both(30_000, 10_000, 12, '2026-11-15');
+    expect(card).toEqual({ months: 4, endMonth: '2027-03', totalInterestCents: 614 });
+    expect(plan).toMatchObject({ months: 4, interestCents: 614 });
+    expect(monthAfter('2026-11-15', plan.months!)).toBe(card!.endMonth);
+  });
+
+  it('interest is rounded from the exact rate: on a half cent the card and the planner agree to the cent', () => {
+    const { card, plan } = both(1_924_318, 50_000, 18.9);
+    expect(plan).toMatchObject({ months: 60, interestCents: 1_057_135 });
+    expect(card).toMatchObject({ months: 60, totalInterestCents: 1_057_135 });
+  });
+
+  it('a weekly loan is walked in weeks: the card and the planner give the same month and the same interest', () => {
+    const card = projectPayoff(2_000_000, 10_000, 6, today, paymentsPerYear('week'));
+    const plan = planner(2_000_000, { paymentCents: 10_000, paymentEvery: 'week', interestPctYear: 6 });
+    expect(plan.months).toBe(card!.months);
+    expect(plan.interestCents).toBe(card!.totalInterestCents);
+  });
+
+  it('a loan paid every two months, likewise', () => {
+    const card = projectPayoff(2_000_000, 80_000, 6, today, paymentsPerYear('month', 2));
+    const plan = planner(2_000_000, { paymentCents: 80_000, paymentEvery: 'month', paymentEveryN: 2, interestPctYear: 6 });
+    expect(plan.months).toBe(card!.months);
+    expect(plan.interestCents).toBe(card!.totalInterestCents);
+  });
+
+  it('a loan without a payment of its own is walked on the plan its payments show, for the card and the loan page alike', () => {
+    const payments = ['2026-11-10', '2026-11-24', '2026-12-08'].map((date) => ({ date, amountCents: -20_000 }));
+    const { estimate, projection } = loanPayoff(account({ interestPctYear: 6 }), 2_000_000, payments, today);
+    expect(estimate).toMatchObject({ paymentCents: 20_000, everyDays: 14 });
+    expect(projection).toEqual(projectPayoff(2_000_000, 20_000, 6, today, 365.25 / 14));
+    expect(loanPayoff(account({ paymentCents: 0, interestPctYear: 6 }), 2_000_000, payments, today)).toEqual({ estimate: null, projection: null });
+    expect(loanPayoff(account({ paymentCents: 40_000, interestPctYear: 6 }), 2_000_000, payments, today)).toEqual({
+      estimate: null,
+      projection: projectPayoff(2_000_000, 40_000, 6, today),
+    });
   });
 });

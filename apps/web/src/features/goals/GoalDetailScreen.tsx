@@ -1,3 +1,4 @@
+import { localDate } from '@/domain/periods';
 import { ownPicture } from '@/lib/image';
 import { useEffect, useState } from 'react';
 import { useQuery } from '@/db/useQuery';
@@ -7,6 +8,7 @@ import type { Lang, TFunc } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
+import { useRateBook } from '@/application/fxBook';
 import { useGoalOps, useGoals } from '@/application/goals';
 import { parseLocalDate } from '@/application/planningModel';
 import { localToday } from '@/application/recurring';
@@ -14,8 +16,10 @@ import { goalOverview, goalProgress, paceCentsPerPeriod, periodUnitKey, periodsL
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import type { GoalRow, SpaceRow } from '@/db/types';
-import { parseCents } from '@/lib/money';
+import { amountPlaceholder, parseCents } from '@/lib/money';
+import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
@@ -36,7 +40,7 @@ function paceLineOf(
   if (state.reached) return t('goals.reached');
   if (state.pace === null || state.periods === null || !goal.targetDate) return null;
   const unit = t(periodUnitKey(state.periodType));
-  const date = new Date(goal.targetDate).toLocaleDateString(LOCALES[format.lang], { month: 'short', year: 'numeric' });
+  const date = localDate(goal.targetDate).toLocaleDateString(LOCALES[format.lang], { month: 'short', year: 'numeric' });
   return state.periods > 1
     ? t('goals.paceLong', { amount: format.money(state.pace), unit, n: state.periods, date })
     : t('goals.paceLongOnce', { amount: format.money(state.pace), unit, date });
@@ -178,6 +182,7 @@ export function GoalDetailScreen() {
   const [note, setNote] = useState('');
   // #195: tappable — an invalid tap names the blocker
   const [attempted, setAttempted] = useState(false);
+  const once = useSingleFlight();
 
   const goal = goals?.find((g) => g.id === goalId);
   // deleted here or on another device: leave the orphaned detail
@@ -185,6 +190,7 @@ export function GoalDetailScreen() {
     if (goals && !goal) void navigate({ to: '/goals', replace: true });
   }, [goals, goal, navigate]);
   const { fmt, fmtSensitive, hideSensitive } = useDisplayMoney();
+  const book = useRateBook();
   if (!goal) return <div className="h-full" data-testid="screen-goal-detail" />;
 
   const currency = space?.currency ?? 'EUR';
@@ -197,21 +203,22 @@ export function GoalDetailScreen() {
   const periods = periodsLeft(space, goal.targetDate, localToday());
   const reached = goal.allocatedCents >= goal.targetCents;
 
-  const fundCents = parseCents(amount);
+  const fundCents = parseCents(amount, currency);
   const fundBad = fundCents === null || fundCents <= 0;
   // #368: funding draws from the unallocated savings pool; a negative pool funds nothing until back at zero
-  const available = goalOverview(goals ?? [], accounts ?? [], space).unallocatedCents;
+  const pool = goalOverview(goals ?? [], accounts ?? [], { currency, book }, space);
+  const available = pool.unallocatedCents;
   const fundOverPool = fundOpen === 'fund' && fundCents !== null && fundCents > available;
 
-  const submitFunding = async () => {
-    const cents = parseCents(amount);
+  const submitFunding = () => once(async () => {
+    const cents = parseCents(amount, currency);
     if (!fundOpen || cents === null || cents <= 0) return;
     await ops.contribute(goal.id, fundOpen === 'fund' ? cents : -cents, note.trim() || undefined);
     setFundOpen(null);
     setAmount('');
     setNote('');
     setAttempted(false);
-  };
+  });
 
   const fmtDate = (iso: string) => parseLocalDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -321,16 +328,17 @@ export function GoalDetailScreen() {
             data-testid="goalfund-amount"
             value={amount}
             onValue={setAmount}
-            placeholder="0.00"
+            placeholder={amountPlaceholder(currency, '.')}
             aria-invalid={attempted && fundBad}
             className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && fundBad)}`}
           />
           <FormBlockerNote show={attempted && fundBad} text={t('form.needAmount')} testId="goalfund-save-blocker" />
           {fundOpen === 'fund' && (
             <p className="px-1 text-[12px] text-ink-3" data-testid="goalfund-pool">
-              {t('goals.poolAvailable', { amount: balance(Math.max(0, available)) })}
+              {t('goals.poolAvailable', { amount: markEstimated(balance(Math.max(0, available)), pool.estimated) })}
             </p>
           )}
+          {fundOpen === 'fund' && <NotCountedNote count={pool.missing.length} testId="goalfund-not-counted" />}
           <FormBlockerNote
             show={attempted && !fundBad && fundOverPool}
             text={t('goals.poolExceeded', { amount: balance(Math.max(0, available)) })}

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LangProvider } from '@/i18n';
 import type { PlanSubjectRow } from '@/db/types';
 import type { SubjectView } from '@/domain/planning';
-import { SubjectRow } from './SegmentSection';
+import { SegmentSection, SubjectRow } from './SegmentSection';
 
 const fmt = (cents: number) => `€${(cents / 100).toFixed(2)}`;
 
@@ -34,6 +34,43 @@ const show = (subjectView: SubjectView) =>
 
 describe('a subject’s row in the plan (#557)', () => {
   afterEach(cleanup);
+
+  it('a target worked out from another currency reads ≈, and so does what it still needs', () => {
+    show(view({ fundedCents: 4_00, targetCents: 10_00, targetEstimated: true }));
+    expect(screen.getByTestId('plan-subject-funded-s1').textContent).toBe('€4.00 of ≈ €10.00');
+    expect(screen.getByTestId('plan-subject-status-s1').textContent).toMatch(/≈ €6\.00/);
+    expect(screen.queryByTestId('plan-subject-norate-s1')).toBeNull();
+  });
+
+  it('what was spent reads ≈ when it holds a payment converted from another currency', () => {
+    show(view({ status: 'funded', targetCents: 20_00, fundedCents: 20_00, realizedCents: 10_00, realizedEstimated: true }));
+    expect(screen.getByTestId('plan-spentline-s1').textContent).toBe('spent ≈ €10.00 · ≈ €10.00 left');
+  });
+
+  it('what is left, and what went over, read ≈ when the spending they are worked out from does', () => {
+    show(view({ status: 'funded', fundedCents: 100_00, realizedCents: 40_00, realizedEstimated: true }));
+    expect(screen.getByTestId('plan-spentline-s1').textContent).toBe('spent ≈ €40.00 · ≈ €60.00 left');
+    cleanup();
+    show(view({ status: 'overspent', fundedCents: 100_00, realizedCents: 125_00, realizedEstimated: true }));
+    expect(screen.getByTestId('plan-subject-status-s1').textContent).toBe('Over by ≈ €25.00');
+    cleanup();
+    show(view({ status: 'overTarget', targetCents: 100_00, fundedCents: 150_00, realizedCents: 125_00, targetEstimated: true }));
+    expect(screen.getByTestId('plan-subject-status-s1').textContent).toBe('≈ €25.00 past target');
+    cleanup();
+    show(view({ status: 'overspent', fundedCents: 100_00, realizedCents: 125_00 }));
+    expect(screen.getByTestId('plan-subject-status-s1').textContent).toBe('Over by €25.00');
+  });
+
+  it('a cost without a rate is named in its own currency and has no target', () => {
+    const fmtIn = (cents: number, currency: string) => (currency === 'EUR' ? fmt(cents) : `${currency} ${(cents / 100).toFixed(2)}`);
+    render(
+      <LangProvider>
+        <SubjectRow view={view({ targetCents: null, status: 'neutral', noRate: { cents: 12_50, currency: 'USD' } })} fmt={fmtIn} currency="EUR" onClick={() => {}} />
+      </LangProvider>,
+    );
+    expect(screen.getByTestId('plan-subject-funded-s1').textContent).toBe('€0.00 of —');
+    expect(screen.getByTestId('plan-subject-norate-s1').textContent).toMatch(/USD 12\.50.*no exchange rate/);
+  });
 
   it('what rolled over shows as funding, with a word on where it came from', () => {
     show(view({ fundedCents: 700_00, targetCents: 720_00, carriedCents: 600_00 }));
@@ -98,6 +135,20 @@ describe('a subject’s row in the plan (#557)', () => {
     const stripes = screen.getByTestId('plan-subject-bar-s1-stripes');
     expect(stripes.style.left).toBe('50%');
     expect(stripes.style.width).toBe('25%');
+  });
+
+  it('Fund all reads ≈ when what it would move is worked out from a converted target, and as before when it is not', () => {
+    const section = (views: SubjectView[]) =>
+      render(
+        <LangProvider>
+          <SegmentSection kind="events" views={views} editable canFill fmt={fmt} currency="EUR" onFill={() => {}} onFundToTarget={() => {}} onAdd={() => {}} onOpen={() => {}} />
+        </LangProvider>,
+      );
+    section([view({ targetCents: 461_75, targetEstimated: true }, { segment: 'events' }), view({ targetCents: 10_00 }, { id: 's2', segment: 'events' })]);
+    expect(screen.getByTestId('plan-segment-fundall-events').textContent).toBe('Fund all · ≈ €471.75');
+    cleanup();
+    section([view({ targetCents: 461_75 }, { segment: 'events' }), view({ targetCents: 10_00, fundedCents: 10_00, targetEstimated: true }, { id: 's2', segment: 'events' })]);
+    expect(screen.getByTestId('plan-segment-fundall-events').textContent).toBe('Fund all · €461.75');
   });
 
   it('a goal and an event say their own reason', () => {

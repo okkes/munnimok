@@ -146,8 +146,8 @@ public sealed class LocaleTolerantCsvTests
         var table = LocaleTolerantCsv.Read(Text, Schema());
 
         // read as a row boundary it would shift every later field by one column
-        Assert.Single(table);
-        Assert.Equal("Huur juni\nen servicekosten", table[0].Text(BankStatementCsv.ColumnDescription));
+        var only = Assert.Single(table);
+        Assert.Equal("Huur juni\nen servicekosten", only.Text(BankStatementCsv.ColumnDescription));
     }
 
     [Fact]

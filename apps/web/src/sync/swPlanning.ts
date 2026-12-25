@@ -2,7 +2,8 @@ import { MunniDB, identityDbName } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import type { StorageBackend } from '@/db/backend';
 import { appendNotification, notificationTitle } from '@/application/notifications';
-import { buildPlanning, hasCurrentPlan, loadPlanningData, localIsoToday } from '@/application/planningModel';
+import { buildPlanning, hasCurrentPlan, loadPlanningData, storedPlanLens } from '@/application/planningModel';
+import { localIsoDay } from '@/domain/periods';
 import type { Lang } from '@/i18n';
 import { readSwSession } from './swSync';
 
@@ -27,11 +28,13 @@ export interface PlanAlert {
 
 const markerKey = (spaceId: string, today: string) => `planOverspentNotified_${spaceId}_${today}`;
 
-export async function collectPlanAlerts(store: StorageBackend, spaceId: string, lang: string, today = localIsoToday()): Promise<PlanAlert[]> {
+export async function collectPlanAlerts(store: StorageBackend, spaceId: string, lang: string, today = localIsoDay()): Promise<PlanAlert[]> {
   if (!(await hasCurrentPlan(store, spaceId))) return [];
   const key = markerKey(spaceId, today);
   if (await store.metaGet(key)) return [];
-  const model = buildPlanning(await loadPlanningData(store, spaceId), today);
+  const data = await loadPlanningData(store, spaceId);
+  // the worker knows no identity: it converts by the rates the device keeps and never asks the server
+  const model = buildPlanning(data, await storedPlanLens(store, data, today), today);
   const red = model.attention;
   if (red.length === 0) return [];
   await store.metaPut(key, Date.now());

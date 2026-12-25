@@ -9,62 +9,61 @@ public static class Reconciliation
     public const long ToleranceMinorUnits = 1;
 
     // a failing receipt is emitted with Reconciled false, not dropped: dropping hides a real purchase,
-    // trusting it hands over a total we know is inconsistent
-    public static bool ItemsReconcile(Receipt receipt)
+    // trusting it hands over a total we know is inconsistent. Null when no check can be made (Gap)
+    public static bool? ItemsReconcile(Receipt receipt)
     {
         ArgumentNullException.ThrowIfNull(receipt);
+        if (Gap(receipt) is not { } gap) return null;
 
-        // a self-summed total agrees by construction: report "not reconciled", so the flag never means "nothing was checked"
-        if (receipt.TotalIsDerived) return false;
-
-        if (receipt.Items.Count == 0) return true;
-
-        var sum = 0L;
-        foreach (var item in receipt.Items)
-        {
-            sum += item.Total.Value;
-            if (item.Discount is { } discount) sum += discount.Amount.Value;
-        }
-
-        return Math.Abs(sum - receipt.Total.Value) <= ToleranceMinorUnits;
+        // a list-only fetch has no lines yet: nothing contradicts the total
+        return receipt.Items.Count == 0 || Math.Abs(gap) <= ToleranceMinorUnits;
     }
 
     public static Receipt WithReconciliation(this Receipt receipt) =>
         receipt with { Reconciled = ItemsReconcile(receipt) };
 
-    // signed gap between the merchant's stated total and the itemised sum; zero when they agree
+    // signed gap between the merchant's stated total and the itemised sum; zero when they agree or cannot be compared
     public static long Unattributed(Receipt receipt)
     {
         ArgumentNullException.ThrowIfNull(receipt);
-        if (receipt.Items.Count == 0) return 0;
+        return receipt.Items.Count == 0 ? 0 : Gap(receipt) ?? 0;
+    }
+
+    // null without a stated total (a self-summed one agrees by construction) or with a line whose price is missing:
+    // a gap with an unknown part is unknown, and a verdict on it would read as a check that was made
+    private static long? Gap(Receipt receipt)
+    {
+        if (receipt.Total is not { } total || receipt.TotalIsDerived) return null;
 
         var itemised = 0L;
         foreach (var item in receipt.Items)
         {
-            itemised += item.Total.Value;
+            if (item.Total is not { } line) return null;
+            itemised += line.Value;
             if (item.Discount is { } discount) itemised += discount.Amount.Value;
         }
 
-        return receipt.Total.Value - itemised;
+        return total.Value - itemised;
     }
 
     // closes the gap with one DERIVED line, not named a fee (amount known, reason not); the total stays the merchant's
-    // own figure, because a bank transaction is matched against it
+    // own figure, because a bank transaction is matched against it. Not reconciled: a line made to fit the gap proves nothing,
+    // and a misread amount would otherwise pass as a closed gap
     public static Receipt WithUnattributedLine(this Receipt receipt, string labelKey)
     {
         ArgumentNullException.ThrowIfNull(receipt);
 
         var gap = Unattributed(receipt);
-        if (Math.Abs(gap) <= ToleranceMinorUnits) return receipt.WithReconciliation();
+        if (Math.Abs(gap) <= ToleranceMinorUnits || receipt.Total is not { } total) return receipt.WithReconciliation();
 
         var line = new ReceiptItem
         {
             Name = labelKey,
             Kind = ReceiptLineKind.Unattributed,
-            Total = new Money(gap, receipt.Total.Currency),
+            Total = new Money(gap, total.Currency),
         };
 
-        return (receipt with { Items = [.. receipt.Items, line] }).WithReconciliation();
+        return receipt with { Items = [.. receipt.Items, line], Reconciled = false };
     }
 }
 

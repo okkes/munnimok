@@ -2,16 +2,20 @@
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
+import { useSession } from '@/app/session';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
+import { writeTxTransform } from '@/db/joined';
+import { mintId, partMirrorSourceId } from '@/domain/feedIds';
 import { lineMark } from '@/domain/receiptLineCats';
 import { saveEvent } from '@/application/eventStore';
 import { setReviewReturn } from './reviewReturn';
+import { shownBalance } from '@/test/balances';
 
 /** #786: a receipt on the row is shown first; the list is behind Change receipt on its sheet */
 async function openReceiptList(): Promise<void> {
@@ -182,6 +186,59 @@ describe('ReviewScreen (demo identity)', () => {
     db.close();
   }, 25_000);
 
+  it('#802: a sibling’s counter pick that fails to save says so on the queue, which stays on that sibling until it lands', async () => {
+    // the fill pass would write beside the queue: held off, so the one write that fails is the queue's own
+    vi.doMock('@/application/autoFill', async (original) => ({
+      ...(await original<typeof import('@/application/autoFill')>()),
+      autoFillSpaces: () => Promise.resolve(0),
+    }));
+    try {
+      renderApp('/home');
+      await screen.findByTestId('screen-home');
+      await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+      const seed = new MunniDB('munni_demo');
+      const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revqfail'), { trackOutbox: false });
+      for (const [id, date] of [['rq1', '2026-01-02'], ['rq2', '2026-01-03']]) {
+        await seedRepo.upsert('transaction', DEMO_SPACE_ID, id, { accountId: 'demo_main', date, amountCents: -700, currency: 'EUR', merchant: 'Pocket money Kim', needsReview: 1 });
+      }
+      for (const [id, date] of [['rqc1', '2026-01-02'], ['rqc2', '2026-01-03']]) {
+        await seedRepo.upsert('transaction', DEMO_SPACE_ID, id, { accountId: 'demo_save', date, amountCents: 700, currency: 'EUR', merchant: `Pot side ${id}`, catId: 'uncategorized', needsReview: 0 });
+      }
+      seed.close();
+      cleanup();
+      renderApp('/review');
+      await screen.findByTestId('review-card');
+      await screen.findByTestId('review-bulk');
+      fireEvent.click(screen.getByTestId('review-counter-row'));
+      fireEvent.click(await screen.findByTestId('counter-pick-demo_save'));
+      await waitFor(() => expect(screen.getByTestId('review-counter-row').textContent).toContain('Demo Savings'));
+      fireEvent.click(await screen.findByTestId('review-countertx-row'));
+      fireEvent.click((await screen.findByTestId('counter-dup-rqc1')).querySelector('button')!);
+      await waitFor(() => expect(screen.getByTestId('review-countertx-row').textContent).toContain('Pot side'));
+      fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+      fireEvent.click(screen.getByTestId('review-confirm-btn'));
+      await screen.findByTestId('counter-queue-context', undefined, { timeout: 10_000 });
+
+      const failing = vi.spyOn(Repo.prototype, 'atomic').mockRejectedValueOnce(new Error('the store refused the write'));
+      fireEvent.click((await screen.findByTestId('counter-dup-rqc2')).querySelector('button')!);
+      expect((await screen.findByTestId('counter-queue-failed')).textContent).toContain('Not saved');
+      expect(screen.getByTestId('counter-queue-context').textContent).toContain('1/1');
+      failing.mockRestore();
+
+      fireEvent.click((await screen.findByTestId('counter-dup-rqc2')).querySelector('button')!);
+      await waitFor(() => expect(screen.queryByTestId('counter-queue-context')).toBeNull(), { timeout: 10_000 });
+      const db = new MunniDB('munni_demo');
+      await waitFor(async () => {
+        const sibling = await db.transactions.get('rq2');
+        expect(sibling?.needsReview).toBe(0);
+        expect(sibling?.transferPeerId).toBe('rqc2');
+      }, { timeout: 8000 });
+      db.close();
+    } finally {
+      vi.doUnmock('@/application/autoFill');
+    }
+  }, 30_000);
+
   // #745: seeds a wallet and its rows — a payment there that is the bank row's own purchase (same sign, same cents)
   const seedCounterTwins = async (rows: Record<string, { accountId: string; date: string; merchant: string; review?: boolean }>, counter = 'demo_wallet') => {
     renderApp('/home');
@@ -189,7 +246,7 @@ describe('ReviewScreen (demo identity)', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const seed = new MunniDB('munni_demo');
     const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revauto'), { trackOutbox: false });
-    await seedRepo.upsert('account', DEMO_SPACE_ID, 'demo_wallet', { name: 'PayPal', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'demo_wallet', { name: 'PayPal', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     for (const [id, row] of Object.entries(rows)) {
       await seedRepo.upsert('transaction', DEMO_SPACE_ID, id, {
         accountId: row.accountId, date: row.date, amountCents: -1234, currency: 'EUR', merchant: row.merchant,
@@ -527,7 +584,8 @@ describe('ReviewScreen (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('chooser-acctform-name'), { target: { value: 'Second checking' } });
     fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '100' } });
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
-    await waitFor(() => expect((screen.getAllByTestId('part-cat-save').at(-1)! as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 });
+    // the account is written first; only then is the ask answered and the form gone
+    await waitFor(() => expect(screen.queryByTestId('chooser-acctform-save')).toBeNull(), { timeout: 5000 });
     fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
     await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Transfer Out'));
     await waitFor(() => expect(screen.getByTestId('review-counter-row').textContent).toContain('Second checking'));
@@ -789,6 +847,33 @@ describe('ReviewScreen (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('review-recurring-row').textContent).not.toContain('Spotify'), { timeout: 5000 });
   }, 15_000);
 
+  it.each(['JPY', 'KWD', 'EUR'])('the recurring picker on a card in %s lists each cost in its own currency, one that names none in the space\'s', async (currency) => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revcur'), { trackOutbox: false });
+    // dated OLDEST so it leads the queue
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'rv-cur', {
+      accountId: 'demo_main', date: '2026-01-01', amountCents: -1234, currency, merchant: 'Hostel', needsReview: 1,
+    });
+    await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-cur', {
+      name: 'Gym', kind: 'subscription', amountCents: 2499, every: 'month', dueDay: 5, active: 1,
+    });
+    await seedRepo.upsert('recurring', DEMO_SPACE_ID, 'rec-usd', {
+      name: 'Cloud', kind: 'subscription', amountCents: 1500, currency: 'USD', every: 'month', dueDay: 6, active: 1,
+    });
+    seed.close();
+    cleanup();
+    renderApp('/review');
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('Hostel'), { timeout: 8000 });
+
+    fireEvent.click(await screen.findByTestId('review-recurring-row', {}, { timeout: 5000 }));
+    const offered = await screen.findByTestId('recpick-rec-cur', {}, { timeout: 5000 });
+    expect(offered.textContent).toContain('€24.99');
+    expect(screen.getByTestId('recpick-rec-usd').textContent).toContain('$15.00');
+  }, 20_000);
+
   it('ArrowRight skips the current card from the keyboard', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');
@@ -827,6 +912,61 @@ describe('ReviewScreen (demo identity)', () => {
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
+
+  it('a confirm with similar payments ticked lands on all of them or on none', async () => {
+    // the fill pass writes beside the person whenever it gets there: held off, so the only writes are the confirm's
+    vi.doMock('@/application/autoFill', async (original) => ({
+      ...(await original<typeof import('@/application/autoFill')>()),
+      autoFillSpaces: () => Promise.resolve(0),
+    }));
+    try {
+      renderApp('/review');
+      await screen.findByTestId('review-card');
+      const db = new MunniDB('munni_demo');
+      const repo = new Repo(new DexieBackend(db), new HlcClock('seed-whole'), { trackOutbox: false });
+      for (const [id, day] of [['whole-a', '01'], ['whole-b', '02']] as const) {
+        await repo.upsert('transaction', DEMO_SPACE_ID, id, {
+          accountId: 'demo_main', date: `2020-01-${day}`, amountCents: -2000, currency: 'EUR',
+          merchant: 'CORNER BAKERY', catId: 'groceries', needsReview: 1,
+        });
+      }
+      await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('CORNER BAKERY'), { timeout: 5000 });
+      await screen.findByTestId('review-bulk');
+      fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+      await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Also apply to 1 similar'));
+
+      const upsert = Repo.prototype.upsert;
+      let refused = 0;
+      const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+        if (args[2] !== 'whole-b') return upsert.apply(this, args);
+        refused += 1;
+        return Promise.reject(new Error('the device is full'));
+      } as typeof upsert);
+      try {
+        fireEvent.click(screen.getByTestId('review-confirm-btn'));
+        await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+        // a write of its own takes its turn after the confirm's
+        await db.transaction('rw', db.transactions, async () => undefined);
+      } finally {
+        failing.mockRestore();
+      }
+      expect((await db.transactions.get('whole-a'))?.needsReview).toBe(1);
+      expect((await db.transactions.get('whole-b'))?.needsReview).toBe(1);
+      // said on the card, which stays up; a second confirm lands on both and the deck moves on
+      expect((await screen.findByTestId('review-confirm-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+      expect(screen.getByTestId('review-card').textContent).toContain('CORNER BAKERY');
+      fireEvent.click(screen.getByTestId('review-confirm-btn'));
+      await waitFor(async () => {
+        expect((await db.transactions.get('whole-a'))?.needsReview).toBe(0);
+        expect((await db.transactions.get('whole-b'))?.needsReview).toBe(0);
+      }, { timeout: 5000 });
+      await waitFor(() => expect(screen.getByTestId('review-card').textContent).not.toContain('CORNER BAKERY'), { timeout: 5000 });
+      expect(screen.queryByTestId('review-confirm-failed')).toBeNull();
+      db.close();
+    } finally {
+      vi.doUnmock('@/application/autoFill');
+    }
+  }, 20_000);
 
   it('no auto-match: the manual chip opens the picker and confirm links the choice', async () => {
     renderApp('/review');
@@ -1025,6 +1165,43 @@ describe('ReviewScreen (demo identity)', () => {
     }, { timeout: 8000 });
     db.close();
   }, 15_000);
+
+  it('a split in percent with a part spread over two categories is filed on a similar payment of another amount too', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-pct'), { trackOutbox: false });
+    const row = { accountId: 'demo_main', currency: 'EUR', merchant: 'MADE-UP GARDEN CENTRE', needsReview: 1 as const };
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'pct-card', {
+      ...row,
+      date: '2020-03-01',
+      amountCents: -5000,
+      catId: 'groceries',
+      splits: [
+        { id: 'p1', catId: 'groceries', amountCents: 2500, pct: 50, cats: [{ catId: 'groceries', amountCents: 1500 }, { catId: 'coffee', amountCents: 1000 }] },
+        { id: 'p2', catId: 'entertainment', amountCents: 2500, pct: 50 },
+      ],
+    });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'pct-similar', { ...row, date: '2020-03-02', amountCents: -8000, catId: 'groceries' });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('MADE-UP GARDEN CENTRE'), { timeout: 10_000 });
+    await screen.findByTestId('review-bulk');
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+    await waitFor(() => expect(screen.getByTestId('review-bulk').textContent).toContain('Also apply to 1 similar'), { timeout: 10_000 });
+
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => expect((await db.transactions.get('pct-similar'))?.needsReview).toBe(0), { timeout: 8000 });
+    const similar = await db.transactions.get('pct-similar');
+    expect(similar?.splits?.map((part) => [part.amountCents, part.pct])).toEqual([
+      [4000, 50],
+      [4000, 50],
+    ]);
+    expect(similar?.splits?.[0].cats).toEqual([
+      { catId: 'groceries', amountCents: 2400 },
+      { catId: 'coffee', amountCents: 1600 },
+    ]);
+    expect((await db.transactions.get('pct-card'))?.needsReview).toBe(0);
+    db.close();
+  }, 20_000);
 
   it('#325, #732: nothing ticked reads as the short none-selected line, never a zero count; a tick and an untick move between them', async () => {
     renderApp('/review');
@@ -1250,7 +1427,8 @@ describe('ReviewScreen (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('chooser-acctform-name'), { target: { value: 'Second checking' } });
     fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '100' } });
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
-    await waitFor(() => expect((screen.getAllByTestId('part-cat-save').at(-1)! as HTMLButtonElement).disabled).toBe(false), { timeout: 5000 });
+    // the account is written first; only then is the ask answered and the form gone
+    await waitFor(() => expect(screen.queryByTestId('chooser-acctform-save')).toBeNull(), { timeout: 5000 });
     fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
     await waitFor(() => expect(screen.getByTestId('deck-cat-0').textContent).toContain('Transfer Out'));
     await waitFor(() => expect(screen.getByTestId('deck-counter-0').textContent).toContain('Second checking'));
@@ -1715,11 +1893,57 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
   // each shop's receipts live in that connection's own feed
   const AMZ_FEED = 'demo_store_feed:demo_conn_amz';
   const CB_FEED = 'demo_store_feed:demo_conn_cb';
+  /** #802: a test that lets the fill pass run drives it: it hears when the pass would write and says when it may */
+  let fillPass: ((write: () => Promise<number>) => Promise<number>) | null = null;
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
     indexedDB.deleteDatabase('munni_demo');
+    // the photo setting belongs to whoever is signed in: set before the app starts, it is the demo's
+    useSession.setState({ identity: { kind: 'demo' } });
+    // the fill pass (#565) writes munni's guess into a waiting row beside the person, whenever it gets there: these
+    // tests are about the card before it did, so the pass is held off unless a test drives it
+    vi.doMock('@/application/autoFill', async (original) => {
+      const real = await original<typeof import('@/application/autoFill')>();
+      return {
+        ...real,
+        autoFillSpaces: (...args: Parameters<typeof real.autoFillSpaces>) => (fillPass ? fillPass(() => real.autoFillSpaces(...args)) : Promise.resolve(0)),
+      };
+    });
   });
+  afterEach(() => {
+    fillPass = null;
+    vi.doUnmock('@/application/autoFill');
+  });
+
+  /** asks for a pass over the demo space and lets it write at once; resolves once it has written */
+  async function runFillPass(): Promise<void> {
+    let wrote!: () => void;
+    const written = new Promise<void>((resolve) => {
+      wrote = resolve;
+    });
+    fillPass = async (write) => {
+      const count = await write();
+      wrote();
+      return count;
+    };
+    const { requestReviewSuggestions } = await import('@/application/reviewSuggestions');
+    requestReviewSuggestions(DEMO_SPACE_ID);
+    await written;
+    fillPass = null;
+  }
+
+  /** files the card by its receipt's first line under Coffee, as a person does on the card */
+  async function fileFirstLineAsCoffee(): Promise<void> {
+    fireEvent.click(await screen.findByTestId('review-receipt-categorise'));
+    await screen.findByTestId('receiptcats-sheet');
+    fireEvent.click(screen.getByTestId('receiptcats-tick-0'));
+    fireEvent.click(screen.getByTestId('receiptcats-categorise'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-coffee')).at(-1)!);
+    await waitFor(() => expect(screen.getByTestId('receiptcats-cat-0').textContent).toContain('Coffee'));
+    fireEvent.click(screen.getByTestId('receiptcats-apply'));
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
+  }
 
   async function seedShopsAndCard() {
     renderApp('/home');
@@ -1753,13 +1977,17 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     expect(screen.getByTestId('review-receipt-pick-list').textContent).toContain('Coolblue');
     expect(screen.queryByTestId(`review-receipt-all-${COOLBLUE}`)).toBeNull();
     expect(screen.getByTestId('review-receipt-count').textContent).toBe('2 in library');
+    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
+    // #806: the rows are ticks: the suggestion is unticked before another one is ticked in its place
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${AMAZON}`));
+    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByTestId('review-receipt-party-coolblue'));
     expect(screen.queryByTestId(`review-receipt-pick-${AMAZON}`)).toBeNull();
     expect(screen.getByTestId('review-receipt-count').textContent).toBe('1 of 2');
     fireEvent.change(screen.getByTestId('review-receipt-search'), { target: { value: '57,98' } });
     // #542: a row is chosen, the button at the foot attaches it
-    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`));
+    expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`).getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByTestId('review-receipt-confirm'));
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Coolblue'));
@@ -1860,6 +2088,67 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     db.close();
   }, 25_000);
 
+  it('#806: two receipts marked on the card are named by count and sum; Confirm writes both links and the filing by their lines in one set, and a write that fails leaves neither', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revtwo'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    // one payment the two shops' receipts make together
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'ra1', { amountCents: -11_754 });
+    const cable = { name: 'Made-up cable', totalCents: 5956 };
+    const kettle = { name: 'Made-up kettle', totalCents: 5798 };
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [cable], lineCats: { '0': { of: lineMark(cable), s: 'cat', k: 'coffee', v: 'c1' } } });
+    await seedRepo.upsert('receipt', CB_FEED, COOLBLUE, { items: [kettle], lineCats: { '0': { of: lineMark(kettle), s: 'cat', k: 'sweets', v: 'c1' } } });
+    seed.close();
+
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('117.54'), { timeout: 5000 });
+    await openReceiptList();
+    fireEvent.click(await screen.findByTestId(`review-receipt-pick-${AMAZON}`));
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`));
+    expect(screen.getByTestId('review-receipt-marked').textContent).toBe('2 receipts · €117.54, as paid');
+    fireEvent.click(screen.getByTestId('review-receipt-confirm'));
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('2 receipts · €117.54'));
+    // filed by the lines of both before the confirm
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
+    expect(screen.getByTestId('review-cats').textContent).toMatch(/Treats/);
+
+    const db = new MunniDB('munni_demo');
+    const upsert = Repo.prototype.upsert;
+    let refused = 0;
+    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+      if (args[0] !== 'receiptLink' || args[2] !== receiptLinkId(DEMO_SPACE_ID, COOLBLUE)) return upsert.apply(this, args);
+      refused += 1;
+      return Promise.reject(new Error('the device is full'));
+    } as typeof upsert);
+    try {
+      fireEvent.click(screen.getByTestId('review-confirm-btn'));
+      await waitFor(() => expect(refused).toBeGreaterThan(0), { timeout: 5000 });
+      await db.transaction('rw', db.transactions, async () => undefined);
+    } finally {
+      failing.mockRestore();
+    }
+    expect((await db.transactions.get('ra1'))?.needsReview).toBe(1);
+    expect((await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON)))?.txId ?? null).toBeNull();
+    expect(await screen.findByTestId('review-confirm-failed')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => {
+      const tx = await db.transactions.get('ra1');
+      expect(tx?.needsReview).toBe(0);
+      const filed = (tx?.cats ?? []).map(({ catId, amountCents }) => ({ catId, amountCents }));
+      filed.sort((a, b) => a.catId.localeCompare(b.catId));
+      expect(filed).toEqual([
+        { catId: 'coffee', amountCents: 5956 },
+        { catId: 'sweets', amountCents: 5798 },
+      ]);
+      expect(await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON))).toMatchObject({ txId: 'ra1', picks: { ra1: [{ line: 0, catId: 'coffee', amountCents: 5956 }] } });
+      expect(await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, COOLBLUE))).toMatchObject({ txId: 'ra1', picks: { ra1: [{ line: 0, catId: 'sweets', amountCents: 5798 }] } });
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
   it('"No receipt" on such a card leaves the filing out with the receipt (#567): the card’s own category is confirmed', async () => {
     await seedShopsAndCard();
     const seed = new MunniDB('munni_demo');
@@ -1933,6 +2222,98 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     db.close();
   }, 25_000);
 
+  it('#802: a filing by the receipt’s lines stays when the fill pass attaches that receipt meanwhile; the confirm writes it, the receipt and its picks in one go', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revhands'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [{ name: 'Desk lamp', totalCents: 3956 }, { name: 'Notebook', totalCents: 2000 }] });
+    seed.close();
+
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
+    await fileFirstLineAsCoffee();
+
+    // the pass puts the suggested receipt on the payment: suggested, then attached, and the person's filing stays
+    await runFillPass();
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON)))?.txId).toBe('ra1'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).not.toContain('suggested'), { timeout: 5000 });
+    expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/);
+
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => {
+      const tx = await db.transactions.get('ra1');
+      expect(tx?.needsReview).toBe(0);
+      expect(tx?.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
+        { catId: 'coffee', amountCents: 3956 },
+        { catId: 'consumptionOther', amountCents: 2000 },
+      ]);
+      const link = await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON));
+      expect(link?.txId).toBe('ra1');
+      expect(link?.picks).toEqual({ ra1: [{ line: 0, catId: 'coffee', amountCents: 3956 }] });
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
+  it('#802: a Confirm while the fill pass is on its way: the pass finds the card confirmed and leaves it as the person said', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revmeet'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items: [{ name: 'Desk lamp', totalCents: 3956 }, { name: 'Notebook', totalCents: 2000 }] });
+    seed.close();
+
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('suggested'), { timeout: 5000 });
+    await fileFirstLineAsCoffee();
+
+    // the pass has read the rows and waits to write; the person confirms; then the pass writes from what it read
+    let atWrite!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      atWrite = resolve;
+    });
+    let mayWrite!: () => void;
+    const go = new Promise<void>((resolve) => {
+      mayWrite = resolve;
+    });
+    let passDone!: (count: number) => void;
+    const passed = new Promise<number>((resolve) => {
+      passDone = resolve;
+    });
+    fillPass = async (write) => {
+      atWrite();
+      await go;
+      const count = await write();
+      passDone(count);
+      return count;
+    };
+    const { requestReviewSuggestions } = await import('@/application/reviewSuggestions');
+    requestReviewSuggestions(DEMO_SPACE_ID);
+    await reached;
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.transactions.get('ra1'))?.needsReview).toBe(0), { timeout: 8000 });
+    mayWrite();
+    await passed;
+    await waitFor(async () => {
+      const tx = await db.transactions.get('ra1');
+      expect(tx?.needsReview).toBe(0);
+      expect(tx?.autoFill ?? null).toBeNull();
+      expect(tx?.cats?.map(({ catId, amountCents }) => ({ catId, amountCents }))).toEqual([
+        { catId: 'coffee', amountCents: 3956 },
+        { catId: 'consumptionOther', amountCents: 2000 },
+      ]);
+      const link = await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, AMAZON));
+      expect(link?.txId).toBe('ra1');
+      expect(link?.auto ?? 0).toBe(0);
+      expect(link?.picks).toEqual({ ra1: [{ line: 0, catId: 'coffee', amountCents: 3956 }] });
+    }, { timeout: 8000 });
+    db.close();
+  }, 30_000);
+
   it('a photo whose lines filed the card goes with the confirm where the person asked for that, as on the transaction page', async () => {
     await seedShopsAndCard();
     const { setReceiptPhotoCleanup } = await import('@/features/shopping/receiptAi');
@@ -1997,6 +2378,8 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     expect(screen.getByTestId(`review-receipt-pick-${AMAZON}`).getAttribute('aria-pressed')).toBe('true');
     // the attached one is marked and has nothing to attach; the chosen row offers its look, which attaches too
     expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(true);
+    // #806: the rows are ticks: a swap unticks the attached one and ticks the other
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${AMAZON}`));
     fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}`));
     expect((screen.getByTestId('review-receipt-confirm') as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(screen.getByTestId(`review-receipt-pick-${COOLBLUE}-view`));
@@ -2132,6 +2515,79 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     db.close();
   }, 30_000);
 
+  it('#802: a bulk confirm still asks about a sibling’s receipt the fill pass took from its proposal a moment before', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revwalk2'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    const SECOND = 'rcp2:amazon-nl:demo_conn_amz:a2';
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'ra2', {
+      accountId: 'demo_main', date: '2026-01-11', amountCents: -5798, currency: 'EUR', merchant: 'Amzn Mktp NL', catId: 'groceries', needsReview: 1,
+    });
+    await seedRepo.upsert('receipt', AMZ_FEED, SECOND, { source: 'amazon-nl', instanceId: 'demo_conn_amz', date: '2026-01-11', totalCents: 6100, merchant: 'Amazon.nl' });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, SECOND), { receiptId: SECOND, feedSpaceId: AMZ_FEED, proposedTxId: 'ra2', auto: 1 });
+    seed.close();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
+    await screen.findByTestId('review-bulk', {}, { timeout: 5000 });
+
+    // the pass takes the sibling's proposal as munni's guess, the instant before the person confirms in bulk
+    await runFillPass();
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, SECOND)))?.txId).toBe('ra2'), { timeout: 5000 });
+    // the same pass put the card's own receipt on it: once the card shows that, the screen knows what the pass did
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).not.toContain('suggested'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    const context = await screen.findByTestId('receipt-queue-context', {}, { timeout: 8000 });
+    expect(context.textContent).toContain('1/1');
+    expect(context.textContent).toContain('Amzn Mktp NL');
+    fireEvent.click(screen.getByTestId('receipt-queue-skip'));
+    await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
+    expect((await db.transactions.get('ra2'))?.needsReview).toBe(0);
+    db.close();
+  }, 30_000);
+
+  it('the walk shows a sibling’s own receipt marked: it can stay as it is, and only "No receipt" takes it off', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revwalk3'), { trackOutbox: false });
+    const { receiptLinkId } = await import('@/domain/feedIds');
+    const SECOND = 'rcp2:amazon-nl:demo_conn_amz:a2';
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'ra2', {
+      accountId: 'demo_main', date: '2026-01-11', amountCents: -5798, currency: 'EUR', merchant: 'Amzn Mktp NL', catId: 'groceries', needsReview: 1,
+    });
+    await seedRepo.upsert('receipt', AMZ_FEED, SECOND, { source: 'amazon-nl', instanceId: 'demo_conn_amz', date: '2026-01-11', totalCents: 6100, merchant: 'Amazon.nl' });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, SECOND), { receiptId: SECOND, feedSpaceId: AMZ_FEED, proposedTxId: 'ra2', auto: 1 });
+    seed.close();
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Amazon.nl'), { timeout: 5000 });
+    await screen.findByTestId('review-bulk', {}, { timeout: 5000 });
+    await runFillPass();
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, SECOND)))?.txId).toBe('ra2'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).not.toContain('suggested'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    await screen.findByTestId('receipt-queue-context', {}, { timeout: 8000 });
+    // an unmarked row reads as "not on this payment", and the way on would then take the receipt off unseen
+    await waitFor(() => expect(screen.getByTestId(`receipt-queue-pick-${SECOND}`).getAttribute('aria-pressed')).toBe('true'), { timeout: 8000 });
+    expect(screen.getByTestId('receipt-queue-none').textContent).toBe('No receipt');
+    const keep = screen.getByTestId('receipt-queue-confirm') as HTMLButtonElement;
+    expect(keep.textContent).toBe('Keep receipt');
+    expect(keep.disabled).toBe(false);
+    fireEvent.click(keep);
+    await waitFor(() => expect(screen.queryByTestId('receipt-queue-context')).toBeNull(), { timeout: 5000 });
+    const link = await db.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, SECOND));
+    expect(link?.txId).toBe('ra2');
+    expect(link?.deleted).toBe(0);
+    db.close();
+  }, 30_000);
+
   it('a receipt attached to another payment stays on the list and says where it sits (user 2026-10-08: several payments, one receipt)', async () => {
     await seedShopsAndCard();
     const seed = new MunniDB('munni_demo');
@@ -2151,32 +2607,52 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     const note = await screen.findByTestId(`review-receipt-all-${COOLBLUE}-attached`);
     expect(note.textContent).toContain('Attached to');
     expect(note.textContent).toContain('Coolblue');
+    fireEvent.click(screen.getByTestId(`review-receipt-pick-${AMAZON}`));
     fireEvent.click(screen.getByTestId(`review-receipt-all-${COOLBLUE}`));
     fireEvent.click(screen.getByTestId('review-receipt-confirm'));
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toContain('Coolblue'));
   }, 25_000);
 
-  it('the confirm’s receipt rules (#496): with one attached a pick swaps it, None lets it go, untouched it stays; with none attached a proposal is accepted (its own receipt picked too) or turned down', async () => {
-    const { AUTO_STAGE, markedReceiptId, receiptSettlement } = await import('./reviewReceipt');
+  it('the confirm’s receipt rules (#496, #806): a pick of another set replaces what is attached, None lets it go, untouched it stays; with none attached a proposal is accepted (its own receipt picked alone) or turned down when passed over', async () => {
+    const { AUTO_STAGE, markedReceiptIds, receiptSettlement } = await import('./reviewReceipt');
     const r = (id: string) => ({ id, spaceId: 's', source: 'ah', date: '2026-01-01', totalCents: 100, deleted: 0 }) as import('@/db/types').ReceiptRow;
     const proposal = { id: 'link-p', receiptId: 'p', proposedTxId: 't' } as import('@/db/types').LinkedReceipt;
-    const picked = (id: string) => ({ kind: 'picked' as const, receipt: r(id) });
-    expect(receiptSettlement(AUTO_STAGE, r('a'), undefined, null)).toEqual({ kind: 'keep' });
-    expect(receiptSettlement(picked('b'), r('a'), undefined, null)).toEqual({ kind: 'pick', receipt: r('b') });
-    expect(receiptSettlement(picked('a'), r('a'), undefined, null)).toEqual({ kind: 'keep' });
-    expect(receiptSettlement({ kind: 'none' }, r('a'), undefined, null)).toEqual({ kind: 'pick', receipt: null });
-    expect(receiptSettlement(AUTO_STAGE, null, proposal, null)).toEqual({ kind: 'accept', proposal });
-    expect(receiptSettlement(picked('p'), null, proposal, null)).toEqual({ kind: 'accept', proposal });
-    expect(receiptSettlement(picked('b'), null, proposal, null)).toEqual({ kind: 'pick', receipt: r('b'), reject: proposal });
-    expect(receiptSettlement({ kind: 'none' }, null, proposal, null)).toEqual({ kind: 'reject', proposal });
-    expect(receiptSettlement({ kind: 'none' }, null, undefined, r('c'))).toEqual({ kind: 'keep' });
-    expect(receiptSettlement(AUTO_STAGE, null, undefined, r('c'))).toEqual({ kind: 'pick', receipt: r('c') });
-    expect(receiptSettlement(AUTO_STAGE, null, undefined, null)).toEqual({ kind: 'keep' });
-    expect(markedReceiptId(picked('b'), 'a', 'c')).toBe('b');
-    expect(markedReceiptId({ kind: 'none' }, 'a', 'c')).toBeNull();
-    expect(markedReceiptId(AUTO_STAGE, 'a', 'c')).toBe('a');
-    expect(markedReceiptId(AUTO_STAGE, null, 'c')).toBe('c');
-    expect(markedReceiptId(AUTO_STAGE, null, null)).toBeNull();
+    const picked = (...ids: string[]) => ({ kind: 'picked' as const, receipts: ids.map(r) });
+    expect(receiptSettlement(AUTO_STAGE, [r('a')], undefined, null)).toEqual({ kind: 'keep' });
+    expect(receiptSettlement(picked('b'), [r('a')], undefined, null)).toEqual({ kind: 'pick', receipts: [r('b')] });
+    expect(receiptSettlement(picked('a', 'b'), [r('a')], undefined, null)).toEqual({ kind: 'pick', receipts: [r('a'), r('b')] });
+    expect(receiptSettlement(picked('a'), [r('a')], undefined, null)).toEqual({ kind: 'keep' });
+    expect(receiptSettlement(picked('b', 'a'), [r('a'), r('b')], undefined, null)).toEqual({ kind: 'keep' });
+    expect(receiptSettlement({ kind: 'none' }, [r('a'), r('b')], undefined, null)).toEqual({ kind: 'pick', receipts: [] });
+    expect(receiptSettlement(AUTO_STAGE, [], proposal, null)).toEqual({ kind: 'accept', proposal });
+    expect(receiptSettlement(picked('p'), [], proposal, null)).toEqual({ kind: 'accept', proposal });
+    expect(receiptSettlement(picked('b'), [], proposal, null)).toEqual({ kind: 'pick', receipts: [r('b')], reject: proposal });
+    expect(receiptSettlement(picked('p', 'b'), [], proposal, null)).toEqual({ kind: 'pick', receipts: [r('p'), r('b')] });
+    expect(receiptSettlement({ kind: 'none' }, [], proposal, null)).toEqual({ kind: 'reject', proposal });
+    expect(receiptSettlement({ kind: 'none' }, [], undefined, r('c'))).toEqual({ kind: 'keep' });
+    expect(receiptSettlement(AUTO_STAGE, [], undefined, r('c'))).toEqual({ kind: 'pick', receipts: [r('c')] });
+    expect(receiptSettlement(AUTO_STAGE, [], undefined, null)).toEqual({ kind: 'keep' });
+    expect(markedReceiptIds(picked('b', 'd'), ['a'], 'c')).toEqual(['b', 'd']);
+    expect(markedReceiptIds({ kind: 'none' }, ['a'], 'c')).toEqual([]);
+    expect(markedReceiptIds(AUTO_STAGE, ['a', 'e'], 'c')).toEqual(['a', 'e']);
+    expect(markedReceiptIds(AUTO_STAGE, [], 'c')).toEqual(['c']);
+    expect(markedReceiptIds(AUTO_STAGE, [], null)).toEqual([]);
+  });
+});
+
+describe('#802: the card’s filing by receipt lines while its receipt changes hands', () => {
+  it('stays on the receipt shown, and between the card’s two reads on the one the list says is this card’s; a pick of another receipt or of none lets it go', async () => {
+    const { keepsFiling } = await import('./useReviewReceiptLines');
+    // suggested, then attached: the same receipt is on show
+    expect(keepsFiling(['r1'], [{ id: 'r1' }], () => false)).toBe(true);
+    // the list of receipts already has it on this payment, the card's own read of it has not landed yet
+    expect(keepsFiling(['r1'], [], (id) => id === 'r1')).toBe(true);
+    // the person picked another receipt, or none, or it went to another payment
+    expect(keepsFiling(['r1'], [{ id: 'r2' }], () => true)).toBe(false);
+    expect(keepsFiling(['r1'], [], () => false)).toBe(false);
+    // #806: filed by two receipts, it stays while the card shows both, and goes when one is let go
+    expect(keepsFiling(['r1', 'r2'], [{ id: 'r2' }, { id: 'r1' }], () => false)).toBe(true);
+    expect(keepsFiling(['r1', 'r2'], [{ id: 'r1' }], () => true)).toBe(false);
   });
 });
 
@@ -2188,7 +2664,7 @@ describe('reimbursements on the review card', () => {
   });
 
   /** oldest-first queue: an old date makes the first row the CURRENT card */
-  async function seedRows(rows: Record<string, { date: string; amountCents: number; merchant: string; catId: string; needsReview: 0 | 1 }>) {
+  async function seedRows(rows: Record<string, { date: string; amountCents: number; merchant: string; catId: string; needsReview: 0 | 1; currency?: string; linkedAccountId?: string; reimbursements?: { txId: string; amountCents: number }[] }>) {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reimb'), { trackOutbox: false });
     for (const [id, row] of Object.entries(rows)) {
@@ -2246,6 +2722,60 @@ describe('reimbursements on the review card', () => {
       expect((await db.activities.toArray()).some((a) => a.kind === 'reimburse' && /teamlunch/i.test(a.detail ?? ''))).toBe(true);
     }, { timeout: 8000 });
     db.close();
+  }, 25_000);
+
+  it('a confirm whose paid-back link cannot be written keeps nothing: the card stays, and a second confirm links both sides', async () => {
+    // the fill pass writes beside the person whenever it gets there: held off, so the only writes are the confirm's
+    vi.doMock('@/application/autoFill', async (original) => ({
+      ...(await original<typeof import('@/application/autoFill')>()),
+      autoFillSpaces: () => Promise.resolve(0),
+    }));
+    try {
+      renderApp('/review');
+      await screen.findByTestId('review-card');
+      await seedRows({
+        'rf-exp': { date: '2020-03-01', amountCents: -2000, merchant: 'OFFICELUNCH', catId: 'restaurants', needsReview: 1 },
+        'rf-cred': { date: '2020-03-04', amountCents: 1200, merchant: 'PAYSBACKLATER', catId: 'uncategorized', needsReview: 0 },
+      });
+      await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('OFFICELUNCH'), { timeout: 5000 });
+      fireEvent.click(screen.getByTestId('review-reimb-row'));
+      await pickInPicker('rf-cred', 'PAYSBACKLATER');
+      expect(screen.getByTestId('review-reimb-row').textContent).toContain('1 picked');
+
+      const db = new MunniDB('munni_demo');
+      const upsert = Repo.prototype.upsert;
+      let refused = 0;
+      const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
+        if (args[2] !== 'rf-cred') return upsert.apply(this, args);
+        refused += 1;
+        return Promise.reject(new Error('the device is full'));
+      } as typeof upsert);
+      try {
+        fireEvent.click(screen.getByTestId('review-confirm-btn'));
+        await waitFor(() => expect(refused).toBe(1), { timeout: 5000 });
+        // a write of its own takes its turn after the confirm's
+        await db.transaction('rw', db.transactions, async () => undefined);
+      } finally {
+        failing.mockRestore();
+      }
+      const kept = await db.transactions.get('rf-exp');
+      expect(kept?.needsReview).toBe(1);
+      expect(kept?.reimbursements ?? null).toBeNull();
+      expect((await db.transactions.get('rf-cred'))?.catId).toBe('uncategorized');
+      expect((await screen.findByTestId('review-confirm-failed')).textContent).toContain('Not saved');
+      expect(screen.getByTestId('review-card').textContent).toContain('OFFICELUNCH');
+
+      fireEvent.click(screen.getByTestId('review-confirm-btn'));
+      await waitFor(async () => {
+        const expense = await db.transactions.get('rf-exp');
+        expect(expense?.needsReview).toBe(0);
+        expect(expense?.reimbursements?.map(({ txId, amountCents }) => ({ txId, amountCents }))).toEqual([{ txId: 'rf-cred', amountCents: 1200 }]);
+        expect((await db.transactions.get('rf-cred'))?.catId).toBe('reimbursed');
+      }, { timeout: 8000 });
+      db.close();
+    } finally {
+      vi.doUnmock('@/application/autoFill');
+    }
   }, 25_000);
 
   it('a credit card picks the expense it pays back: the card files it as a received reimbursement; × takes a pick out and Skip writes nothing', async () => {
@@ -2316,6 +2846,18 @@ describe('reimbursements on the review card', () => {
     db.close();
   }, 25_000);
 
+  it('a dollar card named by an older euro link says its amounts are to confirm and counts nothing as linked', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'rx-cred': { date: '2020-03-01', amountCents: 1500, currency: 'USD', merchant: 'DOLLARBACK', catId: 'uncategorized', needsReview: 1 },
+      'rx-exp': { date: '2020-02-27', amountCents: -3000, merchant: 'EUROTICKETS', catId: 'restaurants', needsReview: 0, reimbursements: [{ txId: 'rx-cred', amountCents: 1500 }] },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('DOLLARBACK'), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-reimb-row').textContent).toContain('Amounts to confirm'));
+    expect(screen.getByTestId('review-card-amount').textContent).toBe('+$15.00');
+  }, 25_000);
+
   it('a split card links a reimbursement to one part: the confirm writes it on that part', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');
@@ -2370,4 +2912,134 @@ describe('reimbursements on the review card', () => {
     }, { timeout: 8000 });
     db.close();
   }, 25_000);
+
+  it('#814: a category without an account, confirmed for similar rows too, ends the account such a row named as its other side', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'ga-1': { date: '2020-03-01', amountCents: 1500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'ga-2': { date: '2020-03-08', amountCents: 2500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1, linkedAccountId: 'demo_save' },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('PAYBACK ROBIN'), { timeout: 5000 });
+
+    fireEvent.click(screen.getByTestId('review-category-chip'));
+    await screen.findByTestId('part-cats-editor');
+    fireEvent.click(screen.getByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-reimburse'));
+    await waitFor(() => expect((screen.getByTestId('part-cat-save') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    await waitFor(() => expect(screen.getByTestId('review-category-chip').textContent).toContain('Received reimbursement'));
+    fireEvent.click(await screen.findByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => {
+      const sibling = await db.transactions.get('ga-2');
+      expect(sibling?.needsReview).toBe(0);
+      expect(sibling?.catId).toBe('reimburse');
+      expect(sibling?.linkedAccountId ?? null).toBeNull();
+    }, { timeout: 8000 });
+    db.close();
+  }, 25_000);
+
+  it('#814: a Confirm that links money that came in brings its ticked similar rows up one by one, to be linked or skipped', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'gw-1': { date: '2020-03-01', amountCents: 1500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gw-2': { date: '2020-03-08', amountCents: 2500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gw-3': { date: '2020-03-15', amountCents: 1000, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gw-dinner': { date: '2020-02-27', amountCents: -3000, merchant: 'HARBOURDINNER', catId: 'restaurants', needsReview: 0 },
+      'gw-taxi': { date: '2020-03-05', amountCents: -5000, merchant: 'NIGHTTAXI', catId: 'restaurants', needsReview: 0 },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('PAYBACK ROBIN'), { timeout: 5000 });
+
+    fireEvent.click(screen.getByTestId('review-reimb-row'));
+    await pickInPicker('gw-dinner', 'HARBOURDINNER');
+    await screen.findByTestId('review-reimb-staged-gw-dinner');
+    fireEvent.click(await screen.findByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+
+    // the older similar row first, in the same picker, with its place in the walk
+    const first = await screen.findByTestId('reimb-walk', {}, { timeout: 10_000 });
+    expect(first.textContent).toContain('1 of 2');
+    expect(screen.getByTestId('reimb-link-anchor').textContent).toContain('€25.00');
+    fireEvent.change(screen.getByTestId('reimb-link-search'), { target: { value: 'NIGHTTAXI' } });
+    fireEvent.click((await screen.findAllByTestId(/^reimb-(pick|suggest)-gw-taxi-check$/, {}, { timeout: 5000 }))[0]);
+    fireEvent.click(screen.getByTestId('reimb-save'));
+
+    await waitFor(() => expect(screen.getByTestId('reimb-walk').textContent).toContain('2 of 2'), { timeout: 5000 });
+    expect(screen.getByTestId('reimb-link-anchor').textContent).toContain('€10.00');
+    // nothing picked for the row before rides along
+    expect((screen.getByTestId('reimb-save') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId('reimb-walk-skip'));
+
+    // the walk over, the deck moves on to the next payment
+    await waitFor(() => expect(screen.queryByTestId('screen-reimb-link')).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).not.toContain('PAYBACK ROBIN'), { timeout: 10_000 });
+    const db = new MunniDB('munni_demo');
+    const links = async (id: string) => ((await db.transactions.get(id))?.reimbursements ?? []).map(({ txId, amountCents }) => ({ txId, amountCents }));
+    expect(await links('gw-dinner')).toEqual([{ txId: 'gw-1', amountCents: 1500 }]);
+    expect(await links('gw-taxi')).toEqual([{ txId: 'gw-2', amountCents: 2500 }]);
+    for (const id of ['gw-1', 'gw-2', 'gw-3']) expect((await db.transactions.get(id))?.needsReview).toBe(0);
+    expect((await db.transactions.get('gw-3'))?.catId).toBe('reimburse');
+    db.close();
+  }, 40_000);
+
+  it('#814: going back out of the walk ends it, and the deck moves on', async () => {
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await seedRows({
+      'gb-1': { date: '2020-03-01', amountCents: 1500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gb-2': { date: '2020-03-08', amountCents: 2500, merchant: 'PAYBACK ROBIN', catId: 'uncategorized', needsReview: 1 },
+      'gb-dinner': { date: '2020-02-27', amountCents: -3000, merchant: 'HARBOURDINNER', catId: 'restaurants', needsReview: 0 },
+    });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).toContain('PAYBACK ROBIN'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('review-reimb-row'));
+    await pickInPicker('gb-dinner', 'HARBOURDINNER');
+    await screen.findByTestId('review-reimb-staged-gb-dinner');
+    fireEvent.click(await screen.findByTestId('review-bulk-toggle'));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    expect((await screen.findByTestId('reimb-walk', {}, { timeout: 10_000 })).textContent).toContain('1 of 1');
+
+    fireEvent.click(screen.getByTestId('reimb-link-back'));
+    await waitFor(() => expect(screen.queryByTestId('screen-reimb-link')).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('review-card').textContent).not.toContain('PAYBACK ROBIN'), { timeout: 10_000 });
+    const db = new MunniDB('munni_demo');
+    expect((await db.transactions.get('gb-2'))?.needsReview).toBe(0);
+    expect((await db.transactions.get('gb-dinner'))?.reimbursements?.map((link) => link.txId)).toEqual(['gb-1']);
+    db.close();
+  }, 40_000);
+});
+
+describe('a split confirmed on the review card: the pot holds what the parts say', () => {
+  it('a -100.00 payment linked to the pot, confirmed as 60.00 to the pot and 40.00 groceries, leaves the pot exactly +60.00', async () => {
+    const dbName = 'munni_f412_review';
+    indexedDB.deleteDatabase(dbName);
+    const db = new MunniDB(dbName);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('f412r'), { trackOutbox: false });
+    await repo.upsert('space', 'priv', 'priv', { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 'priv', 'chk', { name: 'Checking', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('account', 'priv', 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+    await repo.upsert('transaction', 'priv', 'rv', {
+      accountId: 'chk', date: '2026-08-01', amountCents: -10_000, currency: 'EUR', merchant: 'To the pot', catId: 'savingDeposit', needsReview: 1,
+    });
+    const tx = { id: 'rv', spaceId: 'priv', feedSpaceId: undefined, needsReview: 1 as const };
+    await writeTxTransform(repo, tx, { linkedAccountId: 'pot' });
+    expect((await shownBalance(db, 'pot'))).toBe(10_000);
+
+    // the card's draft keeps the row's counter account beside the parts, and Confirm writes both
+    await writeTxTransform(repo, tx, {
+      catId: 'savingDeposit', needsReview: 0, cats: null as never, linkedAccountId: 'pot',
+      splits: [
+        { id: 'rp1', catId: 'savingDeposit', amountCents: 6000, txType: 'saving', linkedAccountId: 'pot' },
+        { id: 'rp2', catId: 'groceries', amountCents: 4000 },
+      ],
+    });
+    const legs = (await db.transactions.toArray()).filter((row) => row.deleted === 0 && row.accountId === 'pot');
+    expect(legs.map((row) => [row.id, row.amountCents])).toEqual([[mintId(partMirrorSourceId('rv', 'rp1'), 'pot'), 6000]]);
+    expect((await shownBalance(db, 'pot'))).toBe(6000);
+    expect((await db.transactions.get('rv'))?.linkedAccountId ?? undefined).toBeUndefined();
+    db.close();
+  });
 });

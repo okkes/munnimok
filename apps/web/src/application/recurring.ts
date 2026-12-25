@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { localDate } from '@/domain/periods';
 import { useData } from '@/app/data';
 import { appendNotification, notificationTitle } from './notifications';
 import { spaceNotifyOn } from './spaceNotifications';
@@ -8,7 +9,7 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import { debtsMissingRate } from './debts';
 import { merchantKey } from '@/domain/merchantKey';
-import { addDays, canBeRecurringCost, cycleKeyOf, nextDueDate, recurringAmountMatches } from '@/domain/recurring';
+import { addDays, canBeRecurringCost, cycleKeyOf, nextDueDate, recurringAmountMatches, recurringCurrency } from '@/domain/recurring';
 import { recurringDismissId } from '@/domain/feedIds';
 import { logActivity, logRowActivity } from './activity';
 import { txTitle } from '@/lib/text';
@@ -73,16 +74,27 @@ export async function realignRecurringCategories(store: StorageBackend, repo: Re
   const byId = new Map(recs.map((r) => [r.id, r]));
   let touched = 0;
   for (const space of (await store.allRows('space')).filter((s) => s.deleted === 0)) {
-    for (const tx of await visibleTransactions(store, space.id)) {
-      const rec = tx.recurringId ? byId.get(tx.recurringId) : undefined;
-      if (!rec?.catId || tx.deleted !== 0 || tx.splits?.length || tx.cats?.length) continue;
-      if (tx.catId === rec.catId || tx.catId === 'reimbursed' || tx.catId === 'expenseReimburse') continue;
-      // an automatic heal never takes a row out of the review
-      await writeTxTransform(repo, tx, { catId: rec.catId });
-      touched++;
+    const refiled = await realignSpace(store, repo, space.id, byId);
+    for (const [rec, n] of refiled) {
+      // the category may have been the person's own pick: the list says where it changed, once a day per cost
+      await appendNotification(store, 'recurringRefiled', { spaceId: space.id, name: rec.name, n: String(n) }, `${space.id}:${rec.id}:${localToday()}`);
+      touched += n;
     }
   }
   return touched;
+}
+
+async function realignSpace(store: StorageBackend, repo: Repo, spaceId: string, byId: ReadonlyMap<string, RecurringRow>): Promise<Map<RecurringRow, number>> {
+  const refiled = new Map<RecurringRow, number>();
+  for (const tx of await visibleTransactions(store, spaceId)) {
+    const rec = tx.recurringId ? byId.get(tx.recurringId) : undefined;
+    if (!rec?.catId || tx.deleted !== 0 || tx.splits?.length || tx.cats?.length) continue;
+    if (tx.catId === rec.catId || tx.catId === 'reimbursed' || tx.catId === 'expenseReimburse') continue;
+    // an automatic heal never takes a row out of the review
+    await writeTxTransform(repo, tx, { catId: rec.catId });
+    refiled.set(rec, (refiled.get(rec) ?? 0) + 1);
+  }
+  return refiled;
 }
 
 /** every boot (#649): money that came in lets go of the recurring cost it was linked to — the review offered one for a
@@ -137,26 +149,32 @@ export function useRecurringOps(): RecurringOps {
     dismissSuggestion: (key) =>
       repo.upsert('recurringDismiss', spaceId, recurringDismissId(spaceId, key), { merchantKey: key }),
     linkTx: async (tx, recurringId) => {
-      if (recurringId && !canBeRecurringCost(tx.amountCents)) return;
-      // the recurring OWNS the category: linking re-files, unless filed as expected reimbursement or reimbursed
-      const rec = recurringId ? await store.get('recurring', recurringId) : undefined;
-      const refile =
-        rec?.catId && tx.catId !== rec.catId && tx.catId !== 'reimbursed' && tx.catId !== 'expenseReimburse'
-          ? { catId: rec.catId }
-          : {};
-      // #784: a payment the person puts under a recurring cost is reviewed by that, whatever its category was; the
-      // automatic linker never writes the flag
-      const reviewed = recurringId ? { needsReview: 0 as const } : {};
-      // #274: the recurring's counterparty rides to its rows; for a manual counter the choke mints the leg here
-      const counter =
-        rec?.linkedAccountId && tx.linkedAccountId !== rec.linkedAccountId
-          ? { linkedAccountId: rec.linkedAccountId }
-          : {};
-      await writeTxTransform(repo, tx, { recurringId, ...refile, ...reviewed, ...counter });
-      void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
+      if (await writeRecurringLink(repo, tx, recurringId)) void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
     },
     reconcile: () => reconcileRecurringLinks(store, repo, spaceId),
   };
+}
+
+/** the writes of putting a payment under a recurring cost ('' takes it out); reads through the Repo it is handed, so a
+ *  caller may run several in one set. False: income is never a recurring cost, nothing was written */
+export async function writeRecurringLink(repo: Repo, tx: SpaceTx, recurringId: string): Promise<boolean> {
+  if (recurringId && !canBeRecurringCost(tx.amountCents)) return false;
+  // the recurring OWNS the category: linking re-files, unless filed as expected reimbursement or reimbursed
+  const rec = recurringId ? await repo.store.get('recurring', recurringId) : undefined;
+  const refile =
+    rec?.catId && tx.catId !== rec.catId && tx.catId !== 'reimbursed' && tx.catId !== 'expenseReimburse'
+      ? { catId: rec.catId }
+      : {};
+  // #784: a payment the person puts under a recurring cost is reviewed by that, whatever its category was; the
+  // automatic linker never writes the flag
+  const reviewed = recurringId ? { needsReview: 0 as const } : {};
+  // #274: the recurring's counterparty rides to its rows; for a manual counter the choke mints the leg here
+  const counter =
+    rec?.linkedAccountId && tx.linkedAccountId !== rec.linkedAccountId
+      ? { linkedAccountId: rec.linkedAccountId }
+      : {};
+  await writeTxTransform(repo, tx, { recurringId, ...refile, ...reviewed, ...counter });
+  return true;
 }
 
 const reconcilableRow = (tx: SpaceTx): boolean =>
@@ -183,7 +201,8 @@ const adoptionPatch = (rec: RecurringRow, tx: SpaceTx): { catId?: string; linked
   ...(rec.linkedAccountId && tx.linkedAccountId !== rec.linkedAccountId ? { linkedAccountId: rec.linkedAccountId } : {}),
 });
 
-/** same normalized merchant, amount within 25% of the estimate, at most one transaction per billing cycle; idempotent */
+/** same normalized merchant, amount within 25% of the estimate in the cost's own currency, at most one transaction per
+ *  billing cycle; idempotent */
 export async function reconcileRecurringLinks(store: StorageBackend, repo: Repo, spaceId: string): Promise<number> {
   if (!repo.canWrite(spaceId)) return 0; // #505: the linker of a space this identity only reads runs on its writers' devices
   const recs = (await store.bySpace('recurring', spaceId)).filter(
@@ -192,6 +211,7 @@ export async function reconcileRecurringLinks(store: StorageBackend, repo: Repo,
   if (recs.length === 0) return 0;
 
   const txs = await visibleTransactions(store, spaceId);
+  const spaceCurrency = (await store.get('space', spaceId))?.currency ?? 'EUR';
   // #346: one merchant may carry SEVERAL recurrings (amount tiers) —
   // the amount match below picks the right one
   const byKey = new Map<string, RecurringRow[]>();
@@ -209,7 +229,9 @@ export async function reconcileRecurringLinks(store: StorageBackend, repo: Repo,
     // #126 r7: a split container never takes a row-level recurring link —
     // its parts carry their own (linked by hand from the part surfaces)
     if ((tx.splits ?? []).filter((s) => s.catId !== 'reimbursed').length > 1) continue;
-    const rec = (byKey.get(merchantKey(tx.merchant)) ?? []).find((r) => recurringAmountMatches(r, tx.amountCents));
+    const rec = (byKey.get(merchantKey(tx.merchant)) ?? []).find((r) =>
+      recurringAmountMatches({ amountCents: r.amountCents, currency: recurringCurrency(r, spaceCurrency) }, tx, null),
+    );
     if (!rec) continue;
     const cycle = cycleKeyOf(rec, tx.date);
     const cycles = linkedCycles.get(rec.id) ?? new Set();
@@ -236,7 +258,7 @@ async function remindDueRecurrings(store: StorageBackend, registration: ServiceW
     const key = `recNotified_${rec.id}_${next}`;
     if (await store.metaGet(key)) continue;
     await store.metaPut(key, Date.now());
-    const date = new Date(next).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+    const date = localDate(next).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
     // #551: the row and the notification say which space, and open its recurring costs
     await appendNotification(store, 'recurringDue', { name: rec.name, date, spaceId: rec.spaceId }, key);
     // #549: the OS outlet only where that space's notifications are on

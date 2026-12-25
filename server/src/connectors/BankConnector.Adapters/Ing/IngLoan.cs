@@ -18,8 +18,6 @@ internal static class IngLoan
 
     private const string InstalmentSubType = "PL";
 
-    private static readonly TimeZoneInfo Dutch = TimeZoneInfo.FindSystemTimeZoneById("Europe/Amsterdam");
-
     public static IngLoanLinks Links(JsonElement agreement) =>
         new(
             IngAccounts.Link(agreement, TermsRelation),
@@ -80,16 +78,19 @@ internal static class IngLoan
 
     private static Money? Amount(JsonElement stated, string currency)
     {
-        var minor = Minor(stated.Child("value"));
+        var code = stated.Text("currency")?.ToUpperInvariant() ?? currency;
+        var minor = Minor(stated.Child("value"), code);
 
-        return minor == 0 ? null : new Money(Math.Abs(minor), stated.Text("currency")?.ToUpperInvariant() ?? currency);
+        return minor == 0 ? null : new Money(Math.Abs(minor), code);
     }
 
-    private static long Minor(JsonElement value)
+    private static long Minor(JsonElement value, string currency)
     {
-        if (value.Decimal() is { } number) return MoneyParser.ToMinor(number, MoneyUnit.MajorDecimal);
+        if (value.Decimal() is { } number) return MoneyParser.ToMinor(number, MoneyUnit.MajorDecimal, currency);
 
-        return value.Text() is { } text ? MoneyParser.ToMinor(text, MoneyUnit.MajorString, "loan amount") : 0;
+        return value.Text() is { } text
+            ? MoneyParser.ToMinor(text, MoneyUnit.MajorString, "loan amount", MoneyFormat.Machine, currency: currency)
+            : 0;
     }
 
     private static DateOnly? Day(string? stated)
@@ -98,7 +99,7 @@ internal static class IngLoan
 
         // a moment is read on the Dutch calendar: midnight there is still the day before in UTC
         return DateTimeOffset.TryParse(stated, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment)
-            ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, Dutch).DateTime)
+            ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, DutchClock.Zone).DateTime)
             : null;
     }
 }

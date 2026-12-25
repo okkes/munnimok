@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { config, publicOrigin } from '@/app/config';
 import { openPartyPage } from './redirect';
 
@@ -63,5 +63,26 @@ describe('openPartyPage — a party that comes back to the app’s own return pa
 
     expect(await openPartyPage('https://party.example/login', 'appie://login-exit*')).toBe('appie://login-exit?token=t');
     expect(started[0].callbackScheme).toBe('appie');
+  });
+
+  it('opens only a web page: any other kind of address is left unopened, in the shell and in the browser', async () => {
+    const opened: string[] = [];
+    const started: Started[] = [];
+    shell('ios', {
+      AuthSession: { start: async (options: Started) => (started.push(options), { url: 'appie://x' }) },
+      Browser: { open: async ({ url }: { url: string }) => void opened.push(url) },
+    });
+    for (const url of ['javascript:void(0)', 'data:text/html,hi', 'file:///etc/hosts', 'not a url']) {
+      expect(await openPartyPage(url, `${publicOrigin()}/gc-callback*`)).toBeNull();
+      expect(await openPartyPage(url, 'appie://login-exit*')).toBeNull();
+    }
+    expect(opened).toEqual([]);
+    expect(started).toEqual([]);
+
+    delete (globalThis as { Capacitor?: unknown }).Capacitor;
+    const windowOpen = vi.spyOn(globalThis, 'open').mockImplementation(() => null);
+    expect(await openPartyPage('javascript:void(0)', 'https://elsewhere.example/back*')).toBeNull();
+    expect(windowOpen).not.toHaveBeenCalled();
+    windowOpen.mockRestore();
   });
 });

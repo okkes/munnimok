@@ -2,7 +2,9 @@ import { serverSplits } from '@/application/splitsApi';
 import type { SplitDetail } from '@/application/splitsApi';
 
 export interface SettlementCandidate {
+  /** minor units of `currency`, the split's own */
   cents: number;
+  currency: string;
   splitId: string;
   splitName: string;
   fromName: string | null;
@@ -20,11 +22,19 @@ export async function fetchSettlementCandidates(): Promise<SettlementCandidate[]
   return candidates;
 }
 
+/** The split payment that money coming in looks like: the same figure in the same currency (SP5). */
+export const settlementFor = (
+  candidates: readonly SettlementCandidate[],
+  tx: Readonly<{ amountCents: number; currency: string }>,
+): SettlementCandidate | undefined =>
+  tx.amountCents > 0 ? candidates.find((candidate) => candidate.currency === tx.currency && candidate.cents === tx.amountCents) : undefined;
+
 function comingMyWay(detail: SplitDetail): SettlementCandidate[] {
   const me = detail.members.find((member) => member.isMe)?.userId;
   if (!me) return [];
   const from = (userId: string, cents: number): SettlementCandidate => ({
     cents,
+    currency: detail.split.currency,
     splitId: detail.split.id,
     splitName: detail.split.name,
     fromName: detail.members.find((member) => member.userId === userId)?.displayName ?? null,

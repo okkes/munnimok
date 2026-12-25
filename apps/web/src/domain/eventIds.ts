@@ -1,4 +1,5 @@
 import { v5 as uuidv5 } from 'uuid';
+import { legacyHundredths } from './currency';
 import { IMPORT_NS } from './feedIds';
 
 // the server's EventScopes names every one of these the same way: a device and the server writing the same row land on
@@ -19,7 +20,7 @@ export const isScopeShaped = (spaceId: string): boolean => spaceId.startsWith(EV
 /** the row in a scope that puts the event in a space */
 export const eventSpaceId = (eventId: string, spaceId: string): string => uuidv5(`eventSpace:${eventId}:${spaceId}`, IMPORT_NS);
 
-/** a space's claim of one unit of a payment; `key` = absolute cents "#" index among the payment's units of that amount */
+/** a space's claim of one unit of a payment; `key` = its `unitKey` */
 export const eventTxId = (eventId: string, txId: string, key: string, spaceId: string): string =>
   uuidv5(`eventTx:${eventId}:${txId}:${key}:${spaceId}`, IMPORT_NS);
 
@@ -29,5 +30,9 @@ export const eventFileId = (claimId: string, slot: string): string => uuidv5(`ev
 /** the bond between an event and a Splitser event */
 export const eventSplitId = (eventId: string, splitId: string): string => uuidv5(`eventSplit:${eventId}:${splitId}`, IMPORT_NS);
 
-/** an unsplit payment's one unit; a split payment's units are its parts, numbered among the parts of equal amount */
-export const unitKey = (absCents: number, index: number): string => `${absCents}#${index}`;
+/** what a unit's key counts by: hundredths of the major unit in every currency, the scale the first keys were made in,
+ *  so a claim keeps its key and its id however its currency's amounts are stored */
+export const unitKeyCents = (absMinor: number, currency: string | null | undefined): number => legacyHundredths(absMinor, currency);
+
+/** an unsplit payment's one unit; a split payment's units are its parts, numbered among the parts of equal key cents */
+export const unitKey = (keyCents: number, index: number): string => `${keyCents}#${index}`;
