@@ -151,6 +151,37 @@ describe('sheetHistory', () => {
     expect(at(history).index).toBe(2);
   });
 
+  it('gives a sheet that comes up while a refused back is answered an entry of its own', async () => {
+    const { history, personBack, written } = personHistory(['/before', '/page']);
+    const form = { requests: 0, ask: null as ReturnType<typeof openSheet> | null, closed: () => {} };
+    form.closed = sheetHistory(history).opened(() => {
+      form.requests++;
+      // the form's "discard?" ask comes up in the moment its close is refused
+      form.ask = openSheet(history);
+      return false;
+    });
+    await settled();
+    personBack();
+    await settled();
+    expect(written()).toBe(4);
+    // "Keep editing": the ask goes, and the form is on its own entry again
+    form.ask?.closed();
+    await settled();
+    expect(at(history)).toEqual({ href: '/page', index: 2 });
+    personBack();
+    await settled();
+    expect(form.requests).toBe(2);
+    // "Discard": the ask and the form go together, onto the page's entry
+    form.ask?.closed();
+    form.closed();
+    await settled();
+    expect(at(history)).toEqual({ href: '/page', index: 1 });
+    expect(written()).toBe(4);
+    personBack();
+    await settled();
+    expect(at(history)).toEqual({ href: '/before', index: 0 });
+  });
+
   it('never steps off a page that was opened from inside a sheet, and passes the left-over entry in both directions', async () => {
     const { history, personBack, personForward } = personHistory(['/before', '/page']);
     const sheet = openSheet(history);
@@ -193,6 +224,22 @@ describe('sheetHistory', () => {
     personBack();
     await settled();
     expect(at(history)).toEqual({ href: '/before', index: 0 });
+  });
+
+  it('comes back off a sheet entry kept over a reload when forward leads onto it, and gives the next sheet its entry', async () => {
+    const { history, personForward, personBack } = personHistory(['/before', '/page', '/page']);
+    history.replace('/page', { munniSheet: { run: 'earlier', frame: 1, depth: 1 } });
+    sheetHistory(history);
+    await settled();
+    personForward();
+    await settled();
+    expect(at(history)).toEqual({ href: '/page', index: 1 });
+    const sheet = openSheet(history);
+    await settled();
+    expect(at(history)).toEqual({ href: '/page', index: 2 });
+    personBack();
+    await settled();
+    expect(sheet.requests).toBe(1);
   });
 
   it('lets a page that keeps a sheet open come back onto that sheet entry without closing it', async () => {

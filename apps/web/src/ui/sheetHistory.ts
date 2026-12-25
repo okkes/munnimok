@@ -83,7 +83,10 @@ class Tracker implements SheetHistory {
       if (!this.carried(-1, opts)) rawBack(opts);
     };
     history.subscribe(({ action }) => this.arrived(action.type));
-    if (this.spot().kind === 'leftOver') this.passOver(-1, this.lastIndex);
+    if (this.spot().kind !== 'leftOver') return;
+    // a step forward off the last entry never arrives, so an entry a reload was made on counts as the last one
+    this.maxIndex = this.lastIndex;
+    this.passOver(-1, this.lastIndex);
   }
 
   opened(close: () => boolean): () => void {
@@ -160,6 +163,8 @@ class Tracker implements SheetHistory {
   }
 
   private pushSlot(depth: number): void {
+    // the router's history writes a push with the tick's end and makes ONE entry of two made before that
+    this.history.flush();
     const { href, state } = this.history.location;
     const mark: Mark = { run: this.run, frame: this.frame, depth };
     this.pushing = true;
@@ -168,6 +173,7 @@ class Tracker implements SheetHistory {
     } finally {
       this.pushing = false;
     }
+    this.history.flush();
     this.lastIndex = this.index();
     this.maxIndex = this.lastIndex;
   }
