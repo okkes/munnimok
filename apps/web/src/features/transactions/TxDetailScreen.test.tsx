@@ -3193,7 +3193,7 @@ describe('detail sections customize (user request)', () => {
     db.close();
   }, 30_000);
 
-  it('#237: Remove on the unpair question tombstones the generated leg and refunds its balance', async () => {
+  it('#237: Remove on the unpair question tombstones the generated leg and refunds its balance; the leg can be made again', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
     const db = new MunniDB('munni_demo');
@@ -3235,8 +3235,17 @@ describe('detail sections customize (user request)', () => {
       expect(src?.linkedAccountId).toBe('demo_save');
       expect(src?.catId).toBe('savingDeposit');
     }, { timeout: 5000 });
+
+    // the payment still names the pot, so the screen offers its entry again
+    fireEvent.click(await screen.findByTestId('tx-detail-create-counter'));
+    await waitFor(async () => {
+      const again = await db.transactions.get(mirrorId);
+      expect(again).toMatchObject({ deleted: 0, accountId: 'demo_save', amountCents: 6100 });
+      expect((await db.transactions.get(outId))?.transferPeerId).toBe(mirrorId);
+      expect((await shownBalance(db, 'demo_save'))).toBe(potBefore + 6100);
+    }, { timeout: 5000 });
     db.close();
-  }, 20_000);
+  }, 25_000);
 
   it('#775: a loan payment that came back in full says the loan still counts it, and takes it off in one tap', async () => {
     renderApp('/home');

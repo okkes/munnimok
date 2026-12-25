@@ -65,6 +65,17 @@ describe('mirror mint lifecycle (typed-splits v2)', () => {
     expect((await shownBalance(db, 'loan'))).toBe(-40_000);
   });
 
+  it('an entry that was taken away is made again when asked: a pointer cleared to nothing is a free side', async () => {
+    await (await planMirrorChange(store, sourceTx(), undefined, 'pot', undefined, undefined)).execute(repo);
+    await repo.remove('transaction', 'priv', mintId('src', 'pot'));
+    expect(await shownBalance(db, 'pot')).toBe(0);
+
+    // what the unlink leaves on the payment: the account still named, the pointer written as nothing
+    expect(await mintMirrorForExistingLink(store, repo, sourceTx(), 'pot', null as never)).toBe(mintId('src', 'pot'));
+    expect(await db.transactions.get(mintId('src', 'pot'))).toMatchObject({ deleted: 0, accountId: 'pot', amountCents: 10_000 });
+    expect(await shownBalance(db, 'pot')).toBe(10_000);
+  });
+
   it('#815: a payment that names a hand-kept account outside its space gets no row there; a row an earlier build made there is still taken away', async () => {
     await repo.upsert('space', 'other', 'other', { name: 'O', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
     await repo.upsert('account', 'other', 'far', { name: 'Far', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });

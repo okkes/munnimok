@@ -238,8 +238,9 @@ export async function planMirrorChange(
     if (resize) steps.push(resize);
   }
 
-  // a peer somebody picked, or the bank's own, keeps its place: only a free side or OUR mint takes a new leg
-  const freeForMint = currentPeerId === undefined || !!ours || sourceFields.transferPeerId === null;
+  // a peer somebody picked, or the bank's own, keeps its place: only a free side or OUR mint takes a new leg.
+  // A pointer that was cleared is stored as null, and that side is as free as one that never named a row
+  const freeForMint = !currentPeerId || !!ours || sourceFields.transferPeerId === null;
   if (nextLinkedId && nextLinkedId !== prevLinkedId && !incomingPeer && freeForMint) {
     const mint = await planMintStep(store, source, nextLinkedId);
     if (mint) {
