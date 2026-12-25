@@ -1,5 +1,5 @@
 import { config } from '@/app/config';
-import { apiFetch } from '@/lib/api';
+import { apiCapabilitiesKnown, apiFetch, getApiCapabilities } from '@/lib/api';
 import { isNativeApp } from '@/lib/platform';
 import type { DeviceClass } from './manifestForm';
 import type {
@@ -57,7 +57,20 @@ function envelopeOf(status: number, body: unknown, retryAfter: string | null): E
   return { code, retriable: false, userAction: 'none', messageKey: `connect.error.${code}` };
 }
 
+// a server without the relay answers each of its addresses "not found": its /health says so once, and this page asks
+// none of them again. Undefined until a /health answer was read
+let relayOff: boolean | undefined;
+
+async function refuseWithoutRelay(): Promise<void> {
+  if (relayOff === undefined) {
+    const said = await getApiCapabilities();
+    if (apiCapabilitiesKnown()) relayOff = said.connectors === false;
+  }
+  if (relayOff) throw new ConnectorError(404, envelopeOf(404, null, null));
+}
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<{ status: number; body: T }> {
+  await refuseWithoutRelay();
   const headers = new Headers(init.headers);
   headers.set('X-Device-Class', deviceClass());
   // a party that cannot be reached answers 503 by design — the choke
@@ -111,6 +124,7 @@ export const connectorApi = {
   },
 
   async catalogue(etag: string | null): Promise<{ catalogue: Catalogue; etag: string | null } | null> {
+    await refuseWithoutRelay();
     const headers = new Headers({ 'X-Device-Class': deviceClass() });
     if (etag) headers.set('If-None-Match', etag);
     const response = await apiFetch(`${BASE}/providers`, { headers }, { expectStatuses: [503] });

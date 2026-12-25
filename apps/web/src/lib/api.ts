@@ -150,6 +150,8 @@ export interface ApiCapabilities {
   receiptAiCatalog?: string;
   /** sign-up is closed: accounts come from invitation links (Logto's magic link, /invite) */
   inviteOnly?: boolean;
+  /** the connector relay is mapped; false: every `/connectors` address answers "not found" */
+  connectors?: boolean;
 }
 
 let capabilities: ApiCapabilities | null = null;
