@@ -1,5 +1,5 @@
 /** Balance line: record solid, expectation dashed after Today; below zero it turns red (#501) and the wash fills to zero. */
-import { useId, useState } from 'react';
+import { useCallback, useId, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { monotonePath, monotonePointAt } from './monotone';
 import type { ChartPt } from './monotone';
@@ -24,6 +24,7 @@ export interface AreaLabel {
   text: string;
 }
 
+/** the width the chart draws at until its box is measured */
 const WIDTH = 320;
 const PAD = 8;
 /** the plot's ceiling: room for the Today word and the income labels */
@@ -40,10 +41,42 @@ const fix = (v: number) => v.toFixed(1);
 const suffixed = (testId: string | undefined, suffix: string): string | undefined => (testId ? `${testId}-${suffix}` : undefined);
 
 /** edge labels anchor inward so they never clip the viewBox */
-function edgeAnchor(x: number): 'start' | 'middle' | 'end' {
+function edgeAnchor(x: number, width: number): 'start' | 'middle' | 'end' {
   if (x < 24) return 'start';
-  if (x > WIDTH - 24) return 'end';
+  if (x > width - 24) return 'end';
   return 'middle';
+}
+
+// a viewBox scales its text with the window (huge, overlapping labels on a desktop): the chart draws at its own width
+function useDrawWidth(): [(node: HTMLDivElement | null) => (() => void) | undefined, number] {
+  const [width, setWidth] = useState(WIDTH);
+  const ref = useCallback((node: HTMLDivElement | null) => {
+    if (!node || typeof ResizeObserver !== 'function') return undefined;
+    const observer = new ResizeObserver(([entry]) => {
+      const measured = Math.round(entry.contentRect.width);
+      if (measured > 0) setWidth(measured);
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+/** a label's rough width at 8.5px: enough to keep two words from printing on top of each other */
+const labelWidth = (text: string): number => text.length * 5 + 6;
+
+/** the axis words that fit side by side, first come first kept */
+export function thinnedLabels(labels: readonly AreaLabel[], x: (date: string) => number): AreaLabel[] {
+  const kept: AreaLabel[] = [];
+  let lastEnd = Number.NEGATIVE_INFINITY;
+  for (const label of labels) {
+    const half = labelWidth(label.text) / 2;
+    const at = x(label.date);
+    if (at - half < lastEnd) continue;
+    kept.push(label);
+    lastEnd = at + half;
+  }
+  return kept;
 }
 
 function zeroPaint(split: number, color: string, gradientId: string): string {
@@ -67,12 +100,13 @@ function ScrubLayer({
   sx,
   sy,
   height,
+  width,
   color,
   dateText,
   valueText,
   testId,
-}: Readonly<{ sx: number; sy: number; height: number; color: string; dateText: string; valueText: string; testId?: string }>) {
-  const tipX = Math.min(Math.max(0, sx - TIP_W / 2), WIDTH - TIP_W);
+}: Readonly<{ sx: number; sy: number; height: number; width: number; color: string; dateText: string; valueText: string; testId?: string }>) {
+  const tipX = Math.min(Math.max(0, sx - TIP_W / 2), width - TIP_W);
   const above = sy - TIP_H - 10;
   const tipY = above < 0 ? sy + 12 : above;
   return (
@@ -115,6 +149,7 @@ function Markers({
   x,
   y,
   colorOf,
+  width,
   testId,
 }: Readonly<{
   markers: readonly AreaLabel[];
@@ -122,6 +157,7 @@ function Markers({
   x: (date: string) => number;
   y: (cents: number) => number;
   colorOf: (cents: number) => string;
+  width: number;
   testId?: string;
 }>) {
   const labelled = labelledMarkers(markers, points, x);
@@ -135,7 +171,7 @@ function Markers({
           <g key={marker.date} data-testid={suffixed(testId, `marker-${i}`)}>
             <circle cx={mx} cy={y(point.cents)} r={2.5} fill={colorOf(point.cents)} />
             {labelled.has(marker.date) && (
-              <text x={mx} y={Math.max(y(point.cents) - 7, 10)} textAnchor={edgeAnchor(mx)} fontSize={8.5} fill="var(--m-ink-3)">
+              <text x={mx} y={Math.max(y(point.cents) - 7, 10)} textAnchor={edgeAnchor(mx, width)} fontSize={8.5} fill="var(--m-ink-3)">
                 {marker.text}
               </text>
             )}
@@ -181,6 +217,7 @@ export function AreaLine({
   testId?: string;
 }>) {
   const color = useUserInk()(picked);
+  const [boxRef, width] = useDrawWidth();
   const [scrub, setScrub] = useState<number | null>(null);
   // a landing finger glides the bead in from Today (#500); a drag follows directly
   const [dragging, setDragging] = useState(false);
@@ -205,7 +242,7 @@ export function AreaLine({
   const gesture = useScrubPointer({ indexAt: (fraction) => nearestTo(Math.round(fraction * totalDays)), pick, scrubbing: scrub !== null });
   if (n === 0) return null;
   const lastActual = points[n - 1];
-  const x = (date: string) => (dayDiff(first, date) / totalDays) * WIDTH;
+  const x = (date: string) => (dayDiff(first, date) / totalDays) * width;
   const values = all.map((point) => point.cents);
   const min = Math.min(...values);
   const max = Math.max(...values);
@@ -242,10 +279,10 @@ export function AreaLine({
   const sliderPoint = all[scrub ?? n - 1];
 
   return (
-    <div>
+    <div ref={boxRef}>
       <svg
         ref={gesture.ref}
-        viewBox={`0 0 ${WIDTH} ${height + labelZone}`}
+        viewBox={`0 0 ${width} ${height + labelZone}`}
         className="w-full outline-none"
         tabIndex={0}
         aria-label={ariaLabel}
@@ -263,7 +300,7 @@ export function AreaLine({
           </defs>
         )}
         {crossesZero && (
-          <line x1={0} x2={WIDTH} y1={zeroY} y2={zeroY} stroke="var(--m-ink-4)" strokeWidth={0.75} strokeDasharray="2 3" data-testid={suffixed(testId, 'zero')} />
+          <line x1={0} x2={width} y1={zeroY} y2={zeroY} stroke="var(--m-ink-4)" strokeWidth={0.75} strokeDasharray="2 3" data-testid={suffixed(testId, 'zero')} />
         )}
         {areaPath && <path d={areaPath} fill={paint} fillOpacity={0.12} stroke="none" data-testid={suffixed(testId, 'area')} />}
         {linePath && (
@@ -282,13 +319,13 @@ export function AreaLine({
           />
         )}
         <line x1={todayX} x2={todayX} y1={TOP - 4} y2={height} stroke="var(--m-line)" strokeWidth={1} strokeDasharray="2 3" data-testid={suffixed(testId, 'today')} />
-        <text x={todayX} y={10} textAnchor={edgeAnchor(todayX)} fontSize={8.5} fill="var(--m-ink-4)">
+        <text x={todayX} y={10} textAnchor={edgeAnchor(todayX, width)} fontSize={8.5} fill="var(--m-ink-4)">
           {todayLabel}
         </text>
         <circle cx={todayX} cy={y(lastActual.cents)} r={3.5} fill={colorOf(lastActual.cents)} data-testid={suffixed(testId, 'now')} />
-        <Markers markers={markers} points={points} x={x} y={y} colorOf={colorOf} testId={testId} />
-        {labels.map((label) => (
-          <text key={label.date} x={x(label.date)} y={height + labelZone - 4} textAnchor={edgeAnchor(x(label.date))} fontSize={8.5} fill="var(--m-ink-4)">
+        <Markers markers={markers} points={points} x={x} y={y} colorOf={colorOf} width={width} testId={testId} />
+        {thinnedLabels(labels, x).map((label) => (
+          <text key={label.date} x={x(label.date)} y={height + labelZone - 4} textAnchor={edgeAnchor(x(label.date), width)} fontSize={8.5} fill="var(--m-ink-4)">
             {label.text}
           </text>
         ))}
@@ -297,6 +334,7 @@ export function AreaLine({
             sx={bead.x}
             sy={bead.y}
             height={height}
+            width={width}
             color={bead.y > zeroY ? NEGATIVE : color}
             dateText={dayText(scrubbed)}
             valueText={formatValue(scrubbed.cents)}

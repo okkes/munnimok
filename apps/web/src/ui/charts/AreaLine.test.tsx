@@ -196,4 +196,13 @@ describe('AreaLine (user 2026-10-08: the filled balance line)', () => {
     const { container } = render(<AreaLine testId="none" points={[]} todayLabel="Today" projectedLabel="expected" formatValue={String} formatDate={String} />);
     expect(container.querySelector('svg')).toBeNull();
   });
+
+  it('axis words that would print on top of each other are thinned out, the first kept', () => {
+    // five days across the chart's 320 units leave 80 a word: these need more
+    const days = points.map((point) => ({ date: point.date, text: `${point.date} closing balance` }));
+    render(<AreaLine testId="thin" points={points} labels={days} todayLabel="Today" projectedLabel="expected" formatValue={String} formatDate={String} />);
+    const words = [...screen.getByTestId('thin').querySelectorAll('text')].map((node) => node.textContent);
+    expect(words).toContain('2026-06-01 closing balance');
+    expect(words.filter((word) => word?.endsWith('closing balance')).length).toBeLessThan(days.length);
+  });
 });
