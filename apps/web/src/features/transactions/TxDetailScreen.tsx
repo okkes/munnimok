@@ -1419,41 +1419,43 @@ function PartDetailBody({
           {t('reimb.link')}
         </button>
       </div>
-      <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="tx-part-reimbs">
-        {/* links only: the netted headline and the facts card's original amount carry the money story (#231) */}
-        {/* reimbursement rows go STRAIGHT to the linked transaction, parts too (#237) */}
-        {partLinks.map((linkRow) => (
-          <button
-            key={`${linkRow.txId}-${linkRow.partId}`}
-            data-testid={`tx-part-reimb-${linkRow.txId}`}
-            onClick={() => open(linkRow.txId)}
-            className="m-tap flex w-full items-center gap-3 border-x-0 border-t-0 border-b border-line-2 bg-transparent px-4 py-2.5 text-left text-[13px] last:border-0"
-          >
-            <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-ink">{rowTitleOf(linkRow.txId)}</span>
-              <span className="block text-[11px] text-ink-4">{rowDayOf(linkRow.txId)}</span>
-            </span>
-            <span className="m-num text-ink-2">{fmtCents(linkRow.amountCents, tx.currency, lang)}</span>
-          </button>
-        ))}
-        {givenLinks.map((given) => (
-          <button
-            key={`out-${given.rowId}`}
-            data-testid={`tx-part-given-${given.rowId}`}
-            onClick={() => open(given.rowId)}
-            className="m-tap flex w-full items-center gap-3 border-x-0 border-t-0 border-b border-line-2 bg-transparent px-4 py-2.5 text-left text-[13px] last:border-0"
-          >
-            <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
-            <span className="min-w-0 flex-1">
-              <span className="block truncate text-ink">{rowTitleOf(given.rowId)}</span>
-              <span className="block text-[11px] text-ink-4">{rowDayOf(given.rowId)}</span>
-            </span>
-            <span className="m-num text-ink-2">{fmtCents(-given.amountCents, tx.currency, lang, { sign: true })}</span>
-          </button>
-        ))}
-        {partLinks.length === 0 && givenLinks.length === 0 && <div className="px-4 py-3" />}
-      </div>
+      {/* nothing to list: the heading's link action stands alone, no empty card under it */}
+      {(partLinks.length > 0 || givenLinks.length > 0) && (
+        <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="tx-part-reimbs">
+          {/* links only: the netted headline and the facts card's original amount carry the money story (#231) */}
+          {/* reimbursement rows go STRAIGHT to the linked transaction, parts too (#237) */}
+          {partLinks.map((linkRow) => (
+            <button
+              key={`${linkRow.txId}-${linkRow.partId}`}
+              data-testid={`tx-part-reimb-${linkRow.txId}`}
+              onClick={() => open(linkRow.txId)}
+              className="m-tap flex w-full items-center gap-3 border-x-0 border-t-0 border-b border-line-2 bg-transparent px-4 py-2.5 text-left text-[13px] last:border-0"
+            >
+              <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-ink">{rowTitleOf(linkRow.txId)}</span>
+                <span className="block text-[11px] text-ink-4">{rowDayOf(linkRow.txId)}</span>
+              </span>
+              <span className="m-num text-ink-2">{fmtCents(linkRow.amountCents, tx.currency, lang)}</span>
+            </button>
+          ))}
+          {givenLinks.map((given) => (
+            <button
+              key={`out-${given.rowId}`}
+              data-testid={`tx-part-given-${given.rowId}`}
+              onClick={() => open(given.rowId)}
+              className="m-tap flex w-full items-center gap-3 border-x-0 border-t-0 border-b border-line-2 bg-transparent px-4 py-2.5 text-left text-[13px] last:border-0"
+            >
+              <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-ink">{rowTitleOf(given.rowId)}</span>
+                <span className="block text-[11px] text-ink-4">{rowDayOf(given.rowId)}</span>
+              </span>
+              <span className="m-num text-ink-2">{fmtCents(-given.amountCents, tx.currency, lang, { sign: true })}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* a receipt is linked to the payment, never to a part: every part shows the one receipt, its lines file no part */}
       <ReceiptSection tx={tx} />

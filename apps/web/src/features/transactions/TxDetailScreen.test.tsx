@@ -2708,6 +2708,9 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     expect(screen.getByTestId('tx-part-siblings').textContent).toContain('Telecom');
     fireEvent.click(screen.getByTestId('tx-part-sibling-0'));
     await waitFor(() => expect(screen.getByTestId('tx-part-amount').textContent).toContain('40.00'));
+    // a part nothing pays back keeps the link action and draws no empty card under it
+    expect(screen.getByTestId('tx-part-reimb-link')).toBeTruthy();
+    expect(screen.queryByTestId('tx-part-reimbs')).toBeNull();
 
     // no kind restriction: pulling 'saving' onto this part lands even though the Device plan is saving too (r7)
     fireEvent.click(screen.getByTestId('tx-part-category-row'));
