@@ -43,6 +43,8 @@ public static class SharedMintFold
         public int Repointed { get; set; }
         public int Left { get; set; }
         public SortedDictionary<string, int> Others { get; } = new(StringComparer.Ordinal);
+
+        public void Other(string kind) => Others[kind] = Others.GetValueOrDefault(kind) + 1;
     }
 
     public static async Task<int> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
@@ -68,22 +70,8 @@ public static class SharedMintFold
         ArgumentNullException.ThrowIfNull(db);
         var entries = await SharedEntriesAsync(db, ct);
         if (entries.Count == 0) return Outcome.None;
-        var byOldId = entries.ToLookup(e => e.OldId, StringComparer.Ordinal);
-        var follow = new Dictionary<string, List<SyncOpDto>>(StringComparer.Ordinal);
         var tally = new Tally();
-        foreach (var group in byOldId)
-        {
-            var naming = await db.EntityRows.AsNoTracking()
-                .Where(r => !r.Deleted && r.DataJson.Contains(group.Key) && !(r.Entity == TransactionEntity && r.EntityId == group.Key))
-                .ToListAsync(ct);
-            foreach (var row in naming)
-            {
-                var op = Followed(row, group.Key, [.. group], tally);
-                if (op is null) continue;
-                if (!follow.TryGetValue(row.SpaceId, out var list)) follow[row.SpaceId] = list = [];
-                list.Add(op);
-            }
-        }
+        var follow = await FollowersAsync(db, entries, tally, ct);
 
         // in a space the new entry comes first and the old one ends last, so no pointer ever names a row that is not there
         var moved = 0;
@@ -101,6 +89,26 @@ public static class SharedMintFold
             moved += own.Count;
         }
         return new Outcome(moved, tally.Repointed, tally.Left, tally.Others);
+    }
+
+    /// per space, what the rows that name an old id write to follow their entry
+    private static async Task<Dictionary<string, List<SyncOpDto>>> FollowersAsync(AppDbContext db, List<Entry> entries, Tally tally, CancellationToken ct)
+    {
+        var follow = new Dictionary<string, List<SyncOpDto>>(StringComparer.Ordinal);
+        foreach (var group in entries.ToLookup(e => e.OldId, StringComparer.Ordinal))
+        {
+            var naming = await db.EntityRows.AsNoTracking()
+                .Where(r => !r.Deleted && r.DataJson.Contains(group.Key) && !(r.Entity == TransactionEntity && r.EntityId == group.Key))
+                .ToListAsync(ct);
+            foreach (var row in naming)
+            {
+                var op = Followed(row, group.Key, [.. group], tally);
+                if (op is null) continue;
+                if (!follow.TryGetValue(row.SpaceId, out var list)) follow[row.SpaceId] = list = [];
+                list.Add(op);
+            }
+        }
+        return follow;
     }
 
     // every value right behind the stamp it had, as any row that moves: a change made since still wins
@@ -152,47 +160,56 @@ public static class SharedMintFold
     {
         if (row.Entity is not (TransactionEntity or OverlayEntity))
         {
-            tally.Others[row.Entity] = tally.Others.GetValueOrDefault(row.Entity) + 1;
+            tally.Other(row.Entity);
             return null;
         }
         var data = Parse(row.DataJson);
-        var stamps = StampsOf(row.FieldVersionsJson);
         var paymentId = row.Entity == OverlayEntity ? Text(data, OverlayOfField) : row.EntityId;
-        Entry? On(string? accountId) => entries.FirstOrDefault(e => e.AccountId == accountId);
+        return Text(data, PeerField) == oldId
+            ? OwnPointer(row, data, paymentId, entries, tally)
+            : PartPointers(row, data, oldId, paymentId, entries, tally);
+    }
 
-        if (Text(data, PeerField) == oldId)
+    private static Entry? On(IReadOnlyList<Entry> entries, string? accountId) => entries.FirstOrDefault(e => e.AccountId == accountId);
+
+    private static SyncOpDto? OwnPointer(EntityRow row, Dictionary<string, JsonElement> data, string? paymentId, IReadOnlyList<Entry> entries, Tally tally)
+    {
+        if (On(entries, Text(data, LinkedField)) is not { } entry)
         {
-            if (On(Text(data, LinkedField)) is not { } entry)
-            {
-                tally.Left++;
-                return null;
-            }
-            if (paymentId == entry.SourceRef) entry.MintedFor ??= row.SpaceId;
-            tally.Repointed++;
-            return PointerOp(row, PeerField, JsonSerializer.SerializeToElement(entry.NewId), stamps);
+            tally.Left++;
+            return null;
         }
+        if (paymentId == entry.SourceRef) entry.MintedFor ??= row.SpaceId;
+        tally.Repointed++;
+        return PointerOp(row, PeerField, JsonSerializer.SerializeToElement(entry.NewId), StampsOf(row.FieldVersionsJson));
+    }
 
+    private static SyncOpDto? PartPointers(EntityRow row, Dictionary<string, JsonElement> data, string oldId, string? paymentId, IReadOnlyList<Entry> entries, Tally tally)
+    {
         if (!data.TryGetValue(PartsField, out var raw) || raw.ValueKind != JsonValueKind.Array || JsonNode.Parse(raw.GetRawText()) is not JsonArray parts)
         {
-            tally.Others[row.Entity] = tally.Others.GetValueOrDefault(row.Entity) + 1;
+            tally.Other(row.Entity);
             return null;
         }
         var followed = 0;
         var named = 0;
-        foreach (var part in parts.OfType<JsonObject>())
+        foreach (var part in parts.OfType<JsonObject>().Where(p => TextOf(p[PeerField]) == oldId))
         {
-            if (TextOf(part[PeerField]) != oldId) continue;
             named++;
-            if (On(TextOf(part[LinkedField])) is not { } entry) continue;
-            if (paymentId is not null && TextOf(part["id"]) is { } partId && ImportIds.PartMintRef(paymentId, partId) == entry.SourceRef) entry.MintedFor ??= row.SpaceId;
+            if (On(entries, TextOf(part[LinkedField])) is not { } entry) continue;
+            if (IsPartOf(paymentId, part, entry)) entry.MintedFor ??= row.SpaceId;
             part[PeerField] = entry.NewId;
             followed++;
         }
-        if (named == 0) tally.Others[row.Entity] = tally.Others.GetValueOrDefault(row.Entity) + 1;
+        if (named == 0) tally.Other(row.Entity);
         tally.Left += named - followed;
         tally.Repointed += followed;
-        return followed == 0 ? null : PointerOp(row, PartsField, JsonSerializer.SerializeToElement(parts), stamps);
+        return followed == 0 ? null : PointerOp(row, PartsField, JsonSerializer.SerializeToElement(parts), StampsOf(row.FieldVersionsJson));
     }
+
+    /// the part is the one the entry stands for
+    private static bool IsPartOf(string? paymentId, JsonObject part, Entry entry) =>
+        paymentId is not null && TextOf(part["id"]) is { } partId && ImportIds.PartMintRef(paymentId, partId) == entry.SourceRef;
 
     private static SyncOpDto PointerOp(EntityRow row, string field, JsonElement value, Dictionary<string, string> stamps)
     {
