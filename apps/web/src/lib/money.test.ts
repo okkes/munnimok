@@ -123,6 +123,16 @@ describe('fmtCents (integer cents -> localized string)', () => {
     expect(fmtCents(2000, 'EUR', 'en')).toBe('€20.00');
   });
 
+  it('writes a zero without a minus, also one a calculation left negative', () => {
+    expect(fmtCents(-0, 'EUR', 'en')).toBe('€0.00');
+    expect(fmtCents(-0, 'EUR', 'en', { sign: true })).toBe('€0.00');
+    // what is left of a difference that rounds to nothing
+    expect(fmtCents(Math.round(-0.4), 'EUR', 'en')).toBe('€0.00');
+    expect(fmtCents(-0.4, 'EUR', 'en')).toBe('€0.00');
+    expect(fmtCents(-0, 'JPY', 'en')).toBe('¥0');
+    expect(fmtCents(-0, 'XXX', 'en')).toBe('0.00');
+  });
+
   it('handles non-euro currencies', () => {
     expect(fmtCents(123456, 'TRY', 'tr')).toContain('1.234,56');
     expect(fmtCents(100, 'GBP', 'en')).toBe('£1.00');

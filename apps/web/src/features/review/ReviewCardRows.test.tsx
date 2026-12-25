@@ -183,6 +183,28 @@ describe('the review card: prepared suggestions and every row standing', () => {
     db.close();
   }, 30_000);
 
+  it('#815: a part of a payment that went to an account outside the space names it with the same mark', async () => {
+    await land(async (repo) => {
+      await repo.upsert('account', 'feed-outside', 'out-bank', { name: 'Joint Checking', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'in-parts', {
+        ...flagged, date: '2026-01-01', amountCents: -25000, merchant: 'Shared costs', catId: 'uncategorized',
+        splits: [
+          { id: 'p1', amountCents: 15000, catId: 'transferOut', txType: 'transfer', linkedAccountId: 'out-bank' },
+          { id: 'p2', amountCents: 10000, catId: 'groceries' },
+        ],
+      });
+    });
+    await prepared('in-parts');
+    await openReview('Shared costs');
+    await screen.findByTestId('review-part-deck');
+    await waitFor(() => expect(screen.getByTestId('deck-counter-0').textContent).toContain('Joint Checking'));
+    expect(screen.getByTestId('deck-counter-outside-0').textContent).toBe('Not in this space');
+    // the part that names no account carries no mark
+    fireEvent.click(screen.getByTestId('deck-part-1'));
+    await screen.findByTestId('deck-cat-1');
+    expect(screen.queryByTestId('deck-counter-outside-1')).toBeNull();
+  }, 30_000);
+
   it('#693: a payment larger than what its loan still owes is said on the card before it is confirmed', async () => {
     await land(async (repo) => {
       await repo.upsert('account', DEMO_SPACE_ID, 'loan-a', { type: 'loan', source: 'manual', currency: 'EUR', name: 'ING Loan 1', balanceCents: -43792, openingCents: -43792 });

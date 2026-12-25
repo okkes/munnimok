@@ -145,6 +145,24 @@ describe('AccountsScreen (demo identity)', () => {
     expect(screen.getByTestId('account-synced-fileacct-1').textContent).toBe('Imported 5 minutes ago');
   });
 
+  it('a loan its registry states as owed shows below zero on its row', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-registry', 'registry-loan', { name: 'Study loan', type: 'loan', source: 'connector', currency: 'EUR', balanceCents: -1_243_477 });
+    await repo.upsert('accountLink', 'demo_space', 'link-registry', { feedSpaceId: 'feed-registry', accountId: 'registry-loan', type: 'loan' });
+    db.close();
+    first.unmount();
+
+    renderApp('/accounts');
+    expect((await screen.findByTestId('account-row-registry-loan')).textContent).toContain('-€12,434.77');
+  });
+
   it('#804: an account whose bank states no currency says so, and its page takes one for good', async () => {
     const first = renderApp('/accounts');
     await screen.findByTestId('accounts-space-head-demo_space');

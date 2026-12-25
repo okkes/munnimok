@@ -250,6 +250,23 @@ describe('a payment taken apart', () => {
     expect(expenseSeries([phoneBill], periods, null, SAME)).toEqual([0, 7_000]);
     expect(scopedBreakdown([phoneBill], periods[1], null, SAME)).toEqual([{ catId: 'telecom', cents: 7_000 }]);
   });
+
+  it.each([
+    ['moves to another account', { catId: 'transferOut', txType: 'transfer' }],
+    ['is set aside', { catId: 'savingDeposit', txType: 'saving' }],
+    ['is invested', { catId: 'investmentBuy', txType: 'investment' }],
+  ] as const)('a part that %s is no spending either', (_what, part) => {
+    const taken = tx({
+      date: '2026-06-10',
+      amountCents: -10_000,
+      splits: [
+        { id: 'p1', amountCents: 6_000, catId: 'groceries' },
+        { id: 'p2', amountCents: 4_000, ...part },
+      ],
+    });
+    expect(expenseSeries([taken], periods, null, SAME)).toEqual([0, 6_000]);
+    expect(scopedBreakdown([taken], periods[1], null, SAME)).toEqual([{ catId: 'groceries', cents: 6_000 }]);
+  });
 });
 
 describe('money that came back', () => {

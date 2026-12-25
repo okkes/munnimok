@@ -77,6 +77,9 @@ describe('Payoff planner (#413)', () => {
       fireEvent.click(await screen.findByTestId(`debtplan-extra-chip-${chip}`));
       await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe(shown));
       expect(screen.getByTestId('debtplan-extra').getAttribute('aria-label')).toBe(`Extra per month (${currency})`);
+      // the code a person sees beside each amount field of the plan
+      expect(screen.getByTestId('currency-of-debtplan-extra').textContent).toBe(currency);
+      expect(screen.getByTestId('currency-of-debtplan-lump').textContent).toBe(currency);
       expect(screen.queryByTestId('switched-debtplan-extra')).toBeNull();
       cleanup();
       // opened again, the kept extra is written once the space has said its currency
@@ -181,6 +184,7 @@ describe('Payoff planner (#413)', () => {
     expect(new Set(labels).size).toBe(labels.length);
     const endBefore = screen.getByTestId('debtplan-debt-end-loan-car').textContent;
     const heroBefore = screen.getByTestId('debtplan-hero').textContent;
+    expect(screen.getByTestId('currency-of-debtplan-debt-extra-loan-car').textContent).toBe('EUR');
     fireEvent.change(screen.getByTestId('debtplan-debt-extra-loan-car'), { target: { value: '100' } });
     await waitFor(() => expect(screen.getByTestId('debtplan-debt-end-loan-car').textContent).not.toBe(endBefore));
     expect(screen.getByTestId('debtplan-hero').textContent).not.toBe(heroBefore);
