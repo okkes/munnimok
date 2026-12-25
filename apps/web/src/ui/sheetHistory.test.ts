@@ -94,6 +94,19 @@ describe('sheetHistory', () => {
     expect(sheet.requests).toBe(1);
   });
 
+  it('takes no second entry while the sheet that back asked to close is still on its way out', async () => {
+    const { history, personBack } = personHistory(['/before', '/page']);
+    const sheet = openSheet(history);
+    await settled();
+    personBack();
+    await settled();
+    expect(sheet.requests).toBe(1);
+    expect(at(history)).toEqual({ href: '/page', index: 1 });
+    sheet.closed();
+    await settled();
+    expect(at(history)).toEqual({ href: '/page', index: 1 });
+  });
+
   it('gives each of two stacked sheets its own entry and closes only the top one on back', async () => {
     const { history, personBack } = personHistory(['/page']);
     const lower = openSheet(history);

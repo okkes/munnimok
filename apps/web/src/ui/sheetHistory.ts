@@ -213,10 +213,10 @@ class Tracker implements SheetHistory {
     if (flight) {
       this.flight = null;
       this.landed(flight, index, previous);
-    } else {
-      this.stepped(index, previous);
+      this.schedule();
+    } else if (this.stepped(index, previous)) {
+      this.schedule();
     }
-    this.schedule();
   }
 
   private landed(flight: Flight, index: number, previous: number): void {
@@ -229,24 +229,25 @@ class Tracker implements SheetHistory {
     if (index === flight.target && flight.passing && this.spot().kind === 'leftOver') this.passOver(flight.dir, previous);
   }
 
-  private stepped(index: number, previous: number): void {
+  /** a person's step; true when the slots must be settled now rather than when the closing sheets are gone */
+  private stepped(index: number, previous: number): boolean {
     // off an entry without an index the way is nearly always back
     const dir = previous < 0 ? -1 : Math.sign(index - previous);
     const spot = this.spot();
     if (spot.kind === 'leftOver') {
       this.passOver(dir, previous);
-      return;
+      return false;
     }
     if (spot.kind === 'page') {
       if (this.holders.length > 0) this.away = true;
-      return;
+      return true;
     }
     this.away = false;
-    if (spot.depth < this.holders.length) this.backTo(spot.depth);
+    return spot.depth < this.holders.length && this.backTo(spot.depth);
   }
 
-  /** the slots above `depth` were stepped off: their sheets close, top first, each through its own dismissal */
-  private backTo(depth: number): void {
+  /** the slots above `depth` were stepped off: their sheets close, top first, each through its own dismissal; true if one stays */
+  private backTo(depth: number): boolean {
     const closing = this.stack.slice(depth).reverse();
     this.holders = this.holders.slice(0, depth);
     if (depth === 0) this.endFrame();
@@ -254,7 +255,7 @@ class Tracker implements SheetHistory {
     for (const sheet of closing) {
       if (!sheet.close()) refused = true;
     }
-    if (refused) this.schedule();
+    return refused;
   }
 
   /** an entry whose sheet is gone is passed in the direction the person went; with nothing ahead, back where they stood */
