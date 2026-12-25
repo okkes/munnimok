@@ -18,6 +18,17 @@ public class ImportIdsTests
         Assert.Equal("4faaf1af-78d9-564c-8668-75d1c3b7ff72", ImportIds.ImportAccountId("NL69INGB0123456789"));
     }
 
+    // the same values as apps/web/src/domain/feedIds.test.ts
+    [Fact]
+    public void A_counter_entrys_id_is_the_apps()
+    {
+        Assert.Equal("b924403a-22ad-55e8-b7a6-be36d37eea86", ImportIds.LegacyMintId("tx-fixture"));
+        Assert.Equal("79b0d229-5a3b-5521-a27d-0d6fd2d3c0d1", ImportIds.MintId("tx-fixture", "acct-fixture"));
+        Assert.Equal("tx-fixture:part-1", ImportIds.PartMintRef("tx-fixture", "part-1"));
+        Assert.Equal("3cf06677-64ad-534b-aefd-219c2ad76ed4", ImportIds.LegacyMintId(ImportIds.PartMintRef("tx-fixture", "part-1")));
+        Assert.Equal("c484c23a-5ccf-507f-a929-95d8f7f523c3", ImportIds.MintId(ImportIds.PartMintRef("tx-fixture", "part-1"), "acct-fixture"));
+    }
+
     [Fact]
     public void NormalizesIbanLikeTheClient()
     {

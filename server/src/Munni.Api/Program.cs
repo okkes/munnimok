@@ -214,6 +214,9 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     // database, before any client of this protocol can add a row to such an account
     await ManualOpeningFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     await MinorUnitFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #820: a counter entry two spaces hold under one id becomes an entry of each; after the folds above, which read
+    // the rows as every app of that protocol held them
+    await SharedMintFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // receipt-file repair (#630): photos and invoices leave the receipts that held them, once per database
     await ReceiptFileSplit.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #653: the catalog's groceries main — a merged sub is replaced, and what listed the old main keeps what it counted
