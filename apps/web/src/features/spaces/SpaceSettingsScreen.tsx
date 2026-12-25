@@ -179,7 +179,7 @@ export function SpaceSettingsScreen() {
   const dirty =
     seedNow !== null &&
     (name !== seedNow.name || icon !== seedNow.icon || color !== seedNow.color || picture !== seedNow.picture || JSON.stringify(focus) !== seedNow.focus);
-  const { guardedBack, sheet: discardSheet } = useDiscardGuard(dirty, goBack);
+  const { guardedBack, sheet: discardSheet } = useDiscardGuard(dirty);
 
   const save = async () => {
     if (!space || readOnly) return;

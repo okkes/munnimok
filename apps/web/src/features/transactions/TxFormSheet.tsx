@@ -1540,7 +1540,7 @@ export function TxCreateScreen() {
     // #348: the picker is a history entry of its own: the form stays as typed beneath, and Back returns with nothing saved
     onLinkReimb: () => void navigate({ to: '/transactions/new', search: { ...search, link: '1' } }),
   });
-  const { guardedBack, sheet: discardSheet } = useDiscardGuard(form.dirty, () => window.history.back());
+  const { guardedBack, sheet: discardSheet } = useDiscardGuard(form.dirty);
   const linking = search.link === '1' && !!form.reimbAnchor;
   const router = useRouter();
   return (

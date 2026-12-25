@@ -7,6 +7,7 @@ import { LangProvider } from '@/i18n';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
 import { personHistory } from '@/test/personHistory';
+import { useDiscardGuard } from './DiscardGuard';
 import { Sheet } from './Sheet';
 
 function Page({ historyEntry }: Readonly<{ historyEntry?: boolean }>) {
@@ -40,19 +41,32 @@ function Page({ historyEntry }: Readonly<{ historyEntry?: boolean }>) {
   );
 }
 
-function renderPage(historyEntry?: boolean) {
+function EditedScreen() {
+  const { guardedBack, sheet } = useDiscardGuard(true);
+  return (
+    <div data-testid="edited">
+      <button data-testid="edited-back" onClick={guardedBack}>
+        back
+      </button>
+      {sheet}
+    </div>
+  );
+}
+
+function renderPage(historyEntry?: boolean, path = '/page') {
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
   const before = createRoute({ getParentRoute: () => rootRoute, path: '/before', component: () => <p data-testid="before">before</p> });
   const page = createRoute({ getParentRoute: () => rootRoute, path: '/page', component: () => <Page historyEntry={historyEntry} /> });
-  const { history, personBack } = personHistory(['/before', '/page']);
-  const router = createRouter({ routeTree: rootRoute.addChildren([before, page]), history });
+  const edited = createRoute({ getParentRoute: () => rootRoute, path: '/edited', component: EditedScreen });
+  const { history, personBack, steps } = personHistory(['/before', path]);
+  const router = createRouter({ routeTree: rootRoute.addChildren([before, page, edited]), history });
   render(
     <LangProvider>
       <RouterProvider router={router} />
     </LangProvider>,
   );
   const entry = () => router.history.location.state.__TSR_index;
-  return { entry, back: () => act(() => personBack()) };
+  return { entry, steps, back: () => act(() => personBack()) };
 }
 
 async function openSheet(entry: () => number, expected: number) {
@@ -106,6 +120,18 @@ describe('a sheet answers back like its own close control', () => {
     fireEvent.click(screen.getByTestId('done-and-leave'));
     expect(await screen.findByTestId('before')).toBeTruthy();
     expect(entry()).toBe(0);
+  });
+
+  it('leaves an edited screen from its "discard?" ask in one step of the browser', async () => {
+    const { entry, steps } = renderPage(undefined, '/edited');
+    fireEvent.click(await screen.findByTestId('edited-back'));
+    await screen.findByTestId('screen-discard');
+    await waitFor(() => expect(entry()).toBe(2));
+    fireEvent.click(screen.getByTestId('screen-discard-leave'));
+    expect(await screen.findByTestId('before')).toBeTruthy();
+    expect(entry()).toBe(0);
+    // WebKit makes ONE step of two asked for in the same moment
+    expect(steps()).toBe(1);
   });
 
   it('takes no entry when it already is a step of the router', async () => {

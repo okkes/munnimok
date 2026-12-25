@@ -161,7 +161,7 @@ export function BudgetFormScreen() {
   const baselineRef = useRef<string | null>(null);
   if (baselineRef.current === null && (!budgetId || loaded)) baselineRef.current = draftPrint;
   const formDirty = baselineRef.current !== null && draftPrint !== baselineRef.current;
-  const { guardedBack, sheet: discardSheet } = useDiscardGuard(formDirty, () => window.history.back());
+  const { guardedBack, sheet: discardSheet } = useDiscardGuard(formDirty);
 
   const save = () => once(async () => {
     if (!valid) return;

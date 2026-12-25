@@ -216,7 +216,7 @@ export function ProfileScreen() {
   const baselineRef = useRef<string | null>(null);
   const draftPrint = JSON.stringify([name, picture ?? null, country ?? null, displayCurrency ?? null]);
   const profileDirty = baselineRef.current !== null && draftPrint !== baselineRef.current;
-  const { guardedBack, sheet: discardSheet } = useDiscardGuard(profileDirty, () => window.history.back());
+  const { guardedBack, sheet: discardSheet } = useDiscardGuard(profileDirty);
 
   const save = async () => {
     if (!name.trim()) return;
