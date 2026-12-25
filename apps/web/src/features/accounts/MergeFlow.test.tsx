@@ -187,7 +187,8 @@ describe('Merge into…', () => {
     answer.status = 200;
     fireEvent.click(screen.getByTestId('merge-unfinished-retry'));
     await waitFor(() => expect(screen.queryByTestId('merge-unfinished-file-1')).toBeNull(), WAIT);
-    expect(screen.queryByTestId('merge-unfinished-sheet')).toBeNull();
+    // the sheet reads its own details and closes through the router: both land a moment after the notice goes
+    await waitFor(() => expect(screen.queryByTestId('merge-unfinished-sheet')).toBeNull(), WAIT);
   }, 40_000);
 
   it('a profile without an account has no server part: a step left on the device reads as none', async () => {
