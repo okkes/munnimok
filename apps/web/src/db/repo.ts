@@ -189,14 +189,15 @@ export class Repo {
     // a refused write refuses the whole set before any of it lands
     const admitted = writes.filter((w) => this.admits(w.spaceId));
     if (admitted.length === 0) return;
+    let changed = 0;
     await this.store.transact(scopeOf([entity], admitted.some((w) => namesPayment(entity, w.fields))), async (tx) => {
       for (const w of admitted) {
         const local = await this.localRow(tx, entity, w.entityId);
         const fields = await withMinorUnits(tx, entity, w.fields);
-        await this.mergeLocal(tx, local, this.clockedOp(local, entity, w.spaceId, w.entityId, fields, false), false);
+        if (await this.mergeLocal(tx, local, this.opOf(local, entity, w.spaceId, w.entityId, fields, false), false)) changed += 1;
       }
     });
-    this.options.onWrite?.([entity]);
+    if (changed > 0) this.options.onWrite?.([entity]);
   }
 
   /** stamps the caller derives from the content, not the clock: every device writes the same op, and one that
@@ -245,10 +246,7 @@ export class Repo {
     await this.store.transact(scopeOf([entity], !deleted && namesPayment(entity, fields)), async (tx) => {
       const local = await this.localRow(tx, entity, entityId);
       const written = deleted ? fields : await withMinorUnits(tx, entity, fields);
-      const op = this.options.derive
-        ? this.derivedOp(local, entity, spaceId, entityId, written, deleted)
-        : this.clockedOp(local, entity, spaceId, entityId, written, deleted);
-      changed = await this.mergeLocal(tx, local, op, deleted);
+      changed = await this.mergeLocal(tx, local, this.opOf(local, entity, spaceId, entityId, written, deleted), deleted);
     });
     if (changed) this.options.onWrite?.([entity]);
   }
@@ -258,6 +256,10 @@ export class Repo {
   }
 
   // another tab or the service worker may have merged a stamp this clock never saw: the edit must still outrank it
+  private opOf(local: LocalRow | null, entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): OutboxRow {
+    return this.options.derive ? this.derivedOp(local, entity, spaceId, entityId, fields, deleted) : this.clockedOp(local, entity, spaceId, entityId, fields, deleted);
+  }
+
   private clockedOp(local: LocalRow | null, entity: EntityName, spaceId: string, entityId: string, fields: Record<string, unknown>, deleted: boolean): OutboxRow {
     const newest = replacedStamps(local?.fieldVersions, fields, deleted).reduce<string>((max, stamp) => (stamp && stamp > max ? stamp : max), '');
     if (newest) this.clock.observe(newest);

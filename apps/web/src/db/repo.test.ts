@@ -92,6 +92,30 @@ describe('Repo', () => {
     expect(await db.accounts.get('a1')).toMatchObject({ deleted: 0, name: 'Wallet again', balanceCents: 700 });
   });
 
+  it('the derived view: many rows in one write are each stamped right behind their own row, as a single one is', async () => {
+    const repo = makeRepo('devA', db, () => ++wallMs);
+    const account = { name: 'Wallet', type: 'cash' as const, source: 'manual' as const, currency: 'EUR', balanceCents: 0 };
+    await repo.upsert('account', 's1', 'a1', account);
+    await repo.upsert('account', 's1', 'a2', account);
+    const seen = async (id: string) => (await db.accounts.get(id))!.fieldVersions.balanceCents;
+    const [first, second] = [await seen('a1'), await seen('a2')];
+    await db.outbox.clear();
+
+    await repo.derived().upsertMany('account', [
+      { spaceId: 's1', entityId: 'a1', fields: { balanceCents: 500 } },
+      { spaceId: 's1', entityId: 'a2', fields: { balanceCents: 500 } },
+    ]);
+
+    const ops = await db.outbox.toArray();
+    expect(ops.find((op) => op.entityId === 'a1')?.hlc).toBe(derivedStamp({ balanceCents: first }, { balanceCents: 500 }, false));
+    expect(ops.find((op) => op.entityId === 'a2')?.hlc).toBe(derivedStamp({ balanceCents: second }, { balanceCents: 500 }, false));
+    // the ops a second device wrote from the same rows are these very ops: arriving here, they change nothing
+    const before = await db.accounts.toArray();
+    await repo.applyRemoteOps(ops.map((op) => ({ ...op })));
+    expect(await db.accounts.toArray()).toEqual(before);
+    expect(await db.outbox.count()).toBe(2);
+  });
+
   it('the derived view: a row derived again and again keeps a short stamp, each ahead of the last, and with no room left it is an ordinary edit', async () => {
     const repo = makeRepo('devA', db, () => ++wallMs);
     await repo.upsert('account', 's1', 'a1', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
