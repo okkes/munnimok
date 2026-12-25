@@ -906,8 +906,8 @@ function CardCounterRows({
         className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink${rowOff(!!counterTx)}`}
       >
         <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
-        <span className={`min-w-0 flex-1 truncate ${counterTx ? '' : 'text-ink-4'}`}>{counterTx?.face ?? t('review.counterTxNone')}</span>
-        <span className="text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
+        <span className={`min-w-0 flex-1 leading-snug break-words ${counterTx ? '' : 'text-ink-4'}`}>{counterTx?.face ?? t('review.counterTxNone')}</span>
+        <span className="shrink-0 text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
         {counterTx?.onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
       </button>
     </>
@@ -1161,8 +1161,8 @@ export function ReviewPartDeck({
               className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(!!partCounterTxFace)}`}
             >
               <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
-              <span className={`min-w-0 flex-1 truncate ${partCounterTxFace ? '' : 'text-ink-4'}`}>{partCounterTxFace ?? t('review.counterTxNone')}</span>
-              <span className="text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
+              <span className={`min-w-0 flex-1 leading-snug break-words ${partCounterTxFace ? '' : 'text-ink-4'}`}>{partCounterTxFace ?? t('review.counterTxNone')}</span>
+              <span className="shrink-0 text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
               {partCounterTxFace && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
             </button>
             <button
