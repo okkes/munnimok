@@ -1021,7 +1021,7 @@ export function HomeScreen() {
               {markEstimated(fmtSensitive(left, currency), counted.estimated)}
             </span>
             <span className="block text-[11px] text-ink-4">{line}</span>
-            <NotCountedNote count={counted.notCounted} testId="home-planning-not-counted" className="-mx-1" />
+            <NotCountedNote count={counted.notCounted} testId="home-planning-not-counted" />
           </span>
           {red > 0 && (
             <span className="rounded-full bg-negative-soft px-2 py-0.5 text-[10px] font-semibold text-negative" data-testid="home-planning-red">

@@ -209,7 +209,7 @@ function EventPeek({ event, testId }: Readonly<{ event: EventRow; testId: string
             {t('events.peekTotal', { amount: markEstimated(eventNetText(summary.totals.netCents, summary.currency, fmt), summary.estimated), n: summary.count })}
           </span>
         )}
-        {summary && <NotCountedNote count={summary.leftOut} testId={`${testId}-not-counted`} className="-mx-1" />}
+        {summary && <NotCountedNote count={summary.leftOut} testId={`${testId}-not-counted`} />}
         {event.note && <p className="mt-0.5 text-[12px] text-ink-3">{event.note}</p>}
       </div>
     </div>

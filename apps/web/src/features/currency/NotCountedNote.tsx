@@ -10,7 +10,8 @@ export function NotCountedNote({
 }: Readonly<{ count: number; testId: string; onBrand?: boolean; className?: string }>) {
   const { t } = useLang();
   if (count <= 0) return null;
-  const tone = onBrand ? 'opacity-80' : 'px-1 text-ink-3';
+  // no padding of its own: the note starts where the figure above it starts
+  const tone = onBrand ? 'opacity-80' : 'text-ink-3';
   return (
     <span className={`block text-[11px] leading-snug ${tone} ${className}`.trim()} data-testid={testId}>
       {count === 1 ? t('fx.notCountedOne') : t('fx.notCounted', { count })}
