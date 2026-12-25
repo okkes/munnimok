@@ -53,7 +53,7 @@ export function TrendsScreen() {
   const book = useRateBook();
   const lens = useMemo(() => ({ currency, book }), [currency, book]);
   const inSpace = useMemo<InSpaceAt>(() => inSpaceAt(lens), [lens]);
-  // one mark for the whole screen: every figure here may hold a row converted at its day's rate
+  // the mark of the tabs that add up the whole window; the spending cards mark each figure by what it holds
   const coverage = useMemo(() => windowTally(txs ?? [], periods[0]?.start ?? today, today, lens), [txs, periods, today, lens]);
 
   const worth = useMemo(() => {
@@ -110,7 +110,7 @@ export function TrendsScreen() {
               txs={txs ?? NONE}
               today={today}
               currency={currency}
-              fmt={fmt}
+              fmt={(cents) => fmtLens(cents, currency)}
               inSpace={inSpace}
             />
           )}

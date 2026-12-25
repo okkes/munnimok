@@ -12,7 +12,9 @@ import {
   dailyBalanceSeries,
   dayIndexOf,
   expenseSeries,
+  estimatedCats,
   estimatedPeriods,
+  estimatedSinceDay,
   finishedAverage,
   incomeSpikeFloor,
   incomeSpikes,
@@ -131,6 +133,27 @@ describe('estimatedPeriods', () => {
     expect(estimatedPeriods(txs, periods, scopeIds(catalog, ['consumption']), converts)).toEqual([false, false]);
     expect(estimatedPeriods(txs, periods, null, { currency: 'EUR', inSpace: SAME })).toEqual([false, false]);
   });
+
+  it('marks only the categories of a period whose sum holds a converted payment', () => {
+    const txs = [
+      tx({ date: '2026-06-05', catId: 'restaurants', amountCents: -1500 }),
+      tx({ date: '2026-06-06', catId: 'gym', amountCents: -3000, currency: 'USD' }),
+      tx({ date: '2026-05-06', catId: 'restaurants', amountCents: -700, currency: 'USD' }),
+    ];
+    expect([...estimatedCats(txs, periods[1], null, converts)]).toEqual(['gym']);
+    expect([...estimatedCats(txs, periods[1], null, { currency: 'EUR', inSpace: SAME })]).toEqual([]);
+  });
+
+  it('names the day from which a period’s running sum holds a converted payment', () => {
+    const txs = [
+      tx({ date: '2026-06-03', catId: 'restaurants', amountCents: -1500 }),
+      tx({ date: '2026-06-09', catId: 'gym', amountCents: -100, currency: 'USD' }),
+      tx({ date: '2026-06-06', catId: 'gym', amountCents: -3000, currency: 'USD' }),
+    ];
+    expect(estimatedSinceDay(txs, periods[1], null, converts)).toBe(dayIndexOf('2026-06-06', periods[1]));
+    expect(estimatedSinceDay(txs, periods[1], scopeIds(catalog, ['restaurants']), converts)).toBeNull();
+    expect(estimatedSinceDay(txs, periods[0], null, converts)).toBeNull();
+  });
 });
 
 describe('scopeIds + expenseSeries (custom graphs, user 2026-10-08)', () => {
@@ -201,11 +224,11 @@ describe('cumulativeByDay + reachedBy (user 2026-10-08)', () => {
   ];
 
   it('runs one entry per day of the period, summing as it goes', () => {
-    const cumulative = cumulativeByDay(txs, june, null, catalog, SAME);
+    const cumulative = cumulativeByDay(txs, june, null, SAME);
     expect(cumulative).toHaveLength(30);
     expect(cumulative.slice(0, 4)).toEqual([1000, 1000, 1750, 1750]);
     expect(cumulative.at(-1)).toBe(1850);
-    expect(cumulativeByDay(txs, june, ['gym'], catalog, SAME)[2]).toBe(250);
+    expect(cumulativeByDay(txs, june, scopeIds(catalog, ['gym']), SAME)[2]).toBe(250);
   });
 
   it('periodDays and dayIndexOf read inclusive bounds', () => {
@@ -215,7 +238,7 @@ describe('cumulativeByDay + reachedBy (user 2026-10-08)', () => {
   });
 
   it('reads every period at the same day-of-period, clamped to a shorter period', () => {
-    const cumulatives = periods.map((period) => cumulativeByDay(txs, period, null, catalog, SAME));
+    const cumulatives = periods.map((period) => cumulativeByDay(txs, period, null, SAME));
     expect(cumulatives.map((cumulative) => reachedBy(cumulative, 2))).toEqual([2000, 1750]);
     expect(reachedBy(cumulatives[1], 99)).toBe(1850);
     expect(reachedBy(cumulatives[1], -1)).toBe(0);
@@ -388,7 +411,7 @@ describe('another currency in a sum: restated in the space’s own first', () =>
       tx({ date: '2026-06-06', amountCents: 100_000, currency: 'USD', txType: 'income' }),
     ];
     expect(expenseSeries(txs, periods, null, halve)).toEqual([0, 2500]);
-    expect(cumulativeByDay(txs, periods[1], null, catalog, halve)[4]).toBe(2500);
+    expect(cumulativeByDay(txs, periods[1], null, halve)[4]).toBe(2500);
     expect(scopedBreakdown(txs, periods[1], null, halve).find((row) => row.catId === 'restaurants')?.cents).toBe(1500);
     expect(cashflowSeries(txs, [periods[1]], halve)[0]).toEqual({ incomeCents: 50_000, expenseCents: 2500, netCents: 47_500 });
     expect(incomeSpikes(txs, '2026-06-01', '2026-06-30', 50_000, halve).map((spike) => spike.cents)).toEqual([50_000]);

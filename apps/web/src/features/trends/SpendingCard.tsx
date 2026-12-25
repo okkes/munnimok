@@ -99,6 +99,7 @@ export function SpendingCard({
   today: string;
   currency: string;
   spaceId: string;
+  /** bare: each figure takes its own "≈" from what it holds */
   fmt: (cents: number) => string;
   /** the sums restate another currency; the rows behind the door stay as recorded */
   inSpace: InSpaceAt;
@@ -126,7 +127,8 @@ export function SpendingCard({
   const values = useMemo(() => expenseSeries(txs, periods, ids, inSpace), [txs, periods, ids, inSpace]);
   const average = useMemo(() => finishedAverage(values), [values]);
   // the small labels above the bars stay bare (a "≈" on each crowds a phone): the read-outs carry the mark
-  const estimated = useMemo(() => estimatedPeriods(txs, periods, ids, { currency, inSpace }), [txs, periods, ids, currency, inSpace]);
+  const estimateLens = useMemo(() => ({ currency, inSpace }), [currency, inSpace]);
+  const estimated = useMemo(() => estimatedPeriods(txs, periods, ids, estimateLens), [txs, periods, ids, estimateLens]);
   const averageEstimated = estimated.slice(0, -1).some((converted, i) => converted && values[i] > 0);
   const figureAt = (i: number): string => markEstimated(fmt(values[i] ?? 0), estimated[i] ?? false);
   const nothing = values.every((cents) => cents <= 0);
@@ -205,10 +207,10 @@ export function SpendingCard({
           </>
         )}
         {view === 'compare' && (
-          <CompareView graphId={graph.id} periods={periods} selected={index} txs={txs} catIds={graph.catIds} today={today} color={graph.color} fmt={fmt} inSpace={inSpace} />
+          <CompareView graphId={graph.id} periods={periods} selected={index} txs={txs} ids={ids} today={today} color={graph.color} fmt={fmt} lens={estimateLens} />
         )}
         {view === 'breakdown' && (
-          <BreakdownView graphId={graph.id} period={period} txs={txs} ids={ids} fmt={fmt} inSpace={inSpace} onPickSub={(catId) => setSheet({ open: true, subId: catId })} />
+          <BreakdownView graphId={graph.id} period={period} txs={txs} ids={ids} fmt={fmt} lens={estimateLens} onPickSub={(catId) => setSheet({ open: true, subId: catId })} />
         )}
         {view !== 'periods' && (
           <PeriodNav

@@ -135,22 +135,41 @@ export function expenseSeries(
   });
 }
 
-/** per period: its sum holds a payment converted from another currency than the space's (one without a rate is left
- *  out of the sum, so it marks nothing) */
-export function estimatedPeriods(
-  txs: readonly TxView[],
-  periods: readonly Period[],
-  ids: ReadonlySet<string> | null,
-  lens: Readonly<{ currency: string; inSpace: InSpaceAt }>,
-): boolean[] {
-  const space = namedCurrency(lens.currency);
-  const converted = (tx: TxView): boolean => {
-    const own = namedCurrency(tx.currency);
-    if (own === '' || own === space) return false;
-    const share = txContribution(tx, ids);
-    return share !== 0 && lens.inSpace(share, tx.currency, tx.date) !== null;
-  };
-  return periods.map((period) => txs.some((tx) => countable(tx) && tx.date >= period.start && tx.date <= period.end && converted(tx)));
+export type EstimateLens = Readonly<{ currency: string; inSpace: InSpaceAt }>;
+
+/** the amount went into a sum converted from another currency than the space's (one without a rate is left out of
+ *  the sum, so it marks nothing) */
+const converted = (cents: number, tx: TxView, lens: EstimateLens): boolean => {
+  const own = namedCurrency(tx.currency);
+  return cents !== 0 && own !== '' && own !== namedCurrency(lens.currency) && lens.inSpace(cents, tx.currency, tx.date) !== null;
+};
+
+const countedIn = (tx: TxView, period: Period): boolean => countable(tx) && tx.date >= period.start && tx.date <= period.end;
+
+/** per period: its sum holds a converted payment */
+export function estimatedPeriods(txs: readonly TxView[], periods: readonly Period[], ids: ReadonlySet<string> | null, lens: EstimateLens): boolean[] {
+  return periods.map((period) => txs.some((tx) => countedIn(tx, period) && converted(txContribution(tx, ids), tx, lens)));
+}
+
+/** the categories of a period's breakdown whose sum holds a converted payment */
+export function estimatedCats(txs: readonly TxView[], period: Period, ids: ReadonlySet<string> | null, lens: EstimateLens): Set<string> {
+  const marked = new Set<string>();
+  for (const tx of txs) {
+    if (!countedIn(tx, period)) continue;
+    for (const slice of scopedSlices(tx, ids)) if (slice.cents > 0 && converted(slice.cents, tx, lens)) marked.add(slice.catId);
+  }
+  return marked;
+}
+
+/** the day of a period from which its running sum holds a converted payment; null while it holds none */
+export function estimatedSinceDay(txs: readonly TxView[], period: Period, ids: ReadonlySet<string> | null, lens: EstimateLens): number | null {
+  let first: number | null = null;
+  for (const tx of txs) {
+    if (!countedIn(tx, period) || !converted(txContribution(tx, ids), tx, lens)) continue;
+    const day = dayIndexOf(tx.date, period);
+    if (first === null || day < first) first = day;
+  }
+  return first;
 }
 
 export function categorySeries(
@@ -177,14 +196,7 @@ export const periodDays = (period: Period): number => dayDiff(period.start, peri
 /** the 0-based day-of-period of a date (negative or past the end when outside) */
 export const dayIndexOf = (date: string, period: Period): number => dayDiff(period.start, date);
 
-export function cumulativeByDay(
-  txs: readonly TxView[],
-  period: Period,
-  catIds: readonly string[] | null,
-  catalog: CatalogLookup,
-  inSpace: InSpaceAt,
-): number[] {
-  const ids = scopeIds(catalog, catIds);
+export function cumulativeByDay(txs: readonly TxView[], period: Period, ids: ReadonlySet<string> | null, inSpace: InSpaceAt): number[] {
   const perDay = new Array<number>(periodDays(period)).fill(0);
   for (const tx of txs) {
     if (!countable(tx) || tx.date < period.start || tx.date > period.end) continue;

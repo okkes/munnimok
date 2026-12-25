@@ -694,7 +694,8 @@ describe('Trends in the space currency', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   type Wallet = { id: string; currency: string; cents: number; type: 'checking' | 'savings' | 'loan' };
-  const seed = async (rows: readonly { id: string; currency: string; cents: number; accountId?: string }[], perEur: Record<string, string> | null, wallets: readonly Wallet[] = []) => {
+  type SeedRow = { id: string; currency: string; cents: number; accountId?: string; date?: string; catId?: string };
+  const seed = async (rows: readonly SeedRow[], perEur: Record<string, string> | null, wallets: readonly Wallet[] = []) => {
     const { localToday } = await import('@/application/recurring');
     const today = localToday();
     const db = new MunniDB(USER_TEST_DB);
@@ -705,7 +706,7 @@ describe('Trends in the space currency', () => {
       await repo.upsert('account', SPACE, wallet.id, { name: `Wallet ${wallet.id}`, type: wallet.type, source: 'manual', currency: wallet.currency, balanceCents: wallet.cents });
     }
     for (const row of rows) {
-      await repo.upsert('transaction', SPACE, `t-${row.id}`, { accountId: row.accountId ?? 'a1', date: today, amountCents: row.cents, currency: row.currency, merchant: 'Corner shop', catId: 'groceries', needsReview: 0 });
+      await repo.upsert('transaction', SPACE, `t-${row.id}`, { accountId: row.accountId ?? 'a1', date: row.date ?? today, amountCents: row.cents, currency: row.currency, merchant: 'Corner shop', catId: row.catId ?? 'groceries', needsReview: 0 });
     }
     if (perEur) await db.meta.put({ key: 'fxRates', value: { v: 2, fixings: { [today]: perEur }, asked: {} } });
     db.close();
@@ -716,6 +717,36 @@ describe('Trends in the space currency', () => {
     await seed([{ id: 'eur', currency: 'EUR', cents: -1000 }, { id: 'usd', currency: 'USD', cents: -1250 }, { id: 'chf', currency: 'CHF', cents: -5000 }], { USD: '1.25' });
     await waitFor(() => expect(screen.getByTestId('trends-cat-current').textContent).toContain('≈ €20.00'), { timeout: 8000 });
     expect(screen.getByTestId('trends-not-counted').textContent).toBe('1 amount without an exchange rate is not counted');
+  }, 20_000);
+
+  it('only a figure that holds a converted payment says ≈: an earlier period in Compare and another category in Breakdown stay bare', async () => {
+    const { localToday } = await import('@/application/recurring');
+    const [year, month] = localToday().split('-').map(Number);
+    const lastPeriod = month === 1 ? `${year - 1}-12-01` : `${year}-${String(month - 1).padStart(2, '0')}-01`;
+    await seed(
+      [
+        { id: 'before', currency: 'EUR', cents: -1000, date: lastPeriod },
+        { id: 'eur', currency: 'EUR', cents: -1000 },
+        { id: 'usd', currency: 'USD', cents: -1250, catId: 'coffee' },
+      ],
+      { USD: '1.25' },
+    );
+    await waitFor(() => expect(screen.getByTestId('trends-cat-current').textContent).toContain('≈ €20.00'), { timeout: 8000 });
+
+    fireEvent.click(screen.getByTestId('trends-graph-view-compare-all'));
+    const rows = within(await screen.findByTestId('trends-compare-rows-all')).getAllByTestId(/trends-compare-row-all-/);
+    expect(rows.at(-1)?.textContent).toContain('≈ €20.00');
+    expect(rows.at(-2)?.textContent).toContain('€10.00');
+    expect(rows.at(-2)?.textContent).not.toContain('≈');
+    expect(rows[0].textContent).not.toContain('≈');
+    // the difference is worked out with the converted amount
+    expect(screen.getByTestId('trends-compare-callout-all').textContent).toContain('≈ €10.00');
+
+    fireEvent.click(screen.getByTestId('trends-graph-view-breakdown-all'));
+    const breakdown = await screen.findByTestId('trends-breakdown-all');
+    expect(within(breakdown).getByTestId('trends-breakdown-row-all-coffee').textContent).toContain('≈ €10.00');
+    expect(within(breakdown).getByTestId('trends-breakdown-row-all-groceries').textContent).toContain('€10.00');
+    expect(within(breakdown).getByTestId('trends-breakdown-row-all-groceries').textContent).not.toContain('≈');
   }, 20_000);
 
   it('a space whose rows are all in its own currency shows its figures as before, with no mark and no note', async () => {
