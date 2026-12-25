@@ -13,6 +13,8 @@ import { Chip, toneColor } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { SearchField } from '@/ui/SearchField';
 import { catName, useCategories } from './useCategories';
+import type { Cat } from './useCategories';
+import { searchWordHit } from '@/domain/categorySearchWords';
 import { useCategoryAvailability } from '@/application/planning';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { STATUS_TONE } from '@/features/planning/planningUi';
@@ -60,7 +62,7 @@ function rewindScroller(el: HTMLElement | null): void {
 }
 
 export function CategoryPicker({ open, onOpenChange, selectedId, onPick, direction, txType, sourceAccountType, excludeIds, onlyIds, noSpecials, onCreateCustomNav, onClearCounter, counterAccounts, onPickWithCounter, counterLinked }: Readonly<CategoryPickerProps>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const ink = useUserInk();
   const cats = useCategories();
   const navigate = useNavigate();
@@ -73,6 +75,7 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const hits = (cat: Cat) => catName(cat, t).toLowerCase().includes(q) || searchWordHit(cat.id, lang, q);
     // #133 r5: with row context, movement-family subs narrow to the
     // matrix cell (source account type × money side); null = no context
     const allowedMovement = sourceAccountType && direction ? allowedSpecialCats(sourceAccountType, direction) : null;
@@ -81,7 +84,7 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
     return cats.parents
       .map((parent) => {
         // #214: a query hitting the PARENT's name keeps the whole group
-        const parentMatch = !!q && catName(parent, t).toLowerCase().includes(q);
+        const parentMatch = !!q && hits(parent);
         return {
         parent,
         children: cats
@@ -105,11 +108,11 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
           .filter((c) => !counterAcctType || (counterTypesFor(c.id)?.includes(counterAcctType) ?? false))
           .filter((c) => !excludeIds?.includes(c.id))
           .filter((c) => !onlyIds || onlyIds.includes(c.id))
-          .filter((c) => !q || parentMatch || catName(c, t).toLowerCase().includes(q)),
+          .filter((c) => !q || parentMatch || hits(c)),
         };
       })
       .filter((g) => g.children.length > 0);
-  }, [cats, query, t, direction, txType, sourceAccountType, excludeIds, onlyIds, noSpecials, specialOnly, counterAcctType]);
+  }, [cats, query, t, lang, direction, txType, sourceAccountType, excludeIds, onlyIds, noSpecials, specialOnly, counterAcctType]);
 
   const pick = (catId: string) => {
     if (counterAcct && onPickWithCounter) onPickWithCounter(catId, counterAcct);

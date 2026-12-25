@@ -45,6 +45,21 @@ describe('CategoryPicker direction filtering (via add-transaction form)', () => 
     expect(screen.queryByTestId('speccat-groceries')).toBeNull();
   }, 15_000);
 
+  it('a search finds a special category by another word for it and shows the category under its own name', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    fireEvent.click(screen.getByTestId('tx-add'));
+    fireEvent.click(await screen.findByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId('txform-account-demo_main'));
+    fireEvent.click(screen.getByTestId('txform-category'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    await screen.findByTestId('catpicker-groceries');
+
+    fireEvent.change(screen.getByTestId('catpicker-search'), { target: { value: 'loan' } });
+    await waitFor(() => expect(screen.queryByTestId('catpicker-groceries')).toBeNull());
+    expect(screen.getByTestId('catpicker-loanRepayment').textContent).toContain('Repaid');
+  }, 15_000);
+
   it('a dead-end search offers creating a custom category (user request)', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
