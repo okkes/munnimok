@@ -1262,6 +1262,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'acct.detachFailed': 'Kon de rekening niet loskoppelen: de server was niet bereikbaar of accepteerde het niet. Probeer het later opnieuw.',
   'acct.detachConfirmBody': '{name} verdwijnt uit deze ruimte voor alle leden. Wat deze ruimte aan de transacties toevoegde — categorietoewijzingen, notities, splitsingen, bonnetjes en terugbetalingen — blijft bewaard, verborgen zolang de rekening ontkoppeld is, en komt terug als je haar opnieuw koppelt. Transacties hier die haar als tegenpartij noemden laten haar los en gaan terug naar beoordelen. De rekening en de bankgegevens blijven bestaan. Transacties die je er in deze ruimte met de hand op typte, worden definitief verwijderd.',
   'acct.lastSynced': 'Gesynct {when}',
+  'acct.lastImported': 'Geïmporteerd {when}',
+  'acct.lastImportedLabel': 'Laatst geïmporteerd',
   'acct.dataThrough': 'Gegevens eindigen {when} — importeer een nieuwere export',
   'acct.syncEmpty': 'De bank leverde geen transacties bij de laatste synchronisatie',
   'acct.syncDropped': '{n} regels van de bank konden niet worden opgeslagen',

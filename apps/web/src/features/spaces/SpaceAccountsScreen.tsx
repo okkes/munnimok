@@ -33,6 +33,7 @@ import { linkEffectiveType, partyTypeOf, visibleAccounts, withManualBalance } fr
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { AccountLinkRow, AccountRow, AccountType } from '@/db/types';
 import { fmtTimeAgo } from '@/lib/text';
+import { freshnessKeys } from '@/features/accounts/coverage';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
@@ -83,7 +84,7 @@ type Lang = ReturnType<typeof useLang>['lang'];
 const ibanTail = (iban?: string) => (iban ? `…${iban.slice(-4)}` : undefined);
 
 const syncLine = (t: T, lang: Lang, account?: AccountRow) =>
-  account?.lastSyncedAt ? t('acct.lastSynced', { when: fmtTimeAgo(account.lastSyncedAt, lang) }) : undefined;
+  account?.lastSyncedAt ? t(freshnessKeys(account).line, { when: fmtTimeAgo(account.lastSyncedAt, lang) }) : undefined;
 
 function linkProvenance(t: T, link: AccountLinkRow, mySub?: string): string | undefined {
   if (link.attachedBy && mySub === link.attachedBy) return t('acct.provMine');
@@ -118,7 +119,7 @@ function infoFacts(t: T, lang: Lang, info: AttachedAccountEntry, mySub: string |
     // an absent gate says it shows the full history, not a bare dash (#177)
     info.link ? ([t('acct.historyFrom'), info.link.historyFrom ?? t('acct.historyFromAll')] as const) : null,
     info.link && linkProvenance(t, info.link, mySub) ? ([t('acct.attachedBy'), linkProvenance(t, info.link, mySub)!] as const) : null,
-    syncLine(t, lang, info.account) ? ([t('acct.lastSyncedLabel'), syncLine(t, lang, info.account)!] as const) : null,
+    info.account && syncLine(t, lang, info.account) ? ([t(freshnessKeys(info.account).label), syncLine(t, lang, info.account)!] as const) : null,
     // #205: where the data ends (imports stamp it) and the newest actual transaction are not "last synced"
     info.account?.dataThroughDate ? ([t('acct.dataThroughLabel'), info.account.dataThroughDate] as const) : null,
     [t('acct.newestTx'), newestTx ?? '—'] as const,

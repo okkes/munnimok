@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { uncoveredDateText } from './coverage';
+import { freshnessKeys, uncoveredDateText } from './coverage';
+
+describe('freshnessKeys', () => {
+  it('says synced for an account a connection feeds', () => {
+    expect(freshnessKeys({ source: 'connector' })).toEqual({ line: 'acct.lastSynced', label: 'acct.lastSyncedLabel' });
+  });
+
+  it('says imported for an account whose figures came from a file', () => {
+    expect(freshnessKeys({ source: 'camt053' })).toEqual({ line: 'acct.lastImported', label: 'acct.lastImportedLabel' });
+  });
+});
 
 describe('uncoveredDateText', () => {
   const zone = process.env.TZ;

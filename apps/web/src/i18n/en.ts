@@ -1260,6 +1260,8 @@ export const en = {
   'acct.detachFailed': 'Could not detach the account: the server could not be reached or did not accept it. Try again later.',
   'acct.detachConfirmBody': '{name} disappears from this space for every member. What this space added to its transactions — category assignments, notes, splits, receipts and reimbursements — is kept, hidden while it is detached, and comes back when you attach it again. Transactions here that named it as their counterparty let go of it and go back to review. The account and its bank data stay. Transactions you typed on it by hand in this space are deleted for good.',
   'acct.lastSynced': 'Synced {when}',
+  'acct.lastImported': 'Imported {when}',
+  'acct.lastImportedLabel': 'Last imported',
   'acct.dataThrough': 'Data ends {when} — import a newer export',
   'acct.syncEmpty': 'The bank returned no transactions on the last sync',
   'acct.syncDropped': '{n} rows from the bank could not be stored',

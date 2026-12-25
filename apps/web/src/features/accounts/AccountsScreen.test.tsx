@@ -118,6 +118,33 @@ describe('AccountsScreen (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('attach-newest-tx').textContent).toContain('2026-06-10'));
   });
 
+  it('an account filled from a statement file says when it was imported, not synced', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-file', 'fileacct-1', {
+      name: 'Statement account',
+      type: 'checking',
+      source: 'camt053',
+      currency: 'EUR',
+      balanceCents: 5000,
+      lastSyncedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+      dataThroughDate: new Date().toISOString().slice(0, 10),
+    });
+    await repo.upsert('accountLink', 'demo_space', 'link-file', { feedSpaceId: 'feed-file', accountId: 'fileacct-1' });
+    db.close();
+    first.unmount();
+
+    renderApp('/accounts');
+    await screen.findByTestId('account-row-fileacct-1');
+    expect(screen.getByTestId('account-synced-fileacct-1').textContent).toBe('Imported 5 minutes ago');
+  });
+
   it('a connector-fed account names its party and says when the party answered empty (#367 M4)', async () => {
     const first = renderApp('/accounts');
     await screen.findByTestId('accounts-space-head-demo_space');

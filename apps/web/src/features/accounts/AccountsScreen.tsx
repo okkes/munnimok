@@ -31,6 +31,7 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { fmtTimeAgo } from '@/lib/text';
+import { freshnessKeys } from './coverage';
 import type { AccountRow, SpaceRow } from '@/db/types';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -223,7 +224,7 @@ function AccountRowButton({
         )}
         {account.lastSyncedAt && (
           <span className="block truncate text-[11px] text-ink-4" data-testid={`account-synced-${account.id}`}>
-            {t('acct.lastSynced', { when: fmtTimeAgo(account.lastSyncedAt, lang) })}
+            {t(freshnessKeys(account).line, { when: fmtTimeAgo(account.lastSyncedAt, lang) })}
           </span>
         )}
         {/* a recent import of an OLD export leaves a silent hole: say where the data ends */}
@@ -352,7 +353,7 @@ function SharedAccountSheet({
               [t('acct.typeRow'), t(typeDef(info.via.type ?? account.type).labelKey)] as const,
               [t('acct.balanceNow'), fmtSensitive(account.balanceCents, account.currency, { asRecorded: true })] as const,
               account.dataThroughDate ? ([t('acct.dataThroughLabel'), account.dataThroughDate] as const) : null,
-              account.lastSyncedAt ? ([t('acct.lastSyncedLabel'), fmtTimeAgo(account.lastSyncedAt, lang)] as const) : null,
+              account.lastSyncedAt ? ([t(freshnessKeys(account).label), fmtTimeAgo(account.lastSyncedAt, lang)] as const) : null,
               info.via.attachedByName ? ([t('acct.attachedBy'), info.via.attachedByName] as const) : null,
             ]
               .filter((row): row is readonly [string, string] => row !== null)

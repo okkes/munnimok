@@ -1262,6 +1262,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'acct.detachFailed': 'Hesap ayrılamadı: sunucuya ulaşılamadı ya da sunucu bunu kabul etmedi. Daha sonra tekrar dene.',
   'acct.detachConfirmBody': '{name} tüm üyeler için bu alandan kaldırılır. Bu alanın işlemlere eklediği şeyler — kategori atamaları, notlar, bölüşümler, fişler ve geri ödemeler — saklanır, hesap ayrıyken gizli kalır ve yeniden eklediğinde geri gelir. Burada onu karşı taraf olarak gösteren işlemler bağlantıyı bırakır ve incelemeye döner. Hesap ve banka verileri durur. Bu alanda bu hesaba elle yazdığın işlemler kalıcı olarak silinir.',
   'acct.lastSynced': '{when} eşitlendi',
+  'acct.lastImported': '{when} içe aktarıldı',
+  'acct.lastImportedLabel': 'Son içe aktarma',
   'acct.dataThrough': 'Veriler {when} sona eriyor — daha yeni bir dışa aktarım içe aktarın',
   'acct.syncEmpty': 'Banka son eşitlemede hiç işlem göndermedi',
   'acct.syncDropped': 'Bankadan gelen {n} satır kaydedilemedi',
