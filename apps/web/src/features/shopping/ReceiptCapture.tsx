@@ -50,7 +50,7 @@ export function ReceiptCaptureRungs({
       <input ref={cameraRef} data-testid={id('file')} type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => picked(e.currentTarget)} />
       <input ref={uploadRef} data-testid={id('upload-file')} type="file" accept="image/*" multiple={multiple} className="hidden" onChange={(e) => picked(e.currentTarget)} />
       {/* the "another" labels are too long for half a phone's width in every language: one rung per line */}
-      <div className={more ? 'flex flex-col gap-2' : 'flex gap-2'} data-testid={id('rungs')}>
+      <div className={more ? 'grid gap-2' : 'flex gap-2'} data-testid={id('rungs')}>
         {phone && (
           <Button variant="outline" className="min-w-0 flex-1" data-testid={id('take-photo')} disabled={busy} onClick={take}>
             <Icon name={more ? 'camera-plus-outline' : 'camera-outline'} size={16} />
