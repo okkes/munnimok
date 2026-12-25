@@ -105,6 +105,8 @@ const SINGLE_COLUMN_LG = 'lg:mx-auto lg:max-w-[720px]';
 const COLUMNS_LG = 'lg:columns-2 lg:gap-x-6';
 // the space under an item is padding inside its unbreakable box: WebKit carries a margin over a column break and the
 // second column then starts lower than the first
+// a note under a block's card takes the card's own inset: without it the note stands on the card's border
+const UNDER_CARD_NOTE = 'mt-1 px-4 lg:pb-1.5';
 const ITEM_LG = 'lg:break-inside-avoid lg:pb-4';
 const NUDGES_LG = `${ITEM_LG} lg:empty:hidden lg:[&>*]:mt-0 lg:[&>*+*]:mt-4`;
 const BLOCK_LG = 'lg:[&>*:first-child]:mt-0';
@@ -728,7 +730,7 @@ export function HomeScreen() {
             </button>
           ))}
         </div>
-        <NotCountedNote count={summary.missing.length} testId="home-overview-not-counted" className="mt-1" />
+        <NotCountedNote count={summary.missing.length} testId="home-overview-not-counted" className={UNDER_CARD_NOTE} />
       </>
     );
   }
@@ -769,7 +771,7 @@ export function HomeScreen() {
           )}
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>
-        <NotCountedNote count={forecast.missing.length} testId="home-cashflow-not-counted" className="mt-1" />
+        <NotCountedNote count={forecast.missing.length} testId="home-cashflow-not-counted" className={UNDER_CARD_NOTE} />
       </>
     );
   }
@@ -863,7 +865,7 @@ export function HomeScreen() {
             );
           })}
         </div>
-        <NotCountedNote count={new Set(urgentBudgets.flatMap((status) => status.missing)).size} testId="home-budgets-not-counted" className="mt-1" />
+        <NotCountedNote count={new Set(urgentBudgets.flatMap((status) => status.missing)).size} testId="home-budgets-not-counted" className={UNDER_CARD_NOTE} />
       </>
     );
   }
@@ -1232,7 +1234,7 @@ export function HomeScreen() {
           )}
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>
-        <NotCountedNote count={coverage.missing.length} testId="home-trends-not-counted" className="mt-1" />
+        <NotCountedNote count={coverage.missing.length} testId="home-trends-not-counted" className={UNDER_CARD_NOTE} />
       </>
     );
   }
