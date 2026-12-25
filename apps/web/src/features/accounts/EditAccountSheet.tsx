@@ -160,6 +160,8 @@ function UncoveredRow({ account, onClose }: Readonly<{ account: AccountRow; onCl
   );
 }
 
+const asksFirst = (named: string | undefined, sure: boolean): boolean => named !== undefined && !sure;
+
 /** what a save writes of the currency: the one chosen for an account that names none, nothing for any other */
 const currencyChange = (account: AccountRow | null, chosen: string): { currency?: string } =>
   account && chosen !== '' && namesNoCurrency(account) ? { currency: chosen } : {};
@@ -223,6 +225,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   const [attempted, setAttempted] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
   const [currency, setCurrency] = useState('');
+  const [confirmCurrency, setConfirmCurrency] = useState(false);
 
   // seed during render keyed on the account id, no effect: a late flush could clobber typing right after open
   if (account && account.id !== seedId) {
@@ -287,12 +290,18 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
 
   const unread = unreadFields({ manual, liability, whenever, attempted, balance, original, apr, payment, currency: account?.currency ?? 'EUR' });
 
-  const save = async () => {
+  const save = async (sure = false) => {
     if (!account || !name.trim()) return;
     if (unread.any) {
       setAttempted(true);
       return;
     }
+    // a currency is named for good: it is asked once more before it is written
+    if (asksFirst(named, sure)) {
+      setConfirmCurrency(true);
+      return;
+    }
+    setConfirmCurrency(false);
     // the amounts saved with a currency named just now are in that currency
     const money = named ?? account.currency;
     const changes: Partial<AccountRow> = { name: name.trim(), ...naming };
@@ -586,6 +595,15 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
           }
           setLogoOpen(false);
         }}
+      />
+      <DangerConfirmSheet
+        open={confirmCurrency}
+        onOpenChange={setConfirmCurrency}
+        title={t('acct.currencyConfirmTitle', { currency: named ?? '' })}
+        body={t('acct.currencyConfirmBody')}
+        onConfirm={() => void save(true)}
+        testId="acctedit-currency-confirm"
+        cooldown={0}
       />
       <DangerConfirmSheet
         open={confirmRemove}

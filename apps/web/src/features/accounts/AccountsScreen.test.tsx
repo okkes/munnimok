@@ -193,6 +193,10 @@ describe('AccountsScreen (demo identity)', () => {
     expect(screen.getByTestId('acctedit-currency-EUR').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('acctedit-currency-USD').getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(screen.getByTestId('acctedit-save'));
+    // named for good, so it is asked once more: nothing is written before the answer
+    expect((await screen.findByTestId('acctedit-currency-confirm-body')).textContent).toContain('can’t be changed afterwards');
+    expect((await db.accounts.get('demo_save'))?.currency).toBe('XXX');
+    fireEvent.click(screen.getByTestId('acctedit-currency-confirm-confirm'));
 
     await waitFor(async () => {
       expect((await db.accounts.get('demo_save'))?.currency).toBe('EUR');

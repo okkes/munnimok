@@ -1284,6 +1284,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'acct.currencyMissing': 'Para birimi henüz seçilmedi',
   'acct.currencyAsk': 'Bu hesap para birimi olmadan geldi. Bir kez seç: sonrasında bu hesap için her alanda geçerli olur ve değiştirilemez.',
   'acct.currencyHint': 'İşlemleri {currency} cinsinden.',
+  'acct.currencyConfirmTitle': 'Para birimi {currency} olarak ayarlansın mı?',
+  'acct.currencyConfirmBody': 'Sonrasında bu hesap için her alanda geçerli olur ve değiştirilemez.',
   'acct.purpose': 'Amaç',
   'acct.purposeDaily': 'Günlük harcama',
   'acct.purposeSaving': 'Tasarruf',

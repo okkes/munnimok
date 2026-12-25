@@ -1282,6 +1282,8 @@ export const en = {
   'acct.currencyMissing': 'Currency not chosen yet',
   'acct.currencyAsk': 'This account came without a currency. Choose it once: it then holds for this account in every space, and can’t be changed afterwards.',
   'acct.currencyHint': 'Its transactions are in {currency}.',
+  'acct.currencyConfirmTitle': 'Set the currency to {currency}?',
+  'acct.currencyConfirmBody': 'It then holds for this account in every space and can’t be changed afterwards.',
   'acct.purpose': 'Purpose',
   'acct.purposeDaily': 'Daily spending',
   'acct.purposeSaving': 'Saving',
