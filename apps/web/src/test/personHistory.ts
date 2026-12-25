@@ -6,7 +6,13 @@ import type { RouterHistory } from '@tanstack/react-router';
  * the router hears of it, without the app's code calling `back()` (which the sheets' history tracker carries over
  * their entries as a step of the app's own).
  */
-export function personHistory(paths: readonly string[]): { history: RouterHistory; personBack: () => void; personForward: () => void } {
+export function personHistory(paths: readonly string[]): {
+  history: RouterHistory;
+  personBack: () => void;
+  personForward: () => void;
+  /** a screen's own `window.history.pushState`, which the router hears of but which carries none of its marks */
+  screenPush: (state: Record<string, unknown>) => void;
+} {
   const entries = [...paths];
   const states: Record<string, unknown>[] = entries.map((_, at) => ({ __TSR_index: at, key: `k${at}`, __TSR_key: `k${at}` }));
   let index = entries.length - 1;
@@ -51,6 +57,15 @@ export function personHistory(paths: readonly string[]): { history: RouterHistor
     personForward: () => {
       move(1);
       history.notify({ type: 'FORWARD' });
+    },
+    screenPush: (state) => {
+      const href = entries[index];
+      index++;
+      entries.length = index;
+      states.length = index;
+      entries.push(href);
+      states.push(state);
+      history.notify({ type: 'PUSH' });
     },
   };
 }

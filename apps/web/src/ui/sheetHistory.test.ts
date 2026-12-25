@@ -209,6 +209,41 @@ describe('sheetHistory', () => {
     expect(sheet.requests).toBe(1);
   });
 
+  it('gives a sheet opened over a screen’s own entry its entry, and back onto that entry closes the sheet', async () => {
+    const { history, personBack, screenPush } = personHistory(['/before', '/page']);
+    screenPush({ munniStep: true });
+    const sheet = openSheet(history);
+    await settled();
+    expect(history.length).toBe(4);
+    personBack();
+    expect(sheet.requests).toBe(1);
+    sheet.closed();
+    await settled();
+    expect(history.length).toBe(4);
+    expect(history.location.state).toMatchObject({ munniStep: true });
+  });
+
+  it('takes a sheet’s entry out from over a screen’s own entry when it closes by its control', async () => {
+    const { history, screenPush } = personHistory(['/before', '/page']);
+    screenPush({ munniStep: true });
+    const sheet = openSheet(history);
+    await settled();
+    sheet.closed();
+    await settled();
+    expect(history.location.state).toMatchObject({ munniStep: true });
+  });
+
+  it('steps nothing off a screen’s own entry pushed over a sheet’s entry', async () => {
+    const { history, screenPush } = personHistory(['/page']);
+    const sheet = openSheet(history);
+    await settled();
+    screenPush({ munniStep: true });
+    sheet.closed();
+    await settled();
+    expect(history.location.state).toMatchObject({ munniStep: true });
+    expect(history.length).toBe(3);
+  });
+
   it('carries a step back the app itself asks for over the sheets’ entries, to the router step it was meant for', async () => {
     const { history } = personHistory(['/page', '/page?select=1']);
     const sheet = openSheet(history);
