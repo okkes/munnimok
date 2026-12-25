@@ -19,7 +19,8 @@ const LENS = { currency: 'EUR', book: NO_RATES };
 
 const SPACE = 's1';
 vi.mock('@/app/data', () => ({ useData: () => ({ spaceId: SPACE }) }));
-vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }));
+// no router around the screen: a sheet asks for one and gets none, as outside the app
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useRouter: () => undefined }));
 
 const fmt = (cents: number) => `€${(cents / 100).toFixed(2)}`;
 /** a figure in another currency names it */

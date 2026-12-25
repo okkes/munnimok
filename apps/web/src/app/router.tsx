@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
 import {
   Outlet,
   createHashHistory,
@@ -7,6 +7,7 @@ import {
   createRouter,
   redirect,
   useNavigate,
+  useRouter,
 } from '@tanstack/react-router';
 import type { RouterHistory } from '@tanstack/react-router';
 import { MasterDetailLayout } from '@/ui/SplitPane';
@@ -90,6 +91,12 @@ const masterDetail = (List: LazyScreen) => withScreens(() => <MasterDetailLayout
 
 /** every route, with the forced update above it all: a server that no longer speaks this build gates even a device stuck on its first sync */
 function RootShell() {
+  const router = useRouter();
+  // a reload on a sheet's own history entry steps below it, also on a page that shows no sheet. From the first render
+  // on, not from the router's making: a router nobody listens to yet loads what is navigated to by itself
+  useEffect(() => {
+    sheetHistory(router.history);
+  }, [router]);
   return (
     <>
       <Outlet />
@@ -530,8 +537,6 @@ export const routeTree = rootRoute.addChildren([
 ]);
 
 export function createAppRouter(history: RouterHistory) {
-  // a reload on a sheet's own history entry steps below it before any sheet is on the page
-  sheetHistory(history);
   return createRouter({
     routeTree,
     history,
