@@ -113,12 +113,12 @@ function editedVsSeed(
   now: {
     name: string; balance: string; negative: boolean; iban: string; original: string; apr: string;
     payment: string; payDay: string; payEvery: RecurringEvery; payEveryN: number; note: string; track: boolean; stress: number;
-    noPlan: boolean;
+    noPlan: boolean; named: string | undefined;
   },
   manual: boolean,
   liability: boolean,
 ): boolean {
-  if (now.name !== seed.name) return true;
+  if (now.name !== seed.name || now.named !== undefined) return true;
   if (manual && (now.balance !== seed.balance || now.negative !== seed.negative)) return true;
   if (!liability) return false;
   return (
@@ -160,9 +160,17 @@ function UncoveredRow({ account, onClose }: Readonly<{ account: AccountRow; onCl
   );
 }
 
+/** what a save writes of the currency: the one chosen for an account that names none, nothing for any other */
+const currencyChange = (account: AccountRow | null, chosen: string): { currency?: string } =>
+  account && chosen !== '' && namesNoCurrency(account) ? { currency: chosen } : {};
+
 /** #804: an account that came without a currency takes one from the person, once. Nothing is picked ahead: a guess would
  *  be read as the account's own word in every space */
-function CurrencyChooser({ accountId, value, onPick, disabled }: Readonly<{ accountId: string; value: string; onPick: (currency: string) => void; disabled: boolean }>) {
+function CurrencyChooser({ account, ...choice }: Readonly<{ account: AccountRow; value: string; onPick: (currency: string) => void; disabled: boolean }>) {
+  return namesNoCurrency(account) ? <CurrencyChoices accountId={account.id} {...choice} /> : null;
+}
+
+function CurrencyChoices({ accountId, value, onPick, disabled }: Readonly<{ accountId: string; value: string; onPick: (currency: string) => void; disabled: boolean }>) {
   const { t } = useLang();
   const { store } = useData();
   const ofRows = useQuery(store, async () => currencyOfRows((await store.allRows('transaction')).filter((row) => row.accountId === accountId)), [accountId]);
@@ -245,8 +253,8 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   const liability = !!account && isLiability(account.type);
   const noPlanOffered = !!account && offersNoPlan(account.type);
   const whenever = noPlanOffered && noPlan;
-  const unnamed = !!account && namesNoCurrency(account);
-  const named = unnamed && currency !== '' ? currency : undefined;
+  const naming = currencyChange(account, currency);
+  const named = naming.currency;
   // #269: the note below the field names the adjustment side effect before saving
   const adjustDelta = account && manual ? balanceDelta(account, balance, negative) : null;
   const newest = useQuery(store, async () => (account ? newestTxDate(store, account.id) : undefined), [account?.id]);
@@ -255,13 +263,12 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   const seedNow = account ? seedFrom(account) : null;
   const dirty =
     !!seedNow &&
-    (named !== undefined ||
-      editedVsSeed(
+    editedVsSeed(
       seedNow,
-        { name, balance, negative, iban, original, apr, payment, payDay, payEvery, payEveryN, note, track, stress, noPlan: whenever },
-        manual,
-        liability,
-      ));
+      { name, balance, negative, iban, original, apr, payment, payDay, payEvery, payEveryN, note, track, stress, noPlan: whenever, named },
+      manual,
+      liability,
+    );
 
   const storyChanges = (currency: string): Partial<AccountRow> => {
     const originalCents = fieldCents(original, currency);
@@ -288,7 +295,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
     }
     // the amounts saved with a currency named just now are in that currency
     const money = named ?? account.currency;
-    const changes: Partial<AccountRow> = { name: name.trim(), ...(named ? { currency: named } : {}) };
+    const changes: Partial<AccountRow> = { name: name.trim(), ...naming };
     const story = liability ? storyChanges(money) : {};
     // a hand-kept balance is its opening plus its rows: a typed balance is reached by an adjustment row, nothing else
     const delta = manual ? balanceDelta(account, balance, negative) : null;
@@ -363,8 +370,12 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
             <span className="flex-1">{t('acct.changeIcon')}</span>
             <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
           </button>
-          {account && <AccountTypeRow account={account} />}
-          {account && unnamed && <CurrencyChooser accountId={account.id} value={currency} onPick={setCurrency} disabled={!canEdit} />}
+          {account && (
+            <>
+              <AccountTypeRow account={account} />
+              <CurrencyChooser account={account} value={currency} onPick={setCurrency} disabled={!canEdit} />
+            </>
+          )}
           {manual && (
             <>
               <div className="m-cap px-1 pt-1">{t('acct.sectionBalance')}</div>
