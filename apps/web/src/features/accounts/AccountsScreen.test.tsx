@@ -145,6 +145,51 @@ describe('AccountsScreen (demo identity)', () => {
     expect(screen.getByTestId('account-synced-fileacct-1').textContent).toBe('Imported 5 minutes ago');
   });
 
+  it('#804: an account whose bank states no currency says so, and its page takes one for good', async () => {
+    const first = renderApp('/accounts');
+    await screen.findByTestId('accounts-space-head-demo_space');
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('account', 'demo_space', 'demo_save', { currency: 'XXX' });
+    const payment = { accountId: 'demo_save', date: '2026-07-05', amountCents: -1_250, merchant: 'Corner shop', needsReview: 0 as const };
+    await repo.upsert('transaction', 'demo_space', 'tx-stated', { ...payment, currency: 'EUR' });
+    await repo.upsert('transaction', 'demo_space', 'tx-none', { ...payment, currency: 'XXX' });
+    first.unmount();
+
+    renderApp('/accounts');
+    await openDemoCluster();
+    expect((await screen.findByTestId('account-nocurrency-demo_save')).textContent).toBe('Currency not chosen yet');
+    expect(screen.queryByTestId('account-nocurrency-demo_main')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('account-row-demo_save'));
+    const chooser = await screen.findByTestId('acctedit-currency');
+    // nothing is assumed for the person: no currency is picked ahead, the payments' own is only pointed at
+    expect(within(chooser).queryAllByRole('button', { pressed: true })).toHaveLength(0);
+    expect((await screen.findByTestId('acctedit-currency-hint')).textContent).toContain('EUR');
+    fireEvent.click(screen.getByTestId('acctedit-currency-USD'));
+    fireEvent.click(screen.getByTestId('acctedit-currency-EUR'));
+    expect(screen.getByTestId('acctedit-currency-EUR').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByTestId('acctedit-currency-USD').getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+
+    await waitFor(async () => {
+      expect((await db.accounts.get('demo_save'))?.currency).toBe('EUR');
+      // the payment its bank stated none for says the account's now; its figure is untouched
+      expect(await db.transactions.get('tx-none')).toMatchObject({ currency: 'EUR', amountCents: -1_250 });
+    }, { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByTestId('account-nocurrency-demo_save')).toBeNull());
+
+    // chosen once: the page of an account that names its currency asks nothing
+    fireEvent.click(screen.getByTestId('account-row-demo_save'));
+    await screen.findByTestId('acctedit-name');
+    expect(screen.queryByTestId('acctedit-currency')).toBeNull();
+    db.close();
+  }, 20_000);
+
   it('a connector-fed account names its party and says when the party answered empty (#367 M4)', async () => {
     const first = renderApp('/accounts');
     await screen.findByTestId('accounts-space-head-demo_space');

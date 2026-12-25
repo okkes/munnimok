@@ -27,6 +27,9 @@ export const namedCurrency = (currency: string | null | undefined): string => {
   return code === NO_CURRENCY ? '' : code;
 };
 
+/** the bank's own word for "no currency", not a value that says nothing at all */
+export const statesNoCurrency = (currency: string | null | undefined): boolean => codeOf(currency) === NO_CURRENCY;
+
 /** how many decimals the currency's minor unit has; two for any code ISO 4217 gives none (XXX) or that is unknown */
 export function minorUnits(currency: string | null | undefined): number {
   return ISO_MINOR_UNITS[codeOf(currency)] ?? 2;

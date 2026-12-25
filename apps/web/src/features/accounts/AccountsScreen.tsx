@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useGlobalAccounts } from '@/application/accounts';
+import { namesNoCurrency } from '@/application/accountCurrency';
 import type { GlobalAccount, SharedVia, SpaceScopedAccounts } from '@/application/accounts';
 import { SharedSpaceBadge } from '@/features/spaces/SpaceSwitcher';
 import { useSession } from '@/app/session';
@@ -242,6 +243,12 @@ function AccountRowButton({
         {(account.lastFetchDropped ?? 0) > 0 && (
           <span className="block truncate text-[11px] text-warning" data-testid={`account-syncdropped-${account.id}`}>
             {t('acct.syncDropped', { n: account.lastFetchDropped ?? 0 })}
+          </span>
+        )}
+        {/* #804: its amounts read as bare figures until its own page is given the currency */}
+        {namesNoCurrency(account) && (
+          <span className="block truncate text-[11px] text-warning" data-testid={`account-nocurrency-${account.id}`}>
+            {t('acct.currencyMissing')}
           </span>
         )}
       </span>

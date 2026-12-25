@@ -431,6 +431,26 @@ describe('SpaceAccountsScreen (#284 reader gating · #308/#310 attach flow)', ()
     expect(screen.getByTestId('space-account-balance-link-3').textContent).toBe('—');
   }, 15_000);
 
+  it('#804: an attached account that names no currency says so here as well', async () => {
+    await seedRows();
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('t804'), { trackOutbox: false });
+    await repo.upsert('account', 'feed-4', 'feedacct-4', { name: 'Wallet', type: 'cash', source: 'connector', currency: 'XXX', balanceCents: 1250 });
+    await repo.upsert('accountLink', 's-user', 'link-4', { feedSpaceId: 'feed-4', accountId: 'feedacct-4', type: 'cash' });
+    db.close();
+    renderAppAsUser('/spaces/s-user/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal', kind: 'personal' }],
+      api: apiWithCandidate('personal'),
+    });
+
+    expect((await screen.findByTestId('space-account-nocurrency-link-4', {}, { timeout: 5000 })).textContent).toBe('Currency not chosen yet');
+    expect(screen.queryByTestId('space-account-nocurrency-link-1')).toBeNull();
+  }, 15_000);
+
   it('#536: the attach step starts on the type the bank reported — the space still picks', async () => {
     await seedRows();
     await seedCandidate();

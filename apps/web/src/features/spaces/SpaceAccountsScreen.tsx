@@ -6,6 +6,7 @@ import { useData } from '@/app/data';
 import { useSession } from '@/app/session';
 import { attachFeedToSpace, attachOnceSpaceArrived, detachFeedFromSpace } from '@/application/accountAttach';
 import { newestTxDate } from '@/application/accounts';
+import { namesNoCurrency } from '@/application/accountCurrency';
 import { logActivity } from '@/application/activity';
 import { fetchMyFeedIds } from '@/features/accounts/feedGateway';
 import { sourceKeyFor, sourceParamsFor } from '@/features/accounts/AttachSheet';
@@ -323,6 +324,11 @@ export function SpaceAccountsScreen() {
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-medium text-ink">{entry.name}</span>
           <span className="block truncate text-[12px] text-ink-4">{entry.subtitle}</span>
+          {entry.account && namesNoCurrency(entry.account) && (
+            <span className="block truncate text-[11px] text-warning" data-testid={`space-account-nocurrency-${entry.key}`}>
+              {t('acct.currencyMissing')}
+            </span>
+          )}
         </span>
         {entry.link && myFeeds && !myFeeds.has(entry.link.feedSpaceId) && (
           <SharedSpaceBadge testId={`space-account-shared-${entry.key}`} />

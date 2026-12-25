@@ -35,7 +35,8 @@
 // payment's row on an account kept in another currency is in that account's — a v17 client reads each as the space's
 // or the payment's money and writes it back so
 // v19 (#820): the entry munni makes on a hand-kept account for a payment has an id of the payment and the account — a
-// v18 client makes it under the payment's id alone, where two spaces that name accounts of their own overwrite each other
+// v18 client makes it under the payment's id alone, where two spaces that name accounts of their own overwrite each other.
+// (#804) an account names one currency for good, and a payment its bank states none for is kept in its account's
 export const CLIENT_PROTOCOL = 19;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';

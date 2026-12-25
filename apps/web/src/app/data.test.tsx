@@ -562,6 +562,25 @@ describe('DataProvider boot heals: the one-way folds need a copy the server conf
       await other.store.destroy();
     }
   }, 20_000);
+
+  it('#804: a device whose first round finished reads a payment its bank stated no currency for in its account’s own', async () => {
+    const other = otherDevice();
+    await seedSpace(other.repo);
+    await other.repo.upsert('transaction', SPACE, 'unstated', { accountId: 'main', date: '2026-07-01', amountCents: -1_250, currency: 'XXX', merchant: 'Corner shop', needsReview: 0 });
+    await shareCopy(other);
+    const server = serverBehind([]);
+    server.state.online = true;
+
+    renderAppAsUser('/', { api: server.api });
+    await screen.findByTestId('screen-home', {}, { timeout: 5000 });
+    const db = new MunniDB(USER_TEST_DB);
+    try {
+      await waitFor(async () => expect(await db.transactions.get('unstated')).toMatchObject({ currency: 'EUR', amountCents: -1_250 }), { timeout: 5000 });
+    } finally {
+      db.close();
+      await other.store.destroy();
+    }
+  }, 20_000);
 });
 
 describe('DataProvider: a write that changes what a shared event holds reaches the event’s other spaces while the app is open', () => {

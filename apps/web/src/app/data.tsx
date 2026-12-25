@@ -199,6 +199,9 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // its place; a half-pulled copy would judge an entry by a word that is still on its way
   const { settleCounterEntries } = await import('@/application/mintUpkeep');
   if (confirmed) await settleCounterEntries(store, upkeep).catch((err: unknown) => reportError('mintUpkeep', err));
+  // #804: an account another device gave its currency, or whose bank came to state one, has payments that still say none
+  const { nameRowCurrencies } = await import('@/application/accountCurrency');
+  if (confirmed) await nameRowCurrencies(store, upkeep).catch((err: unknown) => reportError('accountCurrency', err));
   // #228: reimbursement on a split transaction stays on the split
   const { normalizeReimbursements } = await import('@/application/catalogMaintenance');
   await normalizeReimbursements(store, upkeep);
