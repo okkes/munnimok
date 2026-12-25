@@ -28,9 +28,10 @@ public static class ApiProtocol
     // v17 (#804): a reimbursement between two currencies holds an amount for each of its two payments
     // v18 (#804): a recurring cost, an event's estimate and a shared payment's receipts name their own currency, and
     // a payment's row on an account kept in another currency is in that account's
-    public const int Version = 18;
-    /// <summary>oldest client protocol this server still speaks — v18: a v17
-    /// client reads an amount that names its own currency as the space's or
-    /// the payment's money, and writes it back so</summary>
-    public const int MinClient = 18;
+    // v19 (#820): the entry the app makes on a hand-kept account for a payment has an id of the payment and the account
+    public const int Version = 19;
+    /// <summary>oldest client protocol this server still speaks — v19: a v18
+    /// client makes a counter entry under the payment's id alone, where two
+    /// spaces that name accounts of their own overwrite each other</summary>
+    public const int MinClient = 19;
 }
