@@ -5,7 +5,6 @@ import { LOCALES, useLang } from '@/i18n';
 import { linkAsEntry } from '@/application/receiptLinks';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { catName, useCategories } from '@/features/categories/useCategories';
-import { partyName } from '@/features/connectors/logos';
 import type { LinkedReceipt, ReceiptRow } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
 import { fmtCents } from '@/lib/money';
@@ -21,7 +20,7 @@ import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { useReceiptCurrencyOf } from './useReceiptCurrency';
-import { filterReceipts, itemCount, markedGap, markedSum, receiptFilter, receiptParties } from './receiptPick';
+import { filterReceipts, itemCount, markedGap, markedSum, receiptFilter, receiptName, receiptParties } from './receiptPick';
 
 /** the sheet only reports picks: the review stages one for its confirm, the detail and the bulk walk link or swap at once.
  *  #806: with `several` each row is a tick and a pick is the whole set the payment is to hold (empty = none) */
@@ -164,7 +163,7 @@ export function ReceiptProposalCard({
       <ProposalRow
         icon="storefront-outline"
         color="var(--m-accent-deep)"
-        title={link.merchant ?? partyName(link.source)}
+        title={receiptName(link, t('receipt.sourcePhoto'))}
         sub={`${t('receipts.proposedBadge')} · ${fmtReceiptDay(link.date, lang)}${items}`}
         amount={shownIn && <ReceiptFigure cents={knownTotal(link)} sure={link.totalSure} currency={shownIn} total />}
         testId={ids.open ?? `${ids.card}-open`}
@@ -260,7 +259,7 @@ function ReceiptPickRow({
           <Icon name={sourceIcon(receipt)} size={18} color="var(--m-ink-3)" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[14px] font-semibold text-ink">{receipt.merchant ?? partyName(receipt.source)}</span>
+          <span className="block truncate text-[14px] font-semibold text-ink">{receiptName(receipt, t('receipt.sourcePhoto'))}</span>
           <span className="block text-[12px] text-ink-4">{`${fmtReceiptDay(receipt.date, lang)}${items}`}</span>
           {note && (
             <span className="mt-0.5 flex items-center gap-1 text-[11px] text-warning" data-testid={`${pickTestId}-attached`}>
@@ -381,7 +380,7 @@ export function ReceiptPickSheet({
     return () => globalThis.clearTimeout(fade);
   }, [flashId]);
 
-  const parties = useMemo(() => receiptParties(all), [all]);
+  const parties = useMemo(() => receiptParties(all, t('receipt.sourcePhoto')), [all, t]);
   const suggested = useMemo(() => candidates.filter(receiptFilter(query, party)), [candidates, query, party]);
   // a suggestion is not listed a second time below: "other" is every receipt the group above does not hold
   const rest = useMemo(() => {

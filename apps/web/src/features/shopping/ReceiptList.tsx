@@ -2,14 +2,13 @@ import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { localDate } from '@/domain/periods';
 import { LOCALES, useLang } from '@/i18n';
-import { partyName } from '@/features/connectors/logos';
 import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import type { ReceiptRow } from '@/db/types';
 import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
-import { itemCount, receiptFilter, receiptParties } from './receiptPick';
+import { itemCount, receiptFilter, receiptName, receiptParties } from './receiptPick';
 import { useReceiptCurrencyOf } from './useReceiptCurrency';
 
 /** the source a photo carries; its chip reads "Scanned" */
@@ -58,7 +57,7 @@ export function ReceiptList({
   const [unlinkedOnly, setUnlinkedOnly] = useState(false);
 
   const all = useMemo(() => items ?? [], [items]);
-  const shops = useMemo(() => receiptParties(all.map((item) => item.receipt).filter((r) => r.source !== PHOTO_SOURCE)), [all]);
+  const shops = useMemo(() => receiptParties(all.map((item) => item.receipt).filter((r) => r.source !== PHOTO_SOURCE), t('receipt.sourcePhoto')), [all, t]);
   const scanned = all.some((item) => item.receipt.source === PHOTO_SOURCE);
   const unlinkedCount = linkState ? all.filter((item) => !item.txIds?.length).length : 0;
   const receipts = useMemo(() => all.map((item) => item.receipt), [all]);
@@ -91,7 +90,7 @@ export function ReceiptList({
       >
         <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={18} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium text-ink">{receipt.merchant ?? (photo ? t('receipt.sourcePhoto') : partyName(receipt.source))}</span>
+          <span className="block truncate text-[13px] font-medium text-ink">{receiptName(receipt, t('receipt.sourcePhoto'))}</span>
           {facts.length > 0 && <span className="block text-[11px] text-ink-4">{facts.join(' · ')}</span>}
         </span>
         {!!receipt.documents?.length && <Icon name="file-pdf-box" size={16} color="var(--m-ink-4)" data-testid={`receipt-invoice-${receipt.id}`} />}

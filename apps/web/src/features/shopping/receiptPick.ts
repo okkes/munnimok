@@ -98,10 +98,18 @@ export function attachedElsewhere(attachedTo: ReadonlyMap<string, readonly strin
   return elsewhere;
 }
 
-export function receiptParties(rows: readonly ReceiptRow[]): { source: string; label: string }[] {
+const PHOTO = 'photo';
+
+/** the name a receipt goes by in a list: its shop, and a picture no shop was read from the word for a photo (`photo`,
+ *  in the language shown) */
+export const receiptName = (receipt: Pick<ReceiptRow, 'merchant' | 'source'>, photo: string): string =>
+  receipt.merchant ?? (receipt.source === PHOTO ? photo : partyName(receipt.source));
+
+export function receiptParties(rows: readonly ReceiptRow[], photo: string): { source: string; label: string }[] {
   const seen = new Map<string, string>();
   for (const row of rows) {
-    if (!seen.has(row.source)) seen.set(row.source, row.merchant ?? partyName(row.source));
+    // pictures come from any shop: the first one's shop would name them all
+    if (!seen.has(row.source)) seen.set(row.source, row.source === PHOTO ? photo : receiptName(row, photo));
   }
   return [...seen].map(([source, label]) => ({ source, label })).sort((a, b) => a.label.localeCompare(b.label));
 }

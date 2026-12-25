@@ -23,7 +23,7 @@ import { useAttachableReceipts } from '@/application/connections';
 import type { AttachableReceipts } from '@/application/connections';
 import { isTwin, logReceiptNotes, receiptLinkOpsIn, useReceiptOps } from '@/application/receipts';
 import type { ReceiptNote } from '@/application/receipts';
-import { attachedElsewhere, candidatesFor, describeTxFor, markedGap, markedSum, suggestionsFor } from '@/features/shopping/receiptPick';
+import { attachedElsewhere, candidatesFor, describeTxFor, markedGap, markedSum, receiptName, suggestionsFor } from '@/features/shopping/receiptPick';
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
 import { receiptFigureText } from '@/features/shopping/ReceiptFigure';
@@ -34,7 +34,6 @@ import { ReceiptShotsStep, useReceiptShots } from '@/features/shopping/ReceiptSh
 import { OfferedTwinNote } from '@/features/shopping/ReceiptDuplicate';
 import { BulkReceiptQueue } from '@/features/shopping/BulkReceiptQueue';
 import { receiptsToVerify } from '@/features/shopping/receiptWalk';
-import { partyName } from '@/features/connectors/logos';
 import { useRecurringOps, useRecurrings } from '@/application/recurring';
 import { useEvents } from '@/application/events';
 import { EventFormSheet } from '@/features/events/EventsScreen';
@@ -557,7 +556,7 @@ function receiptRowFor(
 ): { face: string; receipt?: ReceiptRow; asks: boolean } {
   const { attached, proposal, stage, auto } = state;
   const name = (r: ReceiptRow) => {
-    const who = r.merchant ?? partyName(r.source);
+    const who = receiptName(r, t('receipt.sourcePhoto'));
     const shownIn = currencyOf(r);
     return shownIn ? `${who} · ${receiptFigureText(knownTotal(r), r.totalSure, shownIn, lang, t)}` : who;
   };

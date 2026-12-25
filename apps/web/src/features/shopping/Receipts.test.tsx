@@ -872,6 +872,19 @@ describe('Receipts (demo identity)', () => {
     expect(receiptsToVerify([sibling('fresh', 1)], undefined, proposals)).toEqual([]);
   });
 
+  it('a photographed receipt goes by its shop, or by the word for a photo in the language shown; the photos’ filter chip always says that word', async () => {
+    const { receiptName, receiptParties } = await import('./receiptPick');
+    const r = (id: string, source: string, merchant?: string) => ({ id, spaceId: 'feed', source, merchant, date: '2026-03-01', totalCents: 100, deleted: 0 }) as ReceiptRow;
+    expect(receiptName(r('a', 'photo'), 'Foto')).toBe('Foto');
+    expect(receiptName(r('b', 'photo', 'Corner bakery'), 'Foto')).toBe('Corner bakery');
+    expect(receiptName(r('c', 'bol'), 'Foto')).toBe('Bol');
+    // one photo's shop is not the name of every photo
+    expect(receiptParties([r('b', 'photo', 'Corner bakery'), r('a', 'photo'), r('c', 'bol')], 'Foto')).toEqual([
+      { source: 'bol', label: 'Bol' },
+      { source: 'photo', label: 'Foto' },
+    ]);
+  });
+
   it('the viewer\'s helpers: zoom never goes under the width nor past 4×; a data URL yields its bytes', () => {
     expect(clampZoom(0.5)).toBe(1);
     expect(clampZoom(1.25)).toBe(1.25);
