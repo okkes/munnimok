@@ -3,7 +3,7 @@ import { knownCents } from '@/lib/money';
 import { LIQUID_TYPES } from './balanceBand';
 import type { PaydayInfo } from './cashflow';
 import { REIMBURSED_ID, mainCatOf } from './categories';
-import { minorOfMajor } from './currency';
+import { minorOfMajor, namedCurrency } from './currency';
 import { addDays, occurrencesBetween } from './recurring';
 import { netAmountCents } from './reimbursement';
 import { txSliceViews } from './txSlices';
@@ -133,6 +133,24 @@ export function expenseSeries(
     }
     return sum;
   });
+}
+
+/** per period: its sum holds a payment converted from another currency than the space's (one without a rate is left
+ *  out of the sum, so it marks nothing) */
+export function estimatedPeriods(
+  txs: readonly TxView[],
+  periods: readonly Period[],
+  ids: ReadonlySet<string> | null,
+  lens: Readonly<{ currency: string; inSpace: InSpaceAt }>,
+): boolean[] {
+  const space = namedCurrency(lens.currency);
+  const converted = (tx: TxView): boolean => {
+    const own = namedCurrency(tx.currency);
+    if (own === '' || own === space) return false;
+    const share = txContribution(tx, ids);
+    return share !== 0 && lens.inSpace(share, tx.currency, tx.date) !== null;
+  };
+  return periods.map((period) => txs.some((tx) => countable(tx) && tx.date >= period.start && tx.date <= period.end && converted(tx)));
 }
 
 export function categorySeries(

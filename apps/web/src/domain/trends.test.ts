@@ -12,6 +12,7 @@ import {
   dailyBalanceSeries,
   dayIndexOf,
   expenseSeries,
+  estimatedPeriods,
   finishedAverage,
   incomeSpikeFloor,
   incomeSpikes,
@@ -107,6 +108,28 @@ describe('categorySeries', () => {
     ];
     expect(categorySeries(txs, periods, catalog, SAME, 'consumption')).toEqual([0, 2900]);
     expect(categorySeries(txs, periods, catalog, SAME, 'restaurants')).toEqual([0, 1900]);
+  });
+});
+
+describe('estimatedPeriods', () => {
+  // a stand-in rate book that converts every amount one to one
+  const converts = { currency: 'EUR', inSpace: (cents: number) => cents };
+
+  it('marks a period whose sum holds a payment converted from another currency, and only that one', () => {
+    const txs = [
+      tx({ date: '2026-05-05', catId: 'restaurants', amountCents: -1500 }),
+      tx({ date: '2026-06-06', catId: 'restaurants', amountCents: -3000, currency: 'USD' }),
+    ];
+    expect(estimatedPeriods(txs, periods, null, converts)).toEqual([false, true]);
+  });
+
+  it('leaves a period unmarked when the foreign payment is outside the graph, not counted or has no rate', () => {
+    const txs = [
+      tx({ date: '2026-06-06', catId: 'gym', amountCents: -3000, currency: 'USD' }),
+      tx({ date: '2026-06-07', catId: 'restaurants', amountCents: -100, currency: 'USD', pending: 1 }),
+    ];
+    expect(estimatedPeriods(txs, periods, scopeIds(catalog, ['consumption']), converts)).toEqual([false, false]);
+    expect(estimatedPeriods(txs, periods, null, { currency: 'EUR', inSpace: SAME })).toEqual([false, false]);
   });
 });
 

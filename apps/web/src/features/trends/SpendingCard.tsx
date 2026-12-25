@@ -9,7 +9,8 @@ import { goalPaidTxs } from '@/domain/goals';
 import { localDate } from '@/domain/periods';
 import type { Period } from '@/domain/periods';
 import { netAmountCents } from '@/domain/reimbursement';
-import { expenseSeries, finishedAverage, scopeIds, scopedContribution } from '@/domain/trends';
+import { estimatedPeriods, expenseSeries, finishedAverage, scopeIds, scopedContribution } from '@/domain/trends';
+import { markEstimated } from '@/features/currency/NotCountedNote';
 import type { InSpaceAt } from '@/domain/trends';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { Bars } from '@/ui/charts/Bars';
@@ -124,6 +125,10 @@ export function SpendingCard({
   const ids = useMemo(() => scopeIds(cats, graph.catIds), [cats, graph.catIds]);
   const values = useMemo(() => expenseSeries(txs, periods, ids, inSpace), [txs, periods, ids, inSpace]);
   const average = useMemo(() => finishedAverage(values), [values]);
+  // the small labels above the bars stay bare (a "≈" on each crowds a phone): the read-outs carry the mark
+  const estimated = useMemo(() => estimatedPeriods(txs, periods, ids, { currency, inSpace }), [txs, periods, ids, currency, inSpace]);
+  const averageEstimated = estimated.slice(0, -1).some((converted, i) => converted && values[i] > 0);
+  const figureAt = (i: number): string => markEstimated(fmt(values[i] ?? 0), estimated[i] ?? false);
   const nothing = values.every((cents) => cents <= 0);
   const index = Math.min(selected, periods.length - 1);
   const period = periods[index];
@@ -146,8 +151,8 @@ export function SpendingCard({
     rememberGraphView(spaceId, graph.id, next);
   };
   const periodText = isCurrent ? t('overview.thisPeriod') : periodRangeText(period, lang);
-  const periodAria = (i: number, cents: number) =>
-    `${localDate(periods[i].start).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}: ${fmt(cents)}`;
+  const periodAria = (i: number) =>
+    `${localDate(periods[i].start).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' })}: ${figureAt(i)}`;
   const subName = sheet.subId === null ? '' : ` · ${catName(cats.byId(sheet.subId || undefined), t)}`;
 
   return (
@@ -177,7 +182,7 @@ export function SpendingCard({
               labels={[...labels]}
               // an empty period says nothing: a row of "€0" under the bars read as noise
               valueLabels={values.map((cents) => (cents > 0 ? compactMoney(cents, currency, lang) : ''))}
-              ariaLabels={values.map((cents, i) => periodAria(i, cents))}
+              ariaLabels={values.map((_, i) => periodAria(i))}
               color={graph.color}
               hollowLast
               // a chart with no bar keeps a low strip: the full height would be a blank the size of a chart
@@ -192,9 +197,9 @@ export function SpendingCard({
               </p>
             )}
             <div className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-ink-4">
-              <span>{t('trends.avgLine', { amount: fmt(average) })}</span>
+              <span>{t('trends.avgLine', { amount: markEstimated(fmt(average), averageEstimated) })}</span>
               <span className="text-right" data-testid={currentTestId}>
-                {periodText} · <span className="m-num font-semibold text-ink">{fmt(values[index] ?? 0)}</span>
+                {periodText} · <span className="m-num font-semibold text-ink">{figureAt(index)}</span>
               </span>
             </div>
           </>
@@ -208,7 +213,7 @@ export function SpendingCard({
         {view !== 'periods' && (
           <PeriodNav
             graphId={graph.id}
-            text={`${periodText} · ${fmt(values[index] ?? 0)}`}
+            text={`${periodText} · ${figureAt(index)}`}
             canPrev={index > 0}
             canNext={!isCurrent}
             onStep={(delta) => setSelected(Math.min(periods.length - 1, Math.max(0, index + delta)))}
