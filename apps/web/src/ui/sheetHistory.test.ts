@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { createHistory, createMemoryHistory } from '@tanstack/react-router';
+import { createHistory } from '@tanstack/react-router';
 import type { RouterHistory } from '@tanstack/react-router';
+import { personHistory } from '@/test/personHistory';
 import { sheetHistory } from './sheetHistory';
 
 const settled = async () => {
@@ -21,7 +22,7 @@ function openSheet(history: RouterHistory, { refuse = false } = {}) {
   return sheet;
 }
 
-// the browser's own history: a push is written at once, a step back arrives later as its own event
+// the browser's own history: a push is written at once, a step arrives later as its own event
 function browserLike(path: string) {
   const entries = [path];
   const states: Record<string, unknown>[] = [{ __TSR_index: 0, key: 'k0', __TSR_key: 'k0' }];
@@ -54,12 +55,12 @@ function browserLike(path: string) {
     if (next.type === 'GO') history.notify({ type: 'GO', index: next.delta });
     else history.notify({ type: 'BACK' });
   };
-  return { history, deliver, entries, pending: () => queued.length };
+  return { history, deliver, personBack: () => void queued.push({ delta: -1, type: 'BACK' }), pending: () => queued.length };
 }
 
 describe('sheetHistory', () => {
   it('gives an open sheet one entry on the same address', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/before', '/page'] });
+    const { history } = personHistory(['/before', '/page']);
     openSheet(history);
     await settled();
     expect(at(history)).toEqual({ href: '/page', index: 2 });
@@ -67,50 +68,50 @@ describe('sheetHistory', () => {
   });
 
   it('takes the entry out again when the sheet closes by its own control, so back leaves the page as before', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/before', '/page'] });
+    const { history, personBack } = personHistory(['/before', '/page']);
     const sheet = openSheet(history);
     await settled();
     sheet.closed();
     await settled();
     expect(at(history)).toEqual({ href: '/page', index: 1 });
-    history.back();
+    personBack();
     await settled();
     expect(at(history)).toEqual({ href: '/before', index: 0 });
   });
 
   it('asks the top sheet to close when back arrives, and the next back leaves the page', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/before', '/page'] });
+    const { history, personBack } = personHistory(['/before', '/page']);
     const sheet = openSheet(history);
     await settled();
-    history.back();
+    personBack();
     expect(sheet.requests).toBe(1);
     sheet.closed();
     await settled();
     expect(at(history)).toEqual({ href: '/page', index: 1 });
-    history.back();
+    personBack();
     await settled();
     expect(at(history)).toEqual({ href: '/before', index: 0 });
     expect(sheet.requests).toBe(1);
   });
 
   it('gives each of two stacked sheets its own entry and closes only the top one on back', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/page'] });
+    const { history, personBack } = personHistory(['/page']);
     const lower = openSheet(history);
     const upper = openSheet(history);
     await settled();
     expect(at(history).index).toBe(2);
-    history.back();
+    personBack();
     expect(upper.requests).toBe(1);
     expect(lower.requests).toBe(0);
     upper.closed();
     await settled();
     expect(at(history).index).toBe(1);
-    history.back();
+    personBack();
     expect(lower.requests).toBe(1);
   });
 
   it('hands the entry over when one sheet closes while the next opens in the same moment', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/page'] });
+    const { history, personBack } = personHistory(['/page']);
     const first = openSheet(history);
     await settled();
     first.closed();
@@ -118,86 +119,113 @@ describe('sheetHistory', () => {
     await settled();
     expect(at(history)).toEqual({ href: '/page', index: 1 });
     expect(history.length).toBe(2);
-    history.back();
+    personBack();
     expect(next.requests).toBe(1);
     expect(first.requests).toBe(0);
   });
 
   it('keeps the entry of a sheet whose guard refuses the close', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/before', '/page'] });
+    const { history, personBack } = personHistory(['/before', '/page']);
     const sheet = openSheet(history, { refuse: true });
     await settled();
-    history.back();
+    personBack();
     await settled();
     expect(sheet.requests).toBe(1);
     expect(at(history)).toEqual({ href: '/page', index: 2 });
-    history.back();
+    personBack();
     await settled();
     expect(sheet.requests).toBe(2);
     expect(at(history).index).toBe(2);
   });
 
   it('never steps off a page that was opened from inside a sheet, and passes the left-over entry in both directions', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/before', '/page'] });
+    const { history, personBack, personForward } = personHistory(['/before', '/page']);
     const sheet = openSheet(history);
     await settled();
     history.push('/other');
     sheet.closed();
     await settled();
     expect(at(history)).toEqual({ href: '/other', index: 3 });
-    history.back();
+    personBack();
     await settled();
     expect(at(history)).toEqual({ href: '/page', index: 1 });
-    history.forward();
+    personForward();
     await settled();
     expect(at(history)).toEqual({ href: '/other', index: 3 });
-    history.back();
+    personBack();
     await settled();
-    history.back();
+    personBack();
     await settled();
     expect(at(history)).toEqual({ href: '/before', index: 0 });
   });
 
   it('passes over an entry left by a closed sheet when forward leads nowhere else', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/page'] });
+    const { history, personBack, personForward } = personHistory(['/page']);
     const sheet = openSheet(history);
     await settled();
-    history.back();
+    personBack();
     sheet.closed();
     await settled();
-    history.forward();
+    personForward();
     await settled();
     expect(at(history)).toEqual({ href: '/page', index: 0 });
   });
 
   it('lands below a sheet entry kept over a reload, so one back leaves the page', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/before', '/page', '/page'] });
+    const { history, personBack } = personHistory(['/before', '/page', '/page']);
     history.replace('/page', { munniSheet: { run: 'earlier', frame: 1, depth: 1 } });
     sheetHistory(history);
     await settled();
     expect(at(history)).toEqual({ href: '/page', index: 1 });
-    history.back();
+    personBack();
     await settled();
     expect(at(history)).toEqual({ href: '/before', index: 0 });
   });
 
   it('lets a page that keeps a sheet open come back onto that sheet entry without closing it', async () => {
-    const history = createMemoryHistory({ initialEntries: ['/page'] });
+    const { history, personBack } = personHistory(['/page']);
     const sheet = openSheet(history);
     await settled();
     history.push('/page?step=1');
     await settled();
-    history.back();
+    personBack();
     await settled();
     expect(sheet.requests).toBe(0);
     expect(at(history).index).toBe(1);
-    history.back();
+    personBack();
     expect(sheet.requests).toBe(1);
+  });
+
+  it('carries a step back the app itself asks for over the sheets’ entries, to the router step it was meant for', async () => {
+    const { history } = personHistory(['/page', '/page?select=1']);
+    const sheet = openSheet(history);
+    await settled();
+    // a confirm sheet over a step of the page: its handler ends the step while the sheet's own close is still on its way
+    history.back();
+    sheet.closed();
+    await settled();
+    expect(sheet.requests).toBe(0);
+    expect(at(history)).toEqual({ href: '/page', index: 0 });
+  });
+
+  it('carries a longer step of the app over the sheets’ entries too', async () => {
+    const { history, personBack } = personHistory(['/before', '/page', '/page?a=1', '/page?a=1&b=1']);
+    const lower = openSheet(history);
+    const upper = openSheet(history);
+    await settled();
+    history.go(-2);
+    upper.closed();
+    lower.closed();
+    await settled();
+    expect(at(history)).toEqual({ href: '/page', index: 1 });
+    personBack();
+    await settled();
+    expect(at(history)).toEqual({ href: '/before', index: 0 });
   });
 
   describe('with steps that arrive later, as in a browser', () => {
     it('waits for its own step back before it pushes for the next sheet', async () => {
-      const { history, deliver, pending } = browserLike('/page');
+      const { history, deliver, personBack, pending } = browserLike('/page');
       const first = openSheet(history);
       await settled();
       first.closed();
@@ -209,7 +237,7 @@ describe('sheetHistory', () => {
       deliver();
       await settled();
       expect(at(history)).toEqual({ href: '/page', index: 1 });
-      history.back();
+      personBack();
       deliver();
       expect(next.requests).toBe(1);
     });

@@ -31,7 +31,7 @@ export function JoinAccountSheet({
   const manifest = shown ? manifestOf(party) : undefined;
   const words = { name: shown?.name ?? '', party: partyName(party) };
   return (
-    <Sheet open={!!shown} onOpenChange={(open) => !open && onClose()} title={t('acct.joinTitle', words)} size="form">
+    <Sheet historyEntry={false} open={!!shown} onOpenChange={(open) => !open && onClose()} title={t('acct.joinTitle', words)} size="form">
       {shown && (
         <div className="flex flex-col gap-3 pt-1" data-testid="join-account" data-account={shown.id}>
           <p className="text-[14px] leading-relaxed text-ink">{t('acct.joinBody', words)}</p>

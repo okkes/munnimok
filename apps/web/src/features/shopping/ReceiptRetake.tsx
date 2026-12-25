@@ -65,7 +65,7 @@ export function ReceiptRetake({ entry, aiReader }: Readonly<{ entry: ReceiptEntr
           {reading.failure}
         </p>
       )}
-      <Sheet
+      <Sheet historyEntry={false}
         open={open}
         onOpenChange={(next) => {
           if (!next) close();

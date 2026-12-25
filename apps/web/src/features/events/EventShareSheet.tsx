@@ -96,7 +96,7 @@ export function EventShareSheet({ event }: Readonly<{ event: EventRow }>) {
   };
 
   return (
-    <Sheet
+    <Sheet historyEntry={false}
       open={open}
       onOpenChange={(next) => {
         if (!next) close();

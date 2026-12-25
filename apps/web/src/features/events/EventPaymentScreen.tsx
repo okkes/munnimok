@@ -267,7 +267,7 @@ function PictureViewer({ pictures }: Readonly<{ pictures: ReadonlyMap<string, st
     if (src) setKept(src);
   }, [src]);
   return (
-    <Sheet open={!!src} onOpenChange={(next) => !next && router.history.back()} title={t('receipt.title')} size="full" wide>
+    <Sheet historyEntry={false} open={!!src} onOpenChange={(next) => !next && router.history.back()} title={t('receipt.title')} size="full" wide>
       {kept && (
         <div data-testid="eventpay-picture-view">
           <ImageZoomView src={kept} alt={t('receipt.title')} testId="eventpay-picture-zoom" />

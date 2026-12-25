@@ -124,7 +124,7 @@ function PickSheet({ start, held, sideOf }: Readonly<{ start: GlobalAccount | un
     [open, start?.account.id, candidates.map((c) => c.account.id).join('|')],
   );
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && back()} title={t('merge.pickTitle', { name: start?.account.name ?? '' })} size="tall">
+    <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && back()} title={t('merge.pickTitle', { name: start?.account.name ?? '' })} size="tall">
       <div className="flex flex-col gap-3 pt-1" data-testid="merge-pick">
         <p className="px-1 text-[13px] leading-relaxed text-ink-3">{t('merge.pickBody')}</p>
         {candidates.length === 0 && (
@@ -343,7 +343,7 @@ function PlanSheet({ choices }: Readonly<{ choices: Choices }>) {
   const open = !!staying && !search.diff;
   const ready = !!staying && !!plan;
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && back()} title={t('merge.title')} size="tall" busyNote={run.busy ? t('merge.busy') : null}>
+    <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && back()} title={t('merge.title')} size="tall" busyNote={run.busy ? t('merge.busy') : null}>
       {ready && (
         <div className="flex flex-col gap-3 pt-1" data-testid="merge-plan">
           {!run.outcome && <PlanDetails plan={plan} staying={staying} setFrom={setFrom} />}
@@ -425,7 +425,7 @@ function DiffSheet({ choices }: Readonly<{ choices: Choices }>) {
   const open = !!staying && !!search.diff;
   const names = plan ? namesOf(plan.old, plan.stay) : { oldName: '', stayName: '' };
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && back()} title={t('merge.diffTitle')} size="tall" wide busyNote={run.busy ? t('merge.busy') : null}>
+    <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && back()} title={t('merge.diffTitle')} size="tall" wide busyNote={run.busy ? t('merge.busy') : null}>
       {plan?.overlap && (
         <div className="flex flex-col gap-3 pt-1" data-testid="merge-diff">
           {!run.outcome && (
@@ -557,7 +557,7 @@ function MergedSheet({ accountId, myFeedIds }: Readonly<{ accountId: string; myF
 
   return (
     <>
-      <Sheet open={!!account} onOpenChange={(next) => !next && back()} title={t('merge.viewTitle', names)} size="tall" wide>
+      <Sheet historyEntry={false} open={!!account} onOpenChange={(next) => !next && back()} title={t('merge.viewTitle', names)} size="tall" wide>
         {account && (
           <div className="flex flex-col gap-3 pt-1" data-testid="merge-view">
             <p className="px-1 text-[13px] leading-relaxed text-ink-2">

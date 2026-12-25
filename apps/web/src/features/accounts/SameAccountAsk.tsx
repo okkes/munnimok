@@ -130,7 +130,7 @@ function QuestionSheet({ question, naming }: Readonly<{ question: SameAccountQue
     void navigate({ to: '/accounts', search: { merge: question.account.id, with: question.other.id, offer: '1' } as never, replace: true });
   };
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && router.history.back()} title={t('same.title', { name: question?.other.name ?? '' })} size="tall">
+    <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && router.history.back()} title={t('same.title', { name: question?.other.name ?? '' })} size="tall">
       {question && (
         <div className="flex flex-col gap-3 pt-1" data-testid="same-ask">
           <div className="flex flex-col gap-2 lg:flex-row">

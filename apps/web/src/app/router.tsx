@@ -10,6 +10,7 @@ import {
 } from '@tanstack/react-router';
 import type { RouterHistory } from '@tanstack/react-router';
 import { MasterDetailLayout } from '@/ui/SplitPane';
+import { sheetHistory } from '@/ui/sheetHistory';
 import { AppLayout } from './AppLayout';
 import { readSessionIdentity } from './session';
 import { rememberAfterLogin } from './afterLogin';
@@ -529,6 +530,8 @@ export const routeTree = rootRoute.addChildren([
 ]);
 
 export function createAppRouter(history: RouterHistory) {
+  // a reload on a sheet's own history entry steps below it before any sheet is on the page
+  sheetHistory(history);
   return createRouter({
     routeTree,
     history,

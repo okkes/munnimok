@@ -85,7 +85,7 @@ export function RestoreSheet({
   const needsPassword = attempted && !password;
   const percent = working && working.total > 0 ? Math.round((working.done / working.total) * 100) : 0;
   return (
-    <Sheet open={open} onOpenChange={(next) => !next && leaveStep()} title={t('backup.restoreTitle')} size="form" busyNote={working ? t('backup.restoring') : null}>
+    <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && leaveStep()} title={t('backup.restoreTitle')} size="form" busyNote={working ? t('backup.restoring') : null}>
       <div className="flex flex-col gap-3 pt-1" data-testid="restore-sheet">
         <p className="text-[14px] leading-relaxed text-ink-2">{t('backup.restoreBody')}</p>
         {warning && <p className="text-[13px] leading-snug text-warning">{warning}</p>}

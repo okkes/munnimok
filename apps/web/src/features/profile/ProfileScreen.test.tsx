@@ -115,7 +115,8 @@ describe('ProfileScreen (offline identity)', () => {
     fireEvent.click(await screen.findByTestId('settings-delete-profile'));
     fireEvent.click(await screen.findByTestId('offline-delete-confirm'));
     await screen.findByTestId('screen-login');
-    expect(JSON.parse(localStorage.getItem('munni_offline_profiles') ?? '[]')).toHaveLength(0);
+    // the sign-out removes the page under the confirm sheet: the sign-in screen may stand before the store is gone
+    await waitFor(() => expect(JSON.parse(localStorage.getItem('munni_offline_profiles') ?? '[]')).toHaveLength(0));
     expect(localStorage.getItem('munni_session')).toBeNull();
   }, 15_000);
 });

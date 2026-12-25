@@ -163,7 +163,7 @@ export function DeviceAfresh({ deviceName }: Readonly<{ deviceName: string }>) {
         </p>
       )}
 
-      <Sheet open={open} onOpenChange={(next) => !next && close()} title={t('devices.afresh')} size="form" busyNote={working ? t('devices.afreshBusy') : null}>
+      <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && close()} title={t('devices.afresh')} size="form" busyNote={working ? t('devices.afreshBusy') : null}>
         <div className="flex flex-col gap-3 pt-1" data-testid="afresh-sheet">
           <p className="text-[14px] leading-relaxed text-ink-2">{t('devices.afreshBody')}</p>
           <p className="text-[13px] leading-relaxed text-ink-3">{t('devices.afreshKeeps')}</p>

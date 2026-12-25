@@ -165,7 +165,7 @@ export function BackupRow() {
         sub={savedAt ? t('backup.lastSaved', { when: fmtTimeAgo(savedAt, lang) }) : t('backup.never')}
         onClick={() => setOpen(true)}
       />
-      <Sheet open={open} onOpenChange={(next) => !next && leaveStep()} title={t('backup.title')} size="form" busyNote={busy ? t('backup.working') : null}>
+      <Sheet historyEntry={false} open={open} onOpenChange={(next) => !next && leaveStep()} title={t('backup.title')} size="form" busyNote={busy ? t('backup.working') : null}>
         <BackupForm key={visit} onBusy={setBusy} onDone={leaveStep} />
       </Sheet>
     </>

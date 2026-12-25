@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, renderWithData } from '@/test/harness';
 import { useSession } from '@/app/session';
@@ -46,6 +46,12 @@ vi.mock('@/application/receiptLinks', async (importOriginal) => {
   return { ...mod, acceptProposal: vi.fn(mod.acceptProposal) };
 });
 import { acceptProposal, shownReceipt } from '@/application/receiptLinks';
+import { RouterProvider } from '@tanstack/react-router';
+import { createAppRouter } from '@/app/router';
+import { ThemeProvider } from '@/app/theme';
+import { clearQueryCache } from '@/db/useQuery';
+import { LogtoAppProvider } from '@/features/auth/logto';
+import { personHistory } from '@/test/personHistory';
 
 async function openFirstTx(): Promise<string> {
   renderApp('/transactions');
@@ -113,6 +119,44 @@ describe('Receipts (demo identity)', () => {
     // the reader's consent belongs to whoever is signed in: set before the app starts, it is the demo's
     useSession.setState({ identity: { kind: 'demo' } });
   });
+
+  it('#817: back closes the attach sheet on a payment and leaves the payment’s page in place', async () => {
+    // the person's back, as a browser's button gives it: not the app's own `back()`
+    const { history, personBack } = personHistory(['/transactions']);
+    const router = createAppRouter(history);
+    localStorage.setItem('munni_lang', 'en');
+    clearQueryCache();
+    useSession.getState().login({ kind: 'demo' });
+    render(
+      <LogtoAppProvider>
+        <ThemeProvider>
+          <LangProvider>
+            <RouterProvider router={router} />
+          </LangProvider>
+        </ThemeProvider>
+      </LogtoAppProvider>,
+    );
+    const row = await waitFor(() => {
+      const el = document.querySelector('[data-testid^="tx-row-"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    fireEvent.click(row);
+    await screen.findByTestId('receipt-empty');
+    const page = router.history.location.href;
+    const entry = () => router.history.location.state.__TSR_index;
+    const pageEntry = entry();
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    await screen.findByTestId('receipt-pick-sheet');
+    await waitFor(() => expect(entry()).toBe(pageEntry + 1));
+    act(() => personBack());
+    await waitFor(() => expect(entry()).toBe(pageEntry));
+    expect(router.history.location.href).toBe(page);
+    expect(screen.getByTestId('receipt-empty')).toBeTruthy();
+    // it really closed: opening it again takes a fresh entry
+    fireEvent.click(screen.getByTestId('receipt-empty'));
+    await waitFor(() => expect(entry()).toBe(pageEntry + 1));
+  }, 15_000);
 
   it('a photo attaches to the transaction and the delete two-tap removes it', async () => {
     await openFirstTx();

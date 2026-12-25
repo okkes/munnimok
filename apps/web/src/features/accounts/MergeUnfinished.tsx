@@ -108,7 +108,7 @@ export function MergeUnfinishedSheet({ merges }: Readonly<{ merges: readonly Unf
       return true;
     });
   return (
-    <Sheet open={!!unfinished && !!details} onOpenChange={(next) => !next && close()} title={t('merge.unfinishedTitle')}>
+    <Sheet historyEntry={false} open={!!unfinished && !!details} onOpenChange={(next) => !next && close()} title={t('merge.unfinishedTitle')}>
       {details && (
         <div className="flex flex-col gap-3 pb-2 text-[14px] leading-relaxed text-ink-2" data-testid="merge-unfinished-sheet">
           <p data-testid="merge-unfinished-done">{t('merge.unfinishedDone', { oldName: details.oldName, stayName: details.stayName })}</p>

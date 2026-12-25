@@ -3,11 +3,16 @@
 // open sheets and owned slots is settled once after the current tick (a sheet that closes while the next one opens
 // hands its slot over instead of a back racing a push).
 
+interface StepOptions {
+  ignoreBlocker?: boolean;
+}
+
 /** the part of the router's history this drives; TanStack's `RouterHistory` is one */
 export interface StepHistory {
   readonly location: { readonly href: string; readonly state: object };
-  push(path: string, state: Record<string, unknown>, opts: { ignoreBlocker: boolean }): void;
-  go(delta: number, opts: { ignoreBlocker: boolean }): void;
+  push(path: string, state: Record<string, unknown>, opts: StepOptions): void;
+  go: (delta: number, opts?: StepOptions) => void;
+  back: (opts?: StepOptions) => void;
   flush(): void;
   subscribe(listener: (event: { action: { type: string } }) => void): () => void;
 }
@@ -51,6 +56,7 @@ class Tracker implements SheetHistory {
   /** the sheets owning the slots above `base`, bottom first */
   private holders: OpenSheet[] = [];
   private frame = 0;
+  private framed = false;
   private base = -1;
   /** someone navigated over the slots: they are not on top, and nothing may step off the page they went to */
   private away = false;
@@ -60,9 +66,20 @@ class Tracker implements SheetHistory {
   private flight: Flight | null = null;
   private pushing = false;
   private scheduled = false;
+  private readonly rawGo: StepHistory['go'];
 
   constructor(private readonly history: StepHistory) {
     this.lastIndex = this.index();
+    this.rawGo = history.go;
+    // a step the app's own code takes (a step's sheet that ends it, "Discard" that leaves the page) is aimed at the
+    // router's entries: it is carried over the slots, and the sheets that own them close without taking a step
+    const rawBack = history.back;
+    history.go = (delta, opts) => {
+      if (!this.carried(delta, opts)) this.rawGo(delta, opts);
+    };
+    history.back = (opts) => {
+      if (!this.carried(-1, opts)) rawBack(opts);
+    };
     history.subscribe(({ action }) => this.arrived(action.type));
     if (this.spot().kind === 'leftOver') this.passOver(-1, this.lastIndex);
   }
@@ -79,18 +96,19 @@ class Tracker implements SheetHistory {
     };
   }
 
+  /** -1 for an entry written behind the router's back (a screen's own pushState) or after one: it carries no index */
   private index(): number {
     const index = (this.history.location.state as { __TSR_index?: unknown }).__TSR_index;
-    return typeof index === 'number' ? index : 0;
+    return typeof index === 'number' && Number.isFinite(index) ? index : -1;
   }
 
   private spot(): Spot {
     const mark = readMark(this.history.location.state);
     if (mark) {
-      const ours = mark.run === this.run && mark.frame === this.frame && this.base >= 0 && mark.depth <= this.holders.length;
+      const ours = mark.run === this.run && mark.frame === this.frame && this.framed && mark.depth <= this.holders.length;
       return ours ? { kind: 'slot', depth: mark.depth } : { kind: 'leftOver' };
     }
-    return this.base >= 0 && this.index() === this.base ? { kind: 'slot', depth: 0 } : { kind: 'page' };
+    return this.framed && this.index() === this.base ? { kind: 'slot', depth: 0 } : { kind: 'page' };
   }
 
   private schedule(): void {
@@ -127,13 +145,14 @@ class Tracker implements SheetHistory {
 
   private startFrame(): void {
     this.frame++;
+    this.framed = true;
     this.base = this.index();
     this.away = false;
   }
 
   private endFrame(): void {
     this.frame++;
-    this.base = -1;
+    this.framed = false;
     this.holders = [];
     this.away = false;
   }
@@ -154,8 +173,27 @@ class Tracker implements SheetHistory {
   private step(delta: number, passing: boolean): void {
     // a push the browser has not written yet would otherwise be stepped over from the entry before it
     this.history.flush();
-    this.flight = { target: this.index() + delta, dir: Math.sign(delta), passing };
-    this.history.go(delta, { ignoreBlocker: true });
+    this.flight = { target: this.aim(delta), dir: Math.sign(delta), passing };
+    this.rawGo(delta, { ignoreBlocker: true });
+  }
+
+  /** where a step lands; unknown (NaN, never matched) from an entry without an index */
+  private aim(delta: number): number {
+    const from = this.index();
+    return from < 0 ? Number.NaN : from + delta;
+  }
+
+  private carried(delta: number, opts: StepOptions | undefined): boolean {
+    const owned = this.holders.length;
+    if (delta >= 0 || owned === 0 || this.away || this.flight) return false;
+    const spot = this.spot();
+    if (spot.kind !== 'slot' || spot.depth !== owned) return false;
+    this.history.flush();
+    this.flight = { target: this.aim(delta - owned), dir: -1, passing: false };
+    // the slots are left behind with the step: their sheets close where it lands, and nothing steps for them again
+    this.away = true;
+    this.rawGo(delta - owned, opts);
+    return true;
   }
 
   private arrived(type: string): void {
@@ -164,7 +202,7 @@ class Tracker implements SheetHistory {
     this.lastIndex = index;
     if (type === 'PUSH' || type === 'REPLACE') {
       if (this.pushing) return;
-      if (type === 'PUSH') this.maxIndex = index;
+      if (type === 'PUSH' && index >= 0) this.maxIndex = index;
       const spot = this.spot();
       const stillOurs = spot.kind === 'slot' && spot.depth === this.holders.length;
       if (this.holders.length > 0 && !stillOurs) this.away = true;
@@ -192,7 +230,8 @@ class Tracker implements SheetHistory {
   }
 
   private stepped(index: number, previous: number): void {
-    const dir = Math.sign(index - previous);
+    // off an entry without an index the way is nearly always back
+    const dir = previous < 0 ? -1 : Math.sign(index - previous);
     const spot = this.spot();
     if (spot.kind === 'leftOver') {
       this.passOver(dir, previous);
