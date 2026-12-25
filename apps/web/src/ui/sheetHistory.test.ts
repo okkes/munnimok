@@ -64,7 +64,7 @@ describe('sheetHistory', () => {
     openSheet(history);
     await settled();
     expect(at(history)).toEqual({ href: '/page', index: 2 });
-    expect(history.length).toBe(3);
+    expect(history).toHaveLength(3);
   });
 
   it('takes the entry out again when the sheet closes by its own control, so back leaves the page as before', async () => {
@@ -131,7 +131,7 @@ describe('sheetHistory', () => {
     const next = openSheet(history);
     await settled();
     expect(at(history)).toEqual({ href: '/page', index: 1 });
-    expect(history.length).toBe(2);
+    expect(history).toHaveLength(2);
     personBack();
     expect(next.requests).toBe(1);
     expect(first.requests).toBe(0);
@@ -214,12 +214,12 @@ describe('sheetHistory', () => {
     screenPush({ munniStep: true });
     const sheet = openSheet(history);
     await settled();
-    expect(history.length).toBe(4);
+    expect(history).toHaveLength(4);
     personBack();
     expect(sheet.requests).toBe(1);
     sheet.closed();
     await settled();
-    expect(history.length).toBe(4);
+    expect(history).toHaveLength(4);
     expect(history.location.state).toMatchObject({ munniStep: true });
   });
 
@@ -241,7 +241,7 @@ describe('sheetHistory', () => {
     sheet.closed();
     await settled();
     expect(history.location.state).toMatchObject({ munniStep: true });
-    expect(history.length).toBe(3);
+    expect(history).toHaveLength(3);
   });
 
   it('carries a step back the app itself asks for over the sheets’ entries, to the router step it was meant for', async () => {

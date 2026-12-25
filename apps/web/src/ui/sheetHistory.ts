@@ -3,6 +3,8 @@
 // open sheets and owned slots is settled once after the current tick (a sheet that closes while the next one opens
 // hands its slot over instead of a back racing a push).
 
+import { v7 as uuidv7 } from 'uuid';
+
 interface StepOptions {
   ignoreBlocker?: boolean;
 }
@@ -51,7 +53,7 @@ function readMark(state: object): Mark | null {
 
 class Tracker implements SheetHistory {
   // a reload keeps the entries of the page before it: their marks carry another run and are passed over
-  private readonly run = Math.random().toString(36).slice(2);
+  private readonly run = uuidv7();
   private readonly stack: OpenSheet[] = [];
   /** the sheets owning the slots above `base`, bottom first */
   private holders: OpenSheet[] = [];
