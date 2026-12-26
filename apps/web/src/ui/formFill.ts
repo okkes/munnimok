@@ -59,3 +59,22 @@ export function useFormField<T>(form: FormFill, stored: T): [T, (next: SetStateA
   const theirs = isTheirs(typed, form, stored);
   return [theirs ? typed.value : stored, set, theirs];
 }
+
+const NO_CHOICES: ReadonlyMap<string, boolean> = new Map();
+
+/**
+ * A list of ticks as a form's field. Each tick the person set or cleared is theirs; every other one follows `stored`,
+ * so a save writes their choices onto the list as it is now, not onto the list as it was when the form opened.
+ */
+export function useFormTicks<K extends string>(form: FormFill, stored: ReadonlySet<K>): [ReadonlySet<K>, (id: K) => void, boolean] {
+  const [chosen, setChosen, touched] = useFormField<ReadonlyMap<string, boolean>>(form, NO_CHOICES);
+  const latest = useRef(stored);
+  latest.current = stored;
+  const ticks = new Set(stored);
+  for (const [id, on] of chosen) {
+    if (on) ticks.add(id as K);
+    else ticks.delete(id as K);
+  }
+  const toggle = useCallback((id: K) => setChosen((prev) => new Map(prev).set(id, !(prev.get(id) ?? latest.current.has(id)))), [setChosen]);
+  return [ticks, toggle, touched];
+}

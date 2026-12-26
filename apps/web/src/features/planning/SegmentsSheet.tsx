@@ -4,7 +4,7 @@ import type { PlanRow, PlanSegmentConfig } from '@/db/types';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { BlockListEditor } from '@/features/customize/BlockListEditor';
 import { Button } from '@/ui/Button';
-import { useFormField, useFormFill } from '@/ui/formFill';
+import { useFormField, useFormFill, useFormTicks } from '@/ui/formFill';
 import { Sheet } from '@/ui/Sheet';
 import { SEGMENT_META } from './planningUi';
 
@@ -18,7 +18,13 @@ export function SegmentsSheet({
   ops,
 }: Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; model: PlanningModel; plan: PlanRow; ops: PlanningOps }>) {
   const { t } = useLang();
-  const [rows, setRows] = useFormField<PlanSegmentConfig[]>(useFormFill(open ? plan.id : null), model.segmentsOf(plan));
+  const fill = useFormFill(open ? plan.id : null);
+  const stored = model.segmentsOf(plan);
+  // which segments are hidden and where they stand are two things a person sets: one changed elsewhere meanwhile stays
+  const [hidden, toggleHidden] = useFormTicks(fill, new Set(stored.filter((s) => s.hidden === 1).map((s) => s.kind)));
+  const [order, setOrder] = useFormField(fill, stored.map((s) => s.kind));
+  const placed = [...order.flatMap((kind) => stored.find((s) => s.kind === kind) ?? []), ...stored.filter((s) => !order.includes(s.kind))];
+  const rows = placed.map((s): PlanSegmentConfig => ((s.hidden === 1) === hidden.has(s.kind) ? s : { ...s, hidden: hidden.has(s.kind) ? 1 : 0 }));
   const save = async () => {
     await ops.setSegments(plan, rows);
     onOpenChange(false);
@@ -40,15 +46,13 @@ export function SegmentsSheet({
         <BlockListEditor
           rows={rows.map((s) => ({ id: s.kind, label: t(SEGMENT_META[s.kind].labelKey), icon: SEGMENT_META[s.kind].icon, hidden: s.hidden === 1 }))}
           testPrefix="plan-segments"
-          onToggle={(index) => setRows((prev) => prev.map((s, i) => (i === index ? { ...s, hidden: s.hidden === 1 ? 0 : 1 } : s)))}
-          onReorder={(from, to) =>
-            setRows((prev) => {
-              const next = [...prev];
-              const [moved] = next.splice(from, 1);
-              next.splice(to, 0, moved);
-              return next;
-            })
-          }
+          onToggle={(index) => toggleHidden(rows[index].kind)}
+          onReorder={(from, to) => {
+            const next = rows.map((s) => s.kind);
+            const [moved] = next.splice(from, 1);
+            next.splice(to, 0, moved);
+            setOrder(next);
+          }}
         />
       </div>
     </Sheet>

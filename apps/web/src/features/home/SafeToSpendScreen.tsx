@@ -16,7 +16,7 @@ import type { TranslationKey } from '@/i18n';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
-import { useFormField, useFormFill } from '@/ui/formFill';
+import { useFormField, useFormFill, useFormTicks } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { HeroCard, Row, Tile } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
@@ -321,15 +321,8 @@ function SpendAccountsSheet({
   const { fmtSensitive } = useDisplayMoney();
   const candidates = accounts.filter(isSpendCandidate);
   const fill = useFormFill(open ? 'spend' : null);
-  const [ticks, setTicks] = useFormField<ReadonlySet<string>>(fill, new Set(candidates.filter((a) => isSpendAccount(a, space)).map((a) => a.id)));
+  const [ticks, toggle] = useFormTicks(fill, new Set(candidates.filter((a) => isSpendAccount(a, space)).map((a) => a.id)));
   const [attempted, setAttempted] = useFormField(fill, false);
-  const toggle = (id: string) =>
-    setTicks((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   const save = async () => {
     if (ticks.size === 0) {
       setAttempted(true);

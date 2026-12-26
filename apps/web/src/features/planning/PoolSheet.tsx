@@ -5,7 +5,7 @@ import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { POOL_TYPES, poolTotal } from '@/domain/planning';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { Button } from '@/ui/Button';
-import { useFormField, useFormFill } from '@/ui/formFill';
+import { useFormFill, useFormTicks } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import type { MoneyFmt } from './SegmentSection';
@@ -29,14 +29,7 @@ export function PoolSheet({
   const candidates = model.data.accounts.filter((a) => a.deleted === 0 && a.archived !== 1 && POOL_CANDIDATE_TYPES.has(a.type));
   const defaults = new Set(candidates.filter((a) => POOL_TYPES.has(a.type)).map((a) => a.id));
   const picked = new Set(model.poolAccounts.map((a) => a.id));
-  const [ticks, setTicks] = useFormField<ReadonlySet<string>>(useFormFill(open ? 'pool' : null), picked);
-  const toggle = (id: string) =>
-    setTicks((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const [ticks, toggle] = useFormTicks(useFormFill(open ? 'pool' : null), picked);
   const sameAsDefault = ticks.size === defaults.size && [...ticks].every((id) => defaults.has(id));
   // each balance at the newest rate into the space's currency; one without a rate is left out and counted
   const total = poolTotal(candidates, { planPoolAccountIds: [...ticks] }, model.lens);

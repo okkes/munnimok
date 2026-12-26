@@ -146,7 +146,7 @@ describe('safe to spend (#541)', () => {
   });
 });
 
-  it('the ticks of an open list stay while an account arrives from another device; an untouched list takes it in', async () => {
+  it('the ticks a person set stay while an account arrives from another device, and the account joins as it would an untouched list', async () => {
     const arrives = (id: string, name: string) =>
       fromAnotherDevice('munni_demo', async (repo) => {
         await repo.upsert('account', DEMO_SPACE_ID, id, { name, type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 1_000 });
@@ -165,5 +165,5 @@ describe('safe to spend (#541)', () => {
     await screen.findByTestId('cashflow-pick-tin');
     // whatever that drawing still sets off has had its turn
     await act(async () => undefined);
-    expect(['demo_main', 'demo_save', 'jar'].map(ticked)).toEqual([false, true, true]);
+    expect(['demo_main', 'demo_save', 'jar', 'tin'].map(ticked)).toEqual([false, true, true, true]);
   }, 20_000);

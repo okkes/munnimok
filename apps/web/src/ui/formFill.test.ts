@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { useFormField, useFormFill } from './formFill';
+import { useFormField, useFormFill, useFormTicks } from './formFill';
 
 interface Row {
   name: string;
@@ -108,5 +108,57 @@ describe('how a form fills', () => {
     act(() => result.current.setName('Mine'));
     rerender({ key: 'a', row: { ...stored, name: 'Theirs' } });
     expect(result.current.name).toBe('Mine');
+  });
+});
+
+describe('a list of ticks in a form', () => {
+  afterEach(cleanup);
+
+  const list = (key: string | null, stored: string[]) =>
+    renderHook(
+      (props: { key: string | null; stored: string[] }) => {
+        const [ticks, toggle, touched] = useFormTicks(useFormFill(props.key), new Set(props.stored));
+        return { ticks: [...ticks].sort(), toggle, touched };
+      },
+      { initialProps: { key, stored } },
+    );
+
+  it('follows the stored list until a tick is set or cleared', () => {
+    const { result, rerender } = list('pool', ['main']);
+    expect(result.current.ticks).toEqual(['main']);
+    rerender({ key: 'pool', stored: ['main', 'jar'] });
+    expect(result.current.ticks).toEqual(['jar', 'main']);
+    expect(result.current.touched).toBe(false);
+  });
+
+  it('keeps each tick the person set or cleared, and lets every other one follow', () => {
+    const { result, rerender } = list('pool', ['main', 'save']);
+    act(() => result.current.toggle('main'));
+    act(() => result.current.toggle('card'));
+    expect(result.current.ticks).toEqual(['card', 'save']);
+
+    // another device clears "save", ticks "jar", and ticks "main" again
+    rerender({ key: 'pool', stored: ['main', 'jar'] });
+    expect(result.current.ticks).toEqual(['card', 'jar']);
+    expect(result.current.touched).toBe(true);
+  });
+
+  it('takes a tick back with a second tap, twice in one moment too', () => {
+    const { result } = list('pool', ['main']);
+    act(() => {
+      result.current.toggle('main');
+      result.current.toggle('main');
+    });
+    expect(result.current.ticks).toEqual(['main']);
+    act(() => result.current.toggle('main'));
+    expect(result.current.ticks).toEqual([]);
+  });
+
+  it('starts from the stored list again when the form is opened anew', () => {
+    const { result, rerender } = list('pool', ['main']);
+    act(() => result.current.toggle('main'));
+    rerender({ key: null, stored: ['main'] });
+    rerender({ key: 'pool', stored: ['main'] });
+    expect(result.current.ticks).toEqual(['main']);
   });
 });

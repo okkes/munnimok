@@ -751,6 +751,14 @@ describe('a change made elsewhere while a plan’s sheet is open', () => {
     fireEvent.click(await screen.findByTestId(`plan-menu-${item}`));
   };
   const pressed = (id: string) => screen.getByTestId(id).getAttribute('aria-pressed');
+  const stored = async <T,>(read: (db: MunniDB) => Promise<T>): Promise<T> => {
+    const db = new MunniDB('munni_demo');
+    try {
+      return await read(db);
+    } finally {
+      db.close();
+    }
+  };
 
   beforeEach(() => {
     localStorage.clear();
@@ -758,7 +766,7 @@ describe('a change made elsewhere while a plan’s sheet is open', () => {
     indexedDB.deleteDatabase('munni_demo');
   });
 
-  it('leaves the pool accounts as ticked, and follows the space where nothing was ticked yet', async () => {
+  it('keeps each pool account the person ticked or cleared, follows the space in every other one, and saves both', async () => {
     await openPlan();
     await menu('pool');
     await screen.findByTestId('plan-pool');
@@ -778,7 +786,30 @@ describe('a change made elsewhere while a plan’s sheet is open', () => {
     await screen.findByTestId('plan-pool-jar');
     // whatever that drawing still sets off has had its turn
     await act(async () => undefined);
-    expect(['demo_main', 'demo_save', 'jar'].map((id) => pressed(`plan-pool-${id}`))).toEqual(['false', 'true', 'false']);
+    // theirs stays cleared; the two they never touched are as the other device left them
+    expect(['demo_main', 'demo_save', 'jar'].map((id) => pressed(`plan-pool-${id}`))).toEqual(['false', 'false', 'true']);
+
+    fireEvent.click(screen.getByTestId('plan-pool-save'));
+    await waitFor(async () => expect((await stored((db) => db.spaces.get(DEMO_SPACE_ID)))?.planPoolAccountIds).toEqual(['jar']));
+  }, 20_000);
+
+  it('keeps a segment another device hid hidden when one is switched off here and saved', async () => {
+    await openPlan();
+    await menu('segments');
+    await screen.findByTestId('plan-segments');
+    const toggle = (kind: string) => screen.getByTestId(`plan-segments-toggle-${kind}`);
+    const eventsShown = toggle('events').outerHTML;
+    fireEvent.click(toggle('goals'));
+    await elsewhere(async (repo) => {
+      await repo.upsert('plan', DEMO_SPACE_ID, PLAN, { segments: [{ kind: 'events', hidden: 1 }] });
+    });
+    await waitFor(() => expect(toggle('events').outerHTML).not.toBe(eventsShown));
+
+    fireEvent.click(screen.getByTestId('plan-segments-save'));
+    await waitFor(async () => {
+      const hidden = ((await stored((db) => db.plans.get(PLAN)))?.segments ?? []).filter((s) => s.hidden === 1).map((s) => s.kind);
+      expect([...hidden].sort()).toEqual(['events', 'goals']);
+    });
   }, 20_000);
 
   it('leaves a segment switched off, also when the plan is written meanwhile', async () => {
