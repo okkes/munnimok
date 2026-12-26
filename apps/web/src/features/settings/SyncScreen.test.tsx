@@ -26,13 +26,15 @@ const inStore = async <T,>(read: (db: MunniDB) => Promise<T>): Promise<T> => {
   }
 };
 
-/** the scripted server refuses every push of the space until `accept` flips */
+/** the scripted server refuses every change of the space until `accept` flips; the history line a page action writes
+ *  it takes: refused too, that line would stand in the list where the change just dismissed stood */
 function refusingServer() {
   const server = { accept: false, pushed: [] as { entity: string; fields: Record<string, unknown> }[] };
   const api = {
     [`POST /sync/${SPACE}/push`]: (body: unknown) => {
-      if (!server.accept) return new Response(JSON.stringify({ error: 'refused' }), { status: 400 });
-      server.pushed.push(...(body as { ops: { entity: string; fields: Record<string, unknown> }[] }).ops);
+      const { ops } = body as { ops: { entity: string; fields: Record<string, unknown> }[] };
+      if (!server.accept && ops.some((op) => op.entity !== 'activity')) return new Response(JSON.stringify({ error: 'refused' }), { status: 400 });
+      server.pushed.push(...ops);
       return { lastSeq: 0 };
     },
   };
@@ -101,6 +103,23 @@ describe('the Sync page (user identity, scripted server)', () => {
     const why = screen.getAllByTestId('sync-page-refused-why').map((line) => line.textContent);
     expect(why).toContain('Too large for the server to keep.');
     expect(why).toContain('You have the most spaces the server keeps for one person. Delete a space you no longer use, then send it again.');
+  }, 20_000);
+
+  it('what the device keeps until a put-back server has it again is listed by name; a device that keeps nothing shows no such list', async () => {
+    await inStore((db) => db.meta.put({ key: 'awaitingServer', value: [{ spaceId: 's-made-up-trip', name: 'Trip' }, { spaceId: 'f-made-up-feed', name: '' }] }));
+    const { api } = refusingServer();
+    renderAppAsUser('/settings/sync', { api });
+    await waitFor(() => expect(screen.getAllByTestId('sync-page-kept-item')).toHaveLength(2), { timeout: 5000 });
+    expect(screen.getAllByTestId('sync-page-kept-item').map((item) => item.textContent)).toEqual(['Trip', 'Data without a name']);
+    const card = screen.getByTestId('sync-page-kept').textContent ?? '';
+    expect(card).toContain('The server was restored from a backup that does not have these.');
+    for (const hidden of ['s-made-up-trip', 'f-made-up-feed']) expect(card).not.toContain(hidden);
+
+    cleanup();
+    await inStore((db) => db.meta.delete('awaitingServer'));
+    renderAppAsUser('/settings/sync', { api });
+    await screen.findByTestId('sync-page-refused-none', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('sync-page-kept')).toBeNull();
   }, 20_000);
 
   it('a day\'s share of the server that is spent says until when sending waits, and the change stays queued', async () => {

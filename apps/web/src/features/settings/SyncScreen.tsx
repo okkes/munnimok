@@ -9,6 +9,8 @@ import { logActivity } from '@/application/activity';
 import { useQuery } from '@/db/useQuery';
 import { LAST_SYNC_KEY } from '@/sync/engine';
 import type { SyncEngine, SyncStatus } from '@/sync/engine';
+import { readAwaiting } from '@/sync/generation';
+import type { AwaitingSpace } from '@/sync/generation';
 import { dismissRefusedChange, readRefusedChanges } from '@/sync/refused';
 import { SPACES_TOTAL } from '@/sync/backend';
 import type { RefusedChange } from '@/sync/refused';
@@ -204,6 +206,28 @@ function RefusedCard({ engine }: Readonly<{ engine: SyncEngine }>) {
   );
 }
 
+// #829: the notice after a restore is said once; what the device goes on keeping for the server stays readable here
+function KeptCard() {
+  const { t } = useLang();
+  const { store } = useData();
+  const kept = useQuery(store, () => readAwaiting(store), [], [] as AwaitingSpace[]);
+  if (kept.length === 0) return null;
+  return (
+    <>
+      <p className="m-cap mt-4 mb-1 px-1">{t('sync.page.keptTitle')}</p>
+      <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="sync-page-kept">
+        <p className="px-4 py-3.5 text-[13px] leading-relaxed text-ink-2">{t('sync.page.keptInfo')}</p>
+        {kept.map((space) => (
+          <div key={space.spaceId} className="flex items-center gap-3 border-t border-line px-4 py-3" data-testid="sync-page-kept-item">
+            <Icon name="cellphone" size={20} color="var(--m-ink-3)" />
+            <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{space.name || t('sync.page.keptUnnamed')}</span>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 /** how this device stands with the server: in step or not, what waits, what the server refused */
 export function SyncScreen() {
   const { t } = useLang();
@@ -223,6 +247,7 @@ export function SyncScreen() {
         {engine ? (
           <>
             <StatusCard engine={engine} />
+            <KeptCard />
             <RefusedCard engine={engine} />
           </>
         ) : (
