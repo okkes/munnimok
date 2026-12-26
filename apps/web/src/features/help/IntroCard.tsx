@@ -23,7 +23,7 @@ export function IntroCard({ tourId, idle = true }: Readonly<{ tourId: TourId; id
 
   return (
     <div
-      className="mt-3 flex items-center gap-3 rounded-card border border-accent/40 bg-accent-soft/40 px-4 py-2.5"
+      className="my-3 flex items-center gap-3 rounded-card border border-accent/40 bg-accent-soft/40 px-4 py-2.5"
       data-testid={`intro-card-${tourId}`}
     >
       <Icon name="school-outline" size={18} color="var(--m-accent-deep)" />
