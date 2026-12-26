@@ -140,8 +140,8 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
         $"{_totalPosted} picture(s) sent, {_totalSuppressed} unchanged and not sent, {_totalMissed} withheld while a page loaded, " +
         $"{_totalSuperseded} replaced by a newer one before leaving, {_totalFailed} the control plane did not take");
 
-    // for the run's notes: a view that felt slow is the agent's machine (age) or its link to the control plane (hand-over);
-    // the windows say which in the agent's log, which is not where the run's owner looks. Figures only
+    // for the run's notes: a view that felt slow is the agent's machine (age) or its link to the control plane (hand-over).
+    // The windows say which in the agent's log, which is not where the run's owner looks. Figures only
     public string Pace() => _firstLeftAfter is not { } first
         ? "no picture left"
         : string.Create(
