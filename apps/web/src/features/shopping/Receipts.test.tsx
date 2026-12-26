@@ -922,6 +922,9 @@ describe('Receipts (demo identity)', () => {
     expect(screen.getByTestId(`receipt-row-${order('done')}`)).toBeTruthy();
     expect(screen.queryByTestId(`receipt-state-${order('done')}`)).toBeNull();
     expect((await screen.findByTestId(`receipt-proposal-open-${asks}`, {}, { timeout: 5000 })).textContent).toContain('Pending');
+    // beside a state only the shop's name may be cut on that card: the line with the date wraps
+    const cut = [...screen.getByTestId(`receipt-proposal-open-${asks}`).querySelectorAll('.truncate')].map((el) => el.textContent);
+    expect(cut).toEqual(['MediaMarkt']);
     expect(screen.queryByTestId(`receipt-proposal-${asksOff}`)).toBeNull();
 
     cleanup();

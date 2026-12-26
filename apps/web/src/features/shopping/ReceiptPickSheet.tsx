@@ -92,7 +92,8 @@ function ProposalRow({
       <Icon name={icon} size={18} color={color} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-medium text-ink">{title}</span>
-        <span className="block truncate text-[11px] text-ink-4">{sub}</span>
+        {/* wraps: beside an order's state the line lost its date on a phone */}
+        <span className="block text-[11px] leading-snug text-ink-4">{sub}</span>
       </span>
       <span className="shrink-0 text-right">
         <span className="m-num text-[13px] font-semibold text-ink">{amount}</span>
