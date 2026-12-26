@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -11,6 +11,7 @@ import type { SafeToSpend } from '@/domain/safeToSpend';
 import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
+import { fromAnotherDevice } from '@/test/lateData';
 import { safeToSpendColor } from './useSafeToSpend';
 
 /**
@@ -144,3 +145,25 @@ describe('safe to spend (#541)', () => {
     expect(safeToSpendColor(perDay(10_000), false, 'KWD')).not.toBe(amber);
   });
 });
+
+  it('the ticks of an open list stay while an account arrives from another device; an untouched list takes it in', async () => {
+    const arrives = (id: string, name: string) =>
+      fromAnotherDevice('munni_demo', async (repo) => {
+        await repo.upsert('account', DEMO_SPACE_ID, id, { name, type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 1_000 });
+      });
+    const ticked = (id: string) => (screen.getByTestId(`cashflow-pick-${id}`) as HTMLInputElement).checked;
+    await openBreakdown();
+    fireEvent.click(screen.getByTestId('cashflow-accounts-change'));
+    await screen.findByTestId('cashflow-pick-demo_save');
+    await arrives('jar', 'Jar');
+    await screen.findByTestId('cashflow-pick-jar');
+    expect(['demo_main', 'demo_save', 'jar'].map(ticked)).toEqual([true, false, true]);
+
+    fireEvent.click(screen.getByTestId('cashflow-pick-demo_save'));
+    fireEvent.click(screen.getByTestId('cashflow-pick-demo_main'));
+    await arrives('tin', 'Tin');
+    await screen.findByTestId('cashflow-pick-tin');
+    // whatever that drawing still sets off has had its turn
+    await act(async () => undefined);
+    expect(['demo_main', 'demo_save', 'jar'].map(ticked)).toEqual([false, true, true]);
+  }, 20_000);

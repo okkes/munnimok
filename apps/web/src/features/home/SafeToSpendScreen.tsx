@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { parseLocalDate } from '@/application/planningModel';
@@ -16,6 +16,7 @@ import type { TranslationKey } from '@/i18n';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { HeroCard, Row, Tile } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
@@ -319,18 +320,9 @@ function SpendAccountsSheet({
   const { t } = useLang();
   const { fmtSensitive } = useDisplayMoney();
   const candidates = accounts.filter(isSpendCandidate);
-  const pickedKey = candidates
-    .filter((a) => isSpendAccount(a, space))
-    .map((a) => a.id)
-    .sort((a, b) => a.localeCompare(b))
-    .join(',');
-  const [ticks, setTicks] = useState<ReadonlySet<string>>(new Set());
-  const [attempted, setAttempted] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    setTicks(new Set(pickedKey ? pickedKey.split(',') : []));
-    setAttempted(false);
-  }, [open, pickedKey]);
+  const fill = useFormFill(open ? 'spend' : null);
+  const [ticks, setTicks] = useFormField<ReadonlySet<string>>(fill, new Set(candidates.filter((a) => isSpendAccount(a, space)).map((a) => a.id)));
+  const [attempted, setAttempted] = useFormField(fill, false);
   const toggle = (id: string) =>
     setTicks((prev) => {
       const next = new Set(prev);
