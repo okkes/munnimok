@@ -81,7 +81,7 @@ function UnassignedPaymentsCard({
             <span className="truncate text-[15px] font-semibold text-ink">{t('debts.unassigned')}</span>
             <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{markEstimated(fmt(total.cents, currency), total.estimated)}</span>
           </span>
-          <span className="block text-[11px] text-ink-4">{t('debts.unassignedSub', { n: bare.length })}</span>
+          <span className="block text-[11px] text-ink-4">{bare.length === 1 ? t('debts.unassignedSubOne') : t('debts.unassignedSub', { n: bare.length })}</span>
           <NotCountedNote count={total.missing.length} testId="debts-unassigned-not-counted" />
         </span>
       </button>

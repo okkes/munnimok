@@ -64,6 +64,8 @@ import { MonthField } from '@/ui/MonthField';
 import { Switch } from '@/ui/Switch';
 
 type Translate = ReturnType<typeof useLang>['t'];
+/** the texts that count months; each has a singular beside it */
+type MonthsKey = 'debtplan.monthsInterest' | 'debtplan.vsMinimum' | 'debtplan.numbers.months' | 'debtplan.numbers.earlier' | 'debtplan.ladderGain';
 type Money = (cents: number) => string;
 /** "Mar 2030" for the month `n` months from today */
 type MonthName = (months: number) => string;
@@ -192,12 +194,15 @@ function chartModel(planWalk: readonly number[], planEnd: number | null, baseWal
   };
 }
 
+const monthsText = (t: Translate, key: MonthsKey, months: number, vars?: Record<string, string>): string =>
+  months === 1 ? t(`${key}One`, vars) : t(key, { months, ...vars });
+
 function savings(t: Translate, plan: PlanResult, baseline: PlanResult, money: Money, gainKey: 'debtplan.vsMinimum' | 'debtplan.ladderGain'): string {
   const months = plan.months !== null && baseline.months !== null ? baseline.months - plan.months : null;
   const interest = baseline.totalInterestCents - plan.totalInterestCents;
   if (months === null) return t('debtplan.vsMinimumUnknown');
   if (months <= 0 && interest <= 0) return t('debtplan.vsMinimumSame');
-  return t(gainKey, { months, interest: money(Math.max(0, interest)) });
+  return monthsText(t, gainKey, months, { interest: money(Math.max(0, interest)) });
 }
 
 function ChartLegend({ plan, base, testId }: Readonly<{ plan: string; base: string; testId?: string }>) {
@@ -258,7 +263,7 @@ function vsMinimum(t: Translate, alone: AloneResult, minimum: AloneResult, extra
   if (alone.months === null) return { value: t('debtplan.numbers.never') };
   if (minimum.months === null) return { value: t('debtplan.ladderUnstuck', { date: date(alone.months) }) };
   return {
-    value: t('debtplan.numbers.earlier', { months: minimum.months - alone.months }),
+    value: monthsText(t, 'debtplan.numbers.earlier', minimum.months - alone.months),
     sub: t('debtplan.numbers.lessInterest', { interest: money(Math.max(0, minimum.interestCents - alone.interestCents)) }),
   };
 }
@@ -283,7 +288,7 @@ function DebtNumbers({ debt, alone, minimum, extraCents, money, date, testId }: 
   const perMonth = whenever ? t('debts.noFixedPayment') : money(alone.monthlyCents);
   const never = whenever ? t('debts.upToYou') : t('debtplan.numbers.never');
   const paidOff = alone.months === null ? never : date(alone.months);
-  const paidOffSub = alone.months === null ? undefined : t('debtplan.numbers.months', { months: alone.months });
+  const paidOffSub = alone.months === null ? undefined : monthsText(t, 'debtplan.numbers.months', alone.months);
   const gain = vsMinimum(t, alone, minimum, extraCents, money, date);
   // #539: two columns — a phone's third of a card wrapped "45 months earlier · €596 less interest" over three lines
   return (
@@ -727,7 +732,7 @@ export function DebtPlanScreen() {
   const ladderGain = (earlier: number | null, less: number, months: number | null): string => {
     if (earlier === null) return months === null ? t('debtplan.ladderNone') : t('debtplan.ladderUnstuck', { date: date(months) });
     if (earlier <= 0 && less <= 0) return t('debtplan.ladderNone');
-    return t('debtplan.ladderGain', { months: earlier, interest: money(Math.max(0, less)) });
+    return monthsText(t, 'debtplan.ladderGain', earlier, { interest: money(Math.max(0, less)) });
   };
   const sliderMax = Math.max(minorOfMajor(PLAN_SLIDER_REACH, currency), plan.minimumsCents * 2);
   const budget = plan.minimumsCents + inputs.extraCents + sumExtras(inputs.extraByDebt, debts);
@@ -803,7 +808,7 @@ export function DebtPlanScreen() {
               sub={
                 plan.months === null
                   ? t(neverHintKey(plan, debts))
-                  : t('debtplan.monthsInterest', { months: plan.months, interest: money(plan.totalInterestCents) })
+                  : monthsText(t, 'debtplan.monthsInterest', plan.months, { interest: money(plan.totalInterestCents) })
               }
               meta={
                 <span className="text-[12px] text-ink-3" data-testid="debtplan-vs">

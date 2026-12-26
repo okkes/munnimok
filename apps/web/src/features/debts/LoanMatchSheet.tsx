@@ -247,7 +247,7 @@ function MatchFooter({
         </span>
       </div>
       <Button className="mt-1 w-full" data-testid="loanmatch-apply" disabled={busy || count === 0} onClick={onApply}>
-        {t('debts.matchApply', { n: count })}
+        {count === 1 ? t('debts.matchApplyOne') : t('debts.matchApply', { n: count })}
       </Button>
     </div>
   );

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
+import { settingsArrived } from '@/lib/settingsBus';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -247,6 +248,32 @@ describe('Payoff planner (#413)', () => {
     expect(screen.getByTestId('debtplan-overall-numbers').textContent).toMatch(/Per month€550\.00€350\.00/);
     expect(screen.getByTestId('debtplan-overall-numbers').textContent).toMatch(/Owed now€10,000\.00/);
     expect(screen.getByTestId('debtplan-overall-saved').textContent).toMatch(/months earlier/);
+  }, 20_000);
+
+  it.each([
+    ['en', '1 month', '2 months', '1 month earlier', 'months'],
+    ['nl', '1 maand', '2 maanden', '1 maand eerder', 'maanden'],
+    ['tr', '1 ay', '2 ay', '1 ay erken', 'aylar'],
+  ])('a single month reads as one: a debt two months away that an extra brings a month nearer (%s)', async (lang, one, many, earlier, plural) => {
+    renderApp('/debts/plan');
+    await screen.findByTestId('screen-debtplan');
+    const db = new MunniDB('munni_demo');
+    await demoRepo(db).upsert('account', 'demo_space', 'loan-bike', {
+      name: 'Bike', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -40_000, interestPctYear: 0, paymentCents: 20_000, paymentEvery: 'month',
+    });
+    db.close();
+    localStorage.setItem('munni_lang', lang);
+    act(() => settingsArrived());
+    await waitFor(() => expect(screen.getByTestId('debtplan-hero').textContent).toContain(`${many} · €`));
+    expect(screen.getByTestId('debtplan-debt-numbers-loan-bike').textContent).toContain(many);
+    // the biggest step of the ladder pays it off a month sooner
+    expect(screen.getByTestId('debtplan-ladder-25000').textContent).toContain(`${one} `);
+    fireEvent.change(screen.getByTestId('debtplan-debt-slider-loan-bike'), { target: { value: '20000' } });
+    await waitFor(() => expect(screen.getByTestId('debtplan-debt-numbers-loan-bike').textContent).toContain(earlier));
+    expect(screen.getByTestId('debtplan-vs').textContent).toContain(`${one} `);
+    expect(screen.getByTestId('debtplan-hero').textContent).toContain(`${one} · €`);
+    expect(screen.getByTestId('debtplan-debt-numbers-loan-bike').textContent).not.toContain(plural);
+    expect(screen.getByTestId('debtplan-hero').textContent).not.toContain(plural);
   }, 20_000);
 
   it('Apply writes the raised payment to the loan and logs it; the card starts over from the new minimum; a weekly payer gets the extra in its own rhythm', async () => {
