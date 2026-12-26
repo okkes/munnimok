@@ -915,6 +915,10 @@ describe('Receipts (demo identity)', () => {
     expect(screen.getByTestId(`receipt-state-${order('off')}`).textContent).toBe('Cancelled');
     expect(screen.getByTestId(`receipt-state-${order('back')}`).textContent).toBe('Refunded');
     expect(screen.getByTestId(`receipt-state-${order('odd')}`).textContent).toBe('Status unknown');
+    // a line of its own in the row: beside the amount the longest word left the shop's name no room on a phone
+    const longest = screen.getByTestId(`receipt-state-${order('odd')}`);
+    expect(longest.parentElement).toBe(screen.getByTestId(`receipt-row-${order('odd')}`));
+    expect(longest.className).toContain('basis-full');
     expect(screen.getByTestId(`receipt-row-${order('done')}`)).toBeTruthy();
     expect(screen.queryByTestId(`receipt-state-${order('done')}`)).toBeNull();
     expect((await screen.findByTestId(`receipt-proposal-open-${asks}`, {}, { timeout: 5000 })).textContent).toContain('Pending');

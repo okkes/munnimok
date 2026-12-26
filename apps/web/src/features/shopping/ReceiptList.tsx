@@ -87,7 +87,7 @@ export function ReceiptList({
         key={receipt.id}
         data-testid={`receipt-row-${receipt.id}`}
         onClick={() => onOpen(receipt)}
-        className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-4 py-3 text-left last:border-0"
+        className="m-tap flex w-full flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-line-2 px-4 py-3 text-left last:border-0"
       >
         <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={18} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1">
@@ -125,8 +125,8 @@ export function ReceiptList({
               className="m-num text-[13px] font-semibold text-ink"
             />
           )}
-          <ReceiptState state={receipt.orderState} testId={`receipt-state-${receipt.id}`} />
         </span>
+        <ReceiptState state={receipt.orderState} testId={`receipt-state-${receipt.id}`} ownLine />
       </button>
     );
   };
