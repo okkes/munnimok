@@ -58,7 +58,7 @@ export function knownTotal(receipt: { source: string; totalCents: number | null 
 
 /** the one rule for which receipts munni puts forward by itself: a cancelled order is no purchase, so it is listed and
  *  linked by hand alone. An order under way, refunded or in an unknown state is offered, and says so */
-export const offeredByItself = (receipt: { orderState?: ReceiptRow['orderState'] }): boolean => receipt.orderState !== 'cancelled';
+export const offeredByItself = (receipt: Pick<ReceiptRow, 'orderState'>): boolean => receipt.orderState !== 'cancelled';
 
 export type AccountTailOf = (tx: TxView) => string | undefined;
 

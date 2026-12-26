@@ -24,8 +24,10 @@ function standsAbove(el: Element, zIndex: number): boolean {
 
 /** the control after `from` (or before it), round the ends; from anywhere outside the sheet its first, or its last */
 function moveOn(stops: readonly Stop[], from: Element | null, backwards: boolean): void {
-  const at = stops.findIndex((stop) => stop === from);
-  const next = at < 0 ? stops.at(backwards ? -1 : 0) : stops[(at + (backwards ? -1 : 1) + stops.length) % stops.length];
+  const at = stops.indexOf(from as Stop);
+  const step = backwards ? -1 : 1;
+  const edge = backwards ? stops.at(-1) : stops[0];
+  const next = at < 0 ? edge : stops[(at + step + stops.length) % stops.length];
   next?.focus();
   // as the browser's own Tab does on a text field
   if (next instanceof HTMLInputElement) next.select();

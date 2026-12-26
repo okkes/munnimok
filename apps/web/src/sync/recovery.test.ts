@@ -401,13 +401,13 @@ describe('#829: a server put back from a backup', () => {
 
     const held = server.db.ops.length;
     await a.engine.syncAll();
-    expect(server.db.ops.length).toBe(held);
+    expect(server.db.ops).toHaveLength(held);
 
     // the same night put back once more: the device brings the same back, and the server ends where it was
     server.putBack(night);
     await a.engine.syncAll();
     expect(server.row('s1', 'account', 'acc1')?.name).toBe('Renamed');
-    expect(server.db.ops.length).toBe(held);
+    expect(server.db.ops).toHaveLength(held);
     expect((await a.store.metaGet(GENERATION_KEY))?.value).toBe(server.generation());
   });
 
@@ -426,7 +426,7 @@ describe('#829: a server put back from a backup', () => {
     const afterPhone = server.db.ops.length;
     await c.engine.syncAll();
 
-    expect(server.db.ops.length).toBe(afterPhone + 1);
+    expect(server.db.ops).toHaveLength(afterPhone + 1);
     expect(server.row('s1', 'account', 'acc1')).toMatchObject({ name: 'Renamed', balanceCents: 900, color: '#abc' });
     expect(await fieldsOf(c, 'account', 'acc1')).toMatchObject({ name: 'Renamed', balanceCents: 900, color: '#abc' });
     expect(await c.db.outbox.count()).toBe(0);

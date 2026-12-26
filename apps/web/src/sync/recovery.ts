@@ -31,10 +31,13 @@ const LACKING_PAGE = 20;
 
 const rowKey = (entity: string, entityId: string): string => `${entity}:${entityId}`;
 
+// the same order on every device whatever its language: the names are part of an id every device derives alike
+const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
+
 /** the op a field set of one write is sent again as: the same from every device that still holds exactly that much of
  *  the write, so the server keeps one; a device that holds more of it sends another op, and the merge joins them */
 export const resentOpId = (spaceId: string, entity: string, entityId: string, hlc: string, fields: readonly string[]): string =>
-  uuidv5(`${spaceId}|${entity}|${entityId}|${hlc}|${[...fields].sort().join(',')}`, RESENT_NS);
+  uuidv5(`${spaceId}|${entity}|${entityId}|${hlc}|${[...fields].sort(byCodeUnit).join(',')}`, RESENT_NS);
 
 /** the server's own writes, and what a device worked out right behind one of them */
 const byServer = (stamp: string): boolean => {
@@ -52,6 +55,8 @@ export interface Verdict {
   /** the changes of this row that still wait go with it: they would arrive as a row of those fields alone */
   dropQueued?: boolean;
 }
+
+const takes = (verdict: Verdict): boolean => verdict.put !== undefined || verdict.remove === true;
 
 const KEEP: Verdict = { ops: [] };
 
@@ -146,7 +151,7 @@ interface Walk {
 }
 
 async function applyVerdicts(walk: Walk, entity: EntityName, verdicts: readonly { id: string; verdict: Verdict }[]): Promise<void> {
-  const acting = verdicts.filter(({ verdict }) => verdict.put || verdict.remove || verdict.ops.length > 0);
+  const acting = verdicts.filter(({ verdict }) => takes(verdict) || verdict.ops.length > 0);
   if (acting.length === 0) return;
   const dropped = acting.filter(({ verdict }) => verdict.dropQueued).map(({ id }) => rowKey(entity, id));
   await walk.store.transact([entity, 'outbox', 'meta'], async (tx) => {
@@ -170,7 +175,7 @@ async function applyVerdicts(walk: Walk, entity: EntityName, verdicts: readonly 
     else await tx.metaPut(parkedKey(walk.spaceId), kept);
   });
   walk.done.sent += acting.filter(({ verdict }) => verdict.ops.length > 0).length;
-  walk.done.taken += acting.filter(({ verdict }) => verdict.put || verdict.remove).length;
+  walk.done.taken += acting.filter(({ verdict }) => takes(verdict)).length;
 }
 
 async function settleAgainst(walk: Walk, entity: EntityName, ids: readonly string[], serverRows: ReadonlyMap<string, SnapshotRow>): Promise<void> {
@@ -187,12 +192,66 @@ async function settleAgainst(walk: Walk, entity: EntityName, ids: readonly strin
   await applyVerdicts(walk, entity, verdicts);
 }
 
+async function idsHeld(walk: Walk, entity: EntityName): Promise<string[]> {
+  if (entity !== 'space') return walk.store.idsBySpace(entity, walk.spaceId);
+  return (await walk.store.get('space', walk.spaceId)) ? [walk.spaceId] : [];
+}
+
 /** every row of the space the server did not name: all of it is ahead of a server that has none of it */
 async function settleLacking(walk: Walk, onServer: ReadonlySet<string>): Promise<void> {
   for (const entity of ENTITY_NAMES) {
-    const ids = entity === 'space' ? ((await walk.store.get('space', walk.spaceId)) ? [walk.spaceId] : []) : await walk.store.idsBySpace(entity, walk.spaceId);
-    const lacking = ids.filter((id) => !onServer.has(rowKey(entity, id)));
+    const lacking = (await idsHeld(walk, entity)).filter((id) => !onServer.has(rowKey(entity, id)));
     for (let at = 0; at < lacking.length; at += LACKING_PAGE) await settleAgainst(walk, entity, lacking.slice(at, at + LACKING_PAGE), new Map());
+  }
+}
+
+/** what waits for the server already: its stamps per row, so a field of them is not queued twice, and its op ids */
+async function walkOf(store: StorageBackend, spaceId: string, options: { mode: RestoreMode; writable: boolean }): Promise<Walk> {
+  const queued = await store.outboxBySpace(spaceId);
+  const parked = ((await store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+  const walk: Walk = { store, spaceId, mode: options.mode, writable: options.writable, waiting: new Map(), queuedOf: new Map(), held: new Set(), done: { sent: 0, taken: 0 } };
+  for (const op of [...queued, ...parked]) {
+    const key = rowKey(op.entity, op.entityId);
+    walk.waiting.set(key, (walk.waiting.get(key) ?? new Set()).add(op.hlc));
+    walk.held.add(op.opId);
+  }
+  for (const op of queued) {
+    const key = rowKey(op.entity, op.entityId);
+    walk.queuedOf.set(key, [...(walk.queuedOf.get(key) ?? []), op.opId]);
+  }
+  return walk;
+}
+
+interface Listed {
+  /** the rows the server named */
+  onServer: Set<string>;
+  /** false: rows before a date are held back from this reader, so a row's absence says nothing */
+  whole: boolean;
+  /** the head the rows were read at */
+  head: number | undefined;
+}
+
+/** the rows the server holds of a space it lists, each settled as it is read; null: it gives no rows to hold this
+ *  device's against, and the pull from the start lays its history down as for a new device */
+async function settleListed(ctx: { repo: Repo; backend: SyncBackend }, walk: Walk): Promise<Listed | null> {
+  const { repo, backend } = ctx;
+  if (!backend.snapshot) return null;
+  const listed: Listed = { onServer: new Set(), whole: true, head: undefined };
+  let after: string | undefined;
+  for (;;) {
+    const page = await backend.snapshot(walk.spaceId, after);
+    if (page === null) return null;
+    listed.head ??= page.latestSeq;
+    if (page.readableFrom) listed.whole = false;
+    await repo.applyRemoteOps(page.rows.flatMap((row) => snapshotOps(walk.spaceId, row)));
+    for (const entity of new Set(page.rows.map((row) => row.entity))) {
+      if (!KNOWN.has(entity)) continue;
+      const ofKind = new Map(page.rows.filter((row) => row.entity === entity).map((row) => [row.entityId, row]));
+      await settleAgainst(walk, entity as EntityName, [...ofKind.keys()], ofKind);
+    }
+    for (const row of page.rows) listed.onServer.add(rowKey(row.entity, row.entityId));
+    if (!page.next) return listed;
+    after = page.next;
   }
 }
 
@@ -207,42 +266,12 @@ export async function reconcileSpace(
   spaceId: string,
   options: { mode: RestoreMode; listed: boolean; writable: boolean },
 ): Promise<Reconciled> {
-  const { store, repo, backend } = ctx;
-  const queued = await store.outboxBySpace(spaceId);
-  const parked = ((await store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
-  const walk: Walk = { store, spaceId, mode: options.mode, writable: options.writable, waiting: new Map(), queuedOf: new Map(), held: new Set(), done: { sent: 0, taken: 0 } };
-  for (const op of [...queued, ...parked]) {
-    const key = rowKey(op.entity, op.entityId);
-    walk.waiting.set(key, (walk.waiting.get(key) ?? new Set()).add(op.hlc));
-    walk.held.add(op.opId);
-  }
-  for (const op of queued) walk.queuedOf.set(rowKey(op.entity, op.entityId), [...(walk.queuedOf.get(rowKey(op.entity, op.entityId)) ?? []), op.opId]);
-
-  const onServer = new Set<string>();
-  let whole = true;
-  let head: number | undefined;
-  if (options.listed) {
-    // no rows to hold this device's against: the pull from the start lays the server's history down, as for a new device
-    if (!backend.snapshot) return walk.done;
-    let after: string | undefined;
-    for (;;) {
-      const page = await backend.snapshot(spaceId, after);
-      if (page === null) return walk.done;
-      head ??= page.latestSeq;
-      // rows before a date are held back from this reader: their absence says nothing
-      if (page.readableFrom) whole = false;
-      await repo.applyRemoteOps(page.rows.flatMap((row) => snapshotOps(spaceId, row)));
-      for (const entity of new Set(page.rows.map((row) => row.entity))) {
-        if (!KNOWN.has(entity)) continue;
-        const ofKind = new Map(page.rows.filter((row) => row.entity === entity).map((row) => [row.entityId, row]));
-        await settleAgainst(walk, entity as EntityName, [...ofKind.keys()], ofKind);
-      }
-      for (const row of page.rows) onServer.add(rowKey(row.entity, row.entityId));
-      if (!page.next) break;
-      after = page.next;
-    }
-  }
-  if (whole) await settleLacking(walk, onServer);
+  const { store } = ctx;
+  const walk = await walkOf(store, spaceId, options);
+  const listed = options.listed ? await settleListed(ctx, walk) : { onServer: new Set<string>(), whole: true, head: undefined };
+  if (listed === null) return walk.done;
+  if (listed.whole) await settleLacking(walk, listed.onServer);
+  const { head } = listed;
   if (head !== undefined) {
     await store.transact(['meta'], async (tx) => {
       await tx.metaPut(cursorKey(spaceId), head);

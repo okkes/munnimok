@@ -1161,6 +1161,7 @@ export function HomeScreen() {
 
   function renderDebtsBlock() {
     if (activeDebts.length === 0) return null; // Explore carries the door (#121 v2)
+    const countKey = activeDebts.length === 1 ? 'debts.countOne' : 'debts.count';
     // no see-all (#337): the card is the whole door
     return (
       <>
@@ -1186,7 +1187,7 @@ export function HomeScreen() {
             <span className="block text-[11px] text-ink-4">
               {debtTotals.monthly.cents > 0
                 ? t('debts.perMonth', { amount: markEstimated(fmt(debtTotals.monthly.cents, currency), debtTotals.monthly.estimated) })
-                : t(activeDebts.length === 1 ? 'debts.countOne' : 'debts.count', { n: activeDebts.length })}
+                : t(countKey, { n: activeDebts.length })}
             </span>
             <NotCountedNote count={debtTotals.owed.missing.length} testId="home-debts-not-counted" />
           </span>
