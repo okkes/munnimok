@@ -31,6 +31,7 @@ import { cleanBankText, humanizeBankKeys, orDefaultLabel, txTitle } from '@/lib/
 import { SearchableTitle } from './TitleSearch';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet, hasOpenSheet } from '@/ui/Sheet';
@@ -2585,6 +2586,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
                 <>
                   <div className="m-cap mt-5 mb-1 px-1">{t('tx.notes')}</div>
                   <NotesField
+                    txId={tx.id}
                     value={tx.notes ?? ''}
                     onSave={saveNotes}
                     placeholder={t('tx.notesPlaceholder')}
@@ -2912,30 +2914,32 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   );
 }
 
-/** remote edits replace the draft whenever this user is not typing in the field (shared spaces) */
+/** a note another person or device writes shows here until this person types; leaving the field saves only what they typed */
 function NotesField({
+  txId,
   value,
   onSave,
   placeholder,
   className,
 }: Readonly<{
+  txId: string;
   value: string;
   onSave: (notes: string) => void;
   placeholder: string;
   className: string;
 }>) {
-  const [draft, setDraft] = useState(value);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (document.activeElement !== ref.current) setDraft(value);
-  }, [value]);
+  const fill = useFormFill(txId);
+  const [draft, setDraft, typed] = useFormField(fill, value);
   return (
     <textarea
-      ref={ref}
       data-testid="tx-detail-notes"
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => onSave(draft)}
+      onBlur={() => {
+        if (!typed) return;
+        onSave(draft);
+        fill.saved();
+      }}
       placeholder={placeholder}
       rows={3}
       className={className}

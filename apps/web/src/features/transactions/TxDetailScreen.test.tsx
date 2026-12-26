@@ -11,6 +11,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { normalizeReimbursements } from '@/application/catalogMaintenance';
 import { shownBalance } from '@/test/balances';
+import { fromAnotherDevice } from '@/test/lateData';
 import { settingsArrived } from '@/lib/settingsBus';
 
 /** #348: the add screen asks the category first; Set aside names its pot (the demo savings) */
@@ -3658,3 +3659,31 @@ describe('a split of a linked payment: the pot holds what the parts say', () => 
     db.close();
   });
 });
+
+  it('a note from another device shows in the open field until this person types, and leaving the field never puts the old one back', async () => {
+    renderApp('/transactions/dm6');
+    const field = (await screen.findByTestId('tx-detail-notes')) as HTMLTextAreaElement;
+    // the title changes with it, so the page says when the change is in
+    const elsewhere = async (notes: string, merchant: string) => {
+      await fromAnotherDevice('munni_demo', async (repo) => void (await repo.upsert('transaction', DEMO_SPACE_ID, 'dm6', { notes, merchant })));
+      await waitFor(() => expect(screen.getByTestId('tx-detail-title').textContent).toContain(merchant));
+      await act(async () => undefined);
+    };
+    act(() => field.focus());
+    await elsewhere('from the train', 'First shop');
+    expect(field.value).toBe('from the train');
+
+    fireEvent.change(field, { target: { value: 'mine' } });
+    await elsewhere('from the office', 'Second shop');
+    expect(field.value).toBe('mine');
+    act(() => field.blur());
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.transactions.get('dm6'))?.notes).toBe('mine'));
+
+    act(() => field.focus());
+    await elsewhere('from the train again', 'Third shop');
+    expect(field.value).toBe('from the train again');
+    act(() => field.blur());
+    expect((await db.transactions.get('dm6'))?.notes).toBe('from the train again');
+    db.close();
+  }, 20_000);
