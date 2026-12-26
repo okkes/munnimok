@@ -1254,6 +1254,8 @@ describe('AccountsScreen (demo identity)', () => {
     const shown = (id: string) => (screen.getByTestId(id) as HTMLInputElement).value;
     await waitFor(() => expect(shown('acctedit-balance')).toBe('8125,00'));
     expect([shown('acctedit-original'), shown('acctedit-payment')]).toEqual(['5000,00', '123,45']);
+    expect(shown('acctedit-apr')).toBe('7,4');
+    expect((screen.getByTestId('acctedit-apr') as HTMLInputElement).placeholder).toBe('0,0');
   }, 15_000);
 
   it('a typed amount that reads as no number stops the save: nothing stored is cleared by a slip of the finger', async () => {

@@ -100,6 +100,13 @@ export const centsToInput = (cents: number, currency: string, lang: Lang): strin
 /** the hint of an empty amount field, so it shows the decimals the currency takes: "0" yen, "0.00" euro, "0.000" dinar */
 export const amountPlaceholder = (currency: string, lang: Lang): string => centsToInput(0, currency, lang);
 
+/** a rate, percentage or quantity as the text of its field, the other half of parseDecimal: every decimal it has */
+export const decimalToInput = (value: number, lang: Lang): string => String(value).replace('.', decimalMark(lang));
+
+/** the hint of an empty rate or percentage field: "0.0" with one decimal, "0,00" in Dutch with two */
+export const decimalPlaceholder = (decimals: number, lang: Lang): string =>
+  decimals > 0 ? `0${decimalMark(lang)}${'0'.repeat(decimals)}` : '0';
+
 /** n / d with d above zero: the sum is worked on whole digits, so 0,1 + 0,2 is 0,3 and no float rounds a half */
 interface Ratio {
   readonly n: bigint;

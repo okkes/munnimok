@@ -15,7 +15,7 @@ import { logActivity } from '@/application/activity';
 import { isPristineLoan } from '@/application/loanBalance';
 import { openingDateOf } from '@/domain/manualBalance';
 import { CURRENCIES } from '@/domain/countries';
-import { amountPlaceholder, centsToInput, evalAmountCents, fieldCents, finerThanCurrency, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, centsToInput, decimalPlaceholder, evalAmountCents, fieldCents, finerThanCurrency, parseDecimal } from '@/lib/money';
 import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
 import { ACCOUNT_TYPES, isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
 import { Button } from '@/ui/Button';
@@ -420,7 +420,7 @@ export function AddAccountChooser({
                         data-testid="chooser-acctform-apr"
                         value={apr}
                         onValue={setApr}
-                        placeholder="0.0"
+                        placeholder={decimalPlaceholder(1, lang)}
                         className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                       />
                     </label>

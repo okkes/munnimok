@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
-import { centsToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
+import { centsToInput, decimalToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
@@ -98,7 +98,6 @@ const remainderPill = (remainder: number) =>
 
 let entryCounter = 0;
 const newKey = () => `pc${entryCounter++}`;
-const toPctText = (pct: number) => String(pct).replace('.', ',');
 
 // one entry collapses to a plain category; several keep the spread, largest entry as compat shadow; a spread clears the
 // part-level link (#228); settled `reimbursed` entries always re-attach, only the reimbursement link removes them
@@ -169,7 +168,7 @@ const seedEntries = (subject: CatsSubject, pctMode: boolean, currency: string, l
   return base.map((entry) => ({
     key: newKey(),
     catId: entry.catId,
-    amount: pctMode && entry.pct !== undefined ? toPctText(entry.pct) : centsToInput(entry.amountCents, currency, lang),
+    amount: pctMode && entry.pct !== undefined ? decimalToInput(entry.pct, lang) : centsToInput(entry.amountCents, currency, lang),
     ...(single ? { linkedAccountId: subject.linkedAccountId, transferPeerId: subject.transferPeerId } : {}),
   }));
 };
@@ -329,7 +328,7 @@ export function CatsSheet({
     setMode(next);
     if (next === 'pct') {
       const pcts = centsAsPcts(entries.map((row) => parseCents(row.amount, currency) ?? 0), refCents);
-      const shown = entries.map((row, i) => ({ ...row, amount: toPctText(pcts[i]) }));
+      const shown = entries.map((row, i) => ({ ...row, amount: decimalToInput(pcts[i], lang) }));
       asAmounts.current = { entries, shown };
       setEntries(shown);
       return;
@@ -385,7 +384,7 @@ export function CatsSheet({
       const others = values.reduce((sum, v, i) => (i === target ? sum : sum + v), 0);
       const open = Math.max(0, (mode === 'pct' ? 100 : refCents) - others);
       return rows.map((row, i) =>
-        i === target ? { ...row, amount: mode === 'pct' ? toPctText(open) : centsToInput(open, currency, lang) } : row,
+        i === target ? { ...row, amount: mode === 'pct' ? decimalToInput(open, lang) : centsToInput(open, currency, lang) } : row,
       );
     });
   };
@@ -396,7 +395,7 @@ export function CatsSheet({
       {
         key: newKey(),
         catId: UNCATEGORIZED_ID,
-        amount: mode === 'pct' ? toPctText(Math.max(remainder, 0)) : centsToInput(Math.max(remainder, 0), currency, lang),
+        amount: mode === 'pct' ? decimalToInput(Math.max(remainder, 0), lang) : centsToInput(Math.max(remainder, 0), currency, lang),
       },
     ]);
   const removeEntry = (index: number) => setEntries((rows) => rows.filter((_, i) => i !== index));

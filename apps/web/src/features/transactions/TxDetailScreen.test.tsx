@@ -2421,7 +2421,7 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
     await waitFor(() => expect(shown()).toEqual(['33.33', '33.33', '33.34']));
     fireEvent.click(screen.getByTestId('split-mode-pct'));
-    expect(shown()).toEqual(['33,33', '33,33', '33,34']);
+    expect(shown()).toEqual(['33.33', '33.33', '33.34']);
     expect(screen.queryByTestId('split-remainder')).toBeNull();
     // a change in percent and back again: the amounts follow the percentages, still to the cent
     fireEvent.change(screen.getByTestId('split-amount-0'), { target: { value: '33,34' } });
@@ -2460,7 +2460,7 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     await screen.findByTestId('part-cats-editor');
     await waitFor(() => expect(shown()).toEqual(['33.33', '33.33', '33.34']));
     fireEvent.click(screen.getByTestId('part-cat-mode-pct'));
-    expect(shown()).toEqual(['33,33', '33,33', '33,34']);
+    expect(shown()).toEqual(['33.33', '33.33', '33.34']);
     expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
     cleanup();
 
@@ -2540,6 +2540,32 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     fireEvent.click(screen.getByTestId('split-add-row'));
     expect(((await screen.findByTestId('split-amount-1')) as HTMLInputElement).value).toBe('0,00');
   });
+
+  it('in Dutch, the percentages of a split are filled with a decimal comma, and either mark typed is read', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-thirds-nl'), { trackOutbox: false });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'thirds-nl', {
+      accountId: 'demo_main', date: '2020-04-05', currency: 'EUR', merchant: 'Made-up dinner for three', catId: 'groceries', needsReview: 0 as const, amountCents: -10_000,
+      splits: [{ id: 'p1', catId: 'groceries', amountCents: 3333 }, { id: 'p2', catId: 'restaurants', amountCents: 3333 }, { id: 'p3', catId: 'clothing', amountCents: 3334 }],
+    });
+    db.close();
+    cleanup();
+    const shown = () => [0, 1, 2].map((i) => (screen.getByTestId(`split-amount-${i}`) as HTMLInputElement).value);
+
+    renderApp('/transactions/thirds-nl');
+    localStorage.setItem('munni_lang', 'nl');
+    act(() => settingsArrived());
+    fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
+    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,34']));
+    fireEvent.click(screen.getByTestId('split-mode-pct'));
+    expect(shown()).toEqual(['33,33', '33,33', '33,34']);
+    fireEvent.change(screen.getByTestId('split-amount-0'), { target: { value: '33.34' } });
+    fireEvent.change(screen.getByTestId('split-amount-2'), { target: { value: '33,33' } });
+    fireEvent.click(screen.getByTestId('split-mode-amount'));
+    expect(shown()).toEqual(['33,34', '33,33', '33,33']);
+  }, 20_000);
 
   it('a new split part starts and fills in the currency of the payment: yen, euro and dinar', async () => {
     const cases = [

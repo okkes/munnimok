@@ -9,7 +9,7 @@ import type { SplitEntry, SplitEntryDraft, SplitMember, SplitShareMode, SplitsAp
 import { CURRENCIES } from '@/domain/countries';
 import { convert } from '@/domain/fx';
 import { downscaleImage } from '@/lib/image';
-import { amountPlaceholder, centsToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
+import { amountPlaceholder, centsToInput, decimalToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
@@ -22,6 +22,7 @@ const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text
 const SMALL_INPUT = 'm-num h-10 w-24 rounded-input border border-line bg-surface px-2 text-right text-[14px] text-ink outline-none';
 const MODES: readonly SplitShareMode[] = ['equal', 'exact', 'percent'];
 const parseShare = (text: string): number => Math.max(0, parsePct(text));
+const pctText = (pct: number | null | undefined, lang: Lang): string => (pct == null ? '' : decimalToInput(pct, lang));
 
 export interface EntrySeed {
   description: string;
@@ -62,7 +63,7 @@ function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, 
       paidBy: entry.paidByUserId,
       mode: entry.shareMode,
       included: new Set(entry.shares.map((share) => share.userId)),
-      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? centsToInput(share.cents, currency, lang) : String(share.pct ?? '').replace('.', ',')])),
+      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? centsToInput(share.cents, currency, lang) : pctText(share.pct, lang)])),
       foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: centsToInput(entry.originalCents, entry.originalCurrency, lang) } : null,
       countedFor: entry.originalCurrency && entry.originalCents ? paidElsewhere(entry.originalCurrency, entry.originalCents, entry.date) : null,
       receipt: undefined,

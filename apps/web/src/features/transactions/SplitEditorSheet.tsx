@@ -3,7 +3,7 @@ import { useData } from '@/app/data';
 import type { SpaceTx } from '@/application/transactions';
 import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
-import { centsToInput, evalAmountCents, fmtCents, parseCents, parsePct } from '@/lib/money';
+import { centsToInput, decimalToInput, evalAmountCents, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
 import { txTitle } from '@/lib/text';
@@ -184,7 +184,6 @@ interface EntryHandlers {
   onRemove: (index: number) => void;
 }
 
-const toPctText = (pct: number) => String(pct).replace('.', ',');
 
 /** pct to euros must land exactly on the total: rounding each row alone left a ±1 cent remainder, so this is the
  *  partition save stores; a row's own spread of categories comes back shared out over what the row comes to */
@@ -254,7 +253,7 @@ export function SplitEditorSheet({
         source.map((s) => {
           const spread = s.cats?.length ? s.cats : undefined;
           const main = spread?.[0];
-          return newRow(main?.catId ?? s.catId, pctMode ? toPctText(s.pct!) : centsToInput(main?.amountCents ?? s.amountCents, currency, lang), {
+          return newRow(main?.catId ?? s.catId, pctMode ? decimalToInput(s.pct!, lang) : centsToInput(main?.amountCents ?? s.amountCents, currency, lang), {
             id: s.id,
             label: s.label ?? '',
             txType: s.txType,
@@ -306,7 +305,7 @@ export function SplitEditorSheet({
       const pcts = centsAsPcts(parts.map((part) => part.amountCents), abs);
       const shown = rows.map((row, i) => {
         const spread = parts[i].cats;
-        return { ...row, amount: toPctText(pcts[i]), extraCats: [], pctSpread: spread && spread.length > 1 ? spread : undefined };
+        return { ...row, amount: decimalToInput(pcts[i], lang), extraCats: [], pctSpread: spread && spread.length > 1 ? spread : undefined };
       });
       asAmounts.current = { rows, shown };
       setRows(shown);
@@ -348,7 +347,7 @@ export function SplitEditorSheet({
       const target = forced ?? balanceTargetIndex(values);
       const total = mode === 'pct' ? 100 : Math.abs(referenceCents);
       const open = total - values.reduce((sum, v, i) => (i === target ? sum : sum + v), 0);
-      const next = mode === 'pct' ? toPctText(Math.max(0, open)) : centsToInput(Math.max(0, open), currency, lang);
+      const next = mode === 'pct' ? decimalToInput(Math.max(0, open), lang) : centsToInput(Math.max(0, open), currency, lang);
       // the balanced row's stored spread no longer matches: it collapses to the shadow category
       return r.map((row, i) => (i === target ? { ...row, amount: next, extraCats: [] } : row));
     });
@@ -361,7 +360,7 @@ export function SplitEditorSheet({
     setRows((r) => r.map((x, j) => (j === index ? { ...x, label } : x)));
   const removeEntry = (index: number) => setRows((r) => r.filter((_, j) => j !== index));
   const addRow = () =>
-    setRows((r) => [...r, newRow(UNCATEGORIZED_ID, mode === 'amount' ? centsToInput(Math.max(remainder, 0), currency, lang) : toPctText(Math.max(remainder, 0)))]);
+    setRows((r) => [...r, newRow(UNCATEGORIZED_ID, mode === 'amount' ? centsToInput(Math.max(remainder, 0), currency, lang) : decimalToInput(Math.max(remainder, 0), lang))]);
 
   const blurEntry = (index: number) => {
     const stashed = focusStash?.index === index ? focusStash?.amount : undefined;

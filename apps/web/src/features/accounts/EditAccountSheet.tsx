@@ -16,7 +16,7 @@ import { CURRENCIES } from '@/domain/countries';
 import { useReconnectReader } from '@/features/connectors/useReconnect';
 import { ReconnectNote } from './ReconnectNote';
 import { hasNoFixedPayment, isDebtTracked } from '@/domain/debts';
-import { amountPlaceholder, centsToInput, fieldCents, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, centsToInput, decimalPlaceholder, decimalToInput, fieldCents, parseDecimal } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { AccountRow, RecurringEvery } from '@/db/types';
 import { BrandIconPicker } from '@/features/recurring/BrandIconPicker';
@@ -93,7 +93,7 @@ const seedFrom = (account: AccountRow, lang: Lang) => ({
   iban: account.iban ?? '',
   original: account.originalCents ? centsToInput(account.originalCents, account.currency, lang) : '',
   // a cleared rate is stored as null
-  apr: account.interestPctYear == null ? '' : String(account.interestPctYear),
+  apr: account.interestPctYear == null ? '' : decimalToInput(account.interestPctYear, lang),
   // #413: weight the payoff planner's tsunami order reads (0 = unranked)
   stress: account.debtStress ?? 0,
   payment: account.paymentCents ? centsToInput(account.paymentCents, account.currency, lang) : '',
@@ -474,7 +474,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                     aria-invalid={unread.marked.apr}
                     value={apr}
                     onValue={setApr}
-                    placeholder="0.0"
+                    placeholder={decimalPlaceholder(1, lang)}
                     className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.apr)}`}
                   />
                 </label>

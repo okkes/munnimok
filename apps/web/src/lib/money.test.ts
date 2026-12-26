@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountPlaceholder, centsToInput, decimalMark, evalAmountCents, fieldCents, finerThanCurrency, parseDecimal, parsePct } from './money';
+import { amountPlaceholder, centsToInput, decimalMark, decimalPlaceholder, decimalToInput, evalAmountCents, fieldCents, finerThanCurrency, parseDecimal, parsePct } from './money';
 
 describe('evalAmountCents (little arithmetic in amount fields)', () => {
   it('evaluates + − * / with precedence and parentheses', () => {
@@ -158,6 +158,33 @@ describe('parseDecimal (a typed rate, percentage or quantity)', () => {
 
   it('refuses text after the number, two marks and nothing at all', () => {
     for (const text of ['', ' ', '12abc', '1.234,5', '1,2,3', 'abc', '1e3', ',']) expect(parseDecimal(text), text).toBeNull();
+  });
+});
+
+describe('decimalToInput (a rate, percentage or quantity as the text of its field)', () => {
+  it('writes the decimal mark of the language and as many decimals as the number has', () => {
+    expect(decimalToInput(33.33, 'en')).toBe('33.33');
+    expect(decimalToInput(33.33, 'nl')).toBe('33,33');
+    expect(decimalToInput(33.33, 'tr')).toBe('33,33');
+    expect(decimalToInput(12.5, 'nl')).toBe('12,5');
+    expect(decimalToInput(100, 'nl')).toBe('100');
+    expect(decimalToInput(-2.5, 'en')).toBe('-2.5');
+    expect(decimalToInput(1.0834, 'nl')).toBe('1,0834');
+  });
+
+  it('writes what parseDecimal and parsePct read back, in every language', () => {
+    for (const lang of ['en', 'nl', 'tr'] as const) {
+      for (const value of [0, 7.4, 33.33, 100, 0.25]) {
+        expect(parseDecimal(decimalToInput(value, lang))).toBe(value);
+        expect(parsePct(decimalToInput(value, lang))).toBe(value);
+      }
+    }
+  });
+
+  it('hints an empty field with the decimals asked for, in the mark of the language', () => {
+    expect(decimalPlaceholder(1, 'en')).toBe('0.0');
+    expect(decimalPlaceholder(1, 'nl')).toBe('0,0');
+    expect(decimalPlaceholder(2, 'tr')).toBe('0,00');
   });
 });
 
