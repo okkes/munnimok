@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+
 import { useLang } from '@/i18n';
 import type { PlanRow, PlanSegmentConfig } from '@/db/types';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { BlockListEditor } from '@/features/customize/BlockListEditor';
 import { Button } from '@/ui/Button';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Sheet } from '@/ui/Sheet';
 import { SEGMENT_META } from './planningUi';
 
@@ -17,10 +18,7 @@ export function SegmentsSheet({
   ops,
 }: Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; model: PlanningModel; plan: PlanRow; ops: PlanningOps }>) {
   const { t } = useLang();
-  const [rows, setRows] = useState<PlanSegmentConfig[]>(() => model.segmentsOf(plan));
-  useEffect(() => {
-    if (open) setRows(model.segmentsOf(plan));
-  }, [open, model, plan]);
+  const [rows, setRows] = useFormField<PlanSegmentConfig[]>(useFormFill(open ? plan.id : null), model.segmentsOf(plan));
   const save = async () => {
     await ops.setSegments(plan, rows);
     onOpenChange(false);

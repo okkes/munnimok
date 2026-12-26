@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+
 import { useLang } from '@/i18n';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { POOL_TYPES, poolTotal } from '@/domain/planning';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { Button } from '@/ui/Button';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import type { MoneyFmt } from './SegmentSection';
@@ -28,11 +29,7 @@ export function PoolSheet({
   const candidates = model.data.accounts.filter((a) => a.deleted === 0 && a.archived !== 1 && POOL_CANDIDATE_TYPES.has(a.type));
   const defaults = new Set(candidates.filter((a) => POOL_TYPES.has(a.type)).map((a) => a.id));
   const picked = new Set(model.poolAccounts.map((a) => a.id));
-  const [ticks, setTicks] = useState<ReadonlySet<string>>(picked);
-  const pickedKey = [...picked].sort((a, b) => a.localeCompare(b)).join(',');
-  useEffect(() => {
-    if (open) setTicks(new Set(pickedKey ? pickedKey.split(',') : []));
-  }, [open, pickedKey]);
+  const [ticks, setTicks] = useFormField<ReadonlySet<string>>(useFormFill(open ? 'pool' : null), picked);
   const toggle = (id: string) =>
     setTicks((prev) => {
       const next = new Set(prev);

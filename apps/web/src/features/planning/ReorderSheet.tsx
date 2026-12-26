@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+
 import { createPortal } from 'react-dom';
 import { useLang } from '@/i18n';
 import type { PlanRow, PlanSegmentKind, PlanSubjectRow } from '@/db/types';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { Button } from '@/ui/Button';
 import { useDragReorder } from '@/ui/dragReorder';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { SEGMENT_COLOR, SEGMENT_META } from './planningUi';
@@ -48,6 +49,12 @@ function SubjectList({ rows, onMove }: Readonly<{ rows: PlanSubjectRow[]; onMove
   );
 }
 
+/** the subjects as they are now, in the order the person left them; one that joined meanwhile stands last */
+function inOrder(subjects: readonly PlanSubjectRow[], order: readonly string[]): PlanSubjectRow[] {
+  const placed = order.flatMap((id) => subjects.find((s) => s.id === id) ?? []);
+  return [...placed, ...subjects.filter((s) => !order.includes(s.id))];
+}
+
 export function ReorderSheet({
   segment,
   model,
@@ -56,10 +63,9 @@ export function ReorderSheet({
   onClose,
 }: Readonly<{ segment: PlanSegmentKind | null; model: PlanningModel; plan: PlanRow; ops: PlanningOps; onClose: () => void }>) {
   const { t } = useLang();
-  const [rows, setRows] = useState<PlanSubjectRow[]>([]);
-  useEffect(() => {
-    if (segment) setRows(model.subjectsOf(plan).filter((s) => s.segment === segment));
-  }, [segment, model, plan]);
+  const subjects = model.subjectsOf(plan).filter((s) => s.segment === segment);
+  const [order, setOrder] = useFormField(useFormFill(segment), subjects.map((s) => s.id));
+  const rows = inOrder(subjects, order);
   if (!segment) return null;
   const save = async () => {
     await ops.reorderSubjects(rows.map((r) => r.id));
@@ -81,14 +87,12 @@ export function ReorderSheet({
       <div data-testid="plan-reorder">
         <SubjectList
           rows={rows}
-          onMove={(from, to) =>
-            setRows((prev) => {
-              const next = [...prev];
-              const [moved] = next.splice(from, 1);
-              next.splice(to, 0, moved);
-              return next;
-            })
-          }
+          onMove={(from, to) => {
+            const next = rows.map((r) => r.id);
+            const [moved] = next.splice(from, 1);
+            next.splice(to, 0, moved);
+            setOrder(next);
+          }}
         />
       </div>
     </Sheet>

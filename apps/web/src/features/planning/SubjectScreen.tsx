@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang, TranslationKey } from '@/i18n';
@@ -12,6 +12,7 @@ import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { markEstimated } from '@/features/currency/NotCountedNote';
 import { eventBudgetIn } from '@/domain/events';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -73,8 +74,8 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
   const { t, lang } = useLang();
   const event = model.data.events.find((e) => e.id === view.subject.sourceId);
   const own = view.subject.targetCents ?? null;
-  const [draft, setDraft] = useState(centsText(own, currency, lang));
-  useEffect(() => setDraft(centsText(own, currency, lang)), [own, currency, lang]);
+  const fill = useFormFill(view.subject.id);
+  const [draft, setDraft] = useFormField(fill, centsText(own, currency, lang));
   const typed = draft.trim() ? parseCents(draft, currency, lang) : null;
   const valid = draft.trim() === '' || (typed !== null && typed >= 0);
   // the estimate keeps the currency it was set in: read in the plan's money, or named as it stands where there is no rate
@@ -96,7 +97,7 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
           onChange={(e) => setDraft(e.target.value)}
           className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
         />
-        <Button size="sm" variant="outline" data-testid="plan-event-total-save" disabled={!valid || typed === own} onClick={() => void ops.setOwnTarget(view.subject.id, typed)}>
+        <Button size="sm" variant="outline" data-testid="plan-event-total-save" disabled={!valid || typed === own} onClick={() => void ops.setOwnTarget(view.subject.id, typed).then(fill.saved)}>
           {t('action.save')}
         </Button>
       </div>
@@ -368,12 +369,12 @@ export function SubjectScreen({
   const poolMoney = useDisplayMoney().sensitive(fmt);
   const { subject } = view;
   const savedPace = paceOf(subject);
-  const [draft, setDraft] = useState(() => centsText(view.fundedCents, currency, lang));
-  const [pace, setPace] = useState<PlanPace>(savedPace);
+  const fill = useFormFill(subject.id);
+  const [draft, setDraft] = useFormField(fill, centsText(view.fundedCents, currency, lang));
+  const [pace, setPace] = useFormField<PlanPace>(fill, savedPace);
   const [coverOpen, setCoverOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
-  useEffect(() => setDraft(centsText(view.fundedCents, currency, lang)), [subject.id, view.fundedCents, currency, lang]);
-  useEffect(() => setPace(savedPace), [subject.id, savedPace]);
+
 
   const canMove = editability !== 'readOnly';
   const canEdit = editability === 'full';
@@ -575,7 +576,11 @@ export function SubjectScreen({
         fmt={fmt}
         currency={currency}
         onCover={(fromId, cents) => {
-          void ops.cover(fromId, subject.id, cents).then(() => setCoverOpen(false));
+          void ops.cover(fromId, subject.id, cents).then(() => {
+            // the person moved the money on this very page: the amount field takes the new total
+            fill.saved();
+            setCoverOpen(false);
+          });
         }}
       />
       <DangerConfirmSheet

@@ -46,6 +46,8 @@ interface Shown {
   /** what October paid toward the subject's cost or loan */
   spent?: number;
   editability?: PlanEditability;
+  /** a second subject that holds this much and spent none of it */
+  heldByAnother?: number;
 }
 
 /** €1,000 a year, due 20 May: October is the fifth of its twelve periods, eight to go; the pool holds €5,000 */
@@ -75,16 +77,32 @@ async function show(opts: Shown = {}) {
   }
   await repo.upsert('plan', SPACE, OCTOBER, { kind: 'actual', periodStart: '2026-10-01' });
   await subject(OCTOBER, opts.funded ?? 0, opts.pace);
-  const model = buildPlanning(await loadPlanningData(store, SPACE), opts.lens ?? LENS, '2026-10-15');
-  const ops = { setPace: vi.fn(async () => undefined), fund: vi.fn(async () => undefined), snooze: vi.fn(async () => undefined), cover: vi.fn(async () => undefined) };
+  if (opts.heldByAnother) await repo.upsert('planSubject', SPACE, 'another', { planId: OCTOBER, segment: 'expenses', order: 9, name: 'Another', catIds: [], fundedCents: opts.heldByAnother });
+  const ops = {
+    setPace: vi.fn(async () => undefined),
+    fund: vi.fn(async () => undefined),
+    snooze: vi.fn(async () => undefined),
+    cover: vi.fn(async () => undefined),
+    setOwnTarget: vi.fn(async () => undefined),
+  };
   const onClose = vi.fn();
-  const view = model.viewsOf(model.plan!)[0];
-  render(
-    <LangProvider>
-      <SubjectScreen view={view} model={model} plan={model.plan!} editability={opts.editability ?? 'full'} ops={ops as unknown as PlanningOps} fmt={fmtIn} currency="EUR" onClose={onClose} onEdit={() => undefined} />
-    </LangProvider>,
-  );
-  return { ops, onClose, subjectId: view.subject.id };
+  const subjectId = mirroredSubjectId(OCTOBER, segment, sourceId);
+  const page = async () => {
+    const model = buildPlanning(await loadPlanningData(store, SPACE), opts.lens ?? LENS, '2026-10-15');
+    const view = model.viewsOf(model.plan!).find((v) => v.subject.id === subjectId)!;
+    return (
+      <LangProvider>
+        <SubjectScreen view={view} model={model} plan={model.plan!} editability={opts.editability ?? 'full'} ops={ops as unknown as PlanningOps} fmt={fmtIn} currency="EUR" onClose={onClose} onEdit={() => undefined} />
+      </LangProvider>
+    );
+  };
+  const { rerender } = render(await page());
+  /** writes to the store and shows the page as it then stands */
+  const again = async (write: (repo: Repo) => Promise<unknown>) => {
+    await write(repo);
+    rerender(await page());
+  };
+  return { ops, onClose, subjectId, again };
 }
 
 const text = (id: string) => screen.getByTestId(id).textContent;
@@ -279,5 +297,40 @@ describe('an event subject whose estimate is kept in another currency', () => {
     expect(text('plan-event-total-note')).not.toContain('≈');
     expect(screen.queryByTestId('plan-page-norate')).toBeNull();
     expect(text('plan-page-second')).toMatch(/^Not funded€[1-9]/);
+  });
+});
+
+describe('a change made elsewhere while a subject’s page is open', () => {
+  it('leaves the amount and the choice being made, and reaches them where nothing was changed yet', async () => {
+    const { again, subjectId } = await show({ funded: 30_000 });
+    await again((repo) => repo.upsert('planSubject', SPACE, subjectId, { fundedCents: 32_000 }));
+    expect(input().value).toBe('320.00');
+
+    fireEvent.change(input(), { target: { value: '350' } });
+    await again((repo) => repo.upsert('planSubject', SPACE, subjectId, { fundedCents: 34_000 }));
+    expect(input().value).toBe('350');
+    expect(disabled('plan-fund-save')).toBe(false);
+  });
+
+  it('takes the new total after the person covered the subject from another', async () => {
+    const { again, subjectId, ops } = await show({ sourceId: 'rent', spent: 90_000, funded: 10_000, heldByAnother: 580_000 });
+    fireEvent.change(input(), { target: { value: '200' } });
+    fireEvent.click(screen.getByTestId('plan-fund-cover'));
+    fireEvent.click((await screen.findAllByTestId(/^plan-cover-(?!list)/))[0]);
+    await waitFor(() => expect(ops.cover).toHaveBeenCalled());
+    await again((repo) => repo.upsert('planSubject', SPACE, subjectId, { fundedCents: 90_000 }));
+    expect(input().value).toBe('900.00');
+  });
+
+  it('leaves an event’s total being typed; once saved, the field follows what is stored', async () => {
+    const { again, subjectId, ops } = await show({ segment: 'events', sourceId: 'trip', estimate: { budgetCents: 50_000, budgetCurrency: 'EUR' } });
+    const total = screen.getByTestId('plan-event-total-input') as HTMLInputElement;
+    fireEvent.change(total, { target: { value: '600' } });
+    await again((repo) => repo.upsert('planSubject', SPACE, subjectId, { targetCents: 55_000 }));
+    expect(total.value).toBe('600');
+    fireEvent.click(screen.getByTestId('plan-event-total-save'));
+    await waitFor(() => expect(ops.setOwnTarget).toHaveBeenCalledWith(subjectId, 60_000));
+    await again((repo) => repo.upsert('planSubject', SPACE, subjectId, { targetCents: 60_000 }));
+    expect(total.value).toBe('600.00');
   });
 });
