@@ -6,6 +6,7 @@ import type { SpaceTx } from '@/application/transactions';
 import { refreshRates, useRateBook } from '@/application/fxBook';
 import { useData } from '@/app/data';
 import { LOCALES, useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { amountPlaceholder, centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { cleanBankText } from '@/lib/text';
 import { filterTxs } from '@/domain/txFilter';
@@ -205,7 +206,7 @@ const amountTestId = (key: string): string => `reimb-amount-${key.split('|').fil
 const counterTestId = (key: string): string => `reimb-counter-${key.split('|').filter(Boolean).join('-')}`;
 /** the error slot of a pick's second field */
 const counterKey = (key: string): string => `${key}#counter`;
-const centsOf = (pick: Pick, currency: string): number => Math.max(0, fieldCents(pick.text, currency) ?? 0);
+const centsOf = (pick: Pick, currency: string, lang: Lang): number => Math.max(0, fieldCents(pick.text, currency, lang) ?? 0);
 
 const pickColor = (i: number): string => `color-mix(in srgb, var(--m-accent) ${Math.max(35, 100 - i * 18)}%, white)`;
 
@@ -349,7 +350,7 @@ export function ReimburseLinkPicker({
   const shownList = listed.slice(0, shownRows);
 
   const openValueOf = (row: SpaceTx): number => (row.amountCents > 0 ? giveableCents(row) : openCentsOf(row, currencyOf));
-  const pickedCents = picks.reduce((sum, pick) => sum + centsOf(pick, currency), 0);
+  const pickedCents = picks.reduce((sum, pick) => sum + centsOf(pick, currency, lang), 0);
 
   const budget = (): number => {
     const need = Math.max(0, anchor.need - pickedCents);
@@ -408,7 +409,7 @@ export function ReimburseLinkPicker({
     setPicks(
       picks.map((pick) => {
         if (pick.key !== key) return pick;
-        const counter = pick.counter && !pick.counter.typed ? counterFor(Math.max(0, fieldCents(text, currency) ?? 0), pick.row, pick.counter.maxCents) : pick.counter;
+        const counter = pick.counter && !pick.counter.typed ? counterFor(Math.max(0, fieldCents(text, currency, lang) ?? 0), pick.row, pick.counter.maxCents) : pick.counter;
         return { ...pick, text, counter };
       }),
     );
@@ -422,7 +423,7 @@ export function ReimburseLinkPicker({
   // rates that arrive after a pick fill what the person has not typed
   useEffect(() => {
     setPicks((current) =>
-      current.map((pick) => (pick.counter && !pick.counter.typed ? { ...pick, counter: counterFor(centsOf(pick, currency), pick.row, pick.counter.maxCents) } : pick)),
+      current.map((pick) => (pick.counter && !pick.counter.typed ? { ...pick, counter: counterFor(centsOf(pick, currency, lang), pick.row, pick.counter.maxCents) } : pick)),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book]);
@@ -448,14 +449,14 @@ export function ReimburseLinkPicker({
   }, [initial, allTxs, tx]);
 
   /** the picked row's side in its own currency */
-  const rowCentsOf = (pick: Pick): number => (pick.counter ? Math.max(0, fieldCents(pick.counter.text, pick.row.currency) ?? 0) : centsOf(pick, currency));
+  const rowCentsOf = (pick: Pick): number => (pick.counter ? Math.max(0, fieldCents(pick.counter.text, pick.row.currency, lang) ?? 0) : centsOf(pick, currency, lang));
 
   const impact = useMemo((): ImpactSide[] | null => {
     if (!tx || picks.length === 0) return null;
     const nameOf: NameOf = (catId) => catName(cats.byId(catId), t);
-    const valid = picks.filter((pick) => centsOf(pick, currency) > 0 && centsOf(pick, currency) <= pick.maxCents && rowCentsOf(pick) > 0);
+    const valid = picks.filter((pick) => centsOf(pick, currency, lang) > 0 && centsOf(pick, currency, lang) <= pick.maxCents && rowCentsOf(pick) > 0);
     if (valid.length === 0) return null;
-    const total = valid.reduce((sum, pick) => sum + centsOf(pick, currency), 0);
+    const total = valid.reduce((sum, pick) => sum + centsOf(pick, currency, lang), 0);
     const anchorSide = anchorIsExpense ? expenseImpact(tx, partId, total, nameOf, currencyOf) : creditImpact(tx, partId, total, allTxs ?? [], nameOf);
     const others = valid.map((pick) =>
       anchorIsExpense
@@ -468,7 +469,7 @@ export function ReimburseLinkPicker({
 
   /** what stops one pick from being saved; an over-the-ceiling amount says the max: silently shrinking taught nothing (#233) */
   const pickProblem = (pick: Pick): { key: string; text: string } | null => {
-    const cents = centsOf(pick, currency);
+    const cents = centsOf(pick, currency, lang);
     if (cents <= 0) return { key: pick.key, text: t('form.needAmount') };
     if (cents > pick.maxCents) return { key: pick.key, text: t('reimb.maxError', { max: fmtCents(pick.maxCents, currency, lang) }) };
     if (!pick.counter) return null;
@@ -494,7 +495,7 @@ export function ReimburseLinkPicker({
       row: pick.row,
       partId: pick.partId,
       creditPartId: pick.creditPartId,
-      cents: centsOf(pick, currency),
+      cents: centsOf(pick, currency, lang),
       rowCents: rowCentsOf(pick),
       fx: pick.counter?.fx ?? null,
     }));
@@ -601,7 +602,7 @@ export function ReimburseLinkPicker({
   const left = Math.max(0, anchor.capacity - anchor.before - pickedCents);
   const segments = [
     { id: 'before', value: anchor.before, color: 'var(--m-ink-4)' },
-    ...picks.map((pick, i) => ({ id: pick.key, value: centsOf(pick, currency), color: pickColor(i) })),
+    ...picks.map((pick, i) => ({ id: pick.key, value: centsOf(pick, currency, lang), color: pickColor(i) })),
     { id: 'open', value: left, color: 'var(--m-line)' },
   ];
 

@@ -23,7 +23,7 @@ export function StartPlanCard({ model, ops, currency }: Readonly<{ model: Planni
     }
   };
   const recommend = () =>
-    start({ kind: 'recommendation', nameOf: (catId) => catName(cats.byId(catId), t), incomeCents: income.trim() ? parseCents(income, currency) : null });
+    start({ kind: 'recommendation', nameOf: (catId) => catName(cats.byId(catId), t), incomeCents: income.trim() ? parseCents(income, currency, lang) : null });
   return (
     <div className="rounded-card border border-line bg-surface p-4" data-testid="plan-start">
       <div className="flex items-start gap-3">

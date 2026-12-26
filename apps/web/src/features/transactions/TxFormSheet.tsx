@@ -872,7 +872,7 @@ function useLegCounter(args: {
   const ownLeg = leg?.deleted === 0 && leg.accountId === legAccount.id && leg.currency === legAccount.currency ? leg : undefined;
   const typedBefore = ownLeg && !ownLeg.fx ? Math.abs(ownLeg.amountCents) : undefined;
   const suggestion = args.cents ? suggestCounter({ cents: args.cents, currency: args.currency }, legAccount.currency, args.date, rates) : null;
-  const typedNow = text === null ? null : fieldCents(text, legAccount.currency);
+  const typedNow = text === null ? null : fieldCents(text, legAccount.currency, lang);
   const invalid = text !== null && text.trim() !== '' && (typedNow === null || typedNow <= 0);
   const counterCents = typedNow !== null && typedNow > 0 ? typedNow : typedBefore;
   // a figure typed for the other side stays when the payment's amount changes: it is shown to be checked
@@ -991,7 +991,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const { onBank, futureOnBank, canCount } = bankEntryFacts(selectedAccount, date);
   // the entry's own currency until the accounts are read, so an edited amount is never shown in a currency it then leaves
   const formCurrency = accounts?.find((a) => a.id === effectiveAccount)?.currency ?? tx?.currency ?? 'EUR';
-  const cents = fieldCents(amount, formCurrency);
+  const cents = fieldCents(amount, formCurrency, lang);
   const { linkedAccount, bookedCounter } = counterSides(counterAccounts, linkedAccountId);
   // the counterparty's row may load after the seed: the category is derived, never stored ahead of it
   const followed = catFromCounter ? counterCat(linkedAccount, isExpense) : null;

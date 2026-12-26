@@ -741,7 +741,7 @@ function useReviewLegAmount(args: {
   const shows = !!account && account.source === 'manual' && account.type !== 'funding' && args.filedWhole && !args.otherPeer && legInOtherCurrency(account, tx.currency);
   if (!shows) return { rates, typed: undefined, field: null };
   const suggestion = suggestCounter({ cents: Math.abs(tx.amountCents), currency: tx.currency }, account.currency, tx.date, rates);
-  const typedNow = text === null ? null : fieldCents(text, account.currency);
+  const typedNow = text === null ? null : fieldCents(text, account.currency, lang);
   const typed = typedNow !== null && typedNow > 0 ? typedNow : undefined;
   const field = (
     <div className="flex flex-col gap-1 px-4 pb-2.5" data-testid="review-leg-amount">

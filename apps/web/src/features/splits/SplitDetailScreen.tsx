@@ -246,7 +246,7 @@ function PaymentSheet({
     setTo(start.toUserId);
     setAmount(start.amountCents > 0 ? centsToInput(start.amountCents, detail.split.currency, lang) : '');
   }, [start]);
-  const cents = parseCents(amount, detail.split.currency) ?? 0;
+  const cents = parseCents(amount, detail.split.currency, lang) ?? 0;
   const save = async () => {
     setBusy(true);
     const saved = await api.addEntry(detail.split.id, {

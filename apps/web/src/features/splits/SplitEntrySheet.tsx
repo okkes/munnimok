@@ -84,12 +84,12 @@ function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, 
   };
 }
 
-function sharesOf(draft: Draft, cents: number, members: readonly SplitMember[], currency: string): { shares: SplitEntryDraft['shares']; left: number; unit: 'cents' | 'pct' | null } {
+function sharesOf(draft: Draft, cents: number, members: readonly SplitMember[], currency: string, lang: Lang): { shares: SplitEntryDraft['shares']; left: number; unit: 'cents' | 'pct' | null } {
   if (draft.mode === 'equal') {
     return { shares: members.filter((member) => draft.included.has(member.userId)).map((member) => ({ userId: member.userId })), left: 0, unit: null };
   }
   if (draft.mode === 'exact') {
-    const shares = members.map((member) => ({ userId: member.userId, cents: parseCents(draft.values[member.userId] ?? '', currency) ?? 0 })).filter((share) => share.cents > 0);
+    const shares = members.map((member) => ({ userId: member.userId, cents: parseCents(draft.values[member.userId] ?? '', currency, lang) ?? 0 })).filter((share) => share.cents > 0);
     return { shares, left: cents - shares.reduce((sum, share) => sum + share.cents, 0), unit: 'cents' };
   }
   const shares = members.map((member) => ({ userId: member.userId, pct: parseShare(draft.values[member.userId] ?? '') })).filter((share) => share.pct > 0);
@@ -181,7 +181,7 @@ function ForeignAmount({
   const { store } = useData();
   const book = useRateBook();
   const foreign = draft.foreign;
-  const original = foreign ? parseCents(foreign.amount, foreign.currency) : null;
+  const original = foreign ? parseCents(foreign.amount, foreign.currency, lang) : null;
   const foreignCurrency = foreign?.currency;
 
   const paid = foreignCurrency && original ? paidElsewhere(foreignCurrency, original, draft.date) : null;
@@ -327,14 +327,14 @@ export function SplitEntrySheet({
 
   const editable = !entry || entry.canEdit;
   const patch = (change: Partial<Draft>) => setDraft((prev) => ({ ...prev, ...change }));
-  const cents = parseCents(draft.amount, currency) ?? 0;
-  const { shares, left, unit } = sharesOf(draft, cents, members, currency);
+  const cents = parseCents(draft.amount, currency, lang) ?? 0;
+  const { shares, left, unit } = sharesOf(draft, cents, members, currency, lang);
   const blockers = {
     name: !draft.description.trim(),
     amount: cents <= 0,
     sharers: shares.length === 0,
     division: left !== 0,
-    foreign: draft.foreign !== null && !(parseCents(draft.foreign.amount, draft.foreign.currency) ?? 0),
+    foreign: draft.foreign !== null && !(parseCents(draft.foreign.amount, draft.foreign.currency, lang) ?? 0),
   };
   const blocked = Object.values(blockers).some(Boolean);
 
@@ -355,7 +355,7 @@ export function SplitEntrySheet({
       shareMode: draft.mode,
       shares,
       originalCurrency: draft.foreign?.currency ?? null,
-      originalCents: draft.foreign ? parseCents(draft.foreign.amount, draft.foreign.currency) : null,
+      originalCents: draft.foreign ? parseCents(draft.foreign.amount, draft.foreign.currency, lang) : null,
       ...(draft.receipt === undefined ? {} : { receipt: draft.receipt }),
       sourceTxId: seed?.sourceTxId ?? entry?.sourceTxId ?? null,
       sourceSpaceId: seed?.sourceSpaceId ?? entry?.sourceSpaceId ?? null,

@@ -147,12 +147,12 @@ const faceIconColor = (icon: string | undefined): string => (icon ? 'var(--m-acc
 const switchTrack = (on: boolean): string => (on ? 'justify-end bg-accent' : 'justify-start bg-bg-2');
 
 // what Save will write: a zero or a lone comma is no amount, and the form says so where Save refused in silence
-const amountMissing = (form: FormState, currency: string): boolean => (parseCents(form.amount, currency) ?? 0) <= 0;
+const amountMissing = (form: FormState, currency: string, lang: Lang): boolean => (parseCents(form.amount, currency, lang) ?? 0) <= 0;
 
-const blockerKeyFor = (form: FormState | null, currency: string): 'form.needName' | 'form.needAmount' | 'form.needDate' | null => {
+const blockerKeyFor = (form: FormState | null, currency: string, lang: Lang): 'form.needName' | 'form.needAmount' | 'form.needDate' | null => {
   if (form === null) return null;
   if (!form.name.trim()) return 'form.needName';
-  if (amountMissing(form, currency)) return 'form.needAmount';
+  if (amountMissing(form, currency, lang)) return 'form.needAmount';
   if (form.custom && !form.firstDue) return 'form.needDate';
   return null;
 };
@@ -181,9 +181,9 @@ async function refileIfMoved(
   );
 }
 
-function recformRings(attempted: boolean, form: FormState | null, currency: string) {
+function recformRings(attempted: boolean, form: FormState | null, currency: string, lang: Lang) {
   if (!attempted || form === null) return { nameBad: false, amountBad: false, dateBad: false };
-  return { nameBad: !form.name.trim(), amountBad: amountMissing(form, currency), dateBad: !form.firstDue };
+  return { nameBad: !form.name.trim(), amountBad: amountMissing(form, currency, lang), dateBad: !form.firstDue };
 }
 
 // custom cadences anchor on the first due date; presets leave `since` unset so a cost added mid-period
@@ -218,8 +218,8 @@ interface RecurringFormSheetProps {
 }
 
 /** the recurring's amount and rhythm are the loan's PAYMENT plan, not its original size; #190: the due day rides along */
-function debtHandoffFrom(form: FormState, currency: string) {
-  const cents = parseCents(form.amount, currency) ?? Number.NaN;
+function debtHandoffFrom(form: FormState, currency: string, lang: Lang) {
+  const cents = parseCents(form.amount, currency, lang) ?? Number.NaN;
   return {
     name: form.name.trim() || undefined,
     paymentCents: Number.isFinite(cents) && cents > 0 ? cents : undefined,
@@ -286,17 +286,17 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   }, [seedKey]);
   const baselineRef = useRef('');
   const dirty = formDirty(form, baselineRef.current);
-  const blockerKey = blockerKeyFor(form, currency);
+  const blockerKey = blockerKeyFor(form, currency, lang);
   const counterChoices = counterChoicesFor(form?.catId, accounts);
-  const { nameBad, amountBad, dateBad } = recformRings(attempted, form, currency);
+  const { nameBad, amountBad, dateBad } = recformRings(attempted, form, currency, lang);
 
   // the sheet stays up until the write is through: a second tap would write a second cost
   const once = useSingleFlight();
   const save = () => once(write);
 
   const write = async () => {
-    if (form === null || blockerKeyFor(form, currency) !== null) return;
-    const amountCents = parseCents(form.amount, currency) ?? Number.NaN;
+    if (form === null || blockerKeyFor(form, currency, lang) !== null) return;
+    const amountCents = parseCents(form.amount, currency, lang) ?? Number.NaN;
     if (!Number.isFinite(amountCents) || amountCents <= 0) return;
     const fromSuggestion = form.id === null && !!form.merchantKey;
     const cadence = cadenceFieldsFor(form);
@@ -683,7 +683,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
         <DebtHandoffInterstitial
           onStay={() => setDebtIntent(false)}
           onContinue={() => {
-            setDebtHandoff(debtHandoffFrom(form, currency));
+            setDebtHandoff(debtHandoffFrom(form, currency, lang));
             setDebtIntent(false);
             onClose();
             void navigate({ to: '/debts' });

@@ -102,12 +102,12 @@ function AmountRange({ value, currency, onChange }: Readonly<{ value: SheetFilte
   const [minText, setMinText] = useState(() => centsText(value.minCents, currency, lang));
   const [maxText, setMaxText] = useState(() => centsText(value.maxCents, currency, lang));
   useEffect(() => {
-    if (value.minCents === undefined && parseCents(minText, currency) !== null) setMinText('');
-    if (value.maxCents === undefined && parseCents(maxText, currency) !== null) setMaxText('');
+    if (value.minCents === undefined && parseCents(minText, currency, lang) !== null) setMinText('');
+    if (value.maxCents === undefined && parseCents(maxText, currency, lang) !== null) setMaxText('');
   }, [value.minCents, value.maxCents, minText, maxText, currency]);
   const edit = (field: 'minCents' | 'maxCents', text: string) => {
     (field === 'minCents' ? setMinText : setMaxText)(text);
-    const cents = parseCents(text, currency);
+    const cents = parseCents(text, currency, lang);
     onChange({ ...value, [field]: cents === null ? undefined : Math.abs(cents), boundsCurrency: currency });
   };
   const box = 'h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none';

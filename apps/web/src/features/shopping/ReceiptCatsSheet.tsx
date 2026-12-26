@@ -139,11 +139,11 @@ const seedTyped = (lines: readonly UnpricedLine[], initial: readonly ReceiptPick
   );
 
 /** what each typed line files: never more, all of them together, than the payment holds */
-function typedRows(lines: readonly UnpricedLine[], typed: Typed, currency: string, netCents: number): TypedRow[] {
+function typedRows(lines: readonly UnpricedLine[], typed: Typed, currency: string, netCents: number, lang: Lang): TypedRow[] {
   let room = netCents;
   return lines.map((line) => {
     const text = typed.get(line.index) ?? '';
-    const cents = fieldCents(text, currency);
+    const cents = fieldCents(text, currency, lang);
     const take = cents !== null && cents > 0 ? Math.min(cents, room) : 0;
     room -= take;
     return { line, text, cents: take, unreadable: text.trim() !== '' && (cents === null || cents < 0) };
@@ -663,7 +663,7 @@ export function ReceiptCatsSheet({
   );
   const [typed, setTyped] = useState<Typed>(new Map());
   const [seededTyped, setSeededTyped] = useState<Typed>(new Map());
-  const typedLines = useMemo(() => typedRows(unpriced, typed, currency, netCents), [unpriced, typed, currency, netCents]);
+  const typedLines = useMemo(() => typedRows(unpriced, typed, currency, netCents, lang), [unpriced, typed, currency, netCents, lang]);
   const typedCents = typedLines.reduce((sum, row) => sum + row.cents, 0);
   const [out, setOut] = useState<Out>(null);
   const [seededOut, setSeededOut] = useState<Out>(null);
@@ -681,7 +681,7 @@ export function ReceiptCatsSheet({
     // #768: what munni suggests stands on the lines already: the person checks it and applies, or changes a line first
     const seed = initial.length > 0 ? seedCats([...lines, ...unpriced], initial) : filedUnder(new Map(), suggestions.keys(), (index) => suggestions.get(index));
     const seedText = seedTyped(unpriced, initial, currency, lang);
-    const seedTypedCents = typedRows(unpriced, seedText, currency, netCents).reduce((sum, row) => sum + row.cents, 0);
+    const seedTypedCents = typedRows(unpriced, seedText, currency, netCents, lang).reduce((sum, row) => sum + row.cents, 0);
     // #808: reopened on what was applied, the amounts on show are the ones applied
     const seedOut = initial.length > 0 ? reopenedOut(lines, initial, lineAmounts(lines, netCents - seedTypedCents, settledCents, null)) : null;
     setOut(seedOut);

@@ -25,7 +25,7 @@ export function ReceiptFacts({
   const [date, setDate] = useState(receipt.date);
   const [busy, setBusy] = useState(false);
 
-  const cents = parseCents(amount, currency);
+  const cents = parseCents(amount, currency, lang);
   const valid = cents !== null && cents > 0 && date !== '' && date <= localToday();
   const changed = cents !== receipt.totalCents || date !== receipt.date || shop.trim() !== (receipt.merchant ?? '');
 

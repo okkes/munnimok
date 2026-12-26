@@ -3,101 +3,167 @@ import { amountPlaceholder, centsToInput, decimalMark, decimalPlaceholder, decim
 
 describe('evalAmountCents (little arithmetic in amount fields)', () => {
   it('evaluates + − * / with precedence and parentheses', () => {
-    expect(evalAmountCents('3*250+100', 'EUR')).toBe(85_000);
-    expect(evalAmountCents('(100-25)/2', 'EUR')).toBe(3_750);
-    expect(evalAmountCents('100-3*10', 'EUR')).toBe(7_000);
-    expect(evalAmountCents('-50+20', 'EUR')).toBe(-3_000);
+    expect(evalAmountCents('3*250+100', 'EUR', 'nl')).toBe(85_000);
+    expect(evalAmountCents('(100-25)/2', 'EUR', 'nl')).toBe(3_750);
+    expect(evalAmountCents('100-3*10', 'EUR', 'nl')).toBe(7_000);
+    expect(evalAmountCents('-50+20', 'EUR', 'nl')).toBe(-3_000);
   });
 
   it('keeps the EU comma rule: with a comma, dots are thousand separators', () => {
-    expect(evalAmountCents('1.250,50+100', 'EUR')).toBe(135_050);
-    expect(evalAmountCents('12.5*2', 'EUR')).toBe(2_500);
+    expect(evalAmountCents('1.250,50+100', 'EUR', 'nl')).toBe(135_050);
+    expect(evalAmountCents('12.5*2', 'EUR', 'nl')).toBe(2_500);
   });
 
   it('reads every number in it as an amount field does', () => {
-    expect(evalAmountCents('1,234.56+100', 'EUR')).toBe(133_456);
-    expect(evalAmountCents('1,5+2.5', 'EUR')).toBe(400);
-    expect(evalAmountCents('1.234*2', 'EUR')).toBe(246_800);
-    expect(evalAmountCents('2*1,2,3', 'EUR')).toBeNull();
+    expect(evalAmountCents('1,234.56+100', 'EUR', 'nl')).toBe(133_456);
+    expect(evalAmountCents('1,5+2.5', 'EUR', 'nl')).toBe(400);
+    expect(evalAmountCents('1.234*2', 'EUR', 'nl')).toBe(246_800);
+    expect(evalAmountCents('2*1,2,3', 'EUR', 'nl')).toBeNull();
   });
 
   it('refuses garbage, unbalanced parens and division by zero', () => {
-    expect(evalAmountCents('abc', 'EUR')).toBeNull();
-    expect(evalAmountCents('1+(2', 'EUR')).toBeNull();
-    expect(evalAmountCents('10/0', 'EUR')).toBeNull();
-    expect(evalAmountCents('', 'EUR')).toBeNull();
-    expect(evalAmountCents('1+2)', 'EUR')).toBeNull();
+    expect(evalAmountCents('abc', 'EUR', 'nl')).toBeNull();
+    expect(evalAmountCents('1+(2', 'EUR', 'nl')).toBeNull();
+    expect(evalAmountCents('10/0', 'EUR', 'nl')).toBeNull();
+    expect(evalAmountCents('', 'EUR', 'nl')).toBeNull();
+    expect(evalAmountCents('1+2)', 'EUR', 'nl')).toBeNull();
   });
 });
 import { fmtCents, knownCents, parseCents } from './money';
 
 describe('parseCents (user input -> integer cents)', () => {
   it('parses EU format (comma decimal, dot thousands)', () => {
-    expect(parseCents('12,50', 'EUR')).toBe(1250);
-    expect(parseCents('1.234,56', 'EUR')).toBe(123456);
-    expect(parseCents('0,01', 'EUR')).toBe(1);
-    expect(parseCents('1.000.000,00', 'EUR')).toBe(100000000);
+    expect(parseCents('12,50', 'EUR', 'nl')).toBe(1250);
+    expect(parseCents('1.234,56', 'EUR', 'nl')).toBe(123456);
+    expect(parseCents('0,01', 'EUR', 'nl')).toBe(1);
+    expect(parseCents('1.000.000,00', 'EUR', 'nl')).toBe(100000000);
   });
 
   it('parses plain and dot-decimal input', () => {
-    expect(parseCents('12.50', 'EUR')).toBe(1250);
-    expect(parseCents('1234', 'EUR')).toBe(123400);
-    expect(parseCents('0', 'EUR')).toBe(0);
+    expect(parseCents('12.50', 'EUR', 'nl')).toBe(1250);
+    expect(parseCents('1234', 'EUR', 'nl')).toBe(123400);
+    expect(parseCents('0', 'EUR', 'nl')).toBe(0);
   });
 
   it('reads an amount as each language writes it: the last of two marks is the decimal mark', () => {
-    expect(parseCents('1,234.56', 'EUR')).toBe(123456);
-    expect(parseCents('1,000,000.00', 'EUR')).toBe(100000000);
-    expect(parseCents('12,345.6', 'EUR')).toBe(1234560);
-    expect(parseCents('1.234,5', 'EUR')).toBe(123450);
+    expect(parseCents('1,234.56', 'EUR', 'nl')).toBe(123456);
+    expect(parseCents('1,000,000.00', 'EUR', 'nl')).toBe(100000000);
+    expect(parseCents('12,345.6', 'EUR', 'nl')).toBe(1234560);
+    expect(parseCents('1.234,5', 'EUR', 'nl')).toBe(123450);
   });
 
-  it('reads one mark before exactly three digits as thousands, in either language', () => {
-    expect(parseCents('1.234', 'EUR')).toBe(123400);
-    expect(parseCents('1,234', 'EUR')).toBe(123400);
-    expect(parseCents('250,000', 'EUR')).toBe(25000000);
-    expect(parseCents('999.999', 'EUR')).toBe(99999900);
-    expect(parseCents('1.000.000', 'EUR')).toBe(100000000);
-    expect(parseCents('1,000,000', 'EUR')).toBe(100000000);
+  it('reads one mark before exactly three digits as thousands where the language groups with it', () => {
+    expect(parseCents('1,234', 'EUR', 'en')).toBe(123400);
+    expect(parseCents('250,000', 'EUR', 'en')).toBe(25000000);
+    expect(parseCents('1.234', 'EUR', 'nl')).toBe(123400);
+    expect(parseCents('999.999', 'EUR', 'tr')).toBe(99999900);
+    // repeated, a mark groups in every language
+    expect(parseCents('1.000.000', 'EUR', 'en')).toBe(100000000);
+    expect(parseCents('1,000,000', 'EUR', 'nl')).toBe(100000000);
     // not thousands: a leading zero, more than three digits before the mark, or not three after it
-    expect(parseCents('0.125', 'EUR')).toBe(13);
-    expect(parseCents('1234.567', 'EUR')).toBe(123457);
-    expect(parseCents('1.23', 'EUR')).toBe(123);
-    expect(parseCents('1.2345', 'EUR')).toBe(123);
+    expect(parseCents('0.125', 'EUR', 'nl')).toBe(13);
+    expect(parseCents('1234.567', 'EUR', 'nl')).toBe(123457);
+    expect(parseCents('1.23', 'EUR', 'nl')).toBe(123);
+    expect(parseCents('1.2345', 'EUR', 'nl')).toBe(123);
   });
 
   it('keeps the sign, zero, the smallest and very large amounts, and rounds half a cent up', () => {
-    expect(parseCents('-12,50', 'EUR')).toBe(-1250);
-    expect(parseCents('+12.50', 'EUR')).toBe(1250);
-    expect(parseCents('-0', 'EUR')).toBe(-0);
-    expect(parseCents('0,00', 'EUR')).toBe(0);
-    expect(parseCents('0.01', 'EUR')).toBe(1);
-    expect(parseCents('99999999999.99', 'EUR')).toBe(9999999999999);
-    expect(parseCents('99.999.999.999,99', 'EUR')).toBe(9999999999999);
-    expect(parseCents('1,005', 'EUR')).toBe(100500);
-    expect(parseCents('2,675', 'EUR')).toBe(267500);
-    expect(parseCents('0,125', 'EUR')).toBe(13);
-    expect(parseCents('.5', 'EUR')).toBe(50);
-    expect(parseCents('5,', 'EUR')).toBe(500);
+    expect(parseCents('-12,50', 'EUR', 'nl')).toBe(-1250);
+    expect(parseCents('+12.50', 'EUR', 'nl')).toBe(1250);
+    expect(parseCents('-0', 'EUR', 'nl')).toBe(-0);
+    expect(parseCents('0,00', 'EUR', 'nl')).toBe(0);
+    expect(parseCents('0.01', 'EUR', 'nl')).toBe(1);
+    expect(parseCents('99999999999.99', 'EUR', 'nl')).toBe(9999999999999);
+    expect(parseCents('99.999.999.999,99', 'EUR', 'nl')).toBe(9999999999999);
+    expect(parseCents('1,005', 'EUR', 'en')).toBe(100500);
+    expect(parseCents('2,675', 'EUR', 'en')).toBe(267500);
+    expect(parseCents('0,125', 'EUR', 'nl')).toBe(13);
+    expect(parseCents('.5', 'EUR', 'nl')).toBe(50);
+    expect(parseCents('5,', 'EUR', 'nl')).toBe(500);
   });
 
   it('refuses what is no amount instead of guessing', () => {
     for (const text of ['1,2.3', '12,34.56', '1.2.3', '1..2', '1,,2', '1.234.56', '1e3', '0x1A', 'Infinity', '12 50', '€12,50', '--5', ',', '.', '-', '12,50-']) {
-      expect(parseCents(text, 'EUR'), text).toBeNull();
+      expect(parseCents(text, 'EUR', 'nl'), text).toBeNull();
     }
   });
 
   it('trims whitespace and rejects garbage', () => {
-    expect(parseCents(' 12,50 ', 'EUR')).toBe(1250);
-    expect(parseCents('', 'EUR')).toBeNull();
-    expect(parseCents('abc', 'EUR')).toBeNull();
-    expect(parseCents('12,5x', 'EUR')).toBeNull();
-    expect(parseCents('1,2,3', 'EUR')).toBeNull();
+    expect(parseCents(' 12,50 ', 'EUR', 'nl')).toBe(1250);
+    expect(parseCents('', 'EUR', 'nl')).toBeNull();
+    expect(parseCents('abc', 'EUR', 'nl')).toBeNull();
+    expect(parseCents('12,5x', 'EUR', 'nl')).toBeNull();
+    expect(parseCents('1,2,3', 'EUR', 'nl')).toBeNull();
   });
 
   it('never produces fractional cents', () => {
-    expect(parseCents('0,005', 'EUR')).toBe(1);
-    expect(Number.isInteger(parseCents('123,456', 'EUR')!)).toBe(true);
+    expect(parseCents('0,005', 'EUR', 'nl')).toBe(1);
+    expect(Number.isInteger(parseCents('123,4567', 'EUR', 'nl')!)).toBe(true);
+  });
+
+  it('reads the language decimal mark before three digits as a fraction: refused where the currency cannot hold it, never a thousand', () => {
+    expect(parseCents('1.234', 'EUR', 'en')).toBeNull();
+    expect(parseCents('1,234', 'EUR', 'nl')).toBeNull();
+    expect(parseCents('1,234', 'EUR', 'tr')).toBeNull();
+    expect(fieldCents('1.234', 'EUR', 'en')).toBeNull();
+    expect(finerThanCurrency('1.234', 'EUR', 'en')).toBe(true);
+    expect(finerThanCurrency('1,234', 'EUR', 'nl')).toBe(true);
+    expect(finerThanCurrency('1,234', 'EUR', 'en')).toBe(false);
+    expect(evalAmountCents('1.234*2', 'EUR', 'en')).toBeNull();
+    expect(evalAmountCents('1,234*2', 'EUR', 'en')).toBe(246_800);
+    expect(parseCents('1.234', 'JPY', 'en')).toBeNull();
+    expect(parseCents('1,234', 'JPY', 'en')).toBe(1234);
+    expect(parseCents('1,234', 'JPY', 'nl')).toBeNull();
+    // a fraction the currency holds is the language's own reading
+    expect(parseCents('1,230', 'EUR', 'nl')).toBe(123);
+    expect(parseCents('1,230', 'EUR', 'en')).toBe(123_000);
+  });
+
+  it('reads three decimals in a dinar as written, in every language', () => {
+    for (const lang of ['en', 'nl', 'tr'] as const) {
+      expect(parseCents('1,234', 'KWD', lang), lang).toBe(1234);
+      expect(parseCents('1.234', 'KWD', lang), lang).toBe(1234);
+    }
+  });
+});
+
+// what each text reads as, in English and in Dutch; Turkish reads as Dutch
+const READINGS: ReadonlyArray<readonly [string, Record<'EUR' | 'JPY' | 'KWD', readonly [number | null, number | null]>]> = [
+  ['12.5', { EUR: [1250, 1250], JPY: [null, null], KWD: [12_500, 12_500] }],
+  ['12,5', { EUR: [1250, 1250], JPY: [null, null], KWD: [12_500, 12_500] }],
+  ['1234,56', { EUR: [123_456, 123_456], JPY: [null, null], KWD: [1_234_560, 1_234_560] }],
+  ['1234.56', { EUR: [123_456, 123_456], JPY: [null, null], KWD: [1_234_560, 1_234_560] }],
+  ['1.234,56', { EUR: [123_456, 123_456], JPY: [null, null], KWD: [1_234_560, 1_234_560] }],
+  ['1,234.56', { EUR: [123_456, 123_456], JPY: [null, null], KWD: [1_234_560, 1_234_560] }],
+  ['1.234', { EUR: [null, 123_400], JPY: [null, 1234], KWD: [1234, 1234] }],
+  ['1,234', { EUR: [123_400, null], JPY: [1234, null], KWD: [1234, 1234] }],
+  ['1 234,56', { EUR: [null, null], JPY: [null, null], KWD: [null, null] }],
+  ['12,345.6', { EUR: [1_234_560, 1_234_560], JPY: [null, null], KWD: [12_345_600, 12_345_600] }],
+  ['-12,5', { EUR: [-1250, -1250], JPY: [null, null], KWD: [-12_500, -12_500] }],
+  ['12,50 + 3', { EUR: [null, null], JPY: [null, null], KWD: [null, null] }],
+  [',5', { EUR: [50, 50], JPY: [null, null], KWD: [500, 500] }],
+  ['5,', { EUR: [500, 500], JPY: [5, 5], KWD: [5000, 5000] }],
+];
+
+describe('the one reader of a typed amount, text by text', () => {
+  it('reads each text as the table says, in a field and alone', () => {
+    for (const [text, byCurrency] of READINGS) {
+      for (const currency of ['EUR', 'JPY', 'KWD'] as const) {
+        const [en, nl] = byCurrency[currency];
+        expect(parseCents(text, currency, 'en'), `${text} ${currency} en`).toBe(en);
+        expect(fieldCents(text, currency, 'en'), `${text} ${currency} en field`).toBe(en);
+        expect(parseCents(text, currency, 'nl'), `${text} ${currency} nl`).toBe(nl);
+        expect(fieldCents(text, currency, 'nl'), `${text} ${currency} nl field`).toBe(nl);
+        expect(parseCents(text, currency, 'tr'), `${text} ${currency} tr`).toBe(nl);
+      }
+    }
+  });
+
+  it('works out a little sum, and refuses one with a slip in it', () => {
+    expect(evalAmountCents('12,50 + 3', 'EUR', 'en')).toBe(1550);
+    expect(evalAmountCents('12,50 + 3', 'KWD', 'nl')).toBe(15_500);
+    expect(evalAmountCents('12,50 + 3', 'JPY', 'nl')).toBeNull();
+    expect(evalAmountCents('1 234,56', 'EUR', 'nl')).toBeNull();
   });
 });
 
@@ -232,7 +298,7 @@ describe('centsToInput (cents as the text of an amount field)', () => {
   it('writes what parseCents reads back, in every language', () => {
     for (const lang of ['en', 'nl', 'tr'] as const) {
       for (const cents of [0, 1, -1, 99, 100, 123456, -9876543, 9999999999999]) {
-        expect(parseCents(centsToInput(cents, 'EUR', lang), 'EUR')).toBe(cents);
+        expect(parseCents(centsToInput(cents, 'EUR', lang), 'EUR', 'nl')).toBe(cents);
       }
     }
   });
@@ -248,21 +314,21 @@ describe('amounts in a currency without two decimals (ISO 4217 minor units)', ()
   });
 
   it('reads a typed amount in the currency minor units', () => {
-    expect(parseCents('1.234', 'JPY')).toBe(1234);
-    expect(parseCents('1234', 'JPY')).toBe(1234);
-    expect(parseCents('1234,00', 'JPY')).toBe(1234);
-    expect(parseCents('1.234', 'KWD')).toBe(1234);
-    expect(parseCents('1,234', 'KWD')).toBe(1234);
-    expect(parseCents('1.234,567', 'KWD')).toBe(1_234_567);
-    expect(parseCents('0,0005', 'KWD')).toBe(1);
-    expect(parseCents('12,34', 'EUR')).toBe(1234);
-    expect(parseCents('1.234', 'EUR')).toBe(123_400);
+    expect(parseCents('1.234', 'JPY', 'nl')).toBe(1234);
+    expect(parseCents('1234', 'JPY', 'nl')).toBe(1234);
+    expect(parseCents('1234,00', 'JPY', 'nl')).toBe(1234);
+    expect(parseCents('1.234', 'KWD', 'nl')).toBe(1234);
+    expect(parseCents('1,234', 'KWD', 'nl')).toBe(1234);
+    expect(parseCents('1.234,567', 'KWD', 'nl')).toBe(1_234_567);
+    expect(parseCents('0,0005', 'KWD', 'nl')).toBe(1);
+    expect(parseCents('12,34', 'EUR', 'nl')).toBe(1234);
+    expect(parseCents('1.234', 'EUR', 'nl')).toBe(123_400);
   });
 
   it('refuses a fraction of a yen as it refuses what is no amount', () => {
-    for (const text of ['12,5', '-12,5', '0,01', '1.234,5', '1,5']) expect(parseCents(text, 'JPY'), text).toBeNull();
-    expect(parseCents('12,5', 'EUR')).toBe(1250);
-    expect(parseCents('12,5', 'KWD')).toBe(12_500);
+    for (const text of ['12,5', '-12,5', '0,01', '1.234,5', '1,5']) expect(parseCents(text, 'JPY', 'nl'), text).toBeNull();
+    expect(parseCents('12,5', 'EUR', 'nl')).toBe(1250);
+    expect(parseCents('12,5', 'KWD', 'nl')).toBe(12_500);
   });
 
   it('writes an amount field with exactly the currency decimals, which the reader reads back', () => {
@@ -274,7 +340,7 @@ describe('amounts in a currency without two decimals (ISO 4217 minor units)', ()
     expect(centsToInput(0, 'KWD', 'en')).toBe('0.000');
     for (const lang of ['en', 'nl', 'tr'] as const) {
       for (const [cents, currency] of [[1234, 'JPY'], [-1_234_567, 'KWD'], [5, 'KWD'], [999_999, 'EUR']] as const) {
-        expect(parseCents(centsToInput(cents, currency, lang), currency)).toBe(cents);
+        expect(parseCents(centsToInput(cents, currency, lang), currency, 'nl')).toBe(cents);
       }
     }
   });
@@ -294,56 +360,56 @@ describe('amountPlaceholder (the hint of an empty amount field)', () => {
 
 describe('an amount field holds only what its currency can', () => {
   it('a fraction finer than the currency takes is too fine, in each number of a sum too', () => {
-    expect(finerThanCurrency('5,50', 'JPY')).toBe(true);
-    expect(finerThanCurrency('5,00', 'JPY')).toBe(false);
-    expect(finerThanCurrency('5,000', 'JPY')).toBe(false);
-    expect(finerThanCurrency('5,5055', 'EUR')).toBe(true);
-    expect(finerThanCurrency('0,125', 'EUR')).toBe(true);
-    expect(finerThanCurrency('1,234', 'EUR')).toBe(false);
-    expect(finerThanCurrency('5,50', 'EUR')).toBe(false);
-    expect(finerThanCurrency('1,2345', 'KWD')).toBe(true);
-    expect(finerThanCurrency('1,234', 'KWD')).toBe(false);
-    expect(finerThanCurrency('10+0,125', 'EUR')).toBe(true);
-    expect(finerThanCurrency('10+0,12', 'EUR')).toBe(false);
-    expect(finerThanCurrency('', 'EUR')).toBe(false);
-    expect(finerThanCurrency('abc', 'EUR')).toBe(false);
+    expect(finerThanCurrency('5,50', 'JPY', 'nl')).toBe(true);
+    expect(finerThanCurrency('5,00', 'JPY', 'nl')).toBe(false);
+    expect(finerThanCurrency('5,000', 'JPY', 'nl')).toBe(false);
+    expect(finerThanCurrency('5,5055', 'EUR', 'nl')).toBe(true);
+    expect(finerThanCurrency('0,125', 'EUR', 'nl')).toBe(true);
+    expect(finerThanCurrency('1,234', 'EUR', 'en')).toBe(false);
+    expect(finerThanCurrency('5,50', 'EUR', 'nl')).toBe(false);
+    expect(finerThanCurrency('1,2345', 'KWD', 'nl')).toBe(true);
+    expect(finerThanCurrency('1,234', 'KWD', 'nl')).toBe(false);
+    expect(finerThanCurrency('10+0,125', 'EUR', 'nl')).toBe(true);
+    expect(finerThanCurrency('10+0,12', 'EUR', 'nl')).toBe(false);
+    expect(finerThanCurrency('', 'EUR', 'nl')).toBe(false);
+    expect(finerThanCurrency('abc', 'EUR', 'nl')).toBe(false);
   });
 
   it('reads what fits and refuses what it would have to cut', () => {
-    expect(fieldCents('5,50', 'EUR')).toBe(550);
-    expect(fieldCents('550', 'JPY')).toBe(550);
-    expect(fieldCents('1,234', 'KWD')).toBe(1234);
-    expect(fieldCents('0,125', 'EUR')).toBeNull();
-    expect(fieldCents('5,50', 'JPY')).toBeNull();
-    expect(fieldCents('1,2345', 'KWD')).toBeNull();
-    expect(fieldCents('99999999999999999', 'EUR')).toBeNull();
+    expect(fieldCents('5,50', 'EUR', 'nl')).toBe(550);
+    expect(fieldCents('550', 'JPY', 'nl')).toBe(550);
+    expect(fieldCents('1,234', 'KWD', 'nl')).toBe(1234);
+    expect(fieldCents('0,125', 'EUR', 'nl')).toBeNull();
+    expect(fieldCents('5,50', 'JPY', 'nl')).toBeNull();
+    expect(fieldCents('1,2345', 'KWD', 'nl')).toBeNull();
+    expect(fieldCents('99999999999999999', 'EUR', 'nl')).toBeNull();
   });
 });
 
 describe('evalAmountCents in the currency of the amount', () => {
   it('sums in yen, euro and dinar minor units', () => {
-    expect(evalAmountCents('3*250+100', 'JPY')).toBe(850);
-    expect(evalAmountCents('3*250+100', 'EUR')).toBe(85_000);
-    expect(evalAmountCents('3*250+100', 'KWD')).toBe(850_000);
-    expect(evalAmountCents('1.234+1', 'JPY')).toBe(1235);
-    expect(evalAmountCents('1.234+0,001', 'KWD')).toBe(1235);
-    expect(evalAmountCents('1.250,50+100', 'EUR')).toBe(135_050);
+    expect(evalAmountCents('3*250+100', 'JPY', 'nl')).toBe(850);
+    expect(evalAmountCents('3*250+100', 'EUR', 'nl')).toBe(85_000);
+    expect(evalAmountCents('3*250+100', 'KWD', 'nl')).toBe(850_000);
+    expect(evalAmountCents('1.234+1', 'JPY', 'nl')).toBe(1235);
+    expect(evalAmountCents('1.234+0,001', 'KWD', 'nl')).toBe(1235);
+    expect(evalAmountCents('1.250,50+100', 'EUR', 'nl')).toBe(135_050);
   });
 
   it('rounds the result once, half away from zero, in the currency own decimals', () => {
-    expect(evalAmountCents('10/3', 'JPY')).toBe(3);
-    expect(evalAmountCents('5/2', 'JPY')).toBe(3);
-    expect(evalAmountCents('-5/2', 'JPY')).toBe(-3);
-    expect(evalAmountCents('10/3', 'EUR')).toBe(333);
-    expect(evalAmountCents('10/3', 'KWD')).toBe(3333);
-    expect(evalAmountCents('0,0025*2', 'KWD')).toBe(5);
-    expect(evalAmountCents('0,285', 'EUR')).toBe(29);
-    expect(evalAmountCents('0,1+0,2', 'EUR')).toBe(30);
+    expect(evalAmountCents('10/3', 'JPY', 'nl')).toBe(3);
+    expect(evalAmountCents('5/2', 'JPY', 'nl')).toBe(3);
+    expect(evalAmountCents('-5/2', 'JPY', 'nl')).toBe(-3);
+    expect(evalAmountCents('10/3', 'EUR', 'nl')).toBe(333);
+    expect(evalAmountCents('10/3', 'KWD', 'nl')).toBe(3333);
+    expect(evalAmountCents('0,0025*2', 'KWD', 'nl')).toBe(5);
+    expect(evalAmountCents('0,285', 'EUR', 'nl')).toBe(29);
+    expect(evalAmountCents('0,1+0,2', 'EUR', 'nl')).toBe(30);
   });
 
   it('refuses a fraction of a yen in any of its numbers', () => {
-    expect(evalAmountCents('12,5*2', 'JPY')).toBeNull();
-    expect(evalAmountCents('12,5*2', 'EUR')).toBe(2500);
-    expect(evalAmountCents('10/0', 'KWD')).toBeNull();
+    expect(evalAmountCents('12,5*2', 'JPY', 'nl')).toBeNull();
+    expect(evalAmountCents('12,5*2', 'EUR', 'nl')).toBe(2500);
+    expect(evalAmountCents('10/0', 'KWD', 'nl')).toBeNull();
   });
 });

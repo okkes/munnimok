@@ -49,8 +49,9 @@ function unreadFields(form: {
   apr: string;
   payment: string;
   currency: string;
+  lang: Lang;
 }) {
-  const readAmount = (text: string) => fieldCents(text, form.currency);
+  const readAmount = (text: string) => fieldCents(text, form.currency, form.lang);
   const balance = form.manual && unreadable(form.balance, readAmount);
   const original = form.liability && unreadable(form.original, readAmount);
   const apr = form.liability && unreadable(form.apr, parseDecimal);
@@ -64,8 +65,8 @@ function unreadFields(form: {
 const orClear = <T,>(value: T | undefined): T | null => value ?? null;
 
 /** what the form says about paying: "whenever" is a payment of 0 with no rhythm (hasNoFixedPayment reads it) */
-function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: RecurringEvery; everyN: number; day: string; currency: string }): Partial<AccountRow> {
-  const paymentCents = fieldCents(plan.payment, plan.currency);
+function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: RecurringEvery; everyN: number; day: string; currency: string; lang: Lang }): Partial<AccountRow> {
+  const paymentCents = fieldCents(plan.payment, plan.currency, plan.lang);
   const hasPayment = !plan.whenever && !!paymentCents && paymentCents > 0;
   const amount = orClear(hasPayment ? paymentCents : undefined);
   return {
@@ -78,8 +79,8 @@ function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: R
 }
 
 /** #269: the signed cents the adjustment row of a save holds; null while unparseable or unchanged */
-const balanceDelta = (account: AccountRow, balance: string, negative: boolean): number | null => {
-  const cents = fieldCents(balance || '', account.currency);
+const balanceDelta = (account: AccountRow, balance: string, negative: boolean, lang: Lang): number | null => {
+  const cents = fieldCents(balance || '', account.currency, lang);
   if (cents === null) return null;
   const signed = statedBalance(cents, negative);
   return signed === account.balanceCents ? null : signed - account.balanceCents;
@@ -260,7 +261,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   const naming = currencyChange(account, currency);
   const named = naming.currency;
   // #269: the note below the field names the adjustment side effect before saving
-  const adjustDelta = account && manual ? balanceDelta(account, balance, negative) : null;
+  const adjustDelta = account && manual ? balanceDelta(account, balance, negative, lang) : null;
   const newest = useQuery(store, async () => (account ? newestTxDate(store, account.id) : undefined), [account?.id]);
 
   // an untouched sheet closes freely, an edited one asks; the logo saves on pick and stays out of the comparison
@@ -275,21 +276,21 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
     );
 
   const storyChanges = (currency: string): Partial<AccountRow> => {
-    const originalCents = fieldCents(original, currency);
+    const originalCents = fieldCents(original, currency, lang);
     const aprNumber = parseDecimal(apr) ?? Number.NaN;
     return {
       ...(manual ? { iban: orClear(iban.trim() || undefined) as never } : {}),
       originalCents: orClear(originalCents && originalCents > 0 ? originalCents : undefined) as never,
       // 0% is a real answer; only the EMPTY field means "remind me"
       interestPctYear: orClear(Number.isFinite(aprNumber) && aprNumber >= 0 ? aprNumber : undefined) as never,
-      ...paymentPlanChanges({ whenever, payment, every: payEvery, everyN: payEveryN, day: payDay, currency }),
+      ...paymentPlanChanges({ whenever, payment, every: payEvery, everyN: payEveryN, day: payDay, currency, lang }),
       note: orClear(note.trim() || undefined) as never,
       trackAsDebt: track ? 1 : 0,
       debtStress: orClear(stress >= 1 && stress <= 5 ? (stress as 1 | 2 | 3 | 4 | 5) : undefined) as never,
     };
   };
 
-  const unread = unreadFields({ manual, liability, whenever, attempted, balance, original, apr, payment, currency: account?.currency ?? 'EUR' });
+  const unread = unreadFields({ manual, liability, whenever, attempted, balance, original, apr, payment, currency: account?.currency ?? 'EUR', lang });
 
   const save = async (sure = false) => {
     if (!account || !name.trim()) return;
@@ -308,7 +309,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
     const changes: Partial<AccountRow> = { name: name.trim(), ...naming };
     const story = liability ? storyChanges(money) : {};
     // a hand-kept balance is its opening plus its rows: a typed balance is reached by an adjustment row, nothing else
-    const delta = manual ? balanceDelta(account, balance, negative) : null;
+    const delta = manual ? balanceDelta(account, balance, negative, lang) : null;
     setSaveFailed(false);
     try {
       // the account's own changes and the adjustment row stand or fall together

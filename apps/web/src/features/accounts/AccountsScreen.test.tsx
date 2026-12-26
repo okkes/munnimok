@@ -1356,7 +1356,7 @@ describe('AccountsScreen (demo identity)', () => {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('loancur'), { trackOutbox: false });
     const cases = [
-      { currency: 'JPY', shown: '1234', typed: '2.500' },
+      { currency: 'JPY', shown: '1234', typed: '2,500' },
       { currency: 'EUR', shown: '12.34', typed: '25,00' },
       { currency: 'KWD', shown: '1.234', typed: '2,5' },
     ];

@@ -234,7 +234,7 @@ export function SubjectEditor({
   const family = useMemo(() => subjectFamily({ catIds: [...draft.catIds], excludeCatIds: [...draft.excludeIds] }, model.data.catalog), [draft.catIds, draft.excludeIds, model]);
   const conflicts = useMemo(() => reservationConflicts(family, model.reservationsOf(plan), subject?.id), [family, model, plan, subject?.id]);
   const estimate = useMemo(() => model.estimate(family), [family, model]);
-  const target = parseCents(draft.target, currency);
+  const target = parseCents(draft.target, currency, lang);
   const blocker = blockerOf(draft, target);
   // first come keeps its place (#535): a category another subject — an expense or a budget — holds blocks the save
   const anyConflict = conflicts.size > 0;

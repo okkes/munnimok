@@ -106,7 +106,7 @@ export function HoldingFormSheet({
   const save = () => once(async () => {
     if (!name.trim()) return;
     // a price is kept in its holding's currency, which a new holding takes from the portfolio
-    const manualCents = fieldCents(manualPrice, editing?.currency ?? currency);
+    const manualCents = fieldCents(manualPrice, editing?.currency ?? currency, lang);
     await ops.saveHolding(editing?.id ?? null, {
       name: name.trim(),
       assetClass,

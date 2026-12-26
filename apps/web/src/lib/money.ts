@@ -3,6 +3,9 @@ import { fromMinor, majorValue, minorUnits, mulDecimal, namedCurrency, toMinor }
 
 const LOCALE: Record<Lang, string> = { en: 'en-IE', nl: 'nl-NL', tr: 'tr-TR' };
 
+/** the decimal mark of every editable amount and share: the app's language decides it, never a screen */
+export const decimalMark = (lang: Lang): '.' | ',' => (lang === 'en' ? '.' : ',');
+
 /** "1", "234", "567" is 1234567; null unless every group after the first has three digits */
 const ungrouped = (groups: readonly string[]): string | null =>
   /^\d{1,3}$/.test(groups[0]) && groups.slice(1).every((group) => /^\d{3}$/.test(group)) ? groups.join('') : null;
@@ -10,18 +13,22 @@ const ungrouped = (groups: readonly string[]): string | null =>
 interface TypedDigits {
   whole: string;
   decimals: string;
+  /** a fraction read from a text the other language reads as a thousand ("1.234" in English) */
+  twoWays?: boolean;
 }
 
-/** The digits of a typed amount, whichever language wrote it; null when it is no number.
+/** The digits of a typed amount; null when it is no number.
  *  Both marks: the last one is the decimal mark, the other groups thousands. One mark: it groups thousands when it
- *  repeats, or stands before exactly three digits after one to three that do not start with 0 ("1.234" and "1,234" are
- *  both 1234) in a currency with fewer than three decimals; otherwise it is the decimal mark. */
-function typedDigits(token: string, currencyDecimals = 2): TypedDigits | null {
+ *  repeats, and is the decimal mark in every language otherwise, except before exactly three digits after one to three
+ *  that do not start with 0 in a currency with fewer than three decimals: that text reads two ways, and the language
+ *  decides ("1,234" is 1234 in English, "1.234" in Dutch). */
+function typedDigits(token: string, currencyDecimals: number, lang: Lang): TypedDigits | null {
   if (!/^[\d.,]+$/.test(token) || !/\d/.test(token)) return null;
   const point = token.lastIndexOf('.');
   const comma = token.lastIndexOf(',');
   if (point >= 0 && comma >= 0) return withBothMarks(token, point > comma ? '.' : ',');
-  return withOneMark(token.split(point >= 0 ? '.' : ','), currencyDecimals);
+  const mark = point >= 0 ? '.' : ',';
+  return withOneMark(token.split(mark), currencyDecimals, mark !== decimalMark(lang));
 }
 
 function withBothMarks(token: string, decimal: '.' | ','): TypedDigits | null {
@@ -31,27 +38,31 @@ function withBothMarks(token: string, decimal: '.' | ','): TypedDigits | null {
   return whole === null ? null : { whole, decimals: pieces[1] };
 }
 
-function withOneMark(pieces: readonly string[], currencyDecimals: number): TypedDigits | null {
+function withOneMark(pieces: readonly string[], currencyDecimals: number, groupsInLang: boolean): TypedDigits | null {
   if (pieces.length > 2) {
     const whole = ungrouped(pieces);
     return whole === null ? null : { whole, decimals: '' };
   }
   const [whole, decimals = ''] = pieces;
-  const groupsThousands = currencyDecimals < 3 && decimals.length === 3 && /^[1-9]\d{0,2}$/.test(whole);
-  return groupsThousands ? { whole: whole + decimals, decimals: '' } : { whole, decimals };
+  const twoWays = currencyDecimals < 3 && decimals.length === 3 && /^[1-9]\d{0,2}$/.test(whole);
+  if (twoWays && groupsInLang) return { whole: whole + decimals, decimals: '' };
+  return { whole, decimals, twoWays };
 }
 
-/** one typed amount's digits in the currency; null as well for a fraction of a currency without one: "12,5" yen is a slip */
-function amountDigits(token: string, currency: string): TypedDigits | null {
+/** one typed amount's digits in the currency; null as well for a fraction it cannot hold where cutting it would be a
+ *  guess: "12,5" yen is a slip, and so is "1.234" euro typed in English */
+function amountDigits(token: string, currency: string, lang: Lang): TypedDigits | null {
   const decimals = minorUnits(currency);
-  const digits = typedDigits(token, decimals);
-  return digits && decimals === 0 && /[1-9]/.test(digits.decimals) ? null : digits;
+  const digits = typedDigits(token, decimals, lang);
+  if (!digits) return null;
+  const tooFine = /[1-9]/.test(digits.decimals.slice(decimals));
+  return tooFine && (decimals === 0 || digits.twoWays) ? null : digits;
 }
 
 /** a typed amount in the currency's minor units; null when it is no number */
-export function parseCents(input: string, currency: string): number | null {
+export function parseCents(input: string, currency: string, lang: Lang): number | null {
   const s = input.trim();
-  const digits = amountDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s, currency);
+  const digits = amountDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s, currency, lang);
   if (!digits) return null;
   const minor = toMinor(`${digits.whole || '0'}.${digits.decimals}`, currency);
   if (minor === null) return null;
@@ -59,20 +70,20 @@ export function parseCents(input: string, currency: string): number | null {
 }
 
 /** a typed amount, or any number of a typed sum, with digits past the currency's minor unit: "5,50" yen, "0,125" euro */
-export function finerThanCurrency(input: string, currency: string): boolean {
+export function finerThanCurrency(input: string, currency: string, lang: Lang): boolean {
   const decimals = minorUnits(currency);
   return input
     .split(/[^\d.,]+/u)
     .filter(Boolean)
     .some((token) => {
-      const digits = typedDigits(token, decimals);
+      const digits = typedDigits(token, decimals, lang);
       return !!digits && /[1-9]/.test(digits.decimals.slice(decimals));
     });
 }
 
 /** what an amount field holds in minor units: null for a fraction the currency cannot hold, never cut to fit it */
-export const fieldCents = (input: string, currency: string): number | null =>
-  finerThanCurrency(input, currency) ? null : parseCents(input, currency);
+export const fieldCents = (input: string, currency: string, lang: Lang): number | null =>
+  finerThanCurrency(input, currency, lang) ? null : parseCents(input, currency, lang);
 
 /** a typed rate, percentage or quantity: one comma or point is the decimal mark (a third decimal is real here, so no
  *  mark groups thousands); null for anything else, text after the number included */
@@ -88,9 +99,6 @@ export function parsePct(input: string): number {
   const value = parseDecimal(input);
   return value === null ? 0 : Math.round(value * 100) / 100;
 }
-
-/** the decimal mark of every editable amount and share: the app's language decides it, never a screen */
-export const decimalMark = (lang: Lang): '.' | ',' => (lang === 'en' ? '.' : ',');
 
 /** minor units as the text of an amount field: the currency's decimals, no grouping (an editable "1.234,56" is a trap),
  *  so parseCents reads it back in any language */
@@ -124,7 +132,7 @@ function combine(a: Ratio, op: string, b: Ratio): Ratio {
 }
 
 // recursive-descent, never eval; every number in it is read as an amount field reads one; null when not an expression or /0
-export function evalAmountCents(input: string, currency: string): number | null {
+export function evalAmountCents(input: string, currency: string, lang: Lang): number | null {
   const s = input.trim();
   if (!s) return null;
   if (!/^[\d.,+\-*/() ]+$/.test(s)) return null;
@@ -153,7 +161,7 @@ export function evalAmountCents(input: string, currency: string): number | null 
     const start = pos;
     while (/[\d.,]/.test(s[pos] ?? '')) pos++;
     if (pos === start) throw new Error('number expected');
-    const digits = amountDigits(s.slice(start, pos), currency);
+    const digits = amountDigits(s.slice(start, pos), currency, lang);
     if (!digits) throw new Error('bad number');
     return ratioOf(digits);
   };

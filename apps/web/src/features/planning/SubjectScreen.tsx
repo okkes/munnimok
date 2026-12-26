@@ -76,7 +76,7 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
   const own = view.subject.targetCents ?? null;
   const [draft, setDraft] = useState(centsText(own, currency, lang));
   useEffect(() => setDraft(centsText(own, currency, lang)), [own, currency, lang]);
-  const typed = draft.trim() ? parseCents(draft, currency) : null;
+  const typed = draft.trim() ? parseCents(draft, currency, lang) : null;
   const valid = draft.trim() === '' || (typed !== null && typed >= 0);
   // the estimate keeps the currency it was set in: read in the plan's money, or named as it stands where there is no rate
   const seen = event ? eventBudgetIn(event, model.lens.currency, model.lens.book) : null;
@@ -379,7 +379,7 @@ export function SubjectScreen({
   const canMove = editability !== 'readOnly';
   const canEdit = editability === 'full';
   const money: Money = (cents) => fmt(cents, currency);
-  const typed = parseCents(draft, currency);
+  const typed = parseCents(draft, currency, lang);
   const amount = typed ?? view.fundedCents;
   // only where the money leaves in a later period: due in this one, all of it is wanted now and there is nothing to choose
   const offers = view.orphaned || view.inPool ? null : paceOffers(view.setAside);

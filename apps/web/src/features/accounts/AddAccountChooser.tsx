@@ -170,24 +170,24 @@ export function AddAccountChooser({
   const evalField = (raw: string, set: (next: string) => void) => {
     if (!/[+*/]|.-/.test(raw)) return; // plain numbers pass through
     // a number finer than the currency stays as typed and shows as invalid: a sum would round it away
-    if (finerThanCurrency(raw, effectiveCurrency)) return;
-    const cents = evalAmountCents(raw, effectiveCurrency);
+    if (finerThanCurrency(raw, effectiveCurrency, lang)) return;
+    const cents = evalAmountCents(raw, effectiveCurrency, lang);
     if (cents !== null) set(centsToInput(cents, effectiveCurrency, lang));
   };
 
   // a loan/mortgage tracks what is owed: its current value is required, no zero default
   const balanceRequired = newType === 'loan' || newType === 'mortgage';
   const nameMissing = !name.trim();
-  const balanceMissing = (balanceRequired || balance.trim() !== '') && fieldCents(balance, effectiveCurrency) === null;
+  const balanceMissing = (balanceRequired || balance.trim() !== '') && fieldCents(balance, effectiveCurrency, lang) === null;
   // the loan's story fields show their own invalid line: a fraction the currency cannot hold is never saved as rounded
-  const storyTooFine = !!newType && isLiability(newType) && (finerThanCurrency(original, effectiveCurrency) || finerThanCurrency(payment, effectiveCurrency));
+  const storyTooFine = !!newType && isLiability(newType) && (finerThanCurrency(original, effectiveCurrency, lang) || finerThanCurrency(payment, effectiveCurrency, lang));
   const saveDisabled = nameMissing || balanceMissing || storyTooFine;
   const { nameBad, balanceBad } = chooserRings(attempted, nameMissing, balanceMissing);
 
   const noPlanOffered = offersNoPlan(newType);
   const paymentPlanFields = (): Partial<AccountRow> => {
     if (noPlanOffered && noPlan) return { paymentCents: 0 };
-    const paymentCents = fieldCents(payment, effectiveCurrency);
+    const paymentCents = fieldCents(payment, effectiveCurrency, lang);
     if (!paymentCents || paymentCents <= 0) return {};
     return {
       paymentCents,
@@ -200,7 +200,7 @@ export function AddAccountChooser({
 
   /** the debt story a liability account carries; blank fields stay off the row */
   const liabilityFields = (): Partial<AccountRow> => {
-    const originalCents = fieldCents(original, effectiveCurrency);
+    const originalCents = fieldCents(original, effectiveCurrency, lang);
     const aprNumber = parseDecimal(apr) ?? Number.NaN;
     return {
       ...(iban.trim() ? { iban: iban.trim() } : {}),
@@ -215,7 +215,7 @@ export function AddAccountChooser({
 
   const createManual = async () => {
     // #342: funding pots always start at zero — the field is not shown
-    const cents = newType === 'funding' ? 0 : fieldCents(balance || '0', effectiveCurrency);
+    const cents = newType === 'funding' ? 0 : fieldCents(balance || '0', effectiveCurrency, lang);
     if (!newType || saveDisabled || cents === null) return;
     const id = repo.newId();
     const balanceCents = statedBalance(cents, negative);

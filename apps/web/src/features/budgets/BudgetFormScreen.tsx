@@ -141,9 +141,9 @@ export function BudgetFormScreen() {
     setCatIds((prev) => (allFree ? prev.filter((x) => !free.includes(x)) : [...new Set([...prev, ...free])]));
   };
 
-  const amountCents = parseCents(amount, currency) ?? Number.NaN;
+  const amountCents = parseCents(amount, currency, lang) ?? Number.NaN;
   // #534: the maximum is the most a period may hold — one that leaves nothing above the amount would pile nothing up
-  const periodMaxCents = parseCents(carryCap, currency) ?? Number.NaN;
+  const periodMaxCents = parseCents(carryCap, currency, lang) ?? Number.NaN;
   const capped = carryOver && carryMode === 'cap';
   const maxFits = !capped || (Number.isFinite(periodMaxCents) && periodMaxCents > amountCents);
   const valid = name.trim().length > 0 && Number.isFinite(amountCents) && amountCents > 0 && catIds.length > 0 && !!anchor && maxFits;

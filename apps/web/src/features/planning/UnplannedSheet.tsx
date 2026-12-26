@@ -53,7 +53,7 @@ function OneOffFunding({
   const funded = row.fundedCents ?? 0;
   const [draft, setDraft] = useState(centsToInput(funded, currency, lang));
   useEffect(() => setDraft(centsToInput(funded, currency, lang)), [funded, currency, lang]);
-  const typed = parseCents(draft, currency);
+  const typed = parseCents(draft, currency, lang);
   const dirty = typed !== null && typed >= 0 && typed !== funded;
   const save = () => {
     if (typed === null) return;

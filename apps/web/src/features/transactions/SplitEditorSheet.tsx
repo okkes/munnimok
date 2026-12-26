@@ -75,7 +75,7 @@ const defaultLabel = (title: string, index: number, t: ReturnType<typeof useLang
 function blurredAmount(raw: string, stashed: string | undefined, amountMode: boolean, currency: string, lang: Lang): string | null {
   if (stashed !== undefined && raw.trim() === '') return stashed;
   if (!amountMode) return null;
-  const evaluated = evalAmountCents(raw, currency);
+  const evaluated = evalAmountCents(raw, currency, lang);
   return evaluated !== null && evaluated >= 0 ? centsToInput(evaluated, currency, lang) : null;
 }
 
@@ -89,9 +89,9 @@ const partFields = (r: Row): Partial<TxSplit> => ({
 });
 
 /** a kept spread: amount = the spread's sum, catId = the largest entry as compat shadow */
-function rowToSplit(r: Row, currency: string): TxSplit {
-  const main = { catId: r.catId, amountCents: parseCents(r.amount, currency) ?? 0 };
-  const extras = r.extraCats.map((x) => ({ catId: x.catId, amountCents: parseCents(x.amount, currency) ?? 0 }));
+function rowToSplit(r: Row, currency: string, lang: Lang): TxSplit {
+  const main = { catId: r.catId, amountCents: parseCents(r.amount, currency, lang) ?? 0 };
+  const extras = r.extraCats.map((x) => ({ catId: x.catId, amountCents: parseCents(x.amount, currency, lang) ?? 0 }));
   if (extras.length === 0) return { ...main, ...partFields(r) };
   const entries = [main, ...extras];
   const primary = entries.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), entries[0]);
@@ -279,13 +279,13 @@ export function SplitEditorSheet({
 
   const rowValue = (r: Row): number => {
     if (mode === 'pct') return parsePct(r.amount);
-    const main = parseCents(r.amount, currency) ?? 0;
-    return main + r.extraCats.reduce((sum, x) => sum + (parseCents(x.amount, currency) ?? 0), 0);
+    const main = parseCents(r.amount, currency, lang) ?? 0;
+    return main + r.extraCats.reduce((sum, x) => sum + (parseCents(x.amount, currency, lang) ?? 0), 0);
   };
   const splits: TxSplit[] =
     mode === 'pct'
       ? rows.map((r) => ({ catId: r.catId, amountCents: 0, pct: parsePct(r.amount), ...partFields(r), ...(r.pctSpread ? { cats: r.pctSpread } : {}) }))
-      : rows.map((r) => rowToSplit(r, currency));
+      : rows.map((r) => rowToSplit(r, currency, lang));
   const remainder = mode === 'pct' ? pctRemainder(splits) : splitRemainderCents(referenceCents, splits);
   const error = sheetError({ mode, referenceCents, splits });
 
@@ -301,7 +301,7 @@ export function SplitEditorSheet({
     const abs = Math.abs(referenceCents);
     if (next === 'pct') {
       // the part as a whole: its spread rides along as weights and is shared out again when the amounts come back
-      const parts = rows.map((row) => rowToSplit(row, currency));
+      const parts = rows.map((row) => rowToSplit(row, currency, lang));
       const pcts = centsAsPcts(parts.map((part) => part.amountCents), abs);
       const shown = rows.map((row, i) => {
         const spread = parts[i].cats;

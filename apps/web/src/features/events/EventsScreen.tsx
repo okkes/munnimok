@@ -160,7 +160,7 @@ export function EventFormSheet({
 
   const save = async () => {
     if (!name.trim()) return;
-    const budgetCents = parseCents(estimate, budgetCurrency);
+    const budgetCents = parseCents(estimate, budgetCurrency, lang);
     // null, not undefined: JSON drops an undefined field, so a cleared value would come back from the person's other devices
     const cleared = editing ? (null as never) : undefined;
     const saving = ops.save(editing?.id ?? null, {

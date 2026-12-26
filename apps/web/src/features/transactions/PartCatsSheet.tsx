@@ -293,11 +293,11 @@ export function CatsSheet({
     }
     patchEntry(pickerFor, { catId, linkedAccountId: accountId, transferPeerId: undefined });
   };
-  const valueOf = (entry: CatEntry) => (mode === 'pct' ? parsePct(entry.amount) : (parseCents(entry.amount, currency) ?? 0));
+  const valueOf = (entry: CatEntry) => (mode === 'pct' ? parsePct(entry.amount) : (parseCents(entry.amount, currency, lang) ?? 0));
   const centsOf = (entry: CatEntry) => {
     if (entries.length === 1) return refCents;
     if (mode === 'pct') return Math.round((parsePct(entry.amount) / 100) * refCents);
-    return parseCents(entry.amount, currency) ?? 0;
+    return parseCents(entry.amount, currency, lang) ?? 0;
   };
   const remainder = mode === 'pct' ? pctLeft(entries.map(valueOf)) : refCents - entries.reduce((sum, entry) => sum + valueOf(entry), 0);
   const unpicked = entries.some((entry) => entry.catId === UNCATEGORIZED_ID);
@@ -327,7 +327,7 @@ export function CatsSheet({
     if (next === mode) return;
     setMode(next);
     if (next === 'pct') {
-      const pcts = centsAsPcts(entries.map((row) => parseCents(row.amount, currency) ?? 0), refCents);
+      const pcts = centsAsPcts(entries.map((row) => parseCents(row.amount, currency, lang) ?? 0), refCents);
       const shown = entries.map((row, i) => ({ ...row, amount: decimalToInput(pcts[i], lang) }));
       asAmounts.current = { entries, shown };
       setEntries(shown);
@@ -378,7 +378,7 @@ export function CatsSheet({
     const forced = pendingTarget.current;
     pendingTarget.current = null;
     setEntries((rows) => {
-      const values = rows.map((row) => (mode === 'pct' ? parsePct(row.amount) : (parseCents(row.amount, currency) ?? 0)));
+      const values = rows.map((row) => (mode === 'pct' ? parsePct(row.amount) : (parseCents(row.amount, currency, lang) ?? 0)));
       const firstEmpty = values.indexOf(0);
       const target = forced ?? (firstEmpty === -1 ? rows.length - 1 : firstEmpty);
       const others = values.reduce((sum, v, i) => (i === target ? sum : sum + v), 0);
@@ -426,7 +426,7 @@ export function CatsSheet({
       );
       return;
     }
-    emit(entries.map((entry) => ({ catId: entry.catId, amountCents: parseCents(entry.amount, currency) ?? 0 })));
+    emit(entries.map((entry) => ({ catId: entry.catId, amountCents: parseCents(entry.amount, currency, lang) ?? 0 })));
   };
 
   const shownRemainder = mode === 'pct' ? `${remainder}%` : fmtCents(Math.abs(remainder), currency, lang);

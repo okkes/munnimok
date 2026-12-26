@@ -1877,7 +1877,7 @@ function LegAmountOffer({
   const { t, lang } = useLang();
   const [text, setText] = useState<string | null>(null);
   const suggestion = suggestCounter({ cents: Math.abs(tx.amountCents), currency: tx.currency }, account.currency, tx.date, rates);
-  const typed = text === null ? null : fieldCents(text, account.currency);
+  const typed = text === null ? null : fieldCents(text, account.currency, lang);
   const typedOk = typed !== null && typed > 0;
   const shown = text ?? (suggestion ? centsToInput(suggestion.cents, account.currency, lang) : '');
   return (

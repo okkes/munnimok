@@ -399,7 +399,8 @@ export function parseReceiptText(text: string, currency = 'EUR'): ReceiptItem[] 
     const match = OCR_ITEM.exec(line);
     if (!match) continue;
     const [, qty, name, price, minus] = match;
-    const cents = parseCents(price, currency) ?? 0;
+    // the till's own language: its two decimals read the same in every one
+    const cents = parseCents(price, currency, 'nl') ?? 0;
     if (cents <= 0) continue;
     // a Dutch register prints what it takes off with the minus behind the amount
     items.push({

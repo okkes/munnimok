@@ -203,7 +203,7 @@ export function GoalDetailScreen() {
   const periods = periodsLeft(space, goal.targetDate, localToday());
   const reached = goal.allocatedCents >= goal.targetCents;
 
-  const fundCents = parseCents(amount, currency);
+  const fundCents = parseCents(amount, currency, lang);
   const fundBad = fundCents === null || fundCents <= 0;
   // #368: funding draws from the unallocated savings pool; a negative pool funds nothing until back at zero
   const pool = goalOverview(goals ?? [], accounts ?? [], { currency, book }, space);
@@ -211,7 +211,7 @@ export function GoalDetailScreen() {
   const fundOverPool = fundOpen === 'fund' && fundCents !== null && fundCents > available;
 
   const submitFunding = () => once(async () => {
-    const cents = parseCents(amount, currency);
+    const cents = parseCents(amount, currency, lang);
     if (!fundOpen || cents === null || cents <= 0) return;
     await ops.contribute(goal.id, fundOpen === 'fund' ? cents : -cents, note.trim() || undefined);
     setFundOpen(null);

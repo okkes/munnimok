@@ -90,7 +90,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => uploadRef.current?.click(), name.trim());
 
-  const targetCents = parseCents(target, currency);
+  const targetCents = parseCents(target, currency, lang);
   const nameMissing = name.trim().length === 0;
   const amountMissing = targetCents === null || targetCents <= 0;
   const valid = !nameMissing && !amountMissing;

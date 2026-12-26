@@ -140,8 +140,8 @@ const CADENCE_COPY: Record<RecurringEvery, { one: TranslationKey; many: Translat
   year: { one: 'recurring.everyYear', many: 'recurring.everyNYears' },
 };
 
-const parseEuros = (text: string, currency: string): number => {
-  const cents = fieldCents(text, currency);
+const parseEuros = (text: string, currency: string, lang: Lang): number => {
+  const cents = fieldCents(text, currency, lang);
   return cents !== null && cents >= 0 ? cents : 0;
 };
 /** the extra fields take whole units of the plan's currency, written as every amount field writes one */
@@ -464,7 +464,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
           onValue={(typed) => {
             setByDate(null);
             setText(typed);
-            onExtra(parseEuros(typed, currency));
+            onExtra(parseEuros(typed, currency, lang));
           }}
           wrapClassName="mt-1"
           className={INPUT_CLASS}
@@ -850,7 +850,7 @@ export function DebtPlanScreen() {
                     onValue={(typed) => {
                       setFreeBy(null);
                       setExtraText(typed);
-                      update({ extraCents: parseEuros(typed, currency) });
+                      update({ extraCents: parseEuros(typed, currency, lang) });
                     }}
                     wrapClassName="mt-1"
                     className={INPUT_CLASS}
@@ -868,7 +868,7 @@ export function DebtPlanScreen() {
                     onValue={(typed) => {
                       setFreeBy(null);
                       setLumpText(typed);
-                      update({ lumpCents: parseEuros(typed, currency) });
+                      update({ lumpCents: parseEuros(typed, currency, lang) });
                     }}
                     wrapClassName="mt-1"
                     className={INPUT_CLASS}

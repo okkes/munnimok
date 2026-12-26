@@ -92,6 +92,22 @@ describe('AmountInput', () => {
     expect(screen.queryByTestId('decimals-amount')).toBeNull();
   });
 
+  it('a text that reads two ways follows the language: refused as too fine in English, a thousand in Dutch', () => {
+    render(<Harness entry="decimal" start="EUR" />);
+    fireEvent.change(field(), { target: { value: '1.234' } });
+    expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByTestId('decimals-amount').textContent).toBe('EUR has at most 2 decimals.');
+    fireEvent.change(field(), { target: { value: '1,234' } });
+    expect(screen.queryByTestId('decimals-amount')).toBeNull();
+    cleanup();
+    localStorage.setItem('munni_lang', 'nl');
+    render(<Harness entry="decimal" start="EUR" />);
+    fireEvent.change(field(), { target: { value: '1.234' } });
+    expect(field().getAttribute('aria-invalid')).toBe('false');
+    fireEvent.change(field(), { target: { value: '1,234' } });
+    expect(field().getAttribute('aria-invalid')).toBe('true');
+  });
+
   it('EUR to JPY in the register: the text stays, a note says so, and the next key starts a new amount', () => {
     render(<Harness entry="register" start="EUR" />);
     typeKeys('550');

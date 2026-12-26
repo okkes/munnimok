@@ -77,7 +77,7 @@ export function AmountInput({
     setSwitchedTo(value === '' ? null : code);
     setMode(modeAfterSwitch(mode, value, shown));
   }
-  const tooFine = finerThanCurrency(value, code);
+  const tooFine = finerThanCurrency(value, code, lang);
 
   const change = (raw: string) => {
     setSwitchedTo(null);
