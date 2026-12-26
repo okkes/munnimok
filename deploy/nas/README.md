@@ -169,11 +169,31 @@ The request travels like a deploy: the key and a `RESTORE_<STACK>` stamp
 go into the published folder, and the poller takes the key out of that
 folder before it does anything else.
 
-A swap puts the server back to that night, and the devices are not told
-(#829): what they synced after that night is not sent again, and a
-device can skip what others change right after the restore. So after a
-swap, remove the app's data on every device (or install the app again)
-and sign in again: each one then starts from the server's copy.
+A swap puts the server back to that night and marks the app's database
+as put back (#829). Every app notices at its next sync and settles its
+own copy against the night, with nothing to do on the device. What it
+does then is the `devices` word of the request:
+
+- `recover` (the default: the night replaces a database that broke). Each
+  device sends back the changes it still holds and the night lacks, its
+  deletes too, so what was deleted stays deleted. What the server writes
+  itself (a bank's payments, a shop's receipts) is not sent back: the
+  server fetches those again.
+- `rollback` (the night was chosen to undo something). Each device takes
+  the night as it is and sends back nothing of what it had synced. Only
+  changes that were never sent, made offline, still go up.
+
+A device that was away meets the mark whenever it comes back, and a swap
+made twice is settled twice. Three things a device cannot give back,
+because they never were changes of a device: who is a member of which
+space, the bank and shop connections, and invitations. Made after the
+night, they are made again by hand: invite the member again, connect the
+bank again. Until then a device keeps such a space or account as it is
+and says so on its Sync page; nothing of it is erased.
+
+Only a swap by `restore.sh` writes the mark. A database put back by other
+means leaves the apps unaware, as before: add the row the script adds
+(`mark_restored` in `restore.sh`) once the database is in place.
 
 A new pair (`rotate=BACKUP_KEY`) cannot open the nights written before
 it, and the vault keeps the newest key only. Rotate only when the key
