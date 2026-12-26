@@ -3272,6 +3272,7 @@ export const en = {
   'connect.redirect.appNote': 'Phone with the party’s app installed? It may grab that address before you can copy it — do this step in a private window or on a computer.',
   'connect.live.type': 'Type here…',
   'connect.live.send': 'Send',
+  'connect.live.sent': 'Sent. Waiting for the page to answer…',
   'connect.live.waiting': 'Waiting for the party’s page…',
   'connect.live.origin': 'Showing: {origin}',
   'connect.live.close': 'Close',

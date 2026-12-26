@@ -3274,6 +3274,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'connect.redirect.appNote': 'Telefonunda tarafın uygulaması yüklü mü? O adresi sen kopyalayamadan kapabilir — bu adımı gizli bir pencerede ya da bilgisayarda yap.',
   'connect.live.type': 'Buraya yaz…',
   'connect.live.send': 'Gönder',
+  'connect.live.sent': 'Gönderildi. Sayfanın yanıtı bekleniyor…',
   'connect.live.waiting': 'Tarafın sayfası bekleniyor…',
   'connect.live.origin': 'Gösterilen: {origin}',
   'connect.live.close': 'Kapat',

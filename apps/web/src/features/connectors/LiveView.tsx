@@ -29,6 +29,11 @@ const HOVER_GAP_MS = 120;
 const BATCH_MAX = 64;
 /** a request for input that has not come back in this long no longer holds the next one */
 const POST_PATIENCE_MS = 8_000;
+// an answer within a blink needs no sign; later than this the person is told their input is on its way
+const SENT_AFTER_MS = 400;
+/** an input that changed nothing is answered by the page's next picture of itself, a few seconds on; this is past it */
+const SENT_FOR_MS = 8_000;
+const TAP_MARK_MS = 500;
 /** a wheel that reports lines: one line in pixels */
 const WHEEL_LINE_PX = 16;
 // the keys a streamed page takes by name. Escape is left to the dialog, which it closes
@@ -109,6 +114,11 @@ export function LiveView({
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
   const [keysToPage, setKeysToPage] = useState(false);
   const [refused, setRefused] = useState(false);
+  const [unanswered, setUnanswered] = useState(false);
+  const [tapMark, setTapMark] = useState<{ x: number; y: number; n: number } | null>(null);
+  const answer = useRef<{ show?: ReturnType<typeof setTimeout>; hide?: ReturnType<typeof setTimeout> }>({});
+  const tapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const taps = useRef(0);
   const root = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
@@ -134,8 +144,16 @@ export function LiveView({
     ended.current?.();
   }, []);
 
+  const answered = useCallback(() => {
+    clearTimeout(answer.current.show);
+    clearTimeout(answer.current.hide);
+    answer.current = {};
+    setUnanswered(false);
+  }, []);
+
   const showFrame = useCallback((frame: LiveFrame): boolean => {
     const advanced = frame.sequence > sequence.current;
+    if (advanced) answered();
     sequence.current = Math.max(sequence.current, frame.sequence);
     setSize({ width: frame.width, height: frame.height });
     framed.current?.({ width: frame.width, height: frame.height });
@@ -145,7 +163,30 @@ export function LiveView({
     shown.current = url;
     setFrameUrl(url);
     return advanced;
-  }, []);
+  }, [answered]);
+
+  useEffect(
+    () => () => {
+      answered();
+      clearTimeout(tapTimer.current);
+    },
+    [answered],
+  );
+
+  // a slow page left a tap and a sent text without any sign for seconds: the picture is the only answer there is,
+  // so until a new one comes the view says the input went
+  const awaitAnswer = () => {
+    clearTimeout(answer.current.hide);
+    answer.current.hide = setTimeout(answered, SENT_FOR_MS);
+    answer.current.show ??= setTimeout(() => setUnanswered(true), SENT_AFTER_MS);
+  };
+
+  const markTap = (point: { x: number; y: number }) => {
+    taps.current += 1;
+    setTapMark({ ...point, n: taps.current });
+    clearTimeout(tapTimer.current);
+    tapTimer.current = setTimeout(() => setTapMark(null), TAP_MARK_MS);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -283,6 +324,8 @@ export function LiveView({
     if (hover && hoverTail.current && queue.current.length > 0) queue.current[queue.current.length - 1] = next;
     else queue.current.push(next);
     hoverTail.current = hover;
+    // what ends a gesture: a press let go, a key, a text, a turn of the wheel
+    if (event.kind !== 'down' && event.kind !== 'move') awaitAnswer();
   };
 
   const pointAt = (e: React.PointerEvent): { x: number; y: number } | null => {
@@ -312,7 +355,10 @@ export function LiveView({
     if (kind === 'down') downAt.current = point;
     // a tap is one down and one up at ONE point: the finger's wobble, or
     // the frame moving under it, must not reach the party's page as a drag
-    if (kind === 'up' && downAt.current && isTap(downAt.current, point)) point = downAt.current;
+    if (kind === 'up' && downAt.current && isTap(downAt.current, point)) {
+      point = downAt.current;
+      markTap(point);
+    }
     push({ kind, ...point }, hover);
   };
 
@@ -409,6 +455,21 @@ export function LiveView({
             <p className="absolute inset-0 flex items-center justify-center text-[12px] text-ink-3" data-testid="connect-live-waiting">
               {t('connect.live.waiting')}
             </p>
+          )}
+          {tapMark && (
+            <span
+              key={tapMark.n}
+              aria-hidden="true"
+              data-testid="connect-live-tap"
+              className="m-live-tap pointer-events-none absolute h-9 w-9 rounded-full border-2 border-accent"
+              style={{ left: `${tapMark.x * 100}%`, top: `${tapMark.y * 100}%` }}
+            />
+          )}
+          {unanswered && (
+            <output className="pointer-events-none absolute inset-x-0 top-0 block h-[3px] overflow-hidden bg-accent-soft" data-testid="connect-live-sent">
+              <span aria-hidden="true" className="m-live-wait block h-full w-1/3 bg-accent" />
+              <span className="sr-only">{t('connect.live.sent')}</span>
+            </output>
           )}
         </div>
       </div>

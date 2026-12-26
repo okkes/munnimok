@@ -3274,6 +3274,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'connect.redirect.appNote': 'Telefoon met de app van de partij erop? Die pakt dat adres mogelijk af voordat je het kunt kopiëren — doe deze stap in een privévenster of op een computer.',
   'connect.live.type': 'Typ hier…',
   'connect.live.send': 'Verstuur',
+  'connect.live.sent': 'Verstuurd. Wachten tot de pagina reageert…',
   'connect.live.waiting': 'Wachten op de pagina van de partij…',
   'connect.live.origin': 'Weergegeven: {origin}',
   'connect.live.close': 'Sluiten',
