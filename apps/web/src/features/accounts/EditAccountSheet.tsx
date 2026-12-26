@@ -14,6 +14,7 @@ import { useMyFeedIds } from '@/application/connections';
 import { ownsFeed } from '@/domain/accountCoverage';
 import { CURRENCIES } from '@/domain/countries';
 import { useReconnectReader } from '@/features/connectors/useReconnect';
+import { fmtDay } from '@/features/connectors/syncText';
 import { ReconnectNote } from './ReconnectNote';
 import { hasNoFixedPayment, isDebtTracked } from '@/domain/debts';
 import { amountPlaceholder, centsToInput, decimalPlaceholder, decimalToInput, fieldCents, parseDecimal } from '@/lib/money';
@@ -430,7 +431,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
               )}
               {account?.balanceAsOf && (
                 <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="acctedit-balance-asof">
-                  {t('acct.balanceAsOf', { date: account.balanceAsOf })}
+                  {t('acct.balanceAsOf', { date: fmtDay(account.balanceAsOf, lang) })}
                 </p>
               )}
             </>

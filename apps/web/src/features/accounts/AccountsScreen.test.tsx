@@ -1245,7 +1245,7 @@ describe('AccountsScreen (demo identity)', () => {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('nl-loan'), { trackOutbox: false });
     const terms = { interestPctYear: 7.4, originalCents: 500_000, paymentCents: 12_345, paymentDay: 24 };
-    await repo.upsert('account', 'demo_space', 'nl-loan', { name: 'Made-up loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -812_500, openingCents: -812_500, ...terms, paymentEvery: 'month' });
+    await repo.upsert('account', 'demo_space', 'nl-loan', { name: 'Made-up loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -812_500, openingCents: -812_500, balanceAsOf: '2026-03-09', ...terms, paymentEvery: 'month' });
     db.close();
     localStorage.setItem('munni_lang', 'nl');
     act(() => settingsArrived());
@@ -1256,6 +1256,7 @@ describe('AccountsScreen (demo identity)', () => {
     expect([shown('acctedit-original'), shown('acctedit-payment')]).toEqual(['5000,00', '123,45']);
     expect(shown('acctedit-apr')).toBe('7,4');
     expect((screen.getByTestId('acctedit-apr') as HTMLInputElement).placeholder).toBe('0,0');
+    expect(screen.getByTestId('acctedit-balance-asof').textContent).toBe('Saldo per 9 mrt 2026');
     // figures under each other in one sheet are written in one typeface and size
     const type = (id: string) => [...screen.getByTestId(id).classList].filter((name) => /^(font-|text-\[)/.test(name));
     for (const id of ['acctedit-balance', 'acctedit-original', 'acctedit-apr', 'acctedit-payment']) expect(type(id), id).toEqual(['font-mono', 'text-[14px]']);
