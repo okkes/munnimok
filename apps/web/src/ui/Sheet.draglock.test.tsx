@@ -249,13 +249,17 @@ describe('#821: a sheet under another steps back opaque and dimmed, and only the
     expect(isCovered('open-third')).toEqual(ON_TOP);
   });
 
-  it('a covered sheet takes no focus and no key: Escape closes the top one alone', async () => {
+  it('a covered sheet takes no focus, no tap and no key: Escape closes the top one alone', async () => {
     const onFirstChange = vi.fn();
     renderStack(onFirstChange);
     fireEvent.click(screen.getByTestId('open-second'));
     const save = screen.getByTestId('first-save');
     act(() => save.focus());
     expect(document.activeElement).not.toBe(save);
+    // its own backdrop, under the top sheet's: a tap that reached it must not close it either
+    const ownBackdrop = screen.getByTestId('open-second').closest('.react-modal-sheet-root')!.querySelector('.react-modal-sheet-backdrop')!;
+    fireEvent.click(ownBackdrop);
+    expect(onFirstChange).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(isCovered('open-second')).toEqual(ON_TOP));
     expect(onFirstChange).not.toHaveBeenCalled();
