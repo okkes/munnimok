@@ -48,8 +48,8 @@ export function chartHeight(base: number, width: number): number {
   return Math.round(base * grow);
 }
 
-const NARROW = new Set([...'iljtfrI.,:;\'’!|ı -']);
-const WIDE = new Set([...'mwMW%@']);
+const NARROW = new Set('iljtfrI.,:;\'’!|ı -');
+const WIDE = new Set('mwMW%@');
 
 /** a letter's width in ems, near enough in the app's typeface to tell whether two words would touch */
 function letterEm(letter: string): number {
