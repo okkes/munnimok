@@ -4,6 +4,7 @@ import { localToday } from '@/application/recurring';
 import type { ReceiptRow } from '@/db/types';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Field } from '@/ui/primitives';
 
 const INPUT = 'h-11 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4';
@@ -14,15 +15,17 @@ export function ReceiptFacts({
   currency,
   onSave,
 }: Readonly<{
-  receipt: Pick<ReceiptRow, 'date' | 'totalCents' | 'merchant'>;
+  receipt: Pick<ReceiptRow, 'id' | 'date' | 'totalCents' | 'merchant'>;
   /** the receipt's own, or the space's when it states none */
   currency: string;
   onSave: (facts: { date: string; totalCents: number; merchant: string }) => Promise<void>;
 }>) {
   const { t, lang } = useLang();
-  const [shop, setShop] = useState(receipt.merchant ?? '');
-  const [amount, setAmount] = useState(receipt.totalCents !== null && receipt.totalCents > 0 ? centsToInput(receipt.totalCents, currency, lang) : '');
-  const [date, setDate] = useState(receipt.date);
+  // a reading that ends or a sync changes the receipt under the form: what was typed stays, the rest follows
+  const fill = useFormFill(receipt.id);
+  const [shop, setShop] = useFormField(fill, receipt.merchant ?? '');
+  const [amount, setAmount] = useFormField(fill, receipt.totalCents !== null && receipt.totalCents > 0 ? centsToInput(receipt.totalCents, currency, lang) : '');
+  const [date, setDate] = useFormField(fill, receipt.date);
   const [busy, setBusy] = useState(false);
 
   const cents = parseCents(amount, currency, lang);
@@ -34,6 +37,7 @@ export function ReceiptFacts({
     setBusy(true);
     try {
       await onSave({ date, totalCents: cents, merchant: shop.trim() });
+      fill.saved();
     } finally {
       setBusy(false);
     }

@@ -2240,7 +2240,7 @@ describe('A kept receipt’s typed total', () => {
       const onSave = vi.fn(async () => undefined);
       render(
         <LangProvider>
-          <ReceiptFacts receipt={{ date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency={currency} onSave={onSave} />
+          <ReceiptFacts receipt={{ id: 'r-made-up', date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency={currency} onSave={onSave} />
         </LangProvider>,
       );
       const amount = screen.getByTestId('receipt-facts-amount') as HTMLInputElement;
@@ -2255,11 +2255,45 @@ describe('A kept receipt’s typed total', () => {
     cleanup();
     render(
       <LangProvider>
-        <ReceiptFacts receipt={{ date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency="JPY" onSave={vi.fn(async () => undefined)} />
+        <ReceiptFacts receipt={{ id: 'r-made-up', date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency="JPY" onSave={vi.fn(async () => undefined)} />
       </LangProvider>,
     );
     fireEvent.change(screen.getByTestId('receipt-facts-amount'), { target: { value: '12,5' } });
     expect((screen.getByTestId('receipt-facts-save') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('#832: a reading that ends while the person types keeps what was typed and fills in the rest; after a save the stored facts show', async () => {
+    cleanup();
+    const stored = { id: 'r-made-up', date: '2026-01-05', totalCents: null as number | null, merchant: '' };
+    const onSave = vi.fn(async () => undefined);
+    const shown = (receipt: typeof stored, currency = 'EUR') => (
+      <LangProvider>
+        <ReceiptFacts receipt={receipt} currency={currency} onSave={onSave} />
+      </LangProvider>
+    );
+    const field = (id: string) => screen.getByTestId(id) as HTMLInputElement;
+    const view = render(shown(stored));
+    fireEvent.change(field('receipt-facts-shop'), { target: { value: 'Corner shop ' } });
+
+    // the reading ends: it found a total and another date
+    view.rerender(shown({ ...stored, totalCents: 1234, date: '2026-01-04', merchant: 'CORNER SHOP BV' }));
+    expect(field('receipt-facts-shop').value).toBe('Corner shop ');
+    expect(field('receipt-facts-amount').value).toBe('12.34');
+    expect(field('receipt-facts-date').value).toBe('2026-01-04');
+
+    // the space's currency arrives after the form: the untouched amount is written in it
+    view.rerender(shown({ ...stored, totalCents: 1234, date: '2026-01-04', merchant: 'CORNER SHOP BV' }, 'JPY'));
+    expect(field('receipt-facts-amount').value).toBe('1234');
+
+    fireEvent.click(screen.getByTestId('receipt-facts-save'));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ date: '2026-01-04', totalCents: 1234, merchant: 'Corner shop' }));
+    view.rerender(shown({ ...stored, totalCents: 1234, date: '2026-01-04', merchant: 'Corner shop' }, 'JPY'));
+    await waitFor(() => expect(field('receipt-facts-shop').value).toBe('Corner shop'));
+
+    // another receipt in the same place starts afresh
+    view.rerender(shown({ id: 'r-made-up-2', date: '2026-02-01', totalCents: 500, merchant: 'Bakery' }, 'JPY'));
+    expect(field('receipt-facts-shop').value).toBe('Bakery');
+    expect(field('receipt-facts-amount').value).toBe('500');
   });
 });
 

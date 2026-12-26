@@ -291,7 +291,6 @@ export function ReceiptScreen({
             {photo === 'own' && mine && (
               <>
                 <ReceiptFacts
-                  key={`${receipt.date}:${receipt.totalCents}:${receipt.merchant ?? ''}`}
                   receipt={receipt}
                   currency={currency}
                   onSave={(facts) => receiptOps.setOwnFacts(receipt, facts)}
