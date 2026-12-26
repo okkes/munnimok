@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
-import type { Lang } from '@/i18n';
-import type { TranslationKey } from '@/i18n';
+import type { Lang, TranslationKey } from '@/i18n';
 import type { PlanRow, PlanSubjectRow } from '@/db/types';
 import type { PlanEditability, PlanningModel, PlanningOps } from '@/application/planning';
 import { parseLocalDate } from '@/application/planningModel';
