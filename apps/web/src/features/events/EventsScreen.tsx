@@ -1,6 +1,6 @@
 import { localDate } from '@/domain/periods';
 import { ScrollRow } from '@/ui/ScrollRow';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { attachScrollMemory } from '@/lib/scrollMemory';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
@@ -31,6 +31,7 @@ import { IntroCard } from '@/features/help/IntroCard';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Pill, ProgressBar } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
@@ -105,11 +106,11 @@ export function EventFormSheet({
   const ops = useEventOps();
   const { store, spaceId } = useData();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
-  // an event's estimate is kept in its space's currency
-  const currency = space?.currency ?? 'EUR';
   const editing = initial !== 'new' && initial !== null ? initial : null;
-  // a shared event's estimate stays in the currency it was set in, whichever space edits it
-  const budgetCurrency = editing?.budgetCurrency ?? currency;
+  // an event's estimate is kept in its space's currency; a shared one's stays in the currency it was set in, whichever
+  // space edits it. Unknown until the space is read, unless the event names it
+  const knownCurrency = editing?.budgetCurrency ?? space?.currency;
+  const budgetCurrency = knownCurrency ?? 'EUR';
   const openingRef = useRef(opening);
   openingRef.current = opening;
   // the close that follows a write belongs to the opening the write was made in
@@ -118,36 +119,23 @@ export function EventFormSheet({
     await work;
     if (openingRef.current === madeIn) onClose();
   };
-  const [name, setName] = useState('');
-  const [picture, setPicture] = useState<string>(EVENT_PICTURES[0]);
+  const storedEstimate = editing?.budgetCents && knownCurrency ? centsToInput(editing.budgetCents, knownCurrency, lang) : '';
+  const fill = useFormFill(initial === null ? null : `${editing?.id ?? 'new'}:${opening ?? ''}`);
+  const [name, setName] = useFormField(fill, editing?.name ?? '');
+  const [picture, setPicture] = useFormField<string>(fill, editing?.picture ?? EVENT_PICTURES[0]);
   // #446: the part of an uploaded picture that shows; null = the centre
-  const [focus, setFocus] = useState<ImageFocus | null>(null);
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
-  const [estimate, setEstimate] = useState('');
-  const [note, setNote] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [focus, setFocus] = useFormField<ImageFocus | null>(fill, editing?.pictureFocus ?? null);
+  const [from, setFrom] = useFormField(fill, editing?.from ?? '');
+  const [to, setTo] = useFormField(fill, editing?.to ?? '');
+  const [estimate, setEstimate, estimateTyped] = useFormField(fill, storedEstimate);
+  const [note, setNote] = useFormField(fill, editing?.note ?? '');
+  const [confirmDelete, setConfirmDelete] = useFormField(fill, false);
   // #195: tappable — an invalid tap names the blocker
-  const [attempted, setAttempted] = useState(false);
+  const [attempted, setAttempted] = useFormField(fill, false);
   const uploadRef = useRef<HTMLInputElement>(null);
   const webcamDoor = useWebcamDoor();
   const [webcamOpen, setWebcamOpen] = useState(false);
 
-  // seed keyed on the record's ID, never object identity (the iOS
-  // reseed class: re-emitted rows must not wipe mid-typing edits)
-  const seedKey = initial === null || !space ? null : (editing?.id ?? 'new');
-  useEffect(() => {
-    setName(editing?.name ?? '');
-    setPicture(editing?.picture ?? EVENT_PICTURES[0]);
-    setFocus(editing?.pictureFocus ?? null);
-    setFrom(editing?.from ?? '');
-    setTo(editing?.to ?? '');
-    setEstimate(editing?.budgetCents ? centsToInput(editing.budgetCents, budgetCurrency, lang) : '');
-    setNote(editing?.note ?? '');
-    setConfirmDelete(false);
-    setAttempted(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seedKey]);
 
   const onUpload = async (file: File | undefined) => {
     if (!file) return;
@@ -158,12 +146,13 @@ export function EventFormSheet({
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => uploadRef.current?.click(), name.trim());
 
-  const save = async () => {
-    if (!name.trim()) return;
-    const budgetCents = parseCents(estimate, budgetCurrency, lang);
+  const write = async (): Promise<void> => {
+    // a save made before the space is read waits for its currency
+    const savedIn = knownCurrency ?? (await store.get('space', spaceId))?.currency ?? 'EUR';
+    const budgetCents = estimateTyped ? parseCents(estimate, savedIn, lang) : editing?.budgetCents;
     // null, not undefined: JSON drops an undefined field, so a cleared value would come back from the person's other devices
     const cleared = editing ? (null as never) : undefined;
-    const saving = ops.save(editing?.id ?? null, {
+    const savedId = await ops.save(editing?.id ?? null, {
       name: name.trim(),
       picture,
       // #446: a focus belongs to an uploaded picture only; null, not absent, so a cleared focus reaches other devices
@@ -171,11 +160,23 @@ export function EventFormSheet({
       from: from || cleared,
       to: to || cleared,
       budgetCents: budgetCents && budgetCents > 0 ? budgetCents : cleared,
-      budgetCurrency: budgetCents && budgetCents > 0 ? budgetCurrency : cleared,
+      budgetCurrency: budgetCents && budgetCents > 0 ? savedIn : cleared,
       note: note.trim() || cleared,
       archived: editing?.archived ?? 0,
     });
-    await closeAfter(saving.then((savedId) => onSaved?.(savedId)));
+    onSaved?.(savedId);
+  };
+
+  // a second tap while this opening's save is written would write a second event; the form opened again may save
+  const savingIn = useRef<number | null>(null);
+  const save = async () => {
+    if (!name.trim() || savingIn.current === fill.opening) return;
+    savingIn.current = fill.opening;
+    try {
+      await closeAfter(write());
+    } finally {
+      if (savingIn.current === fill.opening) savingIn.current = null;
+    }
   };
 
   // a second tap on Confirm while the removal is written would log it twice
@@ -200,7 +201,7 @@ export function EventFormSheet({
     (name !== (editing?.name ?? '') ||
       from !== (editing?.from ?? '') ||
       to !== (editing?.to ?? '') ||
-      estimate !== (editing?.budgetCents ? centsToInput(editing.budgetCents, budgetCurrency, lang) : '') ||
+      estimate !== storedEstimate ||
       note !== (editing?.note ?? ''));
 
   return (
@@ -282,7 +283,7 @@ export function EventFormSheet({
         </div>
         <label className="text-[12px] text-ink-3">
           {t('events.estimate')}
-          {budgetCurrency === currency ? null : <span data-testid="eventform-budget-currency">{` · ${budgetCurrency}`}</span>}
+          {!space || budgetCurrency === space.currency ? null : <span data-testid="eventform-budget-currency">{` · ${budgetCurrency}`}</span>}
           <DecimalInput
             data-testid="eventform-budget"
             value={estimate}
