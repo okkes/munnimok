@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useLang } from '@/i18n';
 import type { Tour } from './tours';
 import { Button } from '@/ui/Button';
+import { useHistoryEntry } from '@/ui/Sheet';
 
 interface Rect {
   top: number;
@@ -53,6 +54,11 @@ export function SpotlightOverlay({
   const current = tour.steps[step];
   const [phase, setPhase] = useState<'looking' | 'found' | 'missing'>('looking');
   const [rect, setRect] = useState<Rect | null>(null);
+  // back ends the tour like its own end control, on the screen it ran on
+  useHistoryEntry(true, () => {
+    onEnd();
+    return true;
+  });
 
   useEffect(() => {
     if (!current.anchor) {
