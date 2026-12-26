@@ -61,6 +61,13 @@ internal static class ReceiptFactory
         return receipt with { ContentHash = ContentHash.Of(receipt) };
     }
 
+    /// for a shop that states where an order stands; the state is part of the content, so the hash is taken again
+    public static Receipt InState(Receipt receipt, string orderState)
+    {
+        var stated = receipt with { OrderState = orderState };
+        return stated with { ContentHash = ContentHash.Of(stated) };
+    }
+
     // the party's total, else the sum of lines that all have a price, as an estimate; else none
     public static ReceiptTotal? Worked(Money? stated, IReadOnlyList<ReceiptItem> items)
     {
