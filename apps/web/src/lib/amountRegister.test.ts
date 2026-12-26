@@ -217,6 +217,25 @@ describe('the register writes the decimal mark of the language', () => {
     expect(typeAs('nl', 'EUR', '12.').text).toBe('12,');
   });
 
+  it('an amount typed with its thousands mark is read as written: the second mark is the decimal one', () => {
+    expect(typeAs('en', 'EUR', '1,234.56').text).toBe('1234.56');
+    expect(typeAs('nl', 'EUR', '1.234,56').text).toBe('1234,56');
+    expect(typeAs('tr', 'EUR', '1.234.567,89').text).toBe('1234567,89');
+    expect(typeAs('en', 'KWD', '1,234.500').text).toBe('1234.500');
+  });
+
+  it('a second mark that can group nothing is refused: the text stays a number', () => {
+    expect(typeAs('en', 'EUR', '12,5.').text).toBe('12.5');
+    expect(typeAs('nl', 'EUR', '12,,').text).toBe('12,');
+    expect(typeAs('en', 'KWD', '0,125.').text).toBe('0.125');
+  });
+
+  it('a pasted text goes on as typed: its grouping is kept until a mark follows it', () => {
+    expect(nextAmountEntry('free', '1.234.567', '1.234.567,', 'EUR', 'nl')).toEqual({ mode: 'free', text: '1234567,' });
+    expect(nextAmountEntry('free', '12', '12,', 'EUR', 'en')).toEqual({ mode: 'free', text: '12,' });
+    expect(nextAmountEntry('free', '12+3.5', '12+3.5.', 'EUR', 'en')).toEqual({ mode: 'free', text: '12+3.5.' });
+  });
+
   it('backspace keeps the language mark', () => {
     const entry = typeAs('en', 'EUR', '550');
     expect(nextAmountEntry(entry.mode, entry.text, entry.text.slice(0, -1), 'EUR', 'en').text).toBe('0.55');

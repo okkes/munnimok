@@ -48,6 +48,18 @@ function registerKey(prevText: string, key: string, decimals: number, mark: stri
   return { mode: 'free', text: prevText + key };
 }
 
+// a mark typed after one that is already there: where exactly three digits follow that one it grouped thousands, and
+// the new mark is the decimal one ("1.234" then a mark goes on as 1234 and its decimals); anywhere else two marks
+// make no number, so the key is refused. The first mark typed was already rewritten, so which key it was is unknown
+const GROUPED = /^[1-9]\d*(?:[.,]\d{3})+$/u;
+
+function freeText(prevText: string, raw: string, mark: string): string {
+  const key = raw.slice(-1);
+  const appended = raw.length === prevText.length + 1 && raw.startsWith(prevText);
+  if (!appended || (key !== ',' && key !== '.') || !/^[\d.,]*[.,][\d.,]*$/u.test(prevText)) return raw;
+  return GROUPED.test(prevText) ? `${prevText.replaceAll(/\D/gu, '')}${mark}` : prevText;
+}
+
 /** the mode once the field's currency changed: what the register built (or could have) starts over on the next digit */
 export function modeAfterSwitch(mode: AmountEntryMode, text: string, previousCurrency: string): AmountEntryMode {
   if (text === '') return 'register';
@@ -56,9 +68,9 @@ export function modeAfterSwitch(mode: AmountEntryMode, text: string, previousCur
 
 export function nextAmountEntry(mode: AmountEntryMode, prevText: string, raw: string, currency: string | undefined, lang: Lang): AmountEntry {
   if (raw === '') return { mode: 'register', text: '' };
-  if (mode === 'free') return { mode: 'free', text: raw };
-  const decimals = minorUnits(currency);
   const mark = decimalMark(lang);
+  if (mode === 'free') return { mode: 'free', text: freeText(prevText, raw, mark) };
+  const decimals = minorUnits(currency);
   const appended = raw.length === prevText.length + 1 && raw.startsWith(prevText);
   if (mode === 'restart') return appended && /\d/u.test(raw.slice(-1)) ? registerKey('', raw.slice(-1), decimals, mark) : { mode: 'free', text: raw };
   if (appended) return registerKey(prevText, raw.slice(-1), decimals, mark);
