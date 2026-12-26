@@ -119,7 +119,9 @@ backup certificate (`BACKUP_CERT` in its env file). The key that opens
 them, `BACKUP_KEY`, is minted together with the certificate by the
 stack's Bootstrap. It lives in the stack's GitHub environment and as a
 note in the platform's vault, and is on the NAS only while a restore
-runs. The backup folder can therefore be copied anywhere. By hand a file
+runs. The backup folder can therefore be copied anywhere. A stack has no
+pair until its Bootstrap has run once: until then it verifies and deploys
+as before, makes no backup, and `backup.yml` is what says so. By hand a file
 opens with:
 
     openssl cms -decrypt -binary -inform DER -inkey key.pem -in FILE.cms -out FILE

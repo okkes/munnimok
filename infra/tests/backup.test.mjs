@@ -5,7 +5,7 @@ import { scratchPlatforms, fakeGh, PLATFORMS } from './fixture.mjs';
 
 const fx = scratchPlatforms();
 const gh = fakeGh();
-const { MANIFEST, BACKUP_PAIR, backupPair, backupKeyItem, generateValue, ensureSecrets, entriesFor } = await import('../modules/secrets.mjs');
+const { MANIFEST, BACKUP_PAIR, backupPair, backupKeyItem, generateValue, ensureSecrets, entriesFor, verifySecrets } = await import('../modules/secrets.mjs');
 const { renderStack, templatePlaceholders } = await import('../modules/render.mjs');
 const { loadStack, BACKUP_DEFAULTS } = await import('../modules/stack.mjs');
 const { stampKey, parseBackupStatus, parseRestoreStatus, backupProblems, restoreRequest, requestId } = await import('../modules/backup.mjs');
@@ -22,6 +22,8 @@ test('the backup pair: a private key and its certificate as one line, minted tog
   assert.ok(!entriesFor(loadStack('munni-lcl-dev')).some((e) => BACKUP_PAIR.includes(e.name)), 'a computer\'s own stacks are not backed up');
 
   const prod = loadStack('munni-nas-prod');
+  gh.seed('nas-prod', { secrets: { POSTGRES_PASSWORD: 'from before the backups' } });
+  assert.ok(!verifySecrets(prod).missing.some((n) => BACKUP_PAIR.includes(n)), 'a stack whose Bootstrap has not run since verifies and deploys as before: it has no backup yet, and the Backup workflow is what says so');
   const first = ensureSecrets(prod, { mintBackupPair: fake });
   assert.ok(BACKUP_PAIR.every((n) => first.minted.includes(n)));
   assert.deepEqual([first.values.BACKUP_KEY, first.values.BACKUP_CERT], ['KEY 1', 'CERT1'], 'both come back, so the same run files the key in the vault');
