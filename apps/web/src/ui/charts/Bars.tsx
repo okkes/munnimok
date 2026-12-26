@@ -1,5 +1,26 @@
 import type { KeyboardEvent } from 'react';
+import { chartHeight, fittingWords, useChartWidth } from './frame';
 import { HaloText } from './HaloText';
+
+const WORD_SIZE = 8.5;
+/** the gap between two bars on a phone; a narrow slot (a sparkline) gives up a share of itself instead */
+const GAP = 6;
+const GAP_SHARE = 0.12;
+/** a bar grows with its slot up to this; past it the gaps grow, so a wide window shows bars, not slabs */
+const BAR_MAX = 48;
+
+export interface BarSlot {
+  x: number;
+  width: number;
+}
+
+/** where each of `count` bars stands across `width`: centred in an equal slot, never wider than BAR_MAX */
+export function barSlots(count: number, width: number): BarSlot[] {
+  const slot = width / count;
+  const barW = Math.min(BAR_MAX, slot - Math.min(GAP, slot * GAP_SHARE));
+  return Array.from({ length: count }, (_, i) => ({ x: i * slot + (slot - barW) / 2, width: barW }));
+}
+
 /** no chart library: the bundle stays local-first-small */
 function barInteraction(onSelect: ((index: number) => void) | undefined, index: number) {
   if (!onSelect) return {};
@@ -55,6 +76,8 @@ interface BarProps {
 
 function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeColor, valueLabel, label, labelY, testId }: Readonly<BarProps>) {
   const flat = h === 0 && !down;
+  // a sparkline's narrow bar keeps the phone chart's roundness, not a pill
+  const corner = Math.min(3, barW / 6);
   return (
     <>
       {/* a ring around nothing reads as a stray pill: a flat period says it is picked with its mark */}
@@ -74,12 +97,12 @@ function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeC
       {flat && (mark || selected) ? (
         <rect x={x} y={zeroY - 2} width={barW} height={2} rx={1} fill={selected ? 'var(--m-ink-2)' : 'var(--m-line)'} data-testid={suffixed(testId, selected ? 'selected' : undefined)} />
       ) : (
-        <rect x={x} y={zeroY - h} width={barW} height={h} rx={3} {...barPaint(hollow, color)} />
+        <rect x={x} y={zeroY - h} width={barW} height={h} rx={corner} {...barPaint(hollow, color)} />
       )}
-      {down !== undefined && <rect x={x} y={zeroY + 1} width={barW} height={down} rx={3} fill={negativeColor} opacity={0.85} />}
+      {down !== undefined && <rect x={x} y={zeroY + 1} width={barW} height={down} rx={corner} fill={negativeColor} opacity={0.85} />}
       {valueLabel && <ValueLabel x={x + barW / 2} y={zeroY - h - 4} text={valueLabel} selected={selected} />}
       {label && (
-        <text x={x + barW / 2} y={labelY} textAnchor="middle" fontSize={8.5} fill="var(--m-ink-4)">
+        <text x={x + barW / 2} y={labelY} textAnchor="middle" fontSize={WORD_SIZE} fill="var(--m-ink-4)">
           {label}
         </text>
       )}
@@ -93,7 +116,7 @@ export function Bars({
   ariaLabels,
   color = 'var(--m-accent)',
   hollowLast = false,
-  height = 140,
+  height: phoneHeight = 140,
   average,
   averageLabel,
   negativeValues,
@@ -105,7 +128,7 @@ export function Bars({
   decorative = false,
 }: Readonly<{
   values: number[];
-  /** short x labels, same length as values (sparse: empty strings ok) */
+  /** short x labels, same length as values (sparse: empty strings ok); the chart prints those its width has room for */
   labels?: string[];
   ariaLabels?: string[];
   color?: string;
@@ -125,12 +148,19 @@ export function Bars({
   /** a sparkline inside a door (Home): no focus stops, hidden from readers — the door's text carries the numbers */
   decorative?: boolean;
 }>) {
+  const [boxRef, width] = useChartWidth();
   const n = values.length;
   if (n === 0) return null;
-  const width = 320; // viewBox units; the svg itself is fluid
+  const height = chartHeight(phoneHeight, width);
   const labelZone = labels ? 16 : 0;
-  const gap = 6;
-  const barW = (width - gap * (n + 1)) / n;
+  const slots = barSlots(n, width);
+  const centre = (slot: BarSlot) => slot.x + slot.width / 2;
+  const shownLabels = new Set(
+    fittingWords(
+      slots.map((slot, i) => ({ index: i, at: centre(slot), text: labels?.[i] ?? '', anchor: 'middle' as const })),
+      WORD_SIZE,
+    ).map((word) => word.index),
+  );
   const maxUp = Math.max(...values, average ?? 0, 1);
   const maxDown = Math.max(...(negativeValues ?? [0]), 0);
   const zeroY = negativeValues ? (height * maxUp) / (maxUp + maxDown || 1) : height;
@@ -142,66 +172,69 @@ export function Bars({
   const empty = values.every((value) => value <= 0) && (negativeValues ?? []).every((value) => value <= 0);
 
   return (
-    <svg
-      viewBox={`0 0 ${width} ${height + labelZone}`}
-      className="w-full"
-      data-testid={testId}
-      style={{ overflow: 'visible' }}
-      aria-hidden={decorative || undefined}
-    >
-      {values.map((value, i) => {
-        const x = gap + i * (barW + gap);
-        return (
-          <g
-            key={x}
-            tabIndex={decorative ? undefined : 0}
-            aria-label={ariaLabels?.[i]}
-            data-testid={suffixed(testId, `bar-${i}`)}
-            {...barInteraction(onSelect, i)}
-          >
-            <Bar
-              x={x}
-              barW={barW}
-              zeroY={zeroY}
-              h={barHeight(value, upScale)}
-              down={negativeValues ? barHeight(negativeValues[i], downScale) : undefined}
-              hollow={hollowLast && i === n - 1}
-              mark={empty}
-              selected={selectedIndex === i}
-              color={color}
-              negativeColor={negativeColor}
-              valueLabel={valueLabels?.[i]}
-              label={labels?.[i]}
-              labelY={height + labelZone - 4}
-              testId={testId}
-            />
-          </g>
-        );
-      })}
-      {average !== undefined && average > 0 && (
-        <line
-          x1={0}
-          x2={width}
-          y1={zeroY - average * upScale}
-          y2={zeroY - average * upScale}
-          stroke="var(--m-ink-4)"
-          strokeWidth={1}
-          strokeDasharray="4 3"
-          data-testid={suffixed(testId, 'average')}
-        />
-      )}
-      {average !== undefined && average > 0 && averageLabel && (
-        // #375: the line names itself at its right end — above it, or under it when it runs along the top
-        <HaloText
-          x={width - 2}
-          y={zeroY - average * upScale > 12 ? zeroY - average * upScale - 3 : zeroY - average * upScale + 10}
-          anchor="end"
-          size={9}
-          fill="var(--m-ink-2)"
-          text={averageLabel}
-          testId={suffixed(testId, 'average-label')}
-        />
-      )}
-    </svg>
+    <div ref={boxRef}>
+      <svg
+        viewBox={`0 0 ${width} ${height + labelZone}`}
+        height={height + labelZone}
+        className="w-full"
+        data-testid={testId}
+        style={{ overflow: 'visible' }}
+        aria-hidden={decorative || undefined}
+      >
+        {values.map((value, i) => {
+          const { x, width: barW } = slots[i];
+          return (
+            <g
+              key={x}
+              tabIndex={decorative ? undefined : 0}
+              aria-label={ariaLabels?.[i]}
+              data-testid={suffixed(testId, `bar-${i}`)}
+              {...barInteraction(onSelect, i)}
+            >
+              <Bar
+                x={x}
+                barW={barW}
+                zeroY={zeroY}
+                h={barHeight(value, upScale)}
+                down={negativeValues ? barHeight(negativeValues[i], downScale) : undefined}
+                hollow={hollowLast && i === n - 1}
+                mark={empty}
+                selected={selectedIndex === i}
+                color={color}
+                negativeColor={negativeColor}
+                valueLabel={valueLabels?.[i]}
+                label={shownLabels.has(i) ? labels?.[i] : undefined}
+                labelY={height + labelZone - 4}
+                testId={testId}
+              />
+            </g>
+          );
+        })}
+        {average !== undefined && average > 0 && (
+          <line
+            x1={0}
+            x2={width}
+            y1={zeroY - average * upScale}
+            y2={zeroY - average * upScale}
+            stroke="var(--m-ink-4)"
+            strokeWidth={1}
+            strokeDasharray="4 3"
+            data-testid={suffixed(testId, 'average')}
+          />
+        )}
+        {average !== undefined && average > 0 && averageLabel && (
+          // #375: the line names itself at its right end — above it, or under it when it runs along the top
+          <HaloText
+            x={width - 2}
+            y={zeroY - average * upScale > 12 ? zeroY - average * upScale - 3 : zeroY - average * upScale + 10}
+            anchor="end"
+            size={9}
+            fill="var(--m-ink-2)"
+            text={averageLabel}
+            testId={suffixed(testId, 'average-label')}
+          />
+        )}
+      </svg>
+    </div>
   );
 }
