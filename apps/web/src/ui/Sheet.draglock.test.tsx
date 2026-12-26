@@ -310,6 +310,55 @@ describe('#821: a sheet under another steps back opaque and dimmed, and only the
     expect(document.activeElement).toBe(screen.getByTestId('three'));
   });
 
+  const withPassing = (passing: boolean) => (
+    <LangProvider>
+      <Sheet open onOpenChange={() => undefined} title="t" footer={<button data-testid="three">3</button>}>
+        <button data-testid="one">1</button>
+        <input data-testid="two" />
+        {passing && <button data-testid="passing">fill in the rest</button>}
+      </Sheet>
+    </LangProvider>
+  );
+
+  it('a control that goes away with the focus on it leaves Tab where it stood: on to the one after it, back to the one before it', () => {
+    const view = render(withPassing(true));
+    act(() => screen.getByTestId('passing').focus());
+    view.rerender(withPassing(false));
+    expect(document.activeElement).toBe(document.body);
+    expect(tab()).toBe(false);
+    expect(document.activeElement).toBe(screen.getByTestId('three'));
+    view.rerender(withPassing(true));
+    act(() => screen.getByTestId('passing').focus());
+    view.rerender(withPassing(false));
+    expect(tab(true)).toBe(false);
+    expect(document.activeElement).toBe(screen.getByTestId('two'));
+  });
+
+  it('a Tab that ends on nothing, its control taken away as the field it left lost the focus, goes on to the next control by itself', () => {
+    const view = render(withPassing(true));
+    act(() => screen.getByTestId('two').focus());
+    expect(tab()).toBe(true);
+    // the browser's own step, and the field's blur that takes the control away again
+    act(() => screen.getByTestId('passing').focus());
+    view.rerender(withPassing(false));
+    fireEvent.keyUp(document.body, { key: 'Tab' });
+    expect(document.activeElement).toBe(screen.getByTestId('three'));
+    // back the same way: the control was gone before the browser reached it
+    act(() => screen.getByTestId('three').focus());
+    expect(tab(true)).toBe(true);
+    act(() => (document.activeElement as HTMLElement).blur());
+    fireEvent.keyUp(document.body, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByTestId('two'));
+  });
+
+  it('a key let go with the focus on nothing moves nothing unless a Tab went before it', () => {
+    render(withPassing(false));
+    act(() => screen.getByTestId('two').focus());
+    act(() => screen.getByTestId('two').blur());
+    fireEvent.keyUp(document.body, { key: 'Enter' });
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it('with a sheet over a sheet Tab stays in the top one, and is the lower one’s again right after it closes', () => {
     renderStack();
     act(() => screen.getByTestId('open-second').focus());
