@@ -197,6 +197,21 @@ agent that sends none of this keeps working: every figure it sends reads as
 confirmed. The kind of each figure takes part in the `content_hash`, so a
 figure that becomes known later moves it.
 
+A receipt may say where its order stands in `order_state`, one of five words:
+
+- `confirmed` — completed: a purchase.
+- `pending` — placed, and not completed or not paid yet.
+- `cancelled` — called off.
+- `refunded` — sent back or paid back; the purchase itself stays as it was.
+- `unknown` — the shop names no state, or one the adapter does not know. A
+  consumer never reads it as completed.
+
+Absent means `confirmed`: a shop that states no state hands over purchases
+only. An order in any state is sent, with the lines and figures the shop
+states. A state other than `confirmed` takes part in the `content_hash`, so an
+order that is completed or called off later is a changed record; `confirmed`
+does not, so a completed order hashes as it does without the field.
+
 ## Idempotency and streams
 
 A login repeated with the same `Idempotency-Key` for the same subject and

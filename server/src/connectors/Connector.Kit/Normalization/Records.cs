@@ -159,6 +159,30 @@ public sealed record Receipt : NormalizedRecord
     // a LIST: an order is not one invoice (Amazon issues one per shipment; of ten orders one had two, one four).
     // Empty unless requested (ResourceRequest.WantsInvoice): hundreds of KB apiece
     public IReadOnlyList<ReceiptDocument> Documents { get; init; } = [];
+
+    // where the order stands, from ReceiptOrderStates; absent means a completed purchase, which is what every shop that
+    // states no order state hands over
+    [JsonPropertyName("order_state")]
+    public string? OrderState { get; init; }
+}
+
+// closed vocabulary, as ReceiptDocumentKinds: a consumer reads where an order stands without learning a shop's words
+public static class ReceiptOrderStates
+{
+    /// <summary>Completed: the same as no state at all.</summary>
+    public const string Confirmed = "confirmed";
+
+    /// <summary>Placed, and not completed or not paid yet.</summary>
+    public const string Pending = "pending";
+
+    public const string Cancelled = "cancelled";
+
+    public const string Refunded = "refunded";
+
+    /// <summary>The shop names no state, or one its adapter does not know: never read as completed.</summary>
+    public const string Unknown = "unknown";
+
+    public static IReadOnlyList<string> All { get; } = [Confirmed, Pending, Cancelled, Refunded, Unknown];
 }
 
 // closed vocabulary: a consumer decides what to do from Kind, and provider-invented strings would make it know the provider

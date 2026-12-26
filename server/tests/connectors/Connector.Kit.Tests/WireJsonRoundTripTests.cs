@@ -162,6 +162,40 @@ public sealed class WireJsonRoundTripTests
         Assert.Null(Assert.Single(back.Items).Total);
     }
 
+    // agents and the control plane deploy apart: a receipt without a state is written, and read, as it was before
+    [Theory]
+    [InlineData(null)]
+    [InlineData(ReceiptOrderStates.Confirmed)]
+    [InlineData(ReceiptOrderStates.Pending)]
+    [InlineData(ReceiptOrderStates.Cancelled)]
+    [InlineData(ReceiptOrderStates.Refunded)]
+    [InlineData(ReceiptOrderStates.Unknown)]
+    public void A_receipt_s_order_state_round_trips_and_is_absent_when_none_is_stated(string? state)
+    {
+        var receipt = new Receipt
+        {
+            Id = "rcp_1",
+            ExternalId = "r-1",
+            Merchant = new Merchant { Id = "m", Name = "Winkel" },
+            PurchasedAt = new DateTimeOffset(2026, 7, 19, 17, 42, 0, TimeSpan.FromHours(2)),
+            Total = Money.Eur(1_000),
+            OrderState = state,
+        };
+
+        var json = JsonSerializer.Serialize(new JobResultRequest { Receipts = [receipt] }, ConnectorWireJson.Options);
+        var back = Assert.Single(JsonSerializer.Deserialize<JobResultRequest>(json, ConnectorWireJson.Options)!.Receipts);
+
+        Assert.Equal(state is not null, json.Contains($"\"order_state\":\"{state}\"", StringComparison.Ordinal));
+        Assert.Equal(state is null, !json.Contains("order_state", StringComparison.Ordinal));
+        Assert.Equal(state, back.OrderState);
+    }
+
+    [Fact]
+    public void The_order_states_are_the_closed_list_the_contract_documents()
+    {
+        Assert.Equal(["confirmed", "pending", "cancelled", "refunded", "unknown"], ReceiptOrderStates.All);
+    }
+
     // dictionary keys are data (adapter inputs, provider config, provider ids): renaming them would corrupt a payload
     [Fact]
     public void Dictionary_keys_are_left_exactly_as_written()

@@ -239,6 +239,7 @@ public sealed class ApiDocumentTests(ShopApiFactory factory)
         Assert.Contains("content_hash", properties);
         Assert.Contains("total_is_derived", properties);
         Assert.Contains("reconciled", properties);
+        Assert.Contains("order_state", properties);
 
         // the camelCase a default generator would produce is never sent
         Assert.DoesNotContain("externalId", properties);

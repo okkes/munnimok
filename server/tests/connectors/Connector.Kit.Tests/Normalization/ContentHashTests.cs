@@ -177,6 +177,30 @@ public sealed class ContentHashTests
         Assert.NotEqual(ContentHash.Of(stated), ContentHash.Of(changed));
     }
 
+    // an order that is paid, called off or paid back is new content from the shop although no line or figure moved
+    [Theory]
+    [InlineData(ReceiptOrderStates.Pending)]
+    [InlineData(ReceiptOrderStates.Cancelled)]
+    [InlineData(ReceiptOrderStates.Refunded)]
+    [InlineData(ReceiptOrderStates.Unknown)]
+    public void A_receipt_hash_moves_with_the_state_of_its_order(string state)
+    {
+        var completed = Make.Rcp(1_000, Make.Item("Kaas", 1_000));
+        var hashes = ReceiptOrderStates.All.Select(one => ContentHash.Of(completed with { OrderState = one })).ToList();
+
+        Assert.NotEqual(ContentHash.Of(completed), ContentHash.Of(completed with { OrderState = state }));
+        Assert.Equal(ReceiptOrderStates.All.Count, hashes.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    // absent and confirmed say the same: a shop that starts to state it does not have every old receipt written again
+    [Fact]
+    public void A_confirmed_order_hashes_as_a_receipt_without_a_state()
+    {
+        var receipt = Make.Rcp(1_000, Make.Item("Kaas", 1_000));
+
+        Assert.Equal(ContentHash.Of(receipt), ContentHash.Of(receipt with { OrderState = ReceiptOrderStates.Confirmed }));
+    }
+
     // a missing price is not a price of nothing: the two must never pass for each other
     [Fact]
     public void A_line_without_a_price_does_not_hash_as_a_line_of_zero()
