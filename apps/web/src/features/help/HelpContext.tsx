@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useData } from '@/app/data';
 import { tourById } from './tours';
 import type { TourId } from './tours';
@@ -18,6 +18,7 @@ export const useHelp = (): HelpApi => useContext(HelpContext);
 export function HelpProvider({ children }: Readonly<{ children: ReactNode }>) {
   const { store } = useData();
   const navigate = useNavigate();
+  const router = useRouter();
   const [slidesFor, setSlidesFor] = useState<TourId | null>(null);
   const [spotlight, setSpotlight] = useState<{ tourId: TourId; step: number } | null>(null);
 
@@ -33,11 +34,13 @@ export function HelpProvider({ children }: Readonly<{ children: ReactNode }>) {
       if (!tour.screen) return;
       setSlidesFor(null);
       markSeen(tourId);
-      // 'current' = run where the help button lives; param routes (a space's accounts screen) cannot be navigated to blindly
-      if (tour.screen !== 'current') void navigate({ to: tour.screen });
+      // 'current' = run where the help button lives; param routes (a space's accounts screen) cannot be navigated to blindly.
+      // Already there, no step: the slides' history entry differs from the screen's, so the router would push the screen a
+      // second time, and the back after the tour would land on it without moving
+      if (tour.screen !== 'current' && router.state.location.pathname !== tour.screen) void navigate({ to: tour.screen });
       setSpotlight({ tourId, step: 0 });
     },
-    [navigate, markSeen],
+    [navigate, router, markSeen],
   );
 
   const api = useMemo(() => ({ openSlides, startSpotlight }), [openSlides, startSpotlight]);
