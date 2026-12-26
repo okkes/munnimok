@@ -116,15 +116,15 @@ export function holdTab(top: () => HeldPanel | null): () => void {
   // Safari's Tab passes over buttons and links, so it can leave from a field that is not the sheet's last control
   const onFocusIn = (e: FocusEvent) => {
     const held = top();
-    if (!held || !(e.target instanceof Element)) return release();
-    if (held.panel.contains(e.target)) {
-      remember(held.panel, e.target);
+    const target = e.target instanceof Element ? e.target : null;
+    if (held && target && held.panel.contains(target)) {
+      remember(held.panel, target);
       if (left) left.landed = true;
       return;
     }
     const tabbed = left;
     release();
-    if (tabbed && !tabbed.landed && outside(held, e.target)) moveOn(stopsIn(held.panel), tabbed.from, tabbed.backwards);
+    if (held && tabbed && !tabbed.landed && outside(held, target)) moveOn(stopsIn(held.panel), tabbed.from, tabbed.backwards);
   };
 
   window.addEventListener('keydown', onKeyDown);
