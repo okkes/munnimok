@@ -111,6 +111,10 @@ state. An item's `cancellation` and `returns` are empty in every recording, so
 one that is filled is only named in the notes: the order keeps all its lines
 and the total the shop states.
 
+An order keeps the day it was placed while its state moves on, so a sync reads
+MediaMarkt's orders of the last thirty days again (`settlement_lag_days`). A
+state that changes later than that is not seen.
+
 Jumbo's login is a hybrid and both credentials are optional; read the pack's
 README before enabling it — Auth0 raises a Turnstile on a risk score, the
 adapter checks for the wall before typing the password, and a walled day

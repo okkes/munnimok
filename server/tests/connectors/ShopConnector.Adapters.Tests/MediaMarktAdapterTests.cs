@@ -366,6 +366,14 @@ public sealed class MediaMarktAdapterTests
         Assert.Equal(3, hashes.Distinct(StringComparer.Ordinal).Count());
     }
 
+    // a sync asks from its last day on, and an order keeps the day it was placed: without the extra days one that is
+    // completed or called off a week later is never read again
+    [Fact]
+    public void Orders_of_the_last_month_are_read_again_so_a_moved_state_is_seen()
+    {
+        Assert.Equal(30, new MediaMarktAdapter(Options).Describe().Limits.SettlementLagDays);
+    }
+
     // no recording shows a filled cancellation or return, so nothing is read from one: the run says it met one
     [Theory]
     [InlineData("cancellation", """{"made":"up"}""")]
