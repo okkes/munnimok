@@ -70,6 +70,10 @@ if command -v flock >/dev/null 2>&1; then
 fi
 
 stack_of() { echo "$1" | sed 's/^VERSION_//' | tr 'A-Z_' 'a-z-' | sed 's/^/munni-/'; }
+key_of() { echo "$1" | sed 's/^munni-//' | tr 'a-z-' 'A-Z_'; }
+compose_of() { ls "$1"/docker-compose.*.yml 2>/dev/null | head -n 1; }
+# a cycle that deployed something leaves backups and restores to the next one
+deployed=0
 
 apply_stack() { # apply_stack STACK
   stack="$1"
@@ -84,6 +88,7 @@ apply_stack() { # apply_stack STACK
   # "remove" is checked BEFORE the nothing-new shortcut: an older script stored it as a version marker
   if [ "$new" = "remove" ]; then
     [ "$old" = "removed" ] && return 0
+    deployed=1
     if [ -d "$target" ]; then
       log "removal requested for $stack — stopping its containers and deleting $target"
       (cd "$target" && limited docker compose --env-file .env -f "$compose" down -v --remove-orphans) >>"$LOG" 2>&1 || log "compose down failed for $stack (continuing with the folder)"
@@ -95,6 +100,7 @@ apply_stack() { # apply_stack STACK
     return 0
   fi
   [ "$new" = "$old" ] && return 0
+  deployed=1
   mkdir -p "$target"
   log "new deploy $stamp=$new (was $old) — unpacking $bundle into $target"
   if ! tar -xzf "$PUBLISHED/$bundle" -C "$target"; then
@@ -135,6 +141,86 @@ for d in "$(dirname "$LIVE")"/munni-*; do
     (cd "$d" && limited sh ./update.sh --seed "$(basename "$compose")") >>"$LOG" 2>&1 || log "seed retry in $(basename "$d") failed — next cycle"
   fi
 done
+
+# backup.sh and restore.sh ride in every bundle. Each stack is backed up once a night (from the hour its env file
+# names, three tries an hour apart) and at once when a BACKUP_<STACK> stamp asks; a restore somebody sent
+# (RESTORE_<STACK> + restore-<stack>.key) is answered once. One of these per cycle: DSM starts no new cycle,
+# so no deploy either, while this one runs.
+export MUNNI_LIVE_DIR="$LIVE"
+run_backup() { # run_backup DIR STACK
+  log "backup of $2 started"
+  backup_rc=0
+  (cd "$1" && limited sh ./backup.sh "$(basename "$(compose_of "$1")")") >>"$LOG" 2>&1 || backup_rc=$?
+  if [ "$backup_rc" -eq 124 ]; then
+    log "backup of $2: still running after ${STEP_LIMIT}s and was stopped"
+    echo "RESULT failed $(date +%s) $2 - 0 0" >"$LIVE/backup-status_$2.txt"
+  fi
+  if [ "$backup_rc" -eq 0 ]; then log "backup of $2 verified"; else log "backup of $2 NOT verified (backup-status_$2.txt says why)"; fi
+  return "$backup_rc"
+}
+answer_restore() { # answer_restore DIR STACK KEY ASKED
+  request="$1/.restore-request"
+  sent="$PUBLISHED/restore-$2.key"
+  log "restore request $4 for $2"
+  rm -rf "$request"
+  ( umask 077; mkdir -p "$request" && cp "$PUBLISHED/RESTORE_$3" "$request/request.conf" && cp "$sent" "$request/key.pem" ) 2>>"$LOG"
+  # the request carries the key that opens the nights: it leaves the shared folder before anything else happens
+  rm -f "$sent"
+  if [ -s "$request/key.pem" ] && [ -s "$request/request.conf" ]; then
+    restore_rc=0
+    (cd "$1" && limited sh ./restore.sh "$(basename "$(compose_of "$1")")" "$request") >>"$LOG" 2>&1 || restore_rc=$?
+    if [ "$restore_rc" -eq 124 ]; then
+      log "restore request $4 for $2: still running after ${STEP_LIMIT}s and was stopped"
+      echo "RESULT failed $(date +%s) $2 $4 -" >"$LIVE/restore-status_$2.txt"
+    fi
+    if [ "$restore_rc" -eq 0 ]; then log "restore request $4 for $2 done"; else log "restore request $4 for $2 NOT done (restore-status_$2.txt says why)"; fi
+  else
+    log "restore request $4 for $2: its key did not arrive — nothing done"
+    echo "RESULT failed $(date +%s) $2 $4 -" >"$LIVE/restore-status_$2.txt"
+  fi
+  rm -rf "$request"
+  rm -f "$PUBLISHED/RESTORE_$3"
+  echo "$4" >"$LIVE/.restore-done_$2"
+}
+if [ "$deployed" -eq 0 ]; then
+  today="$(date '+%Y-%m-%d')"
+  hour="$(date '+%H' | sed 's/^0//')"
+  now="$(date +%s)"
+  for d in "$(dirname "$LIVE")"/munni-*; do
+    [ -d "$d" ] && [ -f "$d/.env" ] && [ "$d" != "$LIVE" ] || continue
+    stack="$(basename "$d")"
+    key="$(key_of "$stack")"
+    if [ -f "$PUBLISHED/RESTORE_$key" ] && [ -f "$d/restore.sh" ]; then
+      asked="$(sed -n 's/^ID=//p' "$PUBLISHED/RESTORE_$key" | head -n 1 | tr -cd '0-9a-z')"
+      if [ -n "$asked" ] && [ "$asked" != "$(cat "$LIVE/.restore-done_$stack" 2>/dev/null)" ]; then
+        answer_restore "$d" "$stack" "$key" "$asked"
+        break
+      fi
+    fi
+    # a stack without a certificate has nothing to encrypt to: its Bootstrap has not minted one yet
+    [ -f "$d/backup.sh" ] && grep -q '^BACKUP_CERT=.' "$d/.env" || continue
+    b_day=""; b_tries=0; b_verdict=""; b_at=0
+    [ -f "$LIVE/.backup_$stack" ] && read -r b_day b_tries b_verdict b_at <"$LIVE/.backup_$stack"
+    asked=""
+    [ -f "$PUBLISHED/BACKUP_$key" ] && asked="$(tr -d '[:space:]' <"$PUBLISHED/BACKUP_$key")"
+    due=0
+    if [ -n "$asked" ] && [ "$asked" != "$(cat "$LIVE/.backup-asked_$stack" 2>/dev/null)" ]; then
+      due=1
+    elif [ "$b_day" != "$today" ]; then
+      at="$(sed -n 's/^BACKUP_HOUR=//p' "$d/.env" | head -n 1 | tr -cd '0-9')"
+      if [ "${hour:-0}" -ge "${at:-3}" ]; then due=1; b_tries=0; fi
+    elif [ "$b_verdict" != ok ] && [ "${b_tries:-0}" -lt 3 ] && [ $(( now - ${b_at:-0} )) -ge 3600 ]; then
+      due=1
+    fi
+    [ "$due" -eq 1 ] || continue
+    verdict=ok
+    run_backup "$d" "$stack" || { verdict=failed; rc=1; }
+    [ "$b_day" = "$today" ] || b_tries=0
+    echo "$today $(( ${b_tries:-0} + 1 )) $verdict $(date +%s)" >"$LIVE/.backup_$stack"
+    [ -n "$asked" ] && echo "$asked" >"$LIVE/.backup-asked_$stack"
+    break
+  done
+fi
 
 state=""
 for m in "$LIVE"/.applied_*; do [ -f "$m" ] && state="$state $(basename "$m" | sed 's/^.applied_//')=$(cat "$m")"; done

@@ -668,9 +668,9 @@ single-node deployment (no HSM, no WAF beyond DSM defaults);
 browser-profile storage on the plain web app is not additionally
 encrypted; server data is not yet encrypted at rest, one database
 role per environment owns the api's, Logto's and the connector's
-databases, and the rendered stacks take no database backup of their
-own (the nightly dump left with the legacy compose; backups are #581,
-the rest of the hardening #582); and
+databases (that hardening is #582); the nightly backups (#581,
+`deploy/nas/README.md`) are encrypted but lie on the NAS they back up,
+so they do not cover the loss of the NAS itself; and
 GlitchTip receives stack traces which could incidentally contain
 identifiers if a future code path interpolated them (the current
 reporting scope tags are curated to avoid this).

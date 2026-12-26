@@ -1,0 +1,89 @@
+// what CI reads and sends about a stack's nightly backup (deploy/nas/backup.sh, restore.sh); the NAS does the work
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+/** munni-nas-prod → NAS_PROD: the suffix of the stamps the poller reads (VERSION_, BACKUP_, RESTORE_) */
+export const stampKey = (stack) => stack.replace(/^munni-/, '').toUpperCase().replaceAll('-', '_');
+
+export const backupStatusFile = (stack) => `backup-status_${stack}.txt`;
+export const restoreStatusFile = (stack) => `restore-status_${stack}.txt`;
+
+const text = (raw) => String(raw ?? '').split('\n').map((l) => l.replace(/\r$/, '')).filter(Boolean);
+
+/** the status a backup leaves in the live dir: the script's own lines, its verdict, and the file CI opens with its key */
+export function parseBackupStatus(raw) {
+  const lines = [];
+  let result = null;
+  let canary = null;
+  for (const line of text(raw)) {
+    const r = /^RESULT (ok|failed) (\d+) (\S+) (\S+) (\d+) (\d+)$/.exec(line);
+    const c = /^CANARY ([0-9a-f]{64}) ([A-Za-z0-9+/=]+)$/.exec(line);
+    if (r) result = { verdict: r[1], at: Number(r[2]), stack: r[3], night: r[4] === '-' ? null : r[4], bytes: Number(r[5]), files: Number(r[6]) };
+    else if (c) canary = { sha: c[1], cms: c[2] };
+    else if (!line.startsWith('CANARY ') && !line.startsWith('RESULT ')) lines.push(line);
+  }
+  return { lines, result, canary };
+}
+
+export function parseRestoreStatus(raw) {
+  const lines = [];
+  let result = null;
+  for (const line of text(raw)) {
+    const r = /^RESULT (ok|failed) (\d+) (\S+) (\S+) (\S+)$/.exec(line);
+    if (r) result = { verdict: r[1], at: Number(r[2]), stack: r[3], id: r[4], mode: r[5] === '-' ? null : r[5] };
+    else if (!line.startsWith('RESULT ')) lines.push(line);
+  }
+  return { lines, result };
+}
+
+/** what is wrong with a stack's last backup, as sentences; none = a verified night that is recent enough */
+export function backupProblems(status, { stack, now = Date.now(), maxAgeHours = 30 } = {}) {
+  const r = status?.result;
+  if (!r) return ['the NAS wrote no verdict: no backup of this stack has finished yet'];
+  const problems = [];
+  if (r.stack !== stack) problems.push(`the status is of ${r.stack}, not of ${stack}`);
+  if (r.verdict !== 'ok') problems.push('the last backup was NOT verified: nothing was added to the backup folder');
+  const ageHours = (now / 1000 - r.at) / 3600;
+  if (ageHours > maxAgeHours) problems.push(`the last backup finished ${Math.round(ageHours)} hours ago (more than ${maxAgeHours}): the poller made none since`);
+  if (r.verdict === 'ok' && !status.canary) problems.push('the status holds no file to open: the key GitHub holds could not be tried');
+  return problems;
+}
+
+/** does the key open what the NAS encrypted? The stack's certificate and this key belong together only then */
+export function canaryOpens(canary, keyPem, run = execFileSync) {
+  const dir = mkdtempSync(join(tmpdir(), 'munni-backup-canary-'));
+  try {
+    const key = join(dir, 'key.pem');
+    const sealed = join(dir, 'canary.cms');
+    const plain = join(dir, 'canary.txt');
+    writeFileSync(key, keyPem.endsWith('\n') ? keyPem : `${keyPem}\n`, { mode: 0o600 });
+    writeFileSync(sealed, Buffer.from(canary.cms, 'base64'));
+    try {
+      run('openssl', ['cms', '-decrypt', '-binary', '-inform', 'DER', '-inkey', key, '-in', sealed, '-out', plain], { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      return false;
+    }
+    return createHash('sha256').update(readFileSync(plain)).digest('hex') === canary.sha;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const NIGHT = /^(latest|\d{4}-\d{2}-\d{2}(_\d{6})?)$/;
+// all, vault, a database, or service/database: these land in a file a root script reads
+const WHAT = /^(all|vault|[a-z_][a-z0-9_]*|[a-z][a-z0-9-]*\/[a-z_][a-z0-9_]*)$/;
+
+/** the request the poller hands to restore.sh; throws on anything but the four plain values */
+export function restoreRequest({ id, night = 'latest', database = 'all', mode = 'check' } = {}) {
+  if (!/^[0-9a-z]{6,20}$/.test(String(id ?? ''))) throw new Error('a restore request needs an id of digits and small letters');
+  if (!NIGHT.test(night)) throw new Error(`"${night}" is not a night: latest, or a folder name like 2026-12-26`);
+  if (!WHAT.test(database)) throw new Error(`"${database}" names nothing to restore: all, vault, a database, or service/database`);
+  if (mode !== 'check' && mode !== 'swap') throw new Error(`"${mode}" is not a mode: check or swap`);
+  return `ID=${id}\nNIGHT=${night}\nDATABASE=${database}\nMODE=${mode}\n`;
+}
+
+/** 20261226031500: readable in the names a swap leaves behind (<database>__before_<id>) */
+export const requestId = (now = new Date()) => now.toISOString().replace(/\D/g, '').slice(0, 14);

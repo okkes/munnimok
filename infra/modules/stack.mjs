@@ -72,10 +72,22 @@ export function normalizePlatform(id, cfg, file = null) {
     branch: null,
     ...cfg,
     agentEgress: { country: 'NL', kind: 'residential', ...(cfg.agentEgress ?? {}) },
+    backup: backupPlan(cfg.backup, file ?? `platform ${id}`),
     delivery: cfg.delivery ?? (id === 'lcl' ? 'docker' : id === 'nas' ? 'synology' : 'ssh'),
     branch: validBranch(cfg.branch, file ?? `platform ${id}`),
     file,
   };
+}
+
+/** where the nightly backups go (a path below a shared folder that exists), from which hour, and how many days stay */
+export const BACKUP_DEFAULTS = { folder: '/backups/munni', hour: 3, keep: 7 };
+function backupPlan(value, where) {
+  const plan = { ...BACKUP_DEFAULTS, ...(value ?? {}) };
+  // the three land in a file a root script reads: nothing but a plain path and two small numbers
+  if (typeof plan.folder !== 'string' || !/^\/[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(plan.folder) || plan.folder.includes('..')) throw new Error(`${where}: backup.folder "${plan.folder}" is not a path below a shared folder (like /backups/munni)`);
+  if (!Number.isInteger(plan.hour) || plan.hour < 0 || plan.hour > 23) throw new Error(`${where}: backup.hour "${plan.hour}" is not an hour (0-23)`);
+  if (!Number.isInteger(plan.keep) || plan.keep < 1 || plan.keep > 365) throw new Error(`${where}: backup.keep "${plan.keep}" is not a number of days (1-365)`);
+  return plan;
 }
 
 function validBranch(value, where) {
@@ -231,6 +243,7 @@ export function loadStack(name, { lenient = false } = {}) {
     domain,
     lan,
     registry: p.registry,
+    backup: p.backup,
     publishedPath: p.publishedPath ?? null,
     sharedStack: stackName(p.platform),
     controlApi: controlEnvName ? stackName(p.platform, controlEnvName) : null,

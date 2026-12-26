@@ -257,6 +257,18 @@ const privateVolumes = (s) => Array.from({ length: s.agents?.privateSlots ?? 0 }
 /** ghcr.io/<owner>: the registry login is the account that owns the images */
 const registryOwner = (registry) => String(registry ?? '').split('/')[1] ?? '';
 
+// the nightly backup (deploy/nas/backup.sh) reads these; no certificate = no backup yet (the stack's Bootstrap mints the pair)
+function backupLines(s) {
+  if (s.delivery !== 'synology') return '';
+  return `
+# the nightly backup: every file is encrypted to this certificate, and the key that opens them is not on the NAS
+BACKUP_CERT=\${BACKUP_CERT}
+BACKUP_ROOT=${s.backup.folder}
+BACKUP_HOUR=${s.backup.hour}
+BACKUP_KEEP=${s.backup.keep}
+`;
+}
+
 function sharedTemplate(s) {
   return `# ${s.stack} env${s.delivery === 'docker' ? ' (real values — never commit this file)' : ' TEMPLATE — CI fills the placeholders from the GitHub environment "' + s.githubEnvironment + '"'}
 REGISTRY=${s.registry}
@@ -281,7 +293,7 @@ VAULT_SIGNUPS_ALLOWED=\${VAULT_SIGNUPS_ALLOWED}
 
 # the control cockpit's Logto app (registered in the control environment's Logto)
 CONTROL_LOGTO_APP_ID=\${CONTROL_LOGTO_APP_ID}
-`;
+${backupLines(s)}`;
 }
 
 function familyCaddyfile(shared) {
@@ -834,5 +846,5 @@ CONNECTOR_M2M_APP_SECRET=\${CONNECTOR_M2M_APP_SECRET}
 CONNECTOR_SENTRY_DSN=\${CONNECTOR_SENTRY_DSN}
 CONNECTOR_FLEET_CODE=\${CONNECTOR_FLEET_CODE}
 CONNECTOR_PRIVATE_CODE=\${CONNECTOR_PRIVATE_CODE}
-` : ''}`;
+` : ''}${backupLines(s)}`;
 }

@@ -92,6 +92,93 @@ whole is stopped after an hour, with everything it started, and retried
 in the next cycle (`deploy.log` says so). Nothing a cycle starts inherits
 its lock.
 
+## Backups
+
+Every stack is backed up by the NAS itself, once a night. No backup tool
+is installed and nothing leaves the NAS: `deploy/nas/backup.sh` rides in
+every bundle and the poller runs it.
+
+**What a night holds.** For each Postgres server of the stack: every
+database as a `pg_dump` in custom format, the roles, and the row count of
+every table. That is an environment's `munni`, `logto` and `connector`
+databases, and the shared stack's GlitchTip database. The shared stack's
+night also holds the vault's data: its own online copy of its database,
+its key files and attachments. Not in a night, because they are rebuilt
+or signed in again: caches (Valkey, the OCR models, the vault's icons),
+pgAdmin's settings and the connector agents' browser profiles.
+
+**The restore drill.** Before a night counts, each dump is restored into
+a throwaway Postgres of the same image, without a network, and every
+table is counted there. A count must equal the live one, taken before and
+after the dump; a table written to meanwhile may lie between the two. One
+table off and the whole night is thrown away, so the backup folder only
+ever holds nights that restored.
+
+**Encryption.** Every file is encrypted with `openssl cms` to the stack's
+backup certificate (`BACKUP_CERT` in its env file). The key that opens
+them, `BACKUP_KEY`, is minted together with the certificate by the
+stack's Bootstrap. It lives in the stack's GitHub environment and as a
+note in the platform's vault, and is on the NAS only while a restore
+runs. The backup folder can therefore be copied anywhere. By hand a file
+opens with:
+
+    openssl cms -decrypt -binary -inform DER -inkey key.pem -in FILE.cms -out FILE
+
+**Where and how long.** `<volume>/backups/munni/<stack>/<date>/`: the
+platform config's `backup.folder`, a path below a shared folder that must
+exist (the script never makes a shared folder). `MANIFEST.txt` lists
+every file with the hash of its content and of the encrypted file. The
+last seven days stay (`backup.keep`). An older night is removed only
+after a new one was verified, and only folders this script made are ever
+removed: whatever else lies in that folder is left alone.
+
+**When.** From 03:00 on the NAS's clock (`backup.hour`), one stack per
+poller cycle, never in a cycle that deployed. A night that was not
+verified is tried again an hour later, three times in all.
+`backup-status_<stack>.txt` in the live dir holds the script's own lines
+and its verdict. What a failing tool printed stays in `backup.log` in the
+stack's folder, which only root reads.
+
+**CI looks at it.** `backup.yml` runs every morning and by hand. Per
+stack it reads the verdict and is red when the night was not verified or
+none was made in thirty hours. It also opens one small file of the night
+with `BACKUP_KEY`: proof that the key GitHub holds fits what the NAS
+encrypts. With `run_now` it asks the NAS for a backup at once (a
+`BACKUP_<STACK>` stamp) and waits for the verdict.
+
+**Restoring.** `restore.yml`, by hand only, runs `deploy/nas/restore.sh`
+through the poller:
+
+- `check` (the default) opens the night with the key, restores it into a
+  throwaway server and counts it against the counts kept with it. Nothing
+  live is touched.
+- `swap` first restores and counts each dump beside the live database.
+  Then the stack's other services stop, the live database is renamed to
+  `<name>__before_<id>` and the restored one takes its name, the vault's
+  data likewise (`before-<id>` inside it), and the services start again.
+  Nothing is dropped: removing what was set aside is a later decision of
+  your own. When one database cannot be swapped, the ones before it are
+  put back, so a stack never runs on a mix of nights.
+
+The request travels like a deploy: the key and a `RESTORE_<STACK>` stamp
+go into the published folder, and the poller takes the key out of that
+folder before it does anything else.
+
+A swap puts the server back to that night, and the devices are not told
+(#829): what they synced after that night is not sent again, and a
+device can skip what others change right after the restore. So after a
+swap, remove the app's data on every device (or install the app again)
+and sign in again: each one then starts from the server's copy.
+
+A new pair (`rotate=BACKUP_KEY`) cannot open the nights written before
+it, and the vault keeps the newest key only. Rotate only when the key
+leaked, and copy the old one out of the vault first if last week's nights
+still matter.
+
+The nights lie on the NAS they back up. They cover a broken database, a
+bad migration or a mistake, not the loss of the NAS: for that, copy the
+backup folder somewhere else (it is encrypted, so anywhere will do).
+
 ## Cleanup
 
 `iac.yml` with `cleanup=true` (the wizard's Clean up button): the

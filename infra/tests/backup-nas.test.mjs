@@ -1,0 +1,434 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { backupPair } from '../modules/secrets.mjs';
+import { canaryOpens, parseBackupStatus, parseRestoreStatus, restoreRequest } from '../modules/backup.mjs';
+
+const BACKUP = new URL('../../deploy/nas/backup.sh', import.meta.url);
+const RESTORE = new URL('../../deploy/nas/restore.sh', import.meta.url);
+const APPLY = new URL('../../deploy/nas/apply.sh', import.meta.url);
+const STACK = 'munni-nas-prod';
+const COMPOSE = `docker-compose.${STACK}.yml`;
+const posix = (p) => p.replaceAll('\\', '/');
+const REAL_DATE = execFileSync('sh', ['-c', 'command -v date'], { encoding: 'utf8' }).trim();
+
+// one real pair for the file: the scripts encrypt and open with the real openssl
+const PAIR = backupPair(STACK);
+const OTHER = backupPair('munni-nas-other');
+
+// docker as the scripts see it: a postgres service that lists its databases, dumps and counts them, a throwaway
+// server that counts what was restored into it, and a vault that hands its data out as an archive
+const FAKE_DOCKER = `#!/bin/sh
+printf '%s\\n' "$*" >> "$FAKE_LOG"
+D="$FAKE_DIR"
+db=""; prev=""
+for a in "$@"; do [ "$prev" = "-d" ] && db="$a"; prev="$a"; done
+case "$*" in
+  *"select datname from pg_database"*) cat "$D/databases" ;;
+  *pg_dumpall*) echo "CREATE ROLE munni;" ;;
+  *query_to_xml*)
+    f="$D/live.$db.counts"
+    case "$*" in "exec munni-"*) [ -f "$D/drill.$db.counts" ] && f="$D/drill.$db.counts" ;; esac
+    # a database restored beside the live one holds what its dump held
+    [ -f "$f" ] || f="$D/drill.\${db%%__*}.counts"
+    [ -f "$f" ] || f="$D/live.\${db%%__*}.counts"
+    cat "$f" ;;
+  *" pg_dump "*)
+    printf 'PGDMP of %s\\n' "$db"
+    [ -f "$D/live.$db.counts.next" ] && mv "$D/live.$db.counts.next" "$D/live.$db.counts"
+    [ "$db" = "$FAKE_DUMP_FAILS" ] && exit 1 ;;
+  *" pg_restore "*) cat > /dev/null; [ -n "$FAKE_RESTORE_FAILS" ] && exit 1 ;;
+  *" ps -q "*|*" ps -a -q "*) echo c-1 ;;
+  inspect*) echo postgres:18.6-alpine ;;
+  *"tar -czf - -C /data"*) cat "$D/vault.tar.gz" ;;
+  *"config --services") cat "$D/services" ;;
+  *"alter database"*) if [ -n "$FAKE_RENAME_FAILS" ]; then case "$*" in *"$FAKE_RENAME_FAILS"*) exit 1 ;; esac; fi ;;
+  *"select 1") echo 1 ;;
+  run*--volumes-from*) cat > "$D/vault-swapped.tar.gz" ;;
+esac
+exit 0
+`;
+
+function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'munni-backup-'));
+  const dir = join(root, STACK);
+  const bin = join(root, 'bin');
+  const live = join(root, 'munni-nas');
+  const target = join(root, 'share', 'munni');
+  const fake = join(root, 'fake');
+  for (const d of [dir, bin, live, target, fake]) mkdirSync(d, { recursive: true });
+  copyFileSync(BACKUP, join(dir, 'backup.sh'));
+  copyFileSync(RESTORE, join(dir, 'restore.sh'));
+  writeFileSync(join(dir, COMPOSE), `services:\n  postgres-prod:\n    image: postgres:18.6-alpine\n  api-prod:\n    image: api\n${vault ? '  vaultwarden:\n    image: vaultwarden/server:1.38.0\n' : ''}`);
+  writeFileSync(join(dir, '.env'), `POSTGRES_PASSWORD=pw\nBACKUP_CERT=${cert}\n${keep ? `BACKUP_KEEP=${keep}\n` : ''}`);
+  writeFileSync(join(bin, 'docker'), FAKE_DOCKER);
+  writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nexit 0\n');
+  for (const f of ['docker', 'sleep']) chmodSync(join(bin, f), 0o755);
+  writeFileSync(join(fake, 'databases'), 'logto\nmunni\n');
+  writeFileSync(join(fake, 'live.munni.counts'), 'public.accounts 3\npublic."Odd Name" 2\npublic.payments 5000\n');
+  writeFileSync(join(fake, 'live.logto.counts'), 'public.users 2\n');
+  writeFileSync(join(fake, 'services'), `postgres-prod\napi-prod\n${vault ? 'vaultwarden\n' : ''}`);
+  if (vault) {
+    const data = join(root, 'vaultdata');
+    mkdirSync(data);
+    writeFileSync(join(data, 'db_20261226_030000.sqlite3'), 'made-up vault database');
+    writeFileSync(join(data, 'rsa_key.pem'), 'made-up key file');
+    execFileSync('tar', ['-czf', '../fake/vault.tar.gz', '.'], { cwd: data, env: { ...process.env, TAR_OPTIONS: '--force-local' } });
+  }
+  const log = join(root, 'docker.log');
+  writeFileSync(log, '');
+  const env = (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_DIR: posix(fake), FAKE_DUMP_FAILS: '', FAKE_RESTORE_FAILS: '', FAKE_RENAME_FAILS: '', MUNNI_BACKUP_DIR: posix(target), MUNNI_LIVE_DIR: posix(live), TAR_OPTIONS: '--force-local', ...extra });
+  const run = (script, args, extra) => {
+    try { execFileSync('sh', [script, ...args], { cwd: dir, env: env(extra), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); return 0; } catch (e) { return e.status; }
+  };
+  const nights = () => (existsSync(join(target, STACK)) ? readdirSync(join(target, STACK)).sort() : []);
+  return {
+    root, dir, live, target, fake,
+    backup: (extra) => run('./backup.sh', [COMPOSE], extra),
+    status: () => parseBackupStatus(readFileSync(join(live, `backup-status_${STACK}.txt`), 'utf8')),
+    nights,
+    night: (name) => join(target, STACK, name),
+    restore: ({ id = 'r1', night = 'latest', database = 'all', mode = 'check', key = PAIR.key } = {}, extra) => {
+      const request = join(root, `request-${id}`);
+      mkdirSync(request, { recursive: true });
+      writeFileSync(join(request, 'request.conf'), restoreRequest({ id: `${id}00000`.slice(0, 6), night, database, mode }));
+      writeFileSync(join(request, 'key.pem'), key);
+      return run('./restore.sh', [COMPOSE, posix(request)], extra);
+    },
+    restored: () => parseRestoreStatus(readFileSync(join(live, `restore-status_${STACK}.txt`), 'utf8')),
+    calls: () => readFileSync(log, 'utf8').split('\n').filter(Boolean),
+    clear: () => writeFileSync(log, ''),
+    open: (night, name) => {
+      const out = join(root, `opened-${name}`);
+      const key = join(root, 'key.pem');
+      writeFileSync(key, PAIR.key);
+      execFileSync('openssl', ['cms', '-decrypt', '-binary', '-inform', 'DER', '-inkey', key, '-in', join(target, STACK, night, `${name}.cms`), '-out', out], { stdio: 'ignore' });
+      return readFileSync(out, 'utf8');
+    },
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+const said = (status, pattern) => status.lines.some((l) => pattern.test(l));
+
+test('backup.sh: every database is dumped, restored into a throwaway server without a network and counted against the live counts; the night holds encrypted files only, a manifest and nothing readable; the status carries the verdict and a file the key opens', () => {
+  const n = nas({ vault: true });
+  assert.equal(n.backup(), 0);
+  const s = n.status();
+  assert.equal(s.result.verdict, 'ok');
+  assert.equal(s.result.stack, STACK);
+  assert.match(s.result.night, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(n.nights(), [s.result.night]);
+  assert.ok(said(s, /postgres-prod\/munni: RESTORED and counted, 3 tables, every count equal to the live one/));
+  assert.ok(said(s, /postgres-prod\/logto: RESTORED and counted, 1 tables/));
+  assert.ok(said(s, /vault: data written .* the database as its own online copy/));
+  assert.ok(said(s, new RegExp(`BACKUP VERIFIED: ${STACK}/${s.result.night}`)));
+  const files = readdirSync(n.night(s.result.night)).sort();
+  assert.deepEqual(files, ['MANIFEST.txt', 'canary.txt.cms', 'postgres-prod.logto.counts.txt.cms', 'postgres-prod.logto.dump.cms', 'postgres-prod.munni.counts.txt.cms', 'postgres-prod.munni.dump.cms', 'postgres-prod.roles.sql.cms', 'vault.tar.gz.cms']);
+  assert.equal(s.result.files, 7);
+  for (const f of files.filter((x) => x.endsWith('.cms'))) assert.ok(!readFileSync(join(n.night(s.result.night), f)).includes('PGDMP'), `${f} is not readable as it lies there`);
+  assert.equal(n.open(s.result.night, 'postgres-prod.munni.dump'), 'PGDMP of munni\n', 'the key opens the dump as it was written');
+  assert.match(readFileSync(join(n.night(s.result.night), 'MANIFEST.txt'), 'utf8'), new RegExp(`^munni backup ${STACK} `));
+  assert.equal(canaryOpens(s.canary, PAIR.key), true, 'the key of the pair opens the file in the status');
+  assert.equal(canaryOpens(s.canary, OTHER.key), false, 'another key does not');
+  const calls = n.calls();
+  assert.ok(calls.some((c) => /^run -d --name munni-backup-drill-.* --network none /.test(c)), 'the throwaway server has no network');
+  assert.ok(calls.some((c) => /^rm -f -v munni-backup-drill-/.test(c)), 'and is removed with its volume');
+  assert.ok(!calls.some((c) => / (stop|restart|down|up) /.test(` ${c} `)), 'the live services are only read');
+  assert.ok(!existsSync(join(n.dir, '.backup-work')), 'nothing readable stays behind');
+  n.cleanup();
+});
+
+test('backup.sh: a table written to while the dump ran may hold any count between the one before and the one after; a count outside that, a failed dump or a failed restore leaves the backup folder as it was and removes no older night', () => {
+  const moved = nas();
+  writeFileSync(join(moved.fake, 'live.munni.counts.next'), 'public.accounts 3\npublic."Odd Name" 2\npublic.payments 5004\n');
+  writeFileSync(join(moved.fake, 'drill.munni.counts'), 'public.accounts 3\npublic."Odd Name" 2\npublic.payments 5002\n');
+  assert.equal(moved.backup(), 0);
+  assert.ok(said(moved.status(), /munni: RESTORED and counted, 3 tables; 1 were written to while the dump ran/));
+  moved.cleanup();
+
+  for (const [why, setup, extra, line] of [
+    ['a count the live database never had', (n) => writeFileSync(join(n.fake, 'drill.munni.counts'), 'public.accounts 3\npublic."Odd Name" 2\npublic.payments 4999\n'), {}, /munni: RESTORED BUT 1 TABLE\(S\) HOLD ANOTHER NUMBER OF ROWS/],
+    ['a table that did not come back', (n) => writeFileSync(join(n.fake, 'drill.munni.counts'), 'public.accounts 3\npublic.payments 5000\n'), {}, /munni: RESTORED BUT TABLES ARE MISSING \(2 of 3\)/],
+    ['a dump that failed', () => {}, { FAKE_DUMP_FAILS: 'logto' }, /logto: THE DUMP FAILED/],
+    ['a restore that failed', () => {}, { FAKE_RESTORE_FAILS: '1' }, /munni: THE RESTORE FAILED/],
+  ]) {
+    const n = nas({ keep: '1' });
+    const old = n.night('2026-01-01');
+    mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, 'MANIFEST.txt'), `munni backup ${STACK} 2026-01-01 03:00:00\n`);
+    setup(n);
+    assert.equal(n.backup(extra), 1, why);
+    const s = n.status();
+    assert.equal(s.result.verdict, 'failed', why);
+    assert.equal(s.canary, null, why);
+    assert.ok(said(s, line), `${why}: ${s.lines.join(' | ')}`);
+    assert.ok(said(s, /BACKUP NOT VERIFIED: nothing was added to the backup folder and no older night was removed/), why);
+    assert.deepEqual(n.nights(), ['2026-01-01'], `${why}: no new night, and the old one stays although only one day is kept`);
+    n.cleanup();
+  }
+});
+
+test('backup.sh: after a verified night the last days stay and older nights of this stack go — never a folder or file it did not make; a second run on one day gets the time in its name and counts as that day', () => {
+  const n = nas({ keep: '3' });
+  const mine = ['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-03_120000', '2026-01-04'];
+  for (const name of mine) {
+    mkdirSync(n.night(name), { recursive: true });
+    writeFileSync(join(n.night(name), 'MANIFEST.txt'), `munni backup ${STACK} ${name.slice(0, 10)} 03:00:00\n`);
+  }
+  // a folder with a night's name that this script did not make, the dumps of an older scheme, another stack's nights
+  mkdirSync(n.night('2025-12-31'), { recursive: true });
+  writeFileSync(join(n.night('2025-12-31'), 'notes.txt'), 'somebody else\'s');
+  writeFileSync(join(n.target, 'munni-2026-09-01.sql'), 'an older dump');
+  writeFileSync(join(n.target, STACK, 'munni-2026-09-02.sql'), 'an older dump');
+  mkdirSync(join(n.target, 'munni-nas-dev', '2026-01-01'), { recursive: true });
+  assert.equal(n.backup(), 0);
+  const today = n.status().result.night;
+  assert.deepEqual(n.nights(), ['2025-12-31', '2026-01-03', '2026-01-03_120000', '2026-01-04', today, 'munni-2026-09-02.sql'].sort(), 'three days: today and the two before it, both nights of one day');
+  assert.ok(said(n.status(), /2 older night\(s\) removed; the last 3 days are kept/));
+  assert.ok(existsSync(join(n.target, 'munni-2026-09-01.sql')) && existsSync(join(n.target, 'munni-nas-dev', '2026-01-01')));
+  assert.equal(n.backup(), 0);
+  const second = n.status().result.night;
+  assert.match(second, new RegExp(`^${today}_\\d{6}$`));
+  assert.ok(n.nights().includes(today) && n.nights().includes(second) && n.nights().includes('2026-01-03'), 'two nights of today are one day');
+  n.cleanup();
+});
+
+test('backup.sh: without a certificate, with one that is none, or without the shared folder it writes nothing and says why', () => {
+  const none = nas({ cert: '' });
+  assert.equal(none.backup(), 1);
+  assert.ok(said(none.status(), /no backup certificate yet \(its Bootstrap mints it\): nothing written/));
+  assert.deepEqual(none.nights(), []);
+  assert.ok(!none.calls().some((c) => c.includes('pg_dump')), 'nothing is dumped that could not be encrypted');
+  none.cleanup();
+  const broken = nas({ cert: 'bm90IGEgY2VydGlmaWNhdGU=' });
+  assert.equal(broken.backup(), 1);
+  assert.ok(said(broken.status(), /the backup certificate cannot be read: nothing written/));
+  broken.cleanup();
+  const lost = nas();
+  writeFileSync(join(lost.dir, '.env'), `BACKUP_CERT=${PAIR.cert}\nBACKUP_ROOT=/no-such-share-of-munni/munni\n`);
+  assert.equal(lost.backup({ MUNNI_BACKUP_DIR: '' }), 1);
+  assert.ok(said(lost.status(), /the shared folder no-such-share-of-munni was not found on this volume: nothing written/), 'it never makes a folder at the volume\'s root');
+  lost.cleanup();
+});
+
+test('restore.sh check: the night is opened with the key, restored into a throwaway server and counted against the counts kept with it — nothing live is touched; a wrong key, a changed file and a night that is not there are named', () => {
+  const n = nas({ vault: true });
+  assert.equal(n.backup(), 0);
+  const night = n.status().result.night;
+  n.clear();
+  assert.equal(n.restore({ id: 'chk001' }), 0);
+  const r = n.restored();
+  assert.deepEqual({ verdict: r.result.verdict, id: r.result.id, mode: r.result.mode }, { verdict: 'ok', id: 'chk001', mode: 'check' });
+  assert.ok(said(r, /postgres-prod\/munni: CAN BE RESTORED, 3 tables, every count as it was when the night was made/));
+  assert.ok(said(r, /vault: CAN BE READ, \d+ entries with its database/));
+  assert.ok(said(r, new RegExp(`RESTORE DONE \\(check\\): night ${night}`)));
+  const calls = n.calls();
+  assert.ok(calls.some((c) => /^run -d --name munni-restore-drill-.* --network none /.test(c)));
+  assert.ok(!calls.some((c) => /alter database|drop database|create database "?munni__| stop | up -d/.test(c)), 'the live server is not written to');
+  assert.ok(!existsSync(join(n.dir, '.restore-work')), 'what was opened does not stay behind');
+
+  assert.equal(n.restore({ id: 'key001', key: OTHER.key }), 1);
+  assert.ok(said(n.restored(), /munni: its file CANNOT BE OPENED WITH THIS KEY/));
+  writeFileSync(join(n.night(night), 'postgres-prod.logto.dump.cms'), 'changed on the disk');
+  assert.equal(n.restore({ id: 'chg001' }), 1);
+  assert.ok(said(n.restored(), /logto: its file IS NOT THE FILE THAT WAS WRITTEN/));
+  assert.equal(n.restore({ id: 'one001', database: 'munni' }), 0, 'one database of the night, the changed file left alone');
+  assert.equal(n.restore({ id: 'non001', night: '2020-01-01' }), 1);
+  assert.ok(said(n.restored(), /the night 2020-01-01 is not in the backup folder: nothing done/));
+  assert.equal(n.restore({ id: 'cnt001', database: 'munni' }, undefined), 0);
+  writeFileSync(join(n.fake, 'drill.munni.counts'), 'public.accounts 3\npublic."Odd Name" 2\npublic.payments 12\n');
+  assert.equal(n.restore({ id: 'cnt002', database: 'munni' }), 1);
+  assert.ok(said(n.restored(), /munni: RESTORED BUT ITS COUNTS ARE NOT THOSE KEPT WITH THE NIGHT/));
+  n.cleanup();
+});
+
+test('restore.sh swap: each dump is restored and counted BESIDE the live database first; then the other services stop, the live database is renamed aside and the restored one takes its name, the vault\'s data likewise, and the services start — nothing is dropped', () => {
+  const n = nas({ vault: true });
+  assert.equal(n.backup(), 0);
+  n.clear();
+  assert.equal(n.restore({ id: 'swp001', mode: 'swap' }), 0);
+  const r = n.restored();
+  assert.ok(said(r, /munni: restored beside the live database and counted, 3 tables/));
+  assert.ok(said(r, /munni: SWAPPED; the database from before is kept as munni__before_swp001/));
+  assert.ok(said(r, /vault: SWAPPED; what it held before is kept in before-swp001/));
+  assert.ok(said(r, /the services were started again/));
+  const calls = n.calls();
+  const at = (pattern) => calls.findIndex((c) => pattern.test(c));
+  const order = [
+    at(/create database "munni__restored_swp001"/),
+    at(/pg_restore -U munni -d munni__restored_swp001/),
+    at(/ stop api-prod vaultwarden$/),
+    at(/alter database "munni" rename to "munni__before_swp001"/),
+    at(/alter database "munni__restored_swp001" rename to "munni"/),
+    at(/^run --rm -i --network none --volumes-from c-1 /),
+    at(/ up -d$/),
+  ];
+  assert.ok(order.every((i) => i >= 0), `every step ran: ${order}`);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'in this order');
+  assert.ok(!calls.some((c) => / stop .*postgres-prod/.test(c)), 'the database server keeps running');
+  assert.ok(!calls.some((c) => /drop database/.test(c)), 'nothing is dropped');
+  assert.ok(readFileSync(join(n.fake, 'vault-swapped.tar.gz')).length > 0, 'the night\'s archive went into the vault\'s data');
+  n.cleanup();
+});
+
+test('restore.sh swap: a dump that does not restore or count leaves every live database as it was and removes only what this request made; a database that cannot be set aside puts the ones before it back, so the stack never runs on a mix of nights', () => {
+  const bad = nas();
+  assert.equal(bad.backup(), 0);
+  bad.clear();
+  assert.equal(bad.restore({ id: 'bad001', mode: 'swap' }, { FAKE_RESTORE_FAILS: '1' }), 1);
+  assert.ok(said(bad.restored(), /THE RESTORE FAILED; the live database is untouched/));
+  assert.ok(said(bad.restored(), /nothing was swapped: every live database is as it was/));
+  const calls = bad.calls();
+  assert.ok(!calls.some((c) => /alter database| stop /.test(c)));
+  assert.deepEqual(calls.filter((c) => /drop database/.test(c)).map((c) => /drop database if exists "([^"]+)"/.exec(c)[1]), ['logto__restored_bad001'], 'only the copy this request made');
+  bad.cleanup();
+
+  const mix = nas();
+  assert.equal(mix.backup(), 0);
+  mix.clear();
+  // logto swaps first; munni cannot be set aside
+  assert.equal(mix.restore({ id: 'mix001', mode: 'swap' }, { FAKE_RENAME_FAILS: '"munni" rename to "munni__before_' }), 1);
+  const r = mix.restored();
+  assert.ok(said(r, /logto: SWAPPED/));
+  assert.ok(said(r, /munni: THE LIVE DATABASE COULD NOT BE SET ASIDE; it is as it was/));
+  assert.ok(said(r, /logto: put back as it was/));
+  assert.equal(r.result.verdict, 'failed');
+  const back = mix.calls();
+  assert.ok(back.some((c) => /alter database "logto" rename to "logto__restored_mix001"/.test(c)) && back.some((c) => /alter database "logto__before_mix001" rename to "logto"/.test(c)));
+  assert.ok(back.some((c) => / up -d$/.test(c)), 'the services start again on what they had');
+  mix.cleanup();
+});
+
+// ---- the poller: when a backup is due, and how a restore request is answered
+
+const FAKE_DATE = `#!/bin/sh
+case "$1" in
+  +%H) [ -n "$FAKE_HOUR" ] && { echo "$FAKE_HOUR"; exit 0; } ;;
+  +%Y-%m-%d) [ -n "$FAKE_DAY" ] && { echo "$FAKE_DAY"; exit 0; } ;;
+  +%s) [ -n "$FAKE_NOW" ] && { echo "$FAKE_NOW"; exit 0; } ;;
+esac
+exec "$FAKE_REAL_DATE" "$@"
+`;
+const FAKE_BACKUP = '#!/bin/sh\ncd "$(dirname "$0")"\nprintf "backup %s %s\\n" "$(basename "$(pwd)")" "$*" >> "$FAKE_LOG"\n[ -f .fails ] && exit 1\nexit 0\n';
+const FAKE_RESTORE = '#!/bin/sh\ncd "$(dirname "$0")"\nprintf "restore %s %s key=%s conf=%s\\n" "$(basename "$(pwd)")" "$1" "$(cat "$2/key.pem")" "$(tr "\\n" " " < "$2/request.conf")" >> "$FAKE_LOG"\nexit 0\n';
+
+function poller(stacks = ['munni-nas-dev', 'munni-nas-prod']) {
+  const root = mkdtempSync(join(tmpdir(), 'munni-poller-'));
+  const live = join(root, 'munni-nas');
+  const published = join(live, 'published');
+  const bin = join(root, 'bin');
+  mkdirSync(published, { recursive: true });
+  mkdirSync(bin);
+  copyFileSync(APPLY, join(live, 'apply.sh'));
+  writeFileSync(join(bin, 'docker'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(join(bin, 'flock'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(join(bin, 'date'), FAKE_DATE);
+  for (const f of ['docker', 'sleep', 'flock', 'date']) chmodSync(join(bin, f), 0o755);
+  const log = join(root, 'calls.log');
+  writeFileSync(log, '');
+  for (const s of stacks) {
+    mkdirSync(join(root, s));
+    writeFileSync(join(root, s, `docker-compose.${s}.yml`), 'services: {}\n');
+    writeFileSync(join(root, s, '.env'), 'BACKUP_CERT=abc\n');
+    writeFileSync(join(root, s, 'backup.sh'), FAKE_BACKUP);
+    writeFileSync(join(root, s, 'restore.sh'), FAKE_RESTORE);
+  }
+  const clock = { FAKE_DAY: '2026-12-26', FAKE_HOUR: '03', FAKE_NOW: '1798254000' };
+  return {
+    root, live, published, clock,
+    dir: (s) => join(root, s),
+    cycle: () => {
+      const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_REAL_DATE: REAL_DATE, MUNNI_LIVE_DIR: posix(live), MUNNI_PUBLISHED_DIR: posix(published), TAR_OPTIONS: '--force-local', ...clock };
+      const before = readFileSync(log, 'utf8').split('\n').filter(Boolean).length;
+      let rc = 0;
+      try { execFileSync('sh', ['./apply.sh'], { cwd: live, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); } catch (e) { rc = e.status; }
+      return { rc, ran: readFileSync(log, 'utf8').split('\n').filter(Boolean).slice(before) };
+    },
+    publish: (name, content) => writeFileSync(join(published, name), content),
+    cleanup: () => rmSync(root, { recursive: true, force: true }),
+  };
+}
+
+test('apply.sh: from the hour its env file names each stack is backed up once a night, one stack a cycle; before that hour, without a certificate or without the script nothing runs', () => {
+  const p = poller(['munni-nas-dev', 'munni-nas-prod', 'munni-nas-shared']);
+  writeFileSync(join(p.dir('munni-nas-shared'), '.env'), 'BACKUP_CERT=\n');
+  p.clock.FAKE_HOUR = '02';
+  assert.deepEqual(p.cycle().ran, [], 'before three nothing is due');
+  p.clock.FAKE_HOUR = '03';
+  assert.deepEqual(p.cycle().ran, ['backup munni-nas-dev docker-compose.munni-nas-dev.yml']);
+  assert.deepEqual(p.cycle().ran, ['backup munni-nas-prod docker-compose.munni-nas-prod.yml']);
+  assert.deepEqual(p.cycle().ran, [], 'the stack without a certificate is left alone, the others are done for today');
+  p.clock.FAKE_HOUR = '23';
+  assert.deepEqual(p.cycle().ran, []);
+  p.clock.FAKE_DAY = '2026-12-27';
+  p.clock.FAKE_HOUR = '00';
+  assert.deepEqual(p.cycle().ran, [], 'a new day waits for its hour');
+  writeFileSync(join(p.dir('munni-nas-prod'), '.env'), 'BACKUP_CERT=abc\nBACKUP_HOUR=0\n');
+  assert.deepEqual(p.cycle().ran, ['backup munni-nas-prod docker-compose.munni-nas-prod.yml'], 'the hour is each stack\'s own');
+  p.cleanup();
+});
+
+test('apply.sh: a night that was not verified is tried again an hour later, three times in all, and fails the cycle; a BACKUP_<STACK> stamp runs one at once, whatever the hour, once', () => {
+  const p = poller(['munni-nas-prod']);
+  writeFileSync(join(p.dir('munni-nas-prod'), '.fails'), '');
+  const first = p.cycle();
+  assert.deepEqual([first.rc, first.ran.length], [1, 1]);
+  assert.deepEqual(p.cycle().ran, [], 'not again within the hour');
+  p.clock.FAKE_NOW = String(Number(p.clock.FAKE_NOW) + 3600);
+  assert.equal(p.cycle().ran.length, 1);
+  p.clock.FAKE_NOW = String(Number(p.clock.FAKE_NOW) + 3600);
+  assert.equal(p.cycle().ran.length, 1);
+  p.clock.FAKE_NOW = String(Number(p.clock.FAKE_NOW) + 3600);
+  assert.deepEqual(p.cycle().ran, [], 'three tries a day');
+  rmSync(join(p.dir('munni-nas-prod'), '.fails'));
+  p.publish('BACKUP_NAS_PROD', '20261226120000.77\n');
+  const asked = p.cycle();
+  assert.deepEqual([asked.rc, asked.ran], [0, ['backup munni-nas-prod docker-compose.munni-nas-prod.yml']]);
+  assert.equal(readFileSync(join(p.live, '.backup-asked_munni-nas-prod'), 'utf8').trim(), '20261226120000.77', 'what CI waits for');
+  assert.deepEqual(p.cycle().ran, [], 'the same stamp is answered once');
+  p.cleanup();
+
+  const early = poller(['munni-nas-prod']);
+  early.clock.FAKE_HOUR = '01';
+  early.publish('BACKUP_NAS_PROD', 'now.1\n');
+  assert.equal(early.cycle().ran.length, 1, 'asked for before the hour of the night');
+  early.cleanup();
+});
+
+test('apply.sh: a cycle that deploys leaves backups to the next one', () => {
+  const p = poller(['munni-nas-prod']);
+  const stage = join(p.root, 'stage');
+  mkdirSync(stage);
+  writeFileSync(join(stage, 'update.sh'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(join(stage, 'docker-compose.munni-nas-prod.yml'), 'services: {}\n');
+  execFileSync('tar', ['-czf', '../munni-nas/published/munni-nas-prod.tgz', '.'], { cwd: stage, env: { ...process.env, TAR_OPTIONS: '--force-local' } });
+  p.publish('VERSION_NAS_PROD', 'abc.1\n');
+  assert.deepEqual(p.cycle().ran, [], 'the deploy had the cycle');
+  assert.equal(readFileSync(join(p.live, '.applied_munni-nas-prod'), 'utf8').trim(), 'abc.1');
+  assert.equal(p.cycle().ran.length, 1, 'the backup follows in the next one');
+  p.cleanup();
+});
+
+test('apply.sh: a restore request is taken out of the shared folder with its key before anything runs, handed to the stack\'s restore.sh once, and noted as answered; a request without its key does nothing', () => {
+  const p = poller(['munni-nas-prod']);
+  p.publish('restore-munni-nas-prod.key', 'KEY-PEM');
+  p.publish('RESTORE_NAS_PROD', restoreRequest({ id: '20261226120000', night: '2026-12-25', database: 'munni', mode: 'check' }));
+  const c = p.cycle();
+  assert.equal(c.ran.length, 1, 'the restore has the cycle: no backup beside it');
+  assert.match(c.ran[0], /^restore munni-nas-prod docker-compose\.munni-nas-prod\.yml key=KEY-PEM conf=ID=20261226120000 NIGHT=2026-12-25 DATABASE=munni MODE=check $/);
+  assert.ok(!existsSync(join(p.published, 'restore-munni-nas-prod.key')) && !existsSync(join(p.published, 'RESTORE_NAS_PROD')), 'neither the key nor the request stays in the shared folder');
+  assert.ok(!existsSync(join(p.dir('munni-nas-prod'), '.restore-request')), 'nor on the NAS once it ran');
+  assert.equal(readFileSync(join(p.live, '.restore-done_munni-nas-prod'), 'utf8').trim(), '20261226120000', 'what CI waits for');
+  assert.deepEqual(p.cycle().ran, ['backup munni-nas-prod docker-compose.munni-nas-prod.yml'], 'the night\'s backup follows');
+
+  p.publish('RESTORE_NAS_PROD', restoreRequest({ id: '20261226130000' }));
+  const keyless = p.cycle();
+  assert.deepEqual(keyless.ran, []);
+  assert.match(readFileSync(join(p.live, 'restore-status_munni-nas-prod.txt'), 'utf8'), /^RESULT failed \d+ munni-nas-prod 20261226130000 -$/m);
+  assert.equal(readFileSync(join(p.live, '.restore-done_munni-nas-prod'), 'utf8').trim(), '20261226130000');
+  p.cleanup();
+});

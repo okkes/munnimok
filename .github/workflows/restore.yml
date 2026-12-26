@@ -1,0 +1,94 @@
+# Reads one night of a stack's backup back ON THE NAS (deploy/nas/restore.sh, run by the poller). By hand only.
+#   check: the night is opened, restored into a throwaway database server and counted. Nothing live is touched.
+#   swap:  the same, beside the live databases; then the stack runs on the night and what it held before is KEPT
+#          beside it (<database>__before_<id>, before-<id> in the vault). Nothing is ever deleted.
+# The key that opens the nights travels with the request and leaves the shared folder before anything runs.
+name: Restore a backup
+run-name: Restore ${{ inputs.stack }} (${{ inputs.mode }}, ${{ inputs.night }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      stack:
+        description: 'The stack (munni-nas-shared, munni-nas-<env>)'
+        type: string
+        required: true
+      mode:
+        description: 'check = prove the night restores, nothing live touched · swap = the stack runs on the night'
+        type: choice
+        options: [check, swap]
+        default: check
+      night:
+        description: 'latest, or a night''s folder name (2026-12-26)'
+        type: string
+        default: latest
+      database:
+        description: 'all, vault, one database (munni) or service/database'
+        type: string
+        default: all
+      confirm:
+        description: 'For a swap: the stack''s name once more'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  stacks:
+    if: ${{ vars.MUNNI_INITIALIZED == 'true' }}
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.m.outputs.include }}
+      count: ${{ steps.m.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: The platform config from GitHub (#416)
+        run: node infra/ci/materialize.mjs
+        env:
+          MUNNI_PLATFORM_NAS: ${{ vars.MUNNI_PLATFORM_NAS }}
+          MUNNI_PLATFORM_LCL: ${{ vars.MUNNI_PLATFORM_LCL }}
+      - name: Which stack
+        id: m
+        run: node infra/ci/matrix.mjs --platform nas --stack "$STACK_INPUT"
+        env:
+          STACK_INPUT: ${{ inputs.stack }}
+
+  restore:
+    needs: stacks
+    if: ${{ needs.stacks.outputs.count == '1' }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.stacks.outputs.include) }}
+    concurrency:
+      # never beside a deploy of the same stack
+      group: deploy-${{ matrix.stack }}
+      cancel-in-progress: false
+    environment: ${{ matrix.environment }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: The platform config from GitHub (#416)
+        run: node infra/ci/materialize.mjs
+        env:
+          MUNNI_PLATFORM_NAS: ${{ vars.MUNNI_PLATFORM_NAS }}
+          MUNNI_PLATFORM_LCL: ${{ vars.MUNNI_PLATFORM_LCL }}
+      - name: Send the request and read what the NAS did
+        run: node infra/ci/backup.mjs restore --stack "$STACK" --mode "$MODE" --night "$NIGHT" --database "$DATABASE" --confirm "$CONFIRM"
+        env:
+          STACK: ${{ matrix.stack }}
+          MODE: ${{ inputs.mode }}
+          NIGHT: ${{ inputs.night }}
+          DATABASE: ${{ inputs.database }}
+          CONFIRM: ${{ inputs.confirm }}
+          SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
+          SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
+          SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
+          SYNOLOGY_PATH: ${{ secrets.SYNOLOGY_PATH }}
+          BACKUP_KEY: ${{ secrets.BACKUP_KEY }}

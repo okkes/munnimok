@@ -1,0 +1,151 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { scratchPlatforms, fakeGh, PLATFORMS } from './fixture.mjs';
+
+const fx = scratchPlatforms();
+const gh = fakeGh();
+const { MANIFEST, BACKUP_PAIR, backupPair, backupKeyItem, generateValue, ensureSecrets, entriesFor } = await import('../modules/secrets.mjs');
+const { renderStack, templatePlaceholders } = await import('../modules/render.mjs');
+const { loadStack, BACKUP_DEFAULTS } = await import('../modules/stack.mjs');
+const { stampKey, parseBackupStatus, parseRestoreStatus, backupProblems, restoreRequest, requestId } = await import('../modules/backup.mjs');
+test.after(() => { gh.cleanup(); fx.cleanup(); });
+
+const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+const envOf = (name) => { renderStack(loadStack(name)); return fx.readRendered(name, `.env.${name}`); };
+
+test('the backup pair: a private key and its certificate as one line, minted together for every nas stack and for no local one; one missing or one rotated re-mints both, and nothing else is touched', () => {
+  const calls = [];
+  const fake = (stack) => { calls.push(stack); return { key: `KEY ${calls.length}`, cert: `CERT${calls.length}` }; };
+  assert.deepEqual(MANIFEST.secrets.filter((s) => BACKUP_PAIR.includes(s.name)).map((s) => [s.name, s.owner, s.scope, s.platforms.join()]), [['BACKUP_KEY', 'generated', 'stack', 'nas'], ['BACKUP_CERT', 'generated', 'stack', 'nas']]);
+  assert.throws(() => generateValue('BACKUP_KEY'), /pair/);
+  assert.ok(!entriesFor(loadStack('munni-lcl-dev')).some((e) => BACKUP_PAIR.includes(e.name)), 'a computer\'s own stacks are not backed up');
+
+  const prod = loadStack('munni-nas-prod');
+  const first = ensureSecrets(prod, { mintBackupPair: fake });
+  assert.ok(BACKUP_PAIR.every((n) => first.minted.includes(n)));
+  assert.deepEqual([first.values.BACKUP_KEY, first.values.BACKUP_CERT], ['KEY 1', 'CERT1'], 'both come back, so the same run files the key in the vault');
+  assert.deepEqual([gh.secrets('nas-prod').BACKUP_KEY, gh.secrets('nas-prod').BACKUP_CERT], ['KEY 1', 'CERT1']);
+  assert.deepEqual(calls, ['munni-nas-prod']);
+  assert.deepEqual(ensureSecrets(prod, { mintBackupPair: fake }).minted, [], 'a pair that is there stays');
+  const rotated = ensureSecrets(prod, { rotate: ['BACKUP_CERT'], mintBackupPair: fake });
+  assert.deepEqual(rotated.minted, ['BACKUP_KEY', 'BACKUP_CERT'], 'never one without the other');
+  assert.deepEqual([gh.secrets('nas-prod').BACKUP_KEY, gh.secrets('nas-prod').BACKUP_CERT], ['KEY 2', 'CERT2']);
+
+  const shared = ensureSecrets(loadStack('munni-nas-shared'), { mintBackupPair: fake });
+  assert.ok(shared.minted.includes('BACKUP_KEY'), 'the shared stack (the vault, GlitchTip) has a pair of its own');
+  assert.equal(gh.secrets('nas-shared').BACKUP_KEY, 'KEY 3');
+  assert.equal(gh.secrets('nas-prod').BACKUP_KEY, 'KEY 2', 'one stack\'s pair is not another\'s');
+  const local = ensureSecrets(loadStack('munni-lcl-dev'), { mintBackupPair: fake });
+  assert.ok(!local.minted.some((n) => BACKUP_PAIR.includes(n)));
+  assert.equal(calls.length, 3);
+});
+
+test('backupPair: openssl makes the key and a certificate that never needs renewing; the certificate travels as one line of base64 with nothing around it', () => {
+  const ran = [];
+  const pair = backupPair('munni-nas-prod', (cmd, args) => {
+    ran.push([cmd, ...args]);
+    const out = (flag) => args[args.indexOf(flag) + 1];
+    // what openssl would write, in its shapes
+    writeFileSync(out('-keyout'), '-----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\n');
+    writeFileSync(out('-out'), '-----BEGIN CERTIFICATE-----\nMIIB\nCCCC\n-----END CERTIFICATE-----\n');
+  });
+  assert.equal(pair.cert, 'MIIBCCCC');
+  assert.match(pair.key, /^-----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----\n$/);
+  assert.deepEqual(ran[0].slice(0, 9), ['openssl', 'req', '-x509', '-newkey', 'rsa:3072', '-nodes', '-days', '36500', '-subj']);
+  assert.equal(ran[0][9], '/CN=munni backup munni-nas-prod');
+  const note = backupKeyItem('munni-nas-prod', pair.key);
+  assert.deepEqual([note.name, note.kind], ['Backup key (munni-nas-prod)', 'note']);
+  assert.ok(note.notes.includes(pair.key) && note.notes.includes('openssl cms -decrypt'), 'the note says how the key opens a file, and holds it');
+});
+
+test('the env template of a nas stack names the certificate, the folder, the hour and the days the backup script reads; the platform config can move them; a computer\'s own stack has none', () => {
+  for (const name of ['munni-nas-prod', 'munni-nas-shared']) {
+    const env = envOf(name);
+    assert.match(env, /^BACKUP_CERT=\$\{BACKUP_CERT\}$/m, `${name}: CI fills the certificate in`);
+    assert.match(env, /^BACKUP_ROOT=\/backups\/munni$/m);
+    assert.match(env, /^BACKUP_HOUR=3$/m);
+    assert.match(env, /^BACKUP_KEEP=7$/m);
+    assert.ok(templatePlaceholders(loadStack(name)).includes('BACKUP_CERT'));
+    assert.ok(!env.includes('BACKUP_KEY'), 'the key that opens the nights never reaches the NAS');
+  }
+  assert.deepEqual(BACKUP_DEFAULTS, { folder: '/backups/munni', hour: 3, keep: 7 });
+  assert.ok(!envOf('munni-lcl-dev').includes('BACKUP_'));
+
+  const nas = PLATFORMS.nas.platform;
+  fx.writePlatform({ ...nas, backup: { folder: '/vault/nights', hour: 23, keep: 14 } });
+  const moved = envOf('munni-nas-prod');
+  assert.match(moved, /^BACKUP_ROOT=\/vault\/nights$/m);
+  assert.match(moved, /^BACKUP_HOUR=23$/m);
+  assert.match(moved, /^BACKUP_KEEP=14$/m);
+  fx.writePlatform({ ...nas, backup: { keep: 30 } });
+  assert.match(envOf('munni-nas-prod'), /^BACKUP_ROOT=\/backups\/munni$/m, 'what is not named keeps its default');
+  for (const [bad, why] of [[{ folder: '/backups/$(reboot)' }, /backup\.folder/], [{ folder: 'backups' }, /backup\.folder/], [{ folder: '/backups/../etc' }, /backup\.folder/], [{ hour: 24 }, /backup\.hour/], [{ hour: '3' }, /backup\.hour/], [{ keep: 0 }, /backup\.keep/]]) {
+    fx.writePlatform({ ...nas, backup: bad });
+    assert.throws(() => loadStack('munni-nas-prod'), why, `${JSON.stringify(bad)} never reaches a file a root script reads`);
+  }
+  fx.writePlatform(nas);
+});
+
+test('the status a backup leaves: its lines, its verdict and the file CI opens; what is wrong with it is said in sentences', () => {
+  const raw = [
+    '2026-12-26 03:00:01 backup of munni-nas-prod started',
+    '2026-12-26 03:00:09 postgres-prod/munni: RESTORED and counted, 64 tables, every count equal to the live one',
+    '2026-12-26 03:00:12 BACKUP VERIFIED: munni-nas-prod/2026-12-26',
+    `CANARY ${'ab'.repeat(32)} TUlJQg==`,
+    'RESULT ok 1798254012 munni-nas-prod 2026-12-26 73400320 9',
+    '',
+  ].join('\r\n');
+  const s = parseBackupStatus(raw);
+  assert.equal(s.lines.length, 3, 'the script\'s own lines, without the two a program reads');
+  assert.deepEqual(s.result, { verdict: 'ok', at: 1798254012, stack: 'munni-nas-prod', night: '2026-12-26', bytes: 73400320, files: 9 });
+  assert.deepEqual(s.canary, { sha: 'ab'.repeat(32), cms: 'TUlJQg==' });
+  const now = 1798254012 * 1000;
+  assert.deepEqual(backupProblems(s, { stack: 'munni-nas-prod', now: now + 3 * 3600e3 }), []);
+  assert.match(backupProblems(s, { stack: 'munni-nas-prod', now: now + 31 * 3600e3 })[0], /finished 31 hours ago \(more than 30\)/);
+  assert.match(backupProblems(s, { stack: 'munni-nas-dev', now })[0], /is of munni-nas-prod, not of munni-nas-dev/);
+  assert.match(backupProblems({ ...s, canary: null }, { stack: 'munni-nas-prod', now })[0], /no file to open/);
+  const failed = parseBackupStatus('2026-12-26 03:00:09 postgres-prod/munni: THE DUMP FAILED\nRESULT failed 1798254012 munni-nas-prod - 0 0\n');
+  assert.equal(failed.result.night, null);
+  assert.match(backupProblems(failed, { stack: 'munni-nas-prod', now })[0], /NOT verified/);
+  assert.match(backupProblems(parseBackupStatus(''), { stack: 'munni-nas-prod', now })[0], /no verdict/);
+  assert.match(backupProblems(parseBackupStatus('RESULT ok nonsense'), { stack: 'munni-nas-prod', now })[0], /no verdict/, 'a line that is no verdict is none');
+  assert.deepEqual(parseRestoreStatus('2026-12-26 12:00:00 RESTORE DONE (check): night 2026-12-25\nRESULT ok 1798286400 munni-nas-prod 20261226120000 check\n').result, { verdict: 'ok', at: 1798286400, stack: 'munni-nas-prod', id: '20261226120000', mode: 'check' });
+  assert.equal(parseRestoreStatus('RESULT failed 1798286400 munni-nas-prod 20261226120000 -\n').result.mode, null);
+});
+
+test('a restore request holds four plain values and nothing else: what a root script reads is never free text', () => {
+  assert.equal(restoreRequest({ id: '20261226120000' }), 'ID=20261226120000\nNIGHT=latest\nDATABASE=all\nMODE=check\n');
+  assert.equal(restoreRequest({ id: '20261226120000', night: '2026-12-25_031500', database: 'postgres-prod/munni', mode: 'swap' }), 'ID=20261226120000\nNIGHT=2026-12-25_031500\nDATABASE=postgres-prod/munni\nMODE=swap\n');
+  for (const database of ['vault', 'munni', 'logto']) assert.match(restoreRequest({ id: 'abc123', database }), new RegExp(`^DATABASE=${database}$`, 'm'));
+  for (const bad of [{ id: '' }, { id: 'a b' }, { id: 'abc123', night: '../etc' }, { id: 'abc123', night: '2026-12-25\nMODE=swap' }, { id: 'abc123', database: 'munni; drop' }, { id: 'abc123', database: 'Munni' }, { id: 'abc123', mode: 'wipe' }]) {
+    assert.throws(() => restoreRequest(bad), /restore request|is not a night|names nothing|is not a mode/, JSON.stringify(bad));
+  }
+  assert.equal(stampKey('munni-nas-prod'), 'NAS_PROD');
+  assert.equal(stampKey('munni-nas-shared'), 'NAS_SHARED');
+  assert.equal(requestId(new Date('2026-12-26T03:15:09.123Z')), '20261226031509');
+});
+
+test('the workflows: every deploy carries both scripts and the certificate, the Bootstrap carries the key into the vault; the check runs every morning and by hand, the restore by hand only and never beside a deploy of its stack', () => {
+  const deploy = read('.github/workflows/deploy-nas.yml');
+  assert.match(deploy, /cp "\$SRC\/docker-compose\.\$STACK\.yml" deploy\/update\.sh deploy\/nas\/backup\.sh deploy\/nas\/restore\.sh "\$STAGE\/"/);
+  assert.match(deploy, /^ {10}BACKUP_CERT: \$\{\{ secrets\.BACKUP_CERT \}\}$/m);
+  assert.ok(!deploy.includes('BACKUP_KEY'), 'a deploy never holds the key');
+  assert.match(read('.github/workflows/iac.yml'), /^ {10}BACKUP_KEY: \$\{\{ secrets\.BACKUP_KEY \}\}$/m);
+
+  const backup = read('.github/workflows/backup.yml');
+  assert.match(backup, /^ {2}schedule:\n(?: {4}#.*\n)* {4}- cron: '\d+ \d+ \* \* \*'$/m);
+  assert.match(backup, /^ {2}workflow_dispatch:$/m);
+  assert.match(backup, /^ {4}environment: \$\{\{ matrix\.environment \}\}$/m, 'each stack is read with its own key');
+  assert.match(backup, /node infra\/ci\/backup\.mjs "\$COMMAND" --stack "\$STACK"/);
+  const restore = read('.github/workflows/restore.yml');
+  assert.match(restore, /^on:\n {2}workflow_dispatch:$/m);
+  assert.ok(!/^ {2}(schedule|push|workflow_run|pull_request):/m.test(restore), 'somebody starts it');
+  assert.match(restore, /^ {6}group: deploy-\$\{\{ matrix\.stack \}\}$/m);
+  assert.match(restore, /^ {8}options: \[check, swap\]\n {8}default: check$/m, 'the careful mode unless somebody picks the other');
+  for (const wf of [backup, restore]) {
+    assert.ok(!wf.includes('toJSON(secrets)'), 'secrets are named one by one');
+    assert.deepEqual([...new Set([...wf.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]))].sort(), ['BACKUP_KEY', 'SYNOLOGY_PASS', 'SYNOLOGY_PATH', 'SYNOLOGY_URL', 'SYNOLOGY_USER']);
+    assert.match(wf, /^permissions:\n {2}contents: read$/m);
+  }
+});

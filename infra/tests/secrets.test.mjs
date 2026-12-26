@@ -81,7 +81,7 @@ test('entriesFor: the shared stack owns the platform-scoped values (+ its own po
   const lcl = entriesFor(loadStack('munni-lcl-shared'));
   assert.ok(lcl.every((e) => !e.platforms || e.platforms.includes('lcl')));
   for (const n of ['GLITCHTIP_API_TOKEN', 'VAULT_ADMIN_EMAIL', 'POSTGRES_PASSWORD']) assert.ok(names(lcl).includes(n));
-  assert.deepEqual(names(platformEntries('nas').filter((e) => e.platforms)), ['ACME_EMAIL', 'PLATFORM_DOMAIN', 'SYNOLOGY_PASS', 'SYNOLOGY_PATH', 'SYNOLOGY_URL', 'SYNOLOGY_USER'], 'the platform-restricted entries are the NAS ones');
+  assert.deepEqual(names(platformEntries('nas').filter((e) => e.platforms)), ['ACME_EMAIL', 'BACKUP_CERT', 'BACKUP_KEY', 'PLATFORM_DOMAIN', 'SYNOLOGY_PASS', 'SYNOLOGY_PATH', 'SYNOLOGY_URL', 'SYNOLOGY_USER'], 'the platform-restricted entries are the NAS ones');
   assert.ok(platformEntries('lcl').every((e) => e.scope !== 'wizard'), 'the wizard\'s own token is no stack\'s');
 
   const mirrored = mirroredEntries(loadStack('munni-nas-prod'));
@@ -97,7 +97,7 @@ const sharedStack = () => loadStack('munni-nas-shared');
 
 test('ensureSecrets (environment, before the shared stack ran): mints VAPID + its Logto credentials + its postgres into its own environment, reports the operator values its features need and the platform values it is still waiting for', () => {
   const r = ensureSecrets(prodStack());
-  assert.deepEqual(r.minted.sort(), ['LOGTO_ADMIN_M2M_ID', 'LOGTO_ADMIN_M2M_SECRET', 'LOGTO_INFRA_M2M_ID', 'LOGTO_INFRA_M2M_SECRET', 'POSTGRES_PASSWORD', 'PUSH_VAPID_PRIVATE_KEY', 'PUSH_VAPID_PUBLIC_KEY']);
+  assert.deepEqual(r.minted.sort(), ['BACKUP_CERT', 'BACKUP_KEY', 'LOGTO_ADMIN_M2M_ID', 'LOGTO_ADMIN_M2M_SECRET', 'LOGTO_INFRA_M2M_ID', 'LOGTO_INFRA_M2M_SECRET', 'POSTGRES_PASSWORD', 'PUSH_VAPID_PRIVATE_KEY', 'PUSH_VAPID_PUBLIC_KEY']);
   const stored = gh.secrets('nas-prod');
   assert.deepEqual(Object.keys(r.values).sort(), r.minted.filter((n) => !n.startsWith('PUSH_VAPID_')).sort(), 'the minted values come back by name, so the same run can file them in the vault');
   assert.equal(r.values.LOGTO_INFRA_M2M_ID, stored.LOGTO_INFRA_M2M_ID, 'the value returned is the value stored');
@@ -139,7 +139,10 @@ test('ensureSecrets (shared stack): mints the platform secrets into <platform>-s
     }
     assert.notEqual(gh.secrets(env).POSTGRES_PASSWORD, shared.POSTGRES_PASSWORD, 'the shared postgres password stays the shared stack\'s');
   }
-  assert.ok(Object.keys(shared).every((n) => n === 'POSTGRES_PASSWORD' || platformNames.includes(n)), 'the shared environment holds platform values + its own postgres');
+  const own = names(entriesFor(sharedStack()).filter((e) => e.scope === 'stack'));
+  assert.deepEqual(own, ['BACKUP_CERT', 'BACKUP_KEY', 'POSTGRES_PASSWORD']);
+  assert.ok(Object.keys(shared).every((n) => own.includes(n) || platformNames.includes(n)), 'the shared environment holds platform values + what is its own: its postgres and its backup pair');
+  for (const env of ['nas-prod', 'nas-staging']) assert.notEqual(gh.secrets(env).BACKUP_KEY, shared.BACKUP_KEY, 'a backup key is one stack\'s, never mirrored');
 
   const prod = ensureSecrets(prodStack());
   assert.deepEqual(prod.minted, []);

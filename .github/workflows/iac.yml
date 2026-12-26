@@ -146,6 +146,8 @@ jobs:
           # filed in the vault by every run: the vault is the only place an operator can read a standing code
           CONNECTOR_FLEET_CODE: ${{ secrets.CONNECTOR_FLEET_CODE }}
           CONNECTOR_PRIVATE_CODE: ${{ secrets.CONNECTOR_PRIVATE_CODE }}
+          # filed in the vault by every run too: the key that opens the stack's backups is nowhere on the NAS
+          BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
           LOGTO_INFRA_M2M_ID: ${{ secrets.LOGTO_INFRA_M2M_ID }}
           LOGTO_INFRA_M2M_SECRET: ${{ secrets.LOGTO_INFRA_M2M_SECRET }}
           LOGTO_ADMIN_M2M_ID: ${{ secrets.LOGTO_ADMIN_M2M_ID }}
