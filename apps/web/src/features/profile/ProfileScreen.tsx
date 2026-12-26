@@ -10,6 +10,8 @@ import { forgetLastAccount } from '@/features/auth/lastAccount';
 import { markPendingWipe, settlePendingWipe } from '@/features/auth/pendingWipe';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
+import { decimalPlaceholder, decimalToInput } from '@/lib/money';
 import { apiFetch } from '@/lib/api';
 import { disablePush } from '@/lib/push';
 import { downscaleImage, isDataImage } from '@/lib/image';
@@ -543,10 +545,12 @@ export function ProfileScreen() {
   );
 }
 
+const rateText = (rate: number | undefined, lang: Lang): string => (rate === undefined ? '' : decimalToInput(rate, lang));
+
 // an offline profile never fetches a rate, and the ECB publishes none for some currencies: there a typed pair is the
 // only source, kept on the device because it only ever gives an estimate
 function ManualRatesEditor({ display }: Readonly<{ display: string | null }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { store } = useData();
   const online = useSession((s) => s.identity?.kind === 'user');
   const held = useQuery(store, async () => currenciesHeld(store), []);
@@ -576,9 +580,9 @@ function ManualRatesEditor({ display }: Readonly<{ display: string | null }>) {
             data-testid={to === display ? `manual-rate-${from}` : `manual-rate-${from}-${to}`}
             type="text"
             inputMode="decimal"
-            defaultValue={manual[`${from}>${to}`] ?? ''}
+            defaultValue={rateText(manual[`${from}>${to}`], lang)}
             onBlur={(e) => saveRate(from, to, e.target.value)}
-            placeholder="0,00"
+            placeholder={decimalPlaceholder(2, lang)}
             className="h-10 w-28 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
           />
           <span className="font-mono text-ink-3">{to}</span>

@@ -54,19 +54,20 @@ describe('Payoff planner (#413)', () => {
     fireEvent.click(screen.getByTestId('debtplan-extra-chip-10000'));
     await waitFor(() => expect(screen.getByTestId('debtplan-vs').textContent).toMatch(/months earlier/));
     expect(screen.getByTestId('debtplan-hero').textContent).not.toBe(before);
-    expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe('100');
+    expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe('100.00');
     fireEvent.click(screen.getByTestId('debtplan-ladder-2500'));
-    await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe('125'));
+    await waitFor(() => expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe('125.00'));
     expect(screen.getByTestId('debtplan-chart')).toBeTruthy();
     cleanup();
     renderApp('/debts/plan');
     await screen.findByTestId('debtplan-hero');
     expect(screen.getByTestId('debtplan-strategy-snowball').getAttribute('aria-pressed')).toBe('true');
-    expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe('125');
+    expect((screen.getByTestId('debtplan-extra') as HTMLInputElement).value).toBe('125.00');
+    expect((screen.getByTestId('debtplan-lump') as HTMLInputElement).placeholder).toBe('0.00');
   }, 20_000);
 
   it('the extra per month is written in whole units of the plan’s currency, and a preset is whole units of it: 100 yen, 100 dinar', async () => {
-    for (const [currency, chip, shown] of [['JPY', '100', '100'], ['KWD', '100000', '100']]) {
+    for (const [currency, chip, shown] of [['JPY', '100', '100'], ['KWD', '100000', '100.000']]) {
       indexedDB.deleteDatabase('munni_demo');
       renderApp('/debts/plan');
       await screen.findByTestId('screen-debtplan');
@@ -191,7 +192,7 @@ describe('Payoff planner (#413)', () => {
     // the budget line counts it: minimums 350 + the car's 100
     expect(screen.getByTestId('debtplan-budget').textContent).toMatch(/450/);
     fireEvent.click(screen.getByTestId('debtplan-debt-extra-chip-loan-car-5000'));
-    await waitFor(() => expect((screen.getByTestId('debtplan-debt-extra-loan-car') as HTMLInputElement).value).toBe('50'));
+    await waitFor(() => expect((screen.getByTestId('debtplan-debt-extra-loan-car') as HTMLInputElement).value).toBe('50.00'));
     expect(screen.getByTestId('debtplan-debt-extra-chip-loan-car-5000').getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('debtplan-budget').textContent).toMatch(/400/);
     fireEvent.change(screen.getByTestId('debtplan-lump'), { target: { value: '9900' } });
@@ -201,7 +202,7 @@ describe('Payoff planner (#413)', () => {
     cleanup();
     renderApp('/debts/plan');
     await screen.findByTestId('debtplan-hero');
-    expect(((await screen.findByTestId('debtplan-debt-extra-loan-car')) as HTMLInputElement).value).toBe('50');
+    expect(((await screen.findByTestId('debtplan-debt-extra-loan-car')) as HTMLInputElement).value).toBe('50.00');
   }, 20_000);
 
   it('each card walks its loan alone (user 2026-10-09): the slider moves one card’s chart and numbers, the other card stands still, the combined plan above counts the extra', async () => {
@@ -237,7 +238,7 @@ describe('Payoff planner (#413)', () => {
     expect(moved).toMatch(/[0-9]+ months earlier€[1-9].* less interest/);
     // #539: the card kept its shape — every fact still one value line and one sub line
     for (const fact of screen.getByTestId('debtplan-debt-numbers-loan-card').children) expect(fact.children).toHaveLength(3);
-    expect((screen.getByTestId('debtplan-debt-extra-loan-card') as HTMLInputElement).value).toBe('200');
+    expect((screen.getByTestId('debtplan-debt-extra-loan-card') as HTMLInputElement).value).toBe('200.00');
     expect((screen.getByTestId('debtplan-debt-apply-loan-card') as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByTestId('debtplan-debt-end-loan-car').textContent).toBe(carEnd);
     expect(screen.getByTestId('debtplan-debt-chart-plan-loan-car').getAttribute('d')).toBe(carPath);

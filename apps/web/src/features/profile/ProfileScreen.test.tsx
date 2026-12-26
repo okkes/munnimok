@@ -317,6 +317,7 @@ describe('ProfileScreen (user identity, scripted server)', () => {
     const rate = await screen.findByTestId('manual-rate-ARS-EUR');
     expect(asked[0]).toBe('ARS');
     expect(screen.getByText(/The ECB publishes no rate/)).toBeTruthy();
+    expect((rate as HTMLInputElement).placeholder).toBe('0.00');
     fireEvent.change(rate, { target: { value: '0,001' } });
     fireEvent.blur(rate);
     await waitFor(async () => {

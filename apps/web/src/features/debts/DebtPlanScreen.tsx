@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { fromMinor, minorOfMajor, roundToMajor } from '@/domain/currency';
+import { minorOfMajor, roundToMajor } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
-import { fieldCents } from '@/lib/money';
+import { centsToInput, fieldCents } from '@/lib/money';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
@@ -144,16 +144,17 @@ const parseEuros = (text: string, currency: string): number => {
   const cents = fieldCents(text, currency);
   return cents !== null && cents >= 0 ? cents : 0;
 };
-/** the extra fields take whole units of the plan's currency */
-const wholeText = (amount: number, currency: string): string => (amount ? fromMinor(roundToMajor(amount, currency), currency).split('.')[0] : '');
+/** the extra fields take whole units of the plan's currency, written as every amount field writes one */
+const wholeText = (amount: number, currency: string, lang: Lang): string => (amount ? centsToInput(roundToMajor(amount, currency), currency, lang) : '');
 
 /** the space row arrives after the first render: a kept amount is written again once its currency is known */
 function useWholeText(amount: number, currency: string): [string, Dispatch<SetStateAction<string>>] {
-  const [text, setText] = useState(() => wholeText(amount, currency));
+  const { lang } = useLang();
+  const [text, setText] = useState(() => wholeText(amount, currency, lang));
   const [shownIn, setShownIn] = useState(currency);
   if (shownIn !== currency) {
     setShownIn(currency);
-    setText(wholeText(amount, currency));
+    setText(wholeText(amount, currency, lang));
   }
   return [text, setText];
 }
@@ -372,7 +373,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
   const sliderMax = Math.max(minorOfMajor(DEBT_SLIDER_REACH, currency), debt.minMonthlyCents * 2);
   const [byDate, setByDate] = useState<ByDate | null>(null);
   const setAmount = (amount: number) => {
-    setText(wholeText(amount, currency));
+    setText(wholeText(amount, currency, lang));
     onExtra(amount);
   };
   // an amount picked by hand is no longer the end month's answer
@@ -465,7 +466,6 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
             setText(typed);
             onExtra(parseEuros(typed, currency));
           }}
-          placeholder="0"
           wrapClassName="mt-1"
           className={INPUT_CLASS}
         />
@@ -686,7 +686,7 @@ export function DebtPlanScreen() {
   const [freeBy, setFreeBy] = useState<ByDate | null>(null);
   const applyExtra = (amount: number) => {
     update({ extraCents: amount });
-    setExtraText(wholeText(amount, currency));
+    setExtraText(wholeText(amount, currency, lang));
   };
   // an amount picked by hand is no longer the end month's answer
   const setExtra = (amount: number) => {
@@ -852,7 +852,6 @@ export function DebtPlanScreen() {
                       setExtraText(typed);
                       update({ extraCents: parseEuros(typed, currency) });
                     }}
-                    placeholder="0"
                     wrapClassName="mt-1"
                     className={INPUT_CLASS}
                   />
@@ -871,7 +870,6 @@ export function DebtPlanScreen() {
                       setLumpText(typed);
                       update({ lumpCents: parseEuros(typed, currency) });
                     }}
-                    placeholder="0"
                     wrapClassName="mt-1"
                     className={INPUT_CLASS}
                   />
