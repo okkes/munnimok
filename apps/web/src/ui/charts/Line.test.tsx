@@ -38,11 +38,30 @@ describe('Line (the net-worth line on Trends)', () => {
     const { svg } = renderAt(320);
     expect(svg.querySelectorAll('path')).toHaveLength(1);
     expect(svg.querySelector('line')?.getAttribute('stroke-dasharray')).toBe('4 3');
-    const dot = svg.querySelector('circle');
-    expect(Number(dot?.getAttribute('cx'))).toBe(320);
+    expect(svg.querySelectorAll('circle')).toHaveLength(1);
     expect(svg.getAttribute('aria-hidden')).toBe('true');
     const { container } = render(<Line values={[]} />);
     expect(container.querySelector('svg')).toBeNull();
+  });
+
+  it('the dot on the newest value stands whole inside the picture at a phone and a desktop width, also when that value is the highest or the lowest', () => {
+    for (const width of [300, 1100]) {
+      for (const newest of [650, 5000, -5000]) {
+        vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+        const { unmount } = render(<Line testId="worth" values={[...values.slice(0, -1), newest]} labels={MONTHS} />);
+        const svg = screen.getByTestId('worth');
+        const [, , right, bottom] = (svg.getAttribute('viewBox') ?? '').split(' ').map(Number);
+        const [cx, cy, r] = ['cx', 'cy', 'r'].map((name) => Number(svg.querySelector('circle')?.getAttribute(name)));
+        expect(cx + r).toBeLessThanOrEqual(right);
+        expect(cy - r).toBeGreaterThanOrEqual(0);
+        expect(cy + r).toBeLessThanOrEqual(bottom);
+        // still at the edge, where the newest value belongs
+        expect(right - cx).toBeLessThan(8);
+        // the line ends in its dot
+        expect(svg.querySelector('path')?.getAttribute('d')).toContain(`L${cx.toFixed(1)},${cy.toFixed(1)}`);
+        unmount();
+      }
+    }
   });
 
   it('#822: at a phone width and a desktop width the words, the line and the dot keep their sizes; the wide one is a little taller, not three times', () => {
