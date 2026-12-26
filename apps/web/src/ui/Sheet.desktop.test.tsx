@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import { LangProvider } from '@/i18n';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
@@ -229,6 +230,68 @@ describe('#658: the desktop dialog comes out of the control that opened it and g
     expect(openingPoint(performance.now() + PRESS_FRESH_MS + 1)).toBeNull();
     expect(panelAwayTransform(null, { width: 1200, height: 800 })).toBe('translate(0px, 0px) scale(0.1)');
     expect(panelAwayTransform({ x: 1100, y: 40 }, { width: 1200, height: 800 })).toBe('translate(500px, -360px) scale(0.1)');
+  });
+});
+
+describe('#821: at desktop width the dialog under another stays opaque and dims', () => {
+  function TwoDeep({ onOuterChange }: Readonly<{ onOuterChange: (open: boolean) => void }>) {
+    const [inner, setInner] = useState(false);
+    return (
+      <Sheet open onOpenChange={onOuterChange} title="outer" footer={<button data-testid="outer-save">save</button>}>
+        <button data-testid="open-inner" onClick={() => setInner(true)}>
+          inner
+        </button>
+        <Sheet open={inner} onOpenChange={setInner} title="inner">
+          <button data-testid="inner-field">field</button>
+        </Sheet>
+      </Sheet>
+    );
+  }
+  const dialogOf = (testId: string): HTMLDialogElement => screen.getByTestId(testId).closest('dialog')!;
+  const veilIn = (dialog: HTMLElement): HTMLElement => {
+    const veil = [...dialog.children].find((child) => child.hasAttribute('data-sheet-veil')) as HTMLElement | undefined;
+    expect(veil).toBeTruthy();
+    return veil!;
+  };
+
+  it('larger than the dialog on top, it lets nothing through: no transparency, a veil over title, content and footer, and no answer to a click, a key or focus', async () => {
+    localStorage.setItem('munni_lang', 'en');
+    const restore = stubDesktop();
+    try {
+      const onOuterChange = vi.fn();
+      render(
+        <LangProvider>
+          <TwoDeep onOuterChange={onOuterChange} />
+        </LangProvider>,
+      );
+      fireEvent.click(screen.getByTestId('open-inner'));
+      const outer = dialogOf('open-inner');
+      expect(outer.style.transform).toBe('scale(0.92)');
+      expect(outer.style.opacity).toBe('');
+      expect(outer.hasAttribute('inert')).toBe(true);
+      const veil = veilIn(outer);
+      expect(veil.style.opacity).toBe('1');
+      expect(veil.className).toContain('inset-0');
+      expect(veil.className).toContain('pointer-events-none');
+      expect(veil.getAttribute('aria-hidden')).toBe('true');
+      expect(outer.contains(screen.getByTestId('outer-save'))).toBe(true);
+      const inner = await waitFor(() => dialogOf('inner-field'));
+      expect(inner.hasAttribute('inert')).toBe(false);
+      expect(veilIn(inner).style.opacity).toBe('0');
+
+      const save = screen.getByTestId('outer-save');
+      act(() => save.focus());
+      expect(document.activeElement).not.toBe(save);
+      // the covered dialog's own backdrop: a click on the visible edge must not close it
+      fireEvent.click(outer.closest('[data-sheet-panel]')!.parentElement!.querySelector('[data-sheet-backdrop]')!);
+      fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(veil.style.opacity).toBe('0'));
+      expect(outer.hasAttribute('inert')).toBe(false);
+      expect(outer.style.transform).toBe('');
+      expect(onOuterChange).not.toHaveBeenCalled();
+    } finally {
+      restore();
+    }
   });
 });
 

@@ -177,42 +177,65 @@ export function closeAllSheets(): void {
 // covered parents recede, and grow back in step with a dragged top sheet, via styles written straight onto elements:
 // routing per-frame drag progress through React re-rendered every stacked sheet and stuttered
 const COVERED_SCALE = 0.92;
-const COVERED_OPACITY = 0.55;
-const SETTLE_TRANSITION = 'transform 300ms ease-out, opacity 300ms ease-out';
+const SETTLE_TRANSITION = 'transform 300ms ease-out';
+const VEIL_TRANSITION = 'opacity 300ms ease-out';
 const coveredEls = new Map<number, HTMLElement>();
+// a covered sheet stays opaque and dims under a veil of its own: at desktop width it is larger than the sheet on top,
+// and see-through it let the page run across its fields. Opacity on one empty layer is cheap per frame; a filter is not
+const veilEls = new Map<number, HTMLElement>();
 
 const isCoveredNow = (id: number) => visualStack.includes(id) && visualStack.at(-1) !== id;
 
 function syncCoveredStyles() {
   for (const [id, el] of coveredEls) {
+    const covered = isCoveredNow(id);
     el.style.transition = SETTLE_TRANSITION;
-    if (isCoveredNow(id)) {
-      el.style.transform = `scale(${COVERED_SCALE})`;
-      el.style.opacity = `${COVERED_OPACITY}`;
-    } else {
-      el.style.transform = '';
-      el.style.opacity = '';
-    }
+    el.style.transform = covered ? `scale(${COVERED_SCALE})` : '';
+    // only the top sheet answers: no tap, key, drag or Tab stop reaches one beneath, and a screen reader skips it
+    el.toggleAttribute('inert', covered);
+  }
+  for (const [id, veil] of veilEls) {
+    veil.style.transition = VEIL_TRANSITION;
+    veil.style.opacity = isCoveredNow(id) ? '1' : '0';
   }
 }
 
-function applyDragToCovered(pct: number) {
+/** the top sheet's drag progress (0 resting, 1 gone) on the sheet right under it; one covered twice stays covered when the top goes */
+export function applyDragToCovered(pct: number) {
   const clamped = Math.min(1, Math.max(0, pct));
-  for (const [id, el] of coveredEls) {
-    if (!isCoveredNow(id)) continue;
+  const under = visualStack.at(-2);
+  if (under === undefined) return;
+  const el = coveredEls.get(under);
+  if (el) {
     el.style.transition = 'none';
     el.style.transform = `scale(${COVERED_SCALE + (1 - COVERED_SCALE) * clamped})`;
-    el.style.opacity = `${COVERED_OPACITY + (1 - COVERED_OPACITY) * clamped}`;
+  }
+  const veil = veilEls.get(under);
+  if (veil) {
+    veil.style.transition = 'none';
+    veil.style.opacity = `${1 - clamped}`;
   }
 }
 
-function registerCoveredEl(id: number, el: HTMLElement | null) {
+function registerIn(els: Map<number, HTMLElement>, id: number, el: HTMLElement | null) {
   if (el) {
-    coveredEls.set(id, el);
+    els.set(id, el);
     syncCoveredStyles();
   } else {
-    coveredEls.delete(id);
+    els.delete(id);
   }
+}
+
+/** the dim over a covered sheet's whole panel: never a target, never read out */
+function Veil({ id }: Readonly<{ id: number }>) {
+  return (
+    <div
+      ref={(el) => registerIn(veilEls, id, el)}
+      aria-hidden="true"
+      data-sheet-veil=""
+      className="pointer-events-none absolute inset-0 z-[100] bg-(--m-veil) opacity-0"
+    />
+  );
 }
 
 // #769: every sheet's layer is on the page from its mount, and a nested one that mounts in its parent's commit lands
@@ -455,8 +478,8 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAc
         className="absolute inset-0 cursor-default border-none bg-black/40"
         style={{ opacity: hidden ? 0 : 1, transition: `opacity ${PANEL_MS}ms ease-out` }}
       />
-      {/* the coming and going live on this wrapper: the dialog's own transform and opacity belong to the covered-parent
-          recede, which writes them straight onto the element and wiped an enter or exit written on the same one */}
+      {/* the coming and going live on this wrapper: the dialog's own transform belongs to the covered-parent recede,
+          which writes it straight onto the element and wiped an enter or exit written on the same one */}
       <div
         data-sheet-panel=""
         data-testid="sheet-panel"
@@ -474,7 +497,7 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAc
           data-sheet-body=""
           data-full={full ? '' : undefined}
           data-window={fitWindow ? '' : undefined}
-          ref={(el) => registerCoveredEl(id, el)}
+          ref={(el) => registerIn(coveredEls, id, el)}
           // #389/#390: overflow-hidden, or the pinned footer's rectangular background squares off the bottom corners
           className={`react-modal-sheet-container relative m-0 flex ${dialogWidthClass(wide, fitWindow)} flex-col overflow-hidden rounded-[20px] border-none bg-bg p-0 text-ink shadow-2xl outline-none`}
           style={{
@@ -496,6 +519,7 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAc
           {/* #290: the browser's native focus scroll reveals hidden fields here; scroll-padding gives them air */}
           <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pt-2 pb-5 [scroll-padding-block:16px]">{children}</div>
           {footer && <div className="shrink-0 border-t border-line-2 bg-bg px-5 pt-3 pb-5">{footer}</div>}
+          <Veil id={id} />
         </dialog>
       </div>
     </div>,
@@ -748,7 +772,7 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
       >
         {/* WebKit: flex-1's basis 0% overrides height here and sheets open header-only; keep basis auto (flex-initial) */}
         <div
-          ref={(el) => registerCoveredEl(id, el)}
+          ref={(el) => registerIn(coveredEls, id, el)}
           data-sheet-body=""
           data-full={fillsPhone ? '' : undefined}
           className="flex min-h-0 flex-initial flex-col"
@@ -792,6 +816,8 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
             </div>
           )}
         </div>
+        {/* on the container, which keeps its size while the body recedes inside it: the whole sheet dims, corners included */}
+        <Veil id={id} />
       </ModalSheet.Container>
     </ModalSheet>
     {discardConfirm}

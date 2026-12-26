@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { LangProvider } from '@/i18n';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
-import { Sheet } from './Sheet';
+import { Sheet, applyDragToCovered } from './Sheet';
 
 /** a scroller that is scrolled away from its top, as the keyboard reveal leaves the sheet's own */
 function scrolledAway(el: HTMLElement) {
@@ -154,5 +154,112 @@ describe('#769: a sheet opened from inside another stands over it', () => {
     expect(Number(inner.style.zIndex)).toBeGreaterThan(Number(outer.style.zIndex));
     fireEvent.click(screen.getByTestId('deeper'));
     expect(Number(inner.style.zIndex)).toBeGreaterThan(Number(outer.style.zIndex));
+  });
+});
+
+describe('#821: a sheet under another steps back opaque and dimmed, and only the top one answers', () => {
+  function ThreeDeep({ onFirstChange = () => undefined }: Readonly<{ onFirstChange?: (open: boolean) => void }>) {
+    const [second, setSecond] = useState(false);
+    const [third, setThird] = useState(false);
+    return (
+      <Sheet open onOpenChange={onFirstChange} title="first" footer={<button data-testid="first-save">save</button>}>
+        <button data-testid="open-second" onClick={() => setSecond(true)}>
+          second
+        </button>
+        <Sheet open={second} onOpenChange={setSecond} title="second">
+          <button data-testid="open-third" onClick={() => setThird(true)}>
+            third
+          </button>
+          <button data-testid="close-second" onClick={() => setSecond(false)}>
+            close
+          </button>
+          <Sheet open={third} onOpenChange={setThird} title="third">
+            <button data-testid="close-third" onClick={() => setThird(false)}>
+              close
+            </button>
+          </Sheet>
+        </Sheet>
+      </Sheet>
+    );
+  }
+  const renderStack = (onFirstChange?: (open: boolean) => void) =>
+    render(
+      <LangProvider>
+        <ThreeDeep onFirstChange={onFirstChange} />
+      </LangProvider>,
+    );
+  /** each sheet is found by a control it holds */
+  const bodyOf = (testId: string): HTMLElement => screen.getByTestId(testId).closest<HTMLElement>('[data-sheet-body]')!;
+  const veilOf = (testId: string): HTMLElement => {
+    const veil = screen.getByTestId(testId).closest('.react-modal-sheet-container')!.querySelector<HTMLElement>('[data-sheet-veil]');
+    expect(veil).toBeTruthy();
+    return veil!;
+  };
+  const isCovered = (testId: string) => ({
+    scale: bodyOf(testId).style.transform,
+    inert: bodyOf(testId).hasAttribute('inert'),
+    dim: veilOf(testId).style.opacity,
+  });
+  const COVERED = { scale: 'scale(0.92)', inert: true, dim: '1' };
+  const ON_TOP = { scale: '', inert: false, dim: '0' };
+
+  it('the sheet beneath keeps its full opacity and wears a veil over its whole panel, title and footer included', () => {
+    renderStack();
+    fireEvent.click(screen.getByTestId('open-second'));
+    expect(isCovered('open-second')).toEqual(COVERED);
+    expect(bodyOf('open-second').style.opacity).toBe('');
+    const veil = veilOf('open-second');
+    // the panel is the container the title, the content and the footer all stand in
+    expect(veil.parentElement!.contains(screen.getByTestId('first-save'))).toBe(true);
+    expect(veil.className).toContain('inset-0');
+    expect(veil.className).toContain('pointer-events-none');
+    expect(veil.getAttribute('aria-hidden')).toBe('true');
+    expect(isCovered('open-third')).toEqual(ON_TOP);
+  });
+
+  it('the dim, the step back and the lock go when the sheet on top closes', () => {
+    renderStack();
+    fireEvent.click(screen.getByTestId('open-second'));
+    fireEvent.click(screen.getByTestId('close-second'));
+    expect(isCovered('open-second')).toEqual(ON_TOP);
+  });
+
+  it('a drag of the top sheet brings the sheet right under it back in step; one covered twice stays where it is', () => {
+    renderStack();
+    fireEvent.click(screen.getByTestId('open-second'));
+    fireEvent.click(screen.getByTestId('open-third'));
+    act(() => applyDragToCovered(0.5));
+    expect(bodyOf('open-third').style.transform).toBe('scale(0.96)');
+    expect(veilOf('open-third').style.opacity).toBe('0.5');
+    expect(veilOf('open-third').style.transition).toBe('none');
+    expect(isCovered('open-second')).toEqual(COVERED);
+    act(() => applyDragToCovered(0));
+    expect(veilOf('open-third').style.opacity).toBe('1');
+  });
+
+  it('three deep, each sheet beneath is covered and only the top one is not; closing the top uncovers the one under it alone', () => {
+    renderStack();
+    fireEvent.click(screen.getByTestId('open-second'));
+    fireEvent.click(screen.getByTestId('open-third'));
+    expect(isCovered('open-second')).toEqual(COVERED);
+    expect(isCovered('open-third')).toEqual(COVERED);
+    expect(isCovered('close-third')).toEqual(ON_TOP);
+    fireEvent.click(screen.getByTestId('close-third'));
+    expect(isCovered('open-second')).toEqual(COVERED);
+    expect(isCovered('open-third')).toEqual(ON_TOP);
+  });
+
+  it('a covered sheet takes no focus and no key: Escape closes the top one alone', async () => {
+    const onFirstChange = vi.fn();
+    renderStack(onFirstChange);
+    fireEvent.click(screen.getByTestId('open-second'));
+    const save = screen.getByTestId('first-save');
+    act(() => save.focus());
+    expect(document.activeElement).not.toBe(save);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(isCovered('open-second')).toEqual(ON_TOP));
+    expect(onFirstChange).not.toHaveBeenCalled();
+    act(() => save.focus());
+    expect(document.activeElement).toBe(save);
   });
 });

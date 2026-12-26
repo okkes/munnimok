@@ -24,6 +24,8 @@
   /* track of a progress bar or ring, and idle chart bars: must differ from the card tone (#592: in dark the page tone vanished) */
   --m-track: #efeae0;
   --m-bar-idle: #e2dcce;
+  /* the dim over a sheet another sheet covers */
+  --m-veil: color-mix(in srgb, var(--m-ink) 20%, transparent);
 
   --m-brand: #08372b;
   --m-on-brand: #f7f4ee;
@@ -59,6 +61,8 @@
   --m-line-2: #2e2b26;
   --m-track: #3b3832;
   --m-bar-idle: #4d483f;
+  /* a dark veil over the near-black panel showed nothing and sank it into the dimmed page: a haze pulls its content down */
+  --m-veil: color-mix(in srgb, var(--m-bg-2) 55%, transparent);
 
   --m-brand: #6fae97;
   --m-on-brand: #10231d;
