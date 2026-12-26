@@ -14,6 +14,7 @@ import { ImageZoomView } from './ImageZoomView';
 import { PdfView } from './PdfView';
 import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
+import { ReceiptState } from './ReceiptState';
 import { ReceiptItems } from './ReceiptItems';
 import { useReaderVersion } from './useCategoriser';
 import type { ReceiptDocument, ReceiptRow } from '@/db/types';
@@ -153,6 +154,7 @@ export function ReceiptBody({
             className="m-num text-right text-[24px] font-semibold text-ink"
           />
         </div>
+        <ReceiptState state={receipt.orderState} testId={id('state')} />
         {receipt.payment?.method && (
           <p className="mt-1 text-right text-[11px] text-ink-4" data-testid={id('payment')}>
             {receipt.payment.method}

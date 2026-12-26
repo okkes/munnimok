@@ -486,6 +486,34 @@ describe('ReviewScreen (demo identity)', () => {
     db.close();
   }, 20_000);
 
+  it('S6-01: the card says the state of the order it asks about, and asks nothing once that order is cancelled', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revstate'), { trackOutbox: false });
+    await seedRepo.upsert('transaction', DEMO_SPACE_ID, 'rs1', {
+      accountId: 'demo_main', date: '2026-01-01', amountCents: -20_06, currency: 'EUR', merchant: 'MediaMarkt Utrecht', needsReview: 1,
+    });
+    const { demoReceiptFeedId } = await import('@/application/storeFeed');
+    const { receiptLinkId, storeConnLinkId } = await import('@/domain/feedIds');
+    const feed = demoReceiptFeedId('demo_conn_mm');
+    const ORDER = 'rcp2:mediamarkt-nl:demo_conn_mm:rs';
+    await seedRepo.upsert('storeConnLink', DEMO_SPACE_ID, storeConnLinkId(DEMO_SPACE_ID, 'demo_conn_mm'), { instanceId: 'demo_conn_mm', store: 'mediamarkt-nl', displayName: 'MediaMarkt', feedSpaceId: feed });
+    await seedRepo.upsert('receipt', feed, ORDER, { source: 'mediamarkt-nl', instanceId: 'demo_conn_mm', date: '2026-01-01', totalCents: 20_06, merchant: 'MediaMarkt', orderState: 'pending' });
+    await seedRepo.upsert('receiptLink', DEMO_SPACE_ID, receiptLinkId(DEMO_SPACE_ID, ORDER), { receiptId: ORDER, feedSpaceId: feed, auto: 0, proposedTxId: 'rs1' });
+    cleanup();
+    renderApp('/review');
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toMatch(/MediaMarkt · €20[.,]06 · Pending/), { timeout: 5000 });
+
+    await seedRepo.upsert('receipt', feed, ORDER, { orderState: 'cancelled' });
+    seed.close();
+    await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).not.toContain('MediaMarkt'), { timeout: 5000 });
+    const link = new MunniDB('munni_demo');
+    expect((await link.receiptLinks.get(receiptLinkId(DEMO_SPACE_ID, ORDER)))?.txId ?? null).toBeNull();
+    link.close();
+  }, 20_000);
+
   it('#712: a receipt in pounds asks on a euro card in pounds', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');

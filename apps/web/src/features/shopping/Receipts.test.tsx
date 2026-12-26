@@ -10,7 +10,7 @@ import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import { lineMark } from '@/domain/receiptLineCats';
 import { LangProvider } from '@/i18n';
-import type { Lang } from '@/i18n';
+import type { Lang, TFunc } from '@/i18n';
 import { dataUrlBytes } from './PdfView';
 import { ReceiptBody } from './ReceiptBody';
 import { ReceiptFacts } from './ReceiptFacts';
@@ -884,6 +884,71 @@ describe('Receipts (demo identity)', () => {
     expect(receiptsToVerify([tx], inventory([r('off', 'cancelled')]), [])).toEqual([]);
     expect(receiptsToVerify([tx], inventory([r('waits', 'pending')]), []).map((x) => x.id)).toEqual(['tx']);
   });
+
+  it.each([
+    ['en', ['Pending', 'Cancelled', 'Refunded', 'Status unknown']],
+    ['nl', ['In behandeling', 'Geannuleerd', 'Terugbetaald', 'Status onbekend']],
+    ['tr', ['Beklemede', 'İptal edildi', 'İade edildi', 'Durumu bilinmiyor']],
+  ] as const)('S6-01: each state has its word in %s; a confirmed receipt has none', async (lang, words) => {
+    const { receiptStateText } = await import('./ReceiptState');
+    const dicts = { en: (await import('@/i18n/en')).en, nl: (await import('@/i18n/nl')).nl, tr: (await import('@/i18n/tr')).tr };
+    const t: TFunc = (key) => dicts[lang][key] ?? '';
+    expect((['pending', 'cancelled', 'refunded', 'unknown'] as const).map((state) => receiptStateText(state, t))).toEqual(words);
+    expect(receiptStateText(undefined, t)).toBe('');
+    expect(receiptStateText(null, t)).toBe('');
+  });
+
+  it('S6-01: the list, the receipt’s page and the match card say the state of an order; a cancelled one asks nothing and is linked by hand', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    const order = (id: string) => `rcp2:mediamarkt-nl:demo_conn_mm:${id}`;
+    const put = (id: string, orderState?: ReceiptRow['orderState']) =>
+      seedShopReceipt(repo, 'demo_conn_mm', 'mediamarkt-nl', order(id), { totalCents: 1250, merchant: 'MediaMarkt', orderState });
+    const feed = await put('waits', 'pending');
+    for (const [id, state] of [['off', 'cancelled'], ['back', 'refunded'], ['odd', 'unknown'], ['done', undefined]] as const) await put(id, state);
+    const asks = await seedLink(repo, order('waits'), feed, { proposedTxId: txId });
+    const asksOff = await seedLink(repo, order('off'), feed, { proposedTxId: txId });
+    db.close();
+    cleanup();
+    renderApp('/receipts');
+    expect((await screen.findByTestId(`receipt-state-${order('waits')}`, {}, { timeout: 5000 })).textContent).toBe('Pending');
+    expect(screen.getByTestId(`receipt-state-${order('off')}`).textContent).toBe('Cancelled');
+    expect(screen.getByTestId(`receipt-state-${order('back')}`).textContent).toBe('Refunded');
+    expect(screen.getByTestId(`receipt-state-${order('odd')}`).textContent).toBe('Status unknown');
+    expect(screen.getByTestId(`receipt-row-${order('done')}`)).toBeTruthy();
+    expect(screen.queryByTestId(`receipt-state-${order('done')}`)).toBeNull();
+    expect((await screen.findByTestId(`receipt-proposal-open-${asks}`, {}, { timeout: 5000 })).textContent).toContain('Pending');
+    expect(screen.queryByTestId(`receipt-proposal-${asksOff}`)).toBeNull();
+
+    cleanup();
+    renderApp(`/receipts/${encodeURIComponent(order('off'))}`);
+    expect((await screen.findByTestId('receipt-state', {}, { timeout: 5000 })).textContent).toBe('Cancelled');
+
+    cleanup();
+    renderApp(`/transactions/${txId}`);
+    fireEvent.click(await screen.findByTestId('receipt-empty', {}, { timeout: 5000 }));
+    // among the others, never among the suggestions
+    const row = await screen.findByTestId(`receipt-pick-all-${order('off')}`, {}, { timeout: 5000 });
+    expect(screen.queryByTestId(`receipt-pick-${order('off')}`)).toBeNull();
+    expect(row.textContent).toContain('Cancelled');
+    fireEvent.click(row);
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+    await waitFor(() => expect(screen.getByTestId('receipt-card-state').textContent).toBe('Cancelled'), { timeout: 5000 });
+  }, 30_000);
+
+  it('S6-01: a receipt on a payment whose order is cancelled later stays on it and says so', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    const HELD = 'rcp2:mediamarkt-nl:demo_conn_mm:held';
+    const feed = await seedShopReceipt(repo, 'demo_conn_mm', 'mediamarkt-nl', HELD, { totalCents: 1250, merchant: 'MediaMarkt' });
+    await seedLink(repo, HELD, feed, { txId });
+    await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('receipt-card-state')).toBeNull();
+    await repo.upsert('receipt', feed, HELD, { orderState: 'cancelled' });
+    db.close();
+    expect((await screen.findByTestId('receipt-card-state', {}, { timeout: 5000 })).textContent).toBe('Cancelled');
+    expect(screen.getByTestId('receipt-card').getAttribute('data-receipt')).toBe(HELD);
+  }, 20_000);
 
   it('a photographed receipt goes by its shop, or by the word for a photo in the language shown; the photos’ filter chip always says that word', async () => {
     const { receiptName, receiptParties } = await import('./receiptPick');

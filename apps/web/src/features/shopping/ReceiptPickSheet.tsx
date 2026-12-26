@@ -18,6 +18,7 @@ import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
 import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
+import { ReceiptState } from './ReceiptState';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { useReceiptCurrencyOf } from './useReceiptCurrency';
 import { filterReceipts, itemCount, markedGap, markedSum, receiptFilter, receiptName, receiptParties } from './receiptPick';
@@ -82,9 +83,10 @@ function ProposalRow({
   title,
   sub,
   amount,
+  under,
   testId,
   onOpen,
-}: Readonly<{ icon: string; color: string; title: string; sub: string; amount: ReactNode; testId: string; onOpen?: () => void }>) {
+}: Readonly<{ icon: string; color: string; title: string; sub: string; amount: ReactNode; under?: ReactNode; testId: string; onOpen?: () => void }>) {
   const inner = (
     <>
       <Icon name={icon} size={18} color={color} />
@@ -92,7 +94,10 @@ function ProposalRow({
         <span className="block truncate text-[13px] font-medium text-ink">{title}</span>
         <span className="block truncate text-[11px] text-ink-4">{sub}</span>
       </span>
-      <span className="m-num shrink-0 text-[13px] font-semibold text-ink">{amount}</span>
+      <span className="shrink-0 text-right">
+        <span className="m-num text-[13px] font-semibold text-ink">{amount}</span>
+        {under}
+      </span>
       {onOpen && <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />}
     </>
   );
@@ -166,6 +171,7 @@ export function ReceiptProposalCard({
         title={receiptName(link, t('receipt.sourcePhoto'))}
         sub={`${t('receipts.proposedBadge')} · ${fmtReceiptDay(link.date, lang)}${items}`}
         amount={shownIn && <ReceiptFigure cents={knownTotal(link)} sure={link.totalSure} currency={shownIn} total />}
+        under={<ReceiptState state={link.receipt.orderState} testId={`${ids.card}-state`} />}
         testId={ids.open ?? `${ids.card}-open`}
         onOpen={onOpenReceipt}
       />
@@ -268,16 +274,19 @@ function ReceiptPickRow({
             </span>
           )}
         </span>
-        {currency && (
-          <ReceiptFigure
-            cents={knownTotal(receipt)}
-            sure={receipt.totalSure}
-            currency={currency}
-            total
-            testId={`${pickTestId}-total`}
-            className="m-num shrink-0 text-[14px] font-semibold text-ink"
-          />
-        )}
+        <span className="shrink-0 text-right">
+          {currency && (
+            <ReceiptFigure
+              cents={knownTotal(receipt)}
+              sure={receipt.totalSure}
+              currency={currency}
+              total
+              testId={`${pickTestId}-total`}
+              className="m-num text-[14px] font-semibold text-ink"
+            />
+          )}
+          <ReceiptState state={receipt.orderState} testId={`${pickTestId}-state`} />
+        </span>
         <Icon name={markIcon(selected, several)} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
       </button>
       {/* the look is offered on the chosen row only: one target a row, and the receipt is a tap away before it is attached */}

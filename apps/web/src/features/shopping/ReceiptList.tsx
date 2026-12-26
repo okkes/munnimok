@@ -8,6 +8,7 @@ import { SearchField } from '@/ui/SearchField';
 import type { ReceiptRow } from '@/db/types';
 import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
+import { ReceiptState } from './ReceiptState';
 import { itemCount, receiptFilter, receiptName, receiptParties } from './receiptPick';
 import { useReceiptCurrencyOf } from './useReceiptCurrency';
 
@@ -113,16 +114,19 @@ export function ReceiptList({
             {`× ${holders}`}
           </span>
         )}
-        {shownIn && (
-          <ReceiptFigure
-            cents={knownTotal(receipt)}
-            sure={receipt.totalSure}
-            currency={shownIn}
-            total
-            testId={`receipt-total-${receipt.id}`}
-            className="m-num text-[13px] font-semibold text-ink"
-          />
-        )}
+        <span className="shrink-0 text-right">
+          {shownIn && (
+            <ReceiptFigure
+              cents={knownTotal(receipt)}
+              sure={receipt.totalSure}
+              currency={shownIn}
+              total
+              testId={`receipt-total-${receipt.id}`}
+              className="m-num text-[13px] font-semibold text-ink"
+            />
+          )}
+          <ReceiptState state={receipt.orderState} testId={`receipt-state-${receipt.id}`} />
+        </span>
       </button>
     );
   };

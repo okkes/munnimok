@@ -27,6 +27,7 @@ import { attachedElsewhere, candidatesFor, describeTxFor, markedGap, markedSum, 
 import { ReceiptPickSheet } from '@/features/shopping/ReceiptPickSheet';
 import { ReceiptPeekSheet } from '@/features/shopping/ReceiptPeekSheet';
 import { receiptFigureText } from '@/features/shopping/ReceiptFigure';
+import { receiptStateText } from '@/features/shopping/ReceiptState';
 import { useReceiptCurrencyOf } from '@/features/shopping/useReceiptCurrency';
 import { knownTotal, receiptSetFor } from '@/domain/storeReceipts';
 import type { ConvertOnDay } from '@/domain/storeReceipts';
@@ -558,7 +559,8 @@ function receiptRowFor(
   const name = (r: ReceiptRow) => {
     const who = receiptName(r, t('receipt.sourcePhoto'));
     const shownIn = currencyOf(r);
-    return shownIn ? `${who} · ${receiptFigureText(knownTotal(r), r.totalSure, shownIn, lang, t)}` : who;
+    const figure = shownIn ? receiptFigureText(knownTotal(r), r.totalSure, shownIn, lang, t) : '';
+    return [who, figure, receiptStateText(r.orderState, t)].filter(Boolean).join(' · ');
   };
   // #806: several receipts are named by their count and sum; a tap opens the sheet that lists them
   const many = (rows: readonly ReceiptRow[]) => {
