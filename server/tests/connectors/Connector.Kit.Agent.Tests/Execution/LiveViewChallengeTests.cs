@@ -131,6 +131,12 @@ public class LiveViewChallengeTests
             @"0 withheld while a page loaded, \d+ replaced by a newer one before leaving, 0 the control plane did not take; " +
             "it ended because the challenge is over$",
             shown);
+
+        // a view that felt slow: the agent's machine and its link to the control plane are told apart
+        var pace = Assert.Single(context.Notes, n => n.StartsWith("live view: the first picture left after", StringComparison.Ordinal));
+        Assert.Matches(
+            @"a picture was \d+/\d+ ms old when it left and took \d+/\d+ ms to hand over \(median/slowest 5%\), \d+ KB each$",
+            pace);
     }
 
     // the manifest declares two hosts, the context hands them to the stream, which follows the hop (DUO to DigiD froze it)

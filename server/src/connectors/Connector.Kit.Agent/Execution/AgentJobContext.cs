@@ -208,8 +208,31 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
 
     private readonly JobLog _log = new();
 
+    private readonly List<(JobStep Step, long At)> _stepTimes = [];
+
+    private bool _asked;
+
+    // a run a person waited in: where its time went, for whoever reads the run and not the agent's log. Said of such a
+    // run only: one that had nothing to say still carries nothing
+    internal void NoteStepTimes()
+    {
+        if (!_asked) return;
+        _asked = false;
+
+        (JobStep Step, long At)[] steps;
+        lock (_stepTimes) steps = [.. _stepTimes];
+
+        var now = _time.GetTimestamp();
+        var parts = steps.Select((entry, i) => string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{entry.Step} {_time.GetElapsedTime(entry.At, i + 1 < steps.Length ? steps[i + 1].At : now).TotalSeconds:0.0} s"));
+
+        Note($"time per step: {string.Join(", ", parts)}");
+    }
+
     public void Progress(JobStep step)
     {
+        lock (_stepTimes) _stepTimes.Add((step, _time.GetTimestamp()));
         _lastStep = step;
         _log.Step(step);
         Tick();
@@ -281,6 +304,7 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
             ImageBase64 = image is null ? null : Convert.ToBase64String(image),
         }, ct).ConfigureAwait(false);
 
+        _asked = true;
         Progress(JobStep.AwaitingHuman);
 
         // geometry is logged: a tap answer is meaningless without its box; wrong-place taps mean one of three rectangles
@@ -362,6 +386,7 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
                 // a picture that never left are three faults with three owners
                 Note($"live view: of the person's input the page was sent {live.InputSummary}");
                 Note($"live view: the person was shown {live.PictureSummary}");
+                Note($"live view: {live.PaceSummary}");
             }
         }
     }

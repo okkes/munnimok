@@ -77,6 +77,28 @@ public class LiveViewMeterTests
             meter.Pictures());
     }
 
+    /// a view that felt slow is explained from the run's notes: the figures are the whole view's, whatever its windows
+    [Fact]
+    public void The_whole_views_pace_says_how_old_its_pictures_were_and_how_long_handing_them_over_took()
+    {
+        var meter = new LiveViewMeter(TimeProvider.System, TimeSpan.Zero);
+
+        Assert.Equal("no picture left", meter.Pace());
+
+        for (var i = 1; i <= 10; i++) meter.Posted(TimeSpan.FromMilliseconds(i * 10), TimeSpan.FromMilliseconds(i * 100), bytes: 4096);
+        meter.Close();
+        for (var i = 11; i <= 20; i++) meter.Posted(TimeSpan.FromMilliseconds(i * 10), TimeSpan.FromMilliseconds(i * 100), bytes: 4096);
+
+        // a picture that did not leave says nothing about the pace of those that did
+        meter.Suppressed(TimeSpan.FromSeconds(9));
+        meter.Failed(TimeSpan.FromSeconds(9));
+
+        Assert.Matches(
+            @"^the first picture left after \d+\.\d s; a picture was 100/190 ms old when it left and took " +
+            @"1000/1900 ms to hand over \(median/slowest 5%\), 4 KB each$",
+            meter.Pace());
+    }
+
     [Fact]
     public void An_empty_window_reports_that_it_is_empty()
     {

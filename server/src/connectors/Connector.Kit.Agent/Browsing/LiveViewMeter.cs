@@ -75,8 +75,15 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
     private int _totalFailed;
     private long _totalBytes;
 
+    private readonly List<double> _leftAges = [];
+    private readonly List<double> _leftPosts = [];
+    private TimeSpan? _firstLeftAfter;
+
     public void Posted(TimeSpan age, TimeSpan post, int bytes)
     {
+        _firstLeftAfter ??= time.GetElapsedTime(_openedAt);
+        _leftAges.Add(age.TotalMilliseconds);
+        _leftPosts.Add(post.TotalMilliseconds);
         _ages.Add(age.TotalMilliseconds);
         _posts.Add(post.TotalMilliseconds);
         _posted++;
@@ -132,6 +139,17 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
         CultureInfo.InvariantCulture,
         $"{_totalPosted} picture(s) sent, {_totalSuppressed} unchanged and not sent, {_totalMissed} withheld while a page loaded, " +
         $"{_totalSuperseded} replaced by a newer one before leaving, {_totalFailed} the control plane did not take");
+
+    // for the run's notes: a view that felt slow is the agent's machine (age) or its link to the control plane (hand-over);
+    // the windows say which in the agent's log, which is not where the run's owner looks. Figures only
+    public string Pace() => _firstLeftAfter is not { } first
+        ? "no picture left"
+        : string.Create(
+            CultureInfo.InvariantCulture,
+            $"the first picture left after {first.TotalSeconds:0.0} s; a picture was " +
+            $"{Percentile(_leftAges, 0.5):0}/{Percentile(_leftAges, 0.95):0} ms old when it left and took " +
+            $"{Percentile(_leftPosts, 0.5):0}/{Percentile(_leftPosts, 0.95):0} ms to hand over (median/slowest 5%), " +
+            $"{_totalBytes / _totalPosted / 1024} KB each");
 
     private LiveViewWindow Close(TimeSpan elapsed)
     {

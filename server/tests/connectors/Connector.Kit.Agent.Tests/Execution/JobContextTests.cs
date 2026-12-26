@@ -80,6 +80,27 @@ public sealed class JobContextTests
         Assert.Equal(Convert.ToBase64String([1, 2, 3]), rig.Control.Raised?.ImageBase64);
     }
 
+    // a sign-in that felt slow: the run says where its time went, because the agent's log is not where its owner looks
+    [Fact]
+    public async Task A_run_a_person_waited_in_says_how_long_each_step_took_and_any_other_run_says_nothing()
+    {
+        using var rig = new TestRig(new DecidedAdapter());
+        await using var context = rig.Context(TestRig.Login(budgetSeconds: 60));
+
+        context.Progress(Connector.Kit.Jobs.JobStep.OpeningProvider);
+        context.NoteStepTimes();
+        Assert.Empty(context.Notes);
+
+        rig.Control.Answer("made up");
+        await context.AskAsync(Taps(DateTimeOffset.UtcNow.AddSeconds(30)), CancellationToken.None).WaitAsync(Patience);
+        context.Progress(Connector.Kit.Jobs.JobStep.Authenticating);
+        context.NoteStepTimes();
+        context.NoteStepTimes();
+
+        var note = Assert.Single(context.Notes);
+        Assert.Matches(@"^time per step: OpeningProvider \d+\.\d s, AwaitingHuman \d+\.\d s, Authenticating \d+\.\d s$", note);
+    }
+
     [Fact]
     public async Task A_taps_challenge_answered_with_text_is_still_handed_to_the_adapter()
     {

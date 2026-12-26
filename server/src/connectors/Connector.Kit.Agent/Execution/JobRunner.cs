@@ -155,6 +155,7 @@ public sealed class JobRunner
                 .ConfigureAwait(false);
 
             // attached here, not per ExecuteAsync branch, so a job kind added later carries them; collected after the adapter finished
+            context.NoteStepTimes();
             var result = run with { Notes = context.Notes };
 
             context.Progress(JobStep.Finalizing);
@@ -462,6 +463,7 @@ public sealed class JobRunner
             ? await capturing.ConfigureAwait(false)
             : null;
 
+        context.NoteStepTimes();
         var recorded = await PostFailureAsync(
                 job, code, SecretScrubber.Detail(detail, context.SecretValues), artifacts, context.Notes)
             .ConfigureAwait(false);

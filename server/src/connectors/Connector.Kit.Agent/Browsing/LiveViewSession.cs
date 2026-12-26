@@ -136,6 +136,8 @@ internal sealed class LiveViewSession : IAsyncDisposable
     // the other half of that note: a picture that stood still because the page did is told apart from one that never left
     public string PictureSummary => $"{_meter.Pictures()}; it ended because {_stopReason ?? "nothing had ended it yet"}";
 
+    public string PaceSummary => _meter.Pace();
+
     public void Start(CancellationToken ct)
     {
         if (_cts is not null) throw new InvalidOperationException("this live view has already been started");
