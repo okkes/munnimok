@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { wordsClear } from '@/ui/charts/frame';
 import { AXIS_W } from '@/ui/charts/MultiLine';
-import { PayoffChart, fittingLabels } from './PayoffChart';
+import { PayoffChart } from './PayoffChart';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
 
@@ -111,9 +112,6 @@ describe('PayoffChart (user 2026-10-08)', () => {
   });
 
   it('#698: a label that would touch the one before it is left out; its mark stays', () => {
-    const at = (x: number, label: string, anchor: 'start' | 'middle' | 'end' = 'middle') => ({ tick: { month: x, label }, x, anchor });
-    expect(fittingLabels([at(5, '2026', 'start'), at(30, '2028'), at(80, '2030'), at(108, '2032')]).map((l) => l.tick.label)).toEqual(['2026', '2030', '2032']);
-    expect(fittingLabels([at(20, 'Nov ’26'), at(50, 'May ’27'), at(90, 'Nov ’27'), at(320, '2052', 'end')]).map((l) => l.tick.label)).toEqual(['Nov ’26', 'Nov ’27', '2052']);
     render(
       <PayoffChart
         testId="pc6"
@@ -129,5 +127,86 @@ describe('PayoffChart (user 2026-10-08)', () => {
     );
     expect([...screen.getByTestId('pc6-marks').querySelectorAll('text')].map((el) => el.textContent)).toEqual(['2026', '2030']);
     expect(screen.getByTestId('pc6').querySelectorAll('line[y2="97"]')).toHaveLength(3);
+  });
+});
+
+describe('#822: the payoff chart draws at its box’s width', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const years = Array.from({ length: 31 }, (_, i) => ({ month: i * 12, label: String(2026 + i) }));
+  const minimums = Array.from({ length: 31 }, (_, i) => ({ month: i * 12, value: 100_000 - i * 3_000 }));
+  const plan = Array.from({ length: 11 }, (_, i) => ({ month: i * 12, value: 100_000 - i * 10_000 }));
+
+  function renderAt(width: number) {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const view = render(
+      <PayoffChart
+        testId="w"
+        height={100}
+        axis={{ focusMonths: 360, totalMonths: 360 }}
+        ticks={years}
+        scale={(cents) => `€${cents / 100}`}
+        series={[
+          { points: minimums, landed: false, color: 'grey', dashed: true },
+          { points: plan, landed: true, color: 'green', testId: 'w-plan' },
+        ]}
+      />,
+    );
+    return { svg: screen.getByTestId('w'), unmount: view.unmount };
+  }
+
+  const distinct = (svg: Element, selector: string, attribute: string) =>
+    [...new Set([...svg.querySelectorAll(selector)].map((el) => el.getAttribute(attribute)))].sort((a, b) => String(a).localeCompare(String(b)));
+
+  const sizes = (svg: Element) => ({
+    fonts: distinct(svg, '[font-size]', 'font-size'),
+    strokes: distinct(svg, '[stroke-width]', 'stroke-width'),
+    dots: distinct(svg, 'circle', 'r'),
+  });
+
+  const yearWords = () =>
+    [...screen.getByTestId('w-marks').querySelectorAll('text')].map((el) => ({
+      at: Number(el.getAttribute('x')),
+      text: el.textContent ?? '',
+      anchor: (el.getAttribute('text-anchor') ?? 'middle') as 'start' | 'middle' | 'end',
+    }));
+
+  it('at a phone width and a desktop width the words, the lines and the dots keep their sizes; the wide one is a little taller, not three times', () => {
+    const narrow = renderAt(300);
+    const phone = sizes(narrow.svg);
+    const phoneHeight = Number(narrow.svg.getAttribute('height'));
+    expect(narrow.svg.getAttribute('viewBox')).toBe(`0 0 300 ${phoneHeight}`);
+    narrow.unmount();
+    const wide = renderAt(1100);
+    expect(wide.svg.getAttribute('viewBox')).toMatch(/^0 0 1100 /);
+    expect(sizes(wide.svg)).toEqual(phone);
+    expect(Number(wide.svg.getAttribute('height'))).toBeGreaterThan(phoneHeight);
+    expect(Number(wide.svg.getAttribute('height'))).toBeLessThan(phoneHeight * 2);
+    // the plan lands where its tenth year stands across the wide picture
+    const planEnd = screen.getByTestId('w-plan').getAttribute('d')!.split(' ').at(-1)!;
+    expect(Number(planEnd.split(',')[0])).toBeCloseTo(AXIS_W + 5 + (120 / 360) * (1100 - AXIS_W - 10), 0);
+  });
+
+  it('a wide chart names at least as many years as a narrow one, the first and the last kept, none touching; every year keeps its mark', () => {
+    const narrow = renderAt(200);
+    const few = yearWords();
+    expect(wordsClear(few, 9)).toBe(true);
+    expect([few[0].text, few.at(-1)?.text]).toEqual(['2026', '2056']);
+    expect(narrow.svg.querySelectorAll('line[y2]').length).toBeGreaterThanOrEqual(years.length);
+    narrow.unmount();
+    renderAt(1100);
+    const many = yearWords();
+    expect(wordsClear(many, 9)).toBe(true);
+    expect(many.length).toBeGreaterThan(few.length);
+  });
+
+  it('without an observer and with nothing laid out it still draws, in the phone frame', () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    const { svg } = renderAt(0);
+    expect(svg.getAttribute('viewBox')).toBe('0 0 320 116');
+    expect(svg.querySelectorAll('path')).toHaveLength(2);
   });
 });
