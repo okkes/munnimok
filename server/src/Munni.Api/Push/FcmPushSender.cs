@@ -33,7 +33,7 @@ public static class FcmTexts
         ["nl"] = new("1 nieuwe transactie ontvangen", "{n} nieuwe transacties ontvangen", "{name} heeft je een vriendschapsverzoek gestuurd", "{name} heeft je vriendschapsverzoek geaccepteerd", "{name} heeft je uitgenodigd voor \"{space}\"", "{name} doet nu mee in \"{space}\"",
             "{name} heeft je verwijderd uit \"{space}\"", "Je rol in \"{space}\" is nu {role}",
             new Dictionary<string, string> { [SpaceRoles.Owner] = "eigenaar", [SpaceRoles.Contributor] = "bijdrager", [SpaceRoles.Reader] = "lezer" },
-            "Iemand", "een ruimte", "Testmelding — push bereikt dit apparaat ✓"),
+            "Iemand", "een space", "Testmelding — push bereikt dit apparaat ✓"),
         ["tr"] = new("1 yeni işlem geldi", "{n} yeni işlem geldi", "{name} sana arkadaşlık isteği gönderdi", "{name} arkadaşlık isteğini kabul etti", "{name} seni \"{space}\" alanına davet etti", "{name} \"{space}\" alanına katıldı",
             "{name} seni \"{space}\" alanından çıkardı", "\"{space}\" alanındaki rolün artık {role}",
             new Dictionary<string, string> { [SpaceRoles.Owner] = "sahip", [SpaceRoles.Contributor] = "katkıda bulunan", [SpaceRoles.Reader] = "okuyucu" },

@@ -178,7 +178,7 @@ public class FcmPushSenderTests
         Assert.Equal("Alice, \"Holiday\" etkinliğini \"Family\" alanıyla paylaştı", Text(shared, "tr").Body);
         // names the device does not have yet are worded, never left as gaps
         Assert.Equal("Someone shared \"an event\" with \"a space\"", Text("""{"type":"event-shared"}""").Body);
-        Assert.Equal("Iemand heeft \"een evenement\" gedeeld met \"een ruimte\"", Text("""{"type":"event-shared","eventName":""}""", "nl").Body);
+        Assert.Equal("Iemand heeft \"een evenement\" gedeeld met \"een space\"", Text("""{"type":"event-shared","eventName":""}""", "nl").Body);
         Assert.Contains("bir etkinlik", Text("""{"type":"event-shared"}""", "tr").Body);
     }
 
