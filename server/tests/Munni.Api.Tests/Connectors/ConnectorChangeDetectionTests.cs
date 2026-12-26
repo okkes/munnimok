@@ -98,6 +98,67 @@ public class ConnectorChangeDetectionTests(ConnectorApiFactory factory) : IClass
         Assert.False(RowData(feedId, "receipt").TryGetProperty("totalSure", out _));
     }
 
+    // the shop's hash is the same in both fetches: the state alone is what moved
+    [Theory]
+    [InlineData("pending", "cancelled")]
+    [InlineData("pending", "refunded")]
+    [InlineData("pending", "unknown")]
+    [InlineData("cancelled", "pending")]
+    [InlineData(null, "refunded")]
+    [InlineData("confirmed", "cancelled")]
+    public async Task An_order_whose_state_alone_moved_updates_its_row(string? before, string after)
+    {
+        var (userId, feedId) = await ReceiptFeedAsync($"rcp-state-{before}-{after}");
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt(before));
+
+        var moved = await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt(after));
+
+        Assert.Equal(1, moved.Counts.Receipts);
+        Assert.Equal(after, RowData(feedId, "receipt").GetProperty("orderState").GetString());
+        Assert.Equal(1250, RowData(feedId, "receipt").GetProperty("totalCents").GetInt64());
+    }
+
+    // a confirmed order and one whose shop states nothing are the same to the app: no state at all
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData(null)]
+    public async Task An_order_that_becomes_confirmed_loses_its_state(string? after)
+    {
+        var (userId, feedId) = await ReceiptFeedAsync($"rcp-state-done-{after}");
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt("pending"));
+        Assert.Equal("pending", RowData(feedId, "receipt").GetProperty("orderState").GetString());
+
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt(after));
+        Assert.Equal(JsonValueKind.Null, RowData(feedId, "receipt").GetProperty("orderState").ValueKind);
+
+        // and once it is gone there is nothing left to write
+        var again = await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt(after));
+        Assert.Equal(0, again.Counts.Receipts);
+    }
+
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData(null)]
+    public async Task A_confirmed_order_is_written_without_a_state(string? state)
+    {
+        var (userId, feedId) = await ReceiptFeedAsync($"rcp-state-none-{state}");
+
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt(state));
+
+        Assert.False(RowData(feedId, "receipt").TryGetProperty("orderState", out _));
+    }
+
+    // a word of a newer connector is never taken for a completed purchase
+    [Fact]
+    public async Task A_state_munni_does_not_know_is_stored_as_unknown()
+    {
+        var (userId, feedId) = await ReceiptFeedAsync("rcp-state-newer");
+
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Receipt("on_hold"));
+
+        Assert.Equal("unknown", RowData(feedId, "receipt").GetProperty("orderState").GetString());
+    }
+
     [Theory]
     [InlineData("monthly")]
     [InlineData("due")]
@@ -230,6 +291,13 @@ public class ConnectorChangeDetectionTests(ConnectorApiFactory factory) : IClass
     }
 
     private static JsonObject Receipt() => JsonNode.Parse(ReceiptJson)!.AsObject();
+
+    private static JsonObject Receipt(string? orderState)
+    {
+        var receipt = Receipt();
+        if (orderState is not null) receipt["order_state"] = orderState;
+        return receipt;
+    }
 
     private static JsonObject Debt() => JsonNode.Parse(DebtJson)!.AsObject();
 

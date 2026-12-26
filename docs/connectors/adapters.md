@@ -106,7 +106,8 @@ it out.
 | `REFUNDED`, `RETURNED` | `refunded` | assumed, in no recording |
 | any other word, or none | `unknown` | the run's notes name the word |
 
-The table is `MediaMarktOptions.OrderStates`. No order is dropped for its
+munni keeps the word on the receipt's row as `orderState`, and none for a
+confirmed order. The table is `MediaMarktOptions.OrderStates`. No order is dropped for its
 state. An item's `cancellation` and `returns` are empty in every recording, so
 one that is filled is only named in the notes: the order keeps all its lines
 and the total the shop states.
