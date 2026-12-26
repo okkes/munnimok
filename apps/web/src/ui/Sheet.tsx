@@ -557,9 +557,21 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAc
   );
 }
 
+/**
+ * What a sheet shows, as it stood when the sheet was last open. A host lets its record go the moment it closes, and the
+ * sheet is still sliding away: drawn from the host's new state it would turn into an empty form under another title.
+ * `live`: tests read a closed form through its still-mounted fields, so there the sheet follows its host.
+ */
+export function useFaceWhileOpen<T>(open: boolean, face: T, live: boolean = IS_TEST): T {
+  const last = useRef(face);
+  if (open || live) last.current = face;
+  return last.current;
+}
+
 // the one shared bottom sheet; never build inline overlays
 // react-modal-sheet replaced vaul: its gesture capture cancelled inputs mid-typing
-export function Sheet({ open, onOpenChange, title, titleAction, header, children, size, height, footer, dirty, busyNote, wide, fitWindow, steady, dragLock, historyEntry = true }: Readonly<SheetProps>) {
+export function Sheet({ open, onOpenChange, size, height, dirty, busyNote, wide, fitWindow, steady, dragLock, historyEntry = true, ...face }: Readonly<SheetProps>) {
+  const { title, titleAction, header, children, footer } = useFaceWhileOpen(open, face);
   const { t } = useLang();
   const full = size === 'full';
   const fillsPhone = full || size === 'long';
