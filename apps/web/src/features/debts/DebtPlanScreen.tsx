@@ -789,8 +789,8 @@ export function DebtPlanScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
         <ReadOnlyNote className="mb-3" testId="debtplan-readonly-note" />
-        <NotCountedNote count={planned.missing.length} testId="debtplan-not-counted" className="mb-3" />
-        {statuses && debts.length === 0 && (
+        <NotCountedNote count={space ? planned.missing.length : 0} testId="debtplan-not-counted" className="mb-3" />
+        {space && statuses && debts.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="debtplan-empty">
             <Icon name="hand-coin-outline" size={34} color="var(--m-ink-4)" />
             <p className="text-[13px] text-ink-3">{t('debtplan.empty')}</p>
@@ -799,7 +799,8 @@ export function DebtPlanScreen() {
             </button>
           </div>
         )}
-        {debts.length > 0 && (
+        {/* every amount asked for here is in the space's currency: nothing can be typed before that is read */}
+        {space && debts.length > 0 && (
           <>
             <HeroCard
               testId="debtplan-hero"

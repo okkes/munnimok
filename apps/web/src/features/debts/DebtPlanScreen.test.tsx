@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
 import { settingsArrived } from '@/lib/settingsBus';
+import { holdReads } from '@/test/lateData';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -465,3 +466,24 @@ describe('Payoff planner (#413)', () => {
     await screen.findByTestId('debtplan-hero');
   });
 });
+
+  it('asks for no amount before the space has said its currency', async () => {
+    const app = renderApp('/debts/plan');
+    await screen.findByTestId('screen-debtplan');
+    const db = new MunniDB('munni_demo');
+    await demoRepo(db).upsert('space', 'demo_space', 'demo_space', { currency: 'JPY' });
+    await seedLoans('JPY');
+    db.close();
+    fireEvent.click(await screen.findByTestId('debtplan-extra-chip-100'));
+    await act(() => app.router.navigate({ to: '/debts' }));
+    await screen.findByTestId('debt-card-loan-car');
+
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/debts/plan' }));
+    await screen.findByTestId('screen-debtplan');
+    await act(async () => undefined);
+    expect(screen.queryByTestId('debtplan-extra')).toBeNull();
+    expect(screen.queryByTestId('debtplan-empty')).toBeNull();
+    await release();
+    expect(((await screen.findByTestId('debtplan-extra')) as HTMLInputElement).value).toBe('100');
+  }, 20_000);
