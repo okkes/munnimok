@@ -92,7 +92,7 @@ export function ReceiptList({
         <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={18} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium text-ink">{receiptName(receipt, t('receipt.sourcePhoto'))}</span>
-          {facts.length > 0 && <span className="block text-[11px] text-ink-4">{facts.join(' · ')}</span>}
+          {facts.length > 0 && <span className="block text-[11px] text-ink-3">{facts.join(' · ')}</span>}
         </span>
         {!!receipt.documents?.length && <Icon name="file-pdf-box" size={16} color="var(--m-ink-4)" data-testid={`receipt-invoice-${receipt.id}`} />}
         {scope && (
@@ -160,7 +160,7 @@ export function ReceiptList({
           <div className="overflow-hidden rounded-card border border-line bg-surface">{rows.map(renderRow)}</div>
         </div>
       ))}
-      {items && days.length === 0 && (all.length === 0 ? empty : <p className="px-6 pt-10 text-center text-[13px] text-ink-4" data-testid="receipts-none-found">{t('receipts.noneFound')}</p>)}
+      {items && days.length === 0 && (all.length === 0 ? empty : <p className="px-6 pt-10 text-center text-[13px] text-ink-3" data-testid="receipts-none-found">{t('receipts.noneFound')}</p>)}
     </>
   );
 }

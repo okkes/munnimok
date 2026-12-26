@@ -124,7 +124,7 @@ function AmountRange({ value, currency, onChange }: Readonly<{ value: SheetFilte
           onChange={(e) => edit('minCents', e.target.value)}
           className={box}
         />
-        <span className="text-ink-4">–</span>
+        <span className="text-ink-3">–</span>
         <input
           data-testid="filter-amount-max"
           type="text"
@@ -187,7 +187,7 @@ export function FilterSheet({
             onChange={(e) => onChange({ ...value, from: e.target.value || undefined })}
             className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none"
           />
-          <span className="text-ink-4">–</span>
+          <span className="text-ink-3">–</span>
           <input
             data-testid="filter-to"
             type="date"

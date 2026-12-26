@@ -46,7 +46,7 @@ export function InstallHint() {
         onClick={() => void store.metaPut('installHintDismissed', true)}
         className="m-tap flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-none bg-transparent"
       >
-        <Icon name="close" size={16} color="var(--m-ink-4)" />
+        <Icon name="close" size={16} color="var(--m-ink-3)" />
       </button>
     </div>
   );

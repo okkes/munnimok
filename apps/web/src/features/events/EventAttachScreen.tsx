@@ -257,7 +257,7 @@ function PickList({ rows, eventId, mode, picked, held, events, money, spaceNameO
                   <TxRow tx={tx} showDate hideCategory={false} onClick={() => onPeek({ tx, key })} />
                 )}
                 {elsewhere && (
-                  <span className="-mt-1.5 block truncate pb-1.5 pl-[3.25rem] text-[11px] text-ink-4" data-testid={`eventpick-elsewhere-${key}`}>
+                  <span className="-mt-1.5 block truncate pb-1.5 pl-[3.25rem] text-[11px] text-ink-3" data-testid={`eventpick-elsewhere-${key}`}>
                     {t('events.inOther', { name: elsewhere.name })}
                   </span>
                 )}
@@ -272,7 +272,7 @@ function PickList({ rows, eventId, mode, picked, held, events, money, spaceNameO
         }),
       )}
       {rows.length === 0 && (
-        <p className="px-1 py-3 text-[12px] text-ink-4" data-testid="eventpick-empty">
+        <p className="px-1 py-3 text-[12px] text-ink-3" data-testid="eventpick-empty">
           {t(filtered ? 'tx.emptyFiltered' : 'events.pickEmpty')}
         </p>
       )}

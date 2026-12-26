@@ -114,7 +114,7 @@ export function SplitTxPickSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={t('splits.fromTx')} size="full" steady>
       <div className="flex flex-col gap-2 pt-1" data-testid="split-tx-sheet">
-        <p className="px-1 text-[12px] leading-snug text-ink-4">{t('splits.fromTxSub')}</p>
+        <p className="px-1 text-[12px] leading-snug text-ink-3">{t('splits.fromTxSub')}</p>
         <SearchField testId="split-tx-search" value={query} onChange={setQuery} placeholder={t('splits.searchTx')} />
         {spaces.length > 1 && (
           <ScrollRow testId="split-tx-spaces" pressedFirst>
@@ -129,9 +129,9 @@ export function SplitTxPickSheet({
           </ScrollRow>
         )}
         <div className="overflow-hidden rounded-card border border-line bg-surface">
-          {rows === null && <p className="px-4 py-6 text-center text-[13px] text-ink-4">…</p>}
+          {rows === null && <p className="px-4 py-6 text-center text-[13px] text-ink-3">…</p>}
           {rows !== null && shown.length === 0 && (
-            <p className="px-4 py-6 text-center text-[13px] text-ink-4" data-testid="split-tx-none">
+            <p className="px-4 py-6 text-center text-[13px] text-ink-3" data-testid="split-tx-none">
               {t('splits.noTxFound')}
             </p>
           )}
@@ -150,7 +150,7 @@ export function SplitTxPickSheet({
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{txTitle(tx)}</span>
-                  <span className="block truncate text-[11px] text-ink-4">
+                  <span className="block truncate text-[11px] text-ink-3">
                     {[dayOf(tx.date), spaces.length > 1 ? found.spaceName : '', mark ? t('splits.inSplit', { name: mark.name }) : ''].filter(Boolean).join(' · ')}
                   </span>
                 </span>

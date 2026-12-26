@@ -33,7 +33,7 @@ export function ShareScansDoor({ spaceId, spaceName }: Readonly<{ spaceId: strin
         {t('receipt.shareScans', { space: spaceName })}
       </Button>
       {state === 'failed' && (
-        <p className="text-center text-[12px] text-ink-4" data-testid="receipt-share-failed">
+        <p className="text-center text-[12px] text-ink-3" data-testid="receipt-share-failed">
           {t('receipt.shareFailed')}
         </p>
       )}
@@ -82,7 +82,7 @@ export function CategoriseDoor({ receipt }: Readonly<{ receipt: ReceiptRow }>) {
         {t(state === 'busy' ? 'receipt.cats.busy' : 'receipt.cats.suggest')}
       </Button>
       {(state === 'later' || state === 'unavailable') && (
-        <p className="text-center text-[12px] text-ink-4" data-testid="receipt-categorise-note">
+        <p className="text-center text-[12px] text-ink-3" data-testid="receipt-categorise-note">
           {t(state === 'later' ? 'receipt.cats.later' : 'receipt.ai.unavailable')}
         </p>
       )}

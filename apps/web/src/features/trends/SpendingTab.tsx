@@ -101,7 +101,7 @@ export function SpendingTab({
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-semibold text-ink">{builtIn.name}</span>
               {builtInAccounts && (
-                <span className="block truncate text-[11px] text-ink-4" data-testid="trends-cat-accounts">
+                <span className="block truncate text-[11px] text-ink-3" data-testid="trends-cat-accounts">
                   {accountsText(accounts, builtInAccounts)}
                 </span>
               )}
@@ -129,12 +129,12 @@ export function SpendingTab({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-semibold text-ink">{graph.name}</span>
                   {graph.accountIds && (
-                    <span className="block truncate text-[11px] text-ink-4" data-testid={`trends-graph-accounts-${graph.id}`}>
+                    <span className="block truncate text-[11px] text-ink-3" data-testid={`trends-graph-accounts-${graph.id}`}>
                       {accountsText(accounts, graph.accountIds)}
                     </span>
                   )}
                   {graph.skipGoalSpending && (
-                    <span className="block truncate text-[11px] text-ink-4" data-testid={`trends-graph-skipgoals-${graph.id}`}>
+                    <span className="block truncate text-[11px] text-ink-3" data-testid={`trends-graph-skipgoals-${graph.id}`}>
                       {t('trends.graphSkipGoalsNote')}
                     </span>
                   )}

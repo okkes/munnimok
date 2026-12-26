@@ -109,7 +109,7 @@ export function HoldingDetailScreen() {
           {t(`pf.lot.${lot.kind}`)}
           {lot.quantity === undefined ? '' : ` · ${lot.quantity}`}
         </span>
-        <span className="block text-[11px] text-ink-4">{fmtDate(lot.date)}</span>
+        <span className="block text-[11px] text-ink-3">{fmtDate(lot.date)}</span>
       </span>
       <span className="m-num text-[13px] font-semibold text-ink">{money(Math.abs(lot.totalCents))}</span>
       {canEdit && (
@@ -119,7 +119,7 @@ export function HoldingDetailScreen() {
           onClick={() => void ops.removeLot(lot.id)}
           className="m-tap flex h-8 w-8 items-center justify-center rounded-full border-none bg-transparent"
         >
-          <Icon name="close" size={14} color="var(--m-ink-4)" />
+          <Icon name="close" size={14} color="var(--m-ink-3)" />
         </button>
       )}
     </div>
@@ -160,7 +160,7 @@ export function HoldingDetailScreen() {
             )}
           </div>
           {(view.position.realizedCents !== 0 || view.position.dividendCents > 0 || view.position.feeCents > 0) && (
-            <div className="mt-2 flex flex-wrap gap-x-4 text-[11px] text-ink-4" data-testid="pfdetail-extras">
+            <div className="mt-2 flex flex-wrap gap-x-4 text-[11px] text-ink-3" data-testid="pfdetail-extras">
               {view.position.realizedCents !== 0 && <span>{t('pf.realized', { amount: worth(view.position.realizedCents) })}</span>}
               {view.position.dividendCents > 0 && <span>{t('pf.dividends', { amount: worth(view.position.dividendCents) })}</span>}
               {view.position.feeCents > 0 && <span>{t('pf.fees', { amount: money(view.position.feeCents) })}</span>}
@@ -182,7 +182,7 @@ export function HoldingDetailScreen() {
             {lots!.map(renderLot)}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4">{t('pf.noLots')}</p>
+          <p className="px-1 text-[12px] text-ink-3">{t('pf.noLots')}</p>
         )}
       </div>
 
@@ -215,7 +215,7 @@ export function HoldingDetailScreen() {
               value={qty}
               onValue={setQty}
               placeholder={t('pf.qtyPlaceholder')}
-              className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+              className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
             />
           )}
           <AmountInput
@@ -226,7 +226,7 @@ export function HoldingDetailScreen() {
             value={unitPrice}
             onValue={setUnitPrice}
             placeholder={kind === 'buy' || kind === 'sell' ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder')}
-            className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+            className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
           <Button data-testid="pf-lot-save" onClick={() => void saveLot()}>
             {t('action.save')}

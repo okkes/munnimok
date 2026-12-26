@@ -249,7 +249,7 @@ function Section({ caption, hint, dot, action, children }: Readonly<{ caption: s
         {action}
       </div>
       <div className="overflow-hidden rounded-card border border-line bg-surface">{children}</div>
-      {hint && <p className="mt-1 px-1 text-[11px] leading-snug text-ink-4">{hint}</p>}
+      {hint && <p className="mt-1 px-1 text-[11px] leading-snug text-ink-3">{hint}</p>}
     </>
   );
 }

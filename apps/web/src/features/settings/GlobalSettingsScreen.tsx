@@ -322,7 +322,7 @@ export function GlobalSettingsScreen() {
             onChange={(e) => setLockPin(e.target.value.replaceAll(/\D/g, ''))}
             placeholder={t('lock.pinLabel')}
             aria-invalid={lockAttempted && !validPin(lockPin)}
-            className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(lockAttempted && !validPin(lockPin))}`}
+            className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(lockAttempted && !validPin(lockPin))}`}
           />
           <FormBlockerNote show={lockAttempted && !validPin(lockPin)} text={t('form.needFields')} testId="lock-setup-save-blocker" />
           <input
@@ -333,7 +333,7 @@ export function GlobalSettingsScreen() {
             value={lockPin2}
             onChange={(e) => setLockPin2(e.target.value.replaceAll(/\D/g, ''))}
             placeholder={t('lock.pinConfirm')}
-            className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4"
+            className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3"
           />
           <div className="m-cap px-1">{t('lock.timeout')}</div>
           <div className="flex gap-2">

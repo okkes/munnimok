@@ -52,7 +52,7 @@ function BlueprintRow({
         ) : (
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] font-medium text-ink">{blueprint.name}</span>
-            <span className="block text-[11px] text-ink-4">{t('plan.blueprints.subjects', { n: count })}</span>
+            <span className="block text-[11px] text-ink-3">{t('plan.blueprints.subjects', { n: count })}</span>
           </span>
         )}
         <button
@@ -126,7 +126,7 @@ export function BlueprintsSheet({
                     setSame(null);
                   }}
                   placeholder={t('plan.blueprints.name')}
-                  className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
+                  className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
                 />
                 <Button size="sm" data-testid="plan-bp-save" disabled={!name.trim()} onClick={() => void save()}>
                   {t('action.save')}
@@ -150,7 +150,7 @@ export function BlueprintsSheet({
           )}
           <div className="overflow-hidden rounded-card border border-line bg-surface">
             {model.blueprints.length === 0 && (
-              <p className="px-4 py-4 text-center text-[13px] text-ink-4" data-testid="plan-bp-none">
+              <p className="px-4 py-4 text-center text-[13px] text-ink-3" data-testid="plan-bp-none">
                 {t('plan.blueprints.none')}
               </p>
             )}

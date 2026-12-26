@@ -62,7 +62,7 @@ export function BankPickerSheet({
               <Icon name="robot-outline" size={20} color="var(--m-accent-deep)" />
               <span className="min-w-0 flex-1">
                 <span className="block text-[15px] text-ink">{t('bankpick.munni')}</span>
-                <span className="block text-[11px] text-ink-4">{t('bankpick.munniSub', { banks: own.map((p) => p.name).join(', ') })}</span>
+                <span className="block text-[11px] text-ink-3">{t('bankpick.munniSub', { banks: own.map((p) => p.name).join(', ') })}</span>
               </span>
               <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
             </button>
@@ -76,11 +76,11 @@ export function BankPickerSheet({
             </div>
           )}
           {empty && !error && (
-            <p className="px-1 py-6 text-center text-[13px] text-ink-4" data-testid={loading ? 'bank-picker-loading' : 'bank-picker-empty'}>
+            <p className="px-1 py-6 text-center text-[13px] text-ink-3" data-testid={loading ? 'bank-picker-loading' : 'bank-picker-empty'}>
               {t(loading ? 'conn.catalogueLoading' : 'bankpick.none')}
             </p>
           )}
-          <p className="px-1 text-[11px] leading-snug text-ink-4">{t('bankpick.note')}</p>
+          <p className="px-1 text-[11px] leading-snug text-ink-3">{t('bankpick.note')}</p>
         </div>
       </Sheet>
       {/* munni's own bank connectors, stacked over the picker so closing it goes back there */}

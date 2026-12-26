@@ -135,7 +135,7 @@ export function EventShareSheet({ event }: Readonly<{ event: EventRow }>) {
                     </span>
                   )}
                   <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{space.name}</span>
-                  <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+                  <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
                 </button>
               );
             })}

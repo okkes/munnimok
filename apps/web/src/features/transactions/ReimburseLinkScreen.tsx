@@ -176,14 +176,14 @@ export function StagedLinkRows({
         >
           <span className="min-w-0 flex-1">
             <span className="block truncate">{cleanBankText(link.row.merchant)}</span>
-            <span className="block text-[11px] text-ink-4" data-testid={`${testIdPrefix}-staged-day-${link.row.id}`}>
+            <span className="block text-[11px] text-ink-3" data-testid={`${testIdPrefix}-staged-day-${link.row.id}`}>
               {fmtLinkDay(link.row.date, lang)}
             </span>
           </span>
           <span className="m-num shrink-0 text-right">
             {fmtCents(link.cents, currency, lang)}
             {!sameCurrency(link.row.currency, currency) && (
-              <span className="block text-[11px] text-ink-4" data-testid={`${testIdPrefix}-staged-own-${link.row.id}`}>
+              <span className="block text-[11px] text-ink-3" data-testid={`${testIdPrefix}-staged-own-${link.row.id}`}>
                 {fmtCents(link.rowCents, link.row.currency, lang)}
               </span>
             )}
@@ -193,7 +193,7 @@ export function StagedLinkRows({
             testId={`${testIdPrefix}-unstage-${link.row.id}`}
             onClick={() => onUnstage(link.key)}
           >
-            <Icon name="close" size={16} color="var(--m-ink-4)" />
+            <Icon name="close" size={16} color="var(--m-ink-3)" />
           </IconButton>
         </div>
       ))}
@@ -519,7 +519,7 @@ export function ReimburseLinkPicker({
             onClick={() => toggle(row, part)}
             className="m-tap flex w-9 shrink-0 items-center justify-center border-none bg-transparent"
           >
-            <Icon name={picked ? 'check-circle' : 'checkbox-blank-circle-outline'} size={20} color={picked ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+            <Icon name={picked ? 'check-circle' : 'checkbox-blank-circle-outline'} size={20} color={picked ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
           </button>
           <div className="min-w-0 flex-1">{face}</div>
         </div>
@@ -537,7 +537,7 @@ export function ReimburseLinkPicker({
               wrapClassName="w-32"
               className={`h-9 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none${blockerRing(error?.key === key)}`}
             />
-            <span className="text-[11px] text-ink-4">{t('reimb.ofMax', { max: money(pick.maxCents) })}</span>
+            <span className="text-[11px] text-ink-3">{t('reimb.ofMax', { max: money(pick.maxCents) })}</span>
           </div>
         )}
         {pick?.counter && withInput && (
@@ -673,7 +673,7 @@ export function ReimburseLinkPicker({
               {rowFor(row, 'reimb-pick', 'list')}
             </div>
           ))}
-          {listed.length === 0 && <div className="px-1 py-4 text-center text-[12px] text-ink-4">—</div>}
+          {listed.length === 0 && <div className="px-1 py-4 text-center text-[12px] text-ink-3">—</div>}
         </div>
         {listed.length > shownList.length && (
           <MoreRows rootRef={scrollerRef} remaining={listed.length - shownList.length} onMore={showMore} testId="reimb-link-more" />
@@ -683,7 +683,7 @@ export function ReimburseLinkPicker({
       {tx && (
         <div className="shrink-0 border-t border-line-2 bg-bg px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))]" data-testid="reimb-footer">
           <StackedBar segments={segments} height={10} />
-          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 text-[11px] text-ink-4" data-testid="reimb-footer-line">
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 text-[11px] text-ink-3" data-testid="reimb-footer-line">
             {anchor.before > 0 && <span>{t('reimb.linkedBefore', { amount: money(anchor.before) })}</span>}
             {picks.length > 0 && <span className="font-medium text-accent-deep">{t('reimb.pickedCount', { n: picks.length, amount: money(pickedCents) })}</span>}
             <span>{t(anchorIsExpense ? 'reimb.stillOpen' : 'reimb.stillToGive', { amount: money(left) })}</span>
@@ -698,8 +698,8 @@ export function ReimburseLinkPicker({
               onClick={() => setImpactOpen((v) => !v)}
               className="m-tap mt-2 flex w-full items-center gap-2 border-none bg-transparent px-1 py-1 text-left"
             >
-              <span className="text-[11px] font-medium uppercase tracking-wide text-ink-4">{t('reimb.impactCaption')}</span>
-              <span className="min-w-0 flex-1 truncate text-[11px] text-ink-4">{t('reimb.impactCount', { n: impact.length })}</span>
+              <span className="text-[11px] font-medium uppercase tracking-wide text-ink-3">{t('reimb.impactCaption')}</span>
+              <span className="min-w-0 flex-1 truncate text-[11px] text-ink-3">{t('reimb.impactCount', { n: impact.length })}</span>
               <Icon name={impactOpen ? 'chevron-up' : 'chevron-down'} size={16} color="var(--m-ink-4)" />
             </button>
           )}
@@ -720,8 +720,8 @@ export function ReimburseLinkPicker({
                           <span className="min-w-0 truncate text-[12.5px] text-ink-2" data-testid="reimb-impact-line">
                             {catName(cat, t)}
                           </span>
-                          <span className="m-num text-right text-[12.5px] text-ink-4">{fmtCents(line.before, side.currency, lang)}</span>
-                          <span className="text-[12px] text-ink-4"> → </span>
+                          <span className="m-num text-right text-[12.5px] text-ink-3">{fmtCents(line.before, side.currency, lang)}</span>
+                          <span className="text-[12px] text-ink-3"> → </span>
                           <span className="m-num text-right text-[12.5px] font-medium text-ink">{fmtCents(line.after, side.currency, lang)}</span>
                         </Fragment>
                       );

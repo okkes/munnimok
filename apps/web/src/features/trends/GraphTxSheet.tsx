@@ -31,7 +31,7 @@ export function GraphTxSheet({
     <Sheet open={open} onOpenChange={onOpenChange} title={title} size="tall">
       <div data-testid={testId}>
         {rows.length === 0 ? (
-          <p className="px-1 py-3 text-[13px] text-ink-4" data-testid={`${testId}-empty`}>
+          <p className="px-1 py-3 text-[13px] text-ink-3" data-testid={`${testId}-empty`}>
             {t('trends.txEmpty')}
           </p>
         ) : (

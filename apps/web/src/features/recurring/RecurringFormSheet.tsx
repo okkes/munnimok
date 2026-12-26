@@ -366,7 +366,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder={t('recurring.name')}
               aria-invalid={nameBad}
-              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(nameBad)}`}
+              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(nameBad)}`}
             />
             <div className="flex gap-2">
               {/* #332: a fixed cost is never a luxury — picking it clears the flag so no hidden value survives */}
@@ -389,7 +389,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
             >
               <Icon name={form.catId ? cats.byId(form.catId).icon : 'shape-outline'} size={17} color="var(--m-accent-deep)" />
               <span className="min-w-0 flex-1 truncate">{form.catId ? catName(cats.byId(form.catId), t) : t('recurring.pickCat')}</span>
-              <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+              <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />
             </button>
 
             {/* #274: a special category carries a counterparty; attached transactions inherit it */}
@@ -400,10 +400,10 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
                 className="m-tap flex h-11 w-full items-center gap-2 rounded-input border border-line bg-surface px-3 text-left text-[14px] text-ink"
               >
                 <Icon name="swap-horizontal" size={17} color="var(--m-accent-deep)" />
-                <span className={`min-w-0 flex-1 truncate${form.linkedAccountId ? '' : ' text-ink-4'}`}>
+                <span className={`min-w-0 flex-1 truncate${form.linkedAccountId ? '' : ' text-ink-3'}`}>
                   {accounts?.find((a) => a.id === form.linkedAccountId)?.name ?? t('recurring.pickCounter')}
                 </span>
-                <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+                <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />
               </button>
             )}
 
@@ -417,7 +417,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               onValue={(typed) => setForm({ ...form, amount: typed })}
               placeholder={amountPlaceholder(currency, lang)}
               invalid={amountBad}
-              className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(amountBad)}`}
+              className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(amountBad)}`}
             />
             {currencies.length > 1 && (
               <div className="flex flex-wrap items-center gap-2" data-testid="recform-currency">
@@ -555,7 +555,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               >
                 <span className="min-w-0 flex-1">
                   <span className="block text-[14px] text-ink">{t('recurring.luxury')}</span>
-                  <span className="block text-[11px] text-ink-4">{t('recurring.luxuryHint')}</span>
+                  <span className="block text-[11px] text-ink-3">{t('recurring.luxuryHint')}</span>
                 </span>
                 <span
                   className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${switchTrack(form.luxury)}`}
@@ -650,7 +650,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
             </button>
           ))}
           {counterChoices.length === 0 && (
-            <p className="px-1 py-4 text-center text-[13px] text-ink-4" data-testid="recform-counter-empty">
+            <p className="px-1 py-4 text-center text-[13px] text-ink-3" data-testid="recform-counter-empty">
               {t('recurring.counterEmpty')}
             </p>
           )}

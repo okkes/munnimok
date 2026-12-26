@@ -24,7 +24,7 @@ export function InfoHint({
         aria-expanded={open}
         aria-label={t('ui.moreInfo')}
         onClick={() => setOpen((v) => !v)}
-        className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-none bg-transparent p-0 text-ink-4 ${className}`}
+        className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-none bg-transparent p-0 text-ink-3 ${className}`}
       >
         <Icon name="information-outline" size={15} />
       </button>

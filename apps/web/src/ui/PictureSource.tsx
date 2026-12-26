@@ -66,7 +66,7 @@ export function usePictureSource(onFile: (file: File) => void, openLibrary: () =
             <Icon name="image-outline" size={20} color="var(--m-accent-deep)" />
             <span className="min-w-0 flex-1">
               <span className="block text-[14px] text-ink">{t('picture.choose')}</span>
-              <span className="block text-[11px] text-ink-4">{t('picture.chooseSub')}</span>
+              <span className="block text-[11px] text-ink-3">{t('picture.chooseSub')}</span>
             </span>
           </button>
           {webSearch && (
@@ -81,7 +81,7 @@ export function usePictureSource(onFile: (file: File) => void, openLibrary: () =
               <Icon name="image-search-outline" size={20} color="var(--m-accent-deep)" />
               <span className="min-w-0 flex-1">
                 <span className="block text-[14px] text-ink">{t('picture.searchWeb')}</span>
-                <span className="block text-[11px] text-ink-4">{t('picture.searchWebSub')}</span>
+                <span className="block text-[11px] text-ink-3">{t('picture.searchWebSub')}</span>
               </span>
             </button>
           )}

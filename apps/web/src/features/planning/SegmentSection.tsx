@@ -86,7 +86,7 @@ export function SubjectRow({
           <PlanBar view={view} testId={`plan-subject-bar-${subject.id}`} />
         </span>
         {/* the two halves wrap under each other where the row is too narrow for both */}
-        <span className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 text-[11px] text-ink-4">
+        <span className="mt-1 flex flex-wrap items-baseline justify-between gap-x-3 text-[11px] text-ink-3">
           <span className="m-num" data-testid={`plan-subject-funded-${subject.id}`}>
             {t('plan.fundedOf', { funded: fmt(view.fundedCents, currency), target: view.targetCents === null ? '—' : markEstimated(fmt(view.targetCents, currency), view.targetEstimated === true) })}
           </span>
@@ -97,12 +97,12 @@ export function SubjectRow({
         </span>
         {/* #557: ahead, funding before this period already settles it: stays listed, asks for nothing */}
         {view.settledAhead && (
-          <span className="mt-1 block text-[11px] text-ink-4" data-testid={`plan-subject-settled-${subject.id}`}>
+          <span className="mt-1 block text-[11px] text-ink-3" data-testid={`plan-subject-settled-${subject.id}`}>
             {t(SETTLED_KEY[subject.segment] ?? 'plan.settled.events')}
           </span>
         )}
         {view.noRate && (
-          <span className="mt-1 block text-[11px] text-ink-4" data-testid={`plan-subject-norate-${subject.id}`}>
+          <span className="mt-1 block text-[11px] text-ink-3" data-testid={`plan-subject-norate-${subject.id}`}>
             {t('plan.subject.noRateShort', { amount: fmt(view.noRate.cents, view.noRate.currency) })}
           </span>
         )}
@@ -118,7 +118,7 @@ export function SubjectRow({
           </span>
         ))}
         {view.inPool && (
-          <span className="mt-1 block text-[11px] text-ink-4" data-testid={`plan-subject-inpool-${subject.id}`}>
+          <span className="mt-1 block text-[11px] text-ink-3" data-testid={`plan-subject-inpool-${subject.id}`}>
             {t('plan.debtInPool')}
           </span>
         )}
@@ -181,7 +181,7 @@ export function SegmentSection({
           <Icon name="chevron-down" size={14} style={{ transform: folded ? 'rotate(-90deg)' : undefined, transition: 'transform 200ms ease-out' }} />
           <Icon name={meta.icon} size={14} />
           <span className="truncate">{t(meta.labelKey)}</span>
-          <span className="m-num font-normal normal-case text-ink-4" data-testid={`plan-segment-total-${kind}`}>
+          <span className="m-num font-normal normal-case text-ink-3" data-testid={`plan-segment-total-${kind}`}>
             {fmt(funded, currency)}
           </span>
         </button>
@@ -222,7 +222,7 @@ export function SegmentSection({
         <div className="overflow-hidden rounded-card border border-line bg-surface">
           {views.length === 0 ? (
             !extra && (
-              <p className="px-4 py-3 text-[12px] text-ink-4" data-testid={`plan-segment-empty-${kind}`}>
+              <p className="px-4 py-3 text-[12px] text-ink-3" data-testid={`plan-segment-empty-${kind}`}>
                 {t('plan.segmentEmpty')}
               </p>
             )

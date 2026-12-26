@@ -386,7 +386,7 @@ export function StatementImportFlow({
             </span>
           </button>
           {/* #177: a long export helps: history powers pattern detection while the space start date keeps the view clean */}
-          <p className="flex items-start gap-1.5 px-1 text-[12px] leading-snug text-ink-4" data-testid="import-history-tip">
+          <p className="flex items-start gap-1.5 px-1 text-[12px] leading-snug text-ink-3" data-testid="import-history-tip">
             <Icon name="lightbulb-outline" size={14} color="var(--m-accent-deep)" />
             {t('import.longHistoryTip')}
           </p>
@@ -456,7 +456,7 @@ export function StatementImportFlow({
                       <span className="block truncate text-[14px] font-medium text-ink">
                         {match?.name ?? t('import.newAccount')}
                       </span>
-                      <span className="block truncate font-mono text-[11px] text-ink-4">{stmt.iban}</span>
+                      <span className="block truncate font-mono text-[11px] text-ink-3">{stmt.iban}</span>
                       {fed && (
                         <span className="block text-[11px] leading-snug text-warning" data-testid={`import-fed-${i}`}>
                           {t('import.fedBy', { party: fed })} {t('import.fedByMerge')}
@@ -469,7 +469,7 @@ export function StatementImportFlow({
                         const stale = daysSince(through) > 7;
                         return (
                           <span
-                            className={`block text-[11px] leading-snug ${stale ? 'text-warning' : 'text-ink-4'}`}
+                            className={`block text-[11px] leading-snug ${stale ? 'text-warning' : 'text-ink-3'}`}
                             data-testid={`import-through-${i}`}
                           >
                             {t(stale ? 'import.throughStale' : 'import.through', { when: fmtTimeAgo(through, lang) })}
@@ -482,7 +482,7 @@ export function StatementImportFlow({
                         const preStart = start ? stmt.entries.filter((e) => e.date < start).length : 0;
                         if (preStart === 0) return null;
                         return (
-                          <span className="block text-[11px] leading-snug text-ink-4" data-testid={`import-prestart-${i}`}>
+                          <span className="block text-[11px] leading-snug text-ink-3" data-testid={`import-prestart-${i}`}>
                             {t('import.preStart', { n: preStart })}
                           </span>
                         );
@@ -517,7 +517,7 @@ export function StatementImportFlow({
               )}
             </Button>
             {importing && etaSec !== null && (
-              <p className="text-center text-[11px] text-ink-4" data-testid="import-eta">
+              <p className="text-center text-[11px] text-ink-3" data-testid="import-eta">
                 {t('import.etaLeft', { time: fmtEtaShort(etaSec, lang) })}
               </p>
             )}
@@ -536,7 +536,7 @@ export function StatementImportFlow({
                 : 0;
               if (preStart === 0) return null;
               return (
-                <p className="text-[12px] text-ink-4" data-testid="import-result-prestart">
+                <p className="text-[12px] text-ink-3" data-testid="import-result-prestart">
                   {t('import.preStart', { n: preStart })}
                 </p>
               );

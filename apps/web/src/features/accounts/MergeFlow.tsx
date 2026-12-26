@@ -94,7 +94,7 @@ function OverlapLine({ overlap, testId }: Readonly<{ overlap: Overlap | null | u
   const { t } = useLang();
   if (!overlap) return null;
   return (
-    <span className="block truncate text-[11px] text-ink-4" data-testid={testId}>
+    <span className="block truncate text-[11px] text-ink-3" data-testid={testId}>
       {overlap.overlap ? t('merge.overlap', { pairs: overlap.pairs, here: overlap.onlyHere, there: overlap.onlyThere }) : t('merge.overlapNone')}
     </span>
   );
@@ -128,7 +128,7 @@ function PickSheet({ start, held, sideOf }: Readonly<{ start: GlobalAccount | un
       <div className="flex flex-col gap-3 pt-1" data-testid="merge-pick">
         <p className="px-1 text-[13px] leading-relaxed text-ink-3">{t('merge.pickBody')}</p>
         {candidates.length === 0 && (
-          <p className="px-1 text-[13px] text-ink-4" data-testid="merge-pick-none">
+          <p className="px-1 text-[13px] text-ink-3" data-testid="merge-pick-none">
             {t('merge.pickNone')}
           </p>
         )}
@@ -291,7 +291,7 @@ function CutOver({ plan, setFrom }: Readonly<{ plan: MergePlan; setFrom: (date: 
           {t('merge.twice', { n: plan.twiceBefore })}
         </p>
       )}
-      <p className="px-1 text-[12px] text-ink-4">{t('merge.spaces', names)}</p>
+      <p className="px-1 text-[12px] text-ink-3">{t('merge.spaces', names)}</p>
     </>
   );
 }
@@ -380,7 +380,7 @@ function PairRow({ pair, oldName, stayName }: Readonly<{ pair: MergePair; oldNam
     <div className="border-b border-line-2 px-4 py-2.5 last:border-0" data-testid={`merge-diff-pair-${pair.left.id}`}>
       <span className="grid min-w-0 gap-x-4 gap-y-1.5 lg:grid-cols-2">
         <span className="min-w-0">
-          <span className="m-cap block text-[10px] text-ink-4">{oldName}</span>
+          <span className="m-cap block text-[10px] text-ink-3">{oldName}</span>
           <TxLine tx={pair.left} />
         </span>
         <span className="min-w-0">
@@ -388,7 +388,7 @@ function PairRow({ pair, oldName, stayName }: Readonly<{ pair: MergePair; oldNam
           <TxLine tx={pair.right} />
         </span>
       </span>
-      <span className="mt-1 block text-[11px] text-ink-4">{fields ? t('merge.diffDiffers', { fields }) : t('merge.diffSame')}</span>
+      <span className="mt-1 block text-[11px] text-ink-3">{fields ? t('merge.diffDiffers', { fields }) : t('merge.diffSame')}</span>
     </div>
   );
 }
@@ -409,7 +409,7 @@ function Section({ title, sub, children }: Readonly<{ title: string; sub?: strin
   return (
     <div>
       <div className="m-cap mb-1 px-1">{title}</div>
-      {sub && <p className="mb-1 px-1 text-[11px] text-ink-4">{sub}</p>}
+      {sub && <p className="mb-1 px-1 text-[11px] text-ink-3">{sub}</p>}
       {children}
     </div>
   );
@@ -564,14 +564,14 @@ function MergedSheet({ accountId, myFeedIds }: Readonly<{ accountId: string; myF
               {account.mergedInto ? t('merge.viewBody', { ...names, date: account.mergedFrom ?? '—' }) : t('merge.viewApart', names)}
             </p>
             <Section title={t('merge.viewPairs', { ...names, n: pairs?.length ?? 0 })}>
-              {pairs?.length === 0 && <p className="px-1 text-[12px] text-ink-4" data-testid="merge-view-none">{t('merge.viewNone', names)}</p>}
+              {pairs?.length === 0 && <p className="px-1 text-[12px] text-ink-3" data-testid="merge-view-none">{t('merge.viewNone', names)}</p>}
               {!!pairs?.length && (
                 <div className="overflow-hidden rounded-card border border-line bg-surface">
                   {pairs.map(({ old, stay: twin }) => (
                     <div key={old.id} className="flex flex-col gap-2 border-b border-line-2 px-4 py-2.5 last:border-0 lg:flex-row lg:items-center" data-testid={`merge-view-pair-${old.id}`}>
                       <span className="grid min-w-0 flex-1 gap-x-4 gap-y-1.5 lg:grid-cols-2">
                         <span className="min-w-0">
-                          <span className="m-cap block text-[10px] text-ink-4">{names.name}</span>
+                          <span className="m-cap block text-[10px] text-ink-3">{names.name}</span>
                           <TxLine tx={old} />
                         </span>
                         {twin && (
@@ -599,7 +599,7 @@ function MergedSheet({ accountId, myFeedIds }: Readonly<{ accountId: string; myF
                 {t('merge.deleteOld')}
               </Button>
             ) : (
-              <p className="px-1 text-[12px] text-ink-4" data-testid="merge-delete-old-not-mine">
+              <p className="px-1 text-[12px] text-ink-3" data-testid="merge-delete-old-not-mine">
                 {t('merge.deleteOldOnlyBringer', names)}
               </p>
             )}

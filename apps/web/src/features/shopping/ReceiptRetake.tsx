@@ -61,7 +61,7 @@ export function ReceiptRetake({ entry, aiReader }: Readonly<{ entry: ReceiptEntr
         {reading.busy ? t('receipt.ai.busy') : t('receipt.retake.door')}
       </Button>
       {reading.failure && (
-        <p className="text-center text-[12px] leading-snug text-ink-4" data-testid="receipt-retake-note" data-state={reading.reply?.state}>
+        <p className="text-center text-[12px] leading-snug text-ink-3" data-testid="receipt-retake-note" data-state={reading.reply?.state}>
           {reading.failure}
         </p>
       )}

@@ -30,7 +30,7 @@ export function ReceiptsChoice({ keep, onChange }: Readonly<{ keep: boolean; onC
             onClick={() => onChange(option.keep)}
             className={`m-tap flex w-full items-center gap-3 rounded-card border bg-surface px-4 py-3 text-left ${picked ? 'border-accent' : 'border-line'}`}
           >
-            <Icon name={picked ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={picked ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
+            <Icon name={picked ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={picked ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
             <span className="text-[13px] font-medium text-ink">{t(option.label)}</span>
           </button>
         );
@@ -84,7 +84,7 @@ export function EndedConnections({
             {row.icon ? <Picture src={row.icon} className="h-6 w-6 rounded object-contain" /> : <Icon name={kindIcon('store')} size={20} color="var(--m-ink-3)" />}
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-[15px] text-ink">{row.displayName}</span>
-              <span className="text-[12px] text-ink-4">{t('conn.ended')}</span>
+              <span className="text-[12px] text-ink-3">{t('conn.ended')}</span>
             </span>
           </div>
           <div className="mt-1.5 ml-9 flex flex-wrap gap-x-4 gap-y-1">

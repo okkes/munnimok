@@ -219,10 +219,10 @@ export function OnboardingScreen() {
               onChange={(e) => setName(e.target.value)}
               placeholder={t('profile.displayName')}
               aria-invalid={attempted && !name.trim()}
-              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && !name.trim())}`}
+              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !name.trim())}`}
             />
             <FormBlockerNote show={attempted && !name.trim()} text={t('form.needName')} testId="onboarding-save-blocker" />
-            <p className="px-1 text-[12px] leading-snug text-ink-4">
+            <p className="px-1 text-[12px] leading-snug text-ink-3">
               {t(identity?.kind === 'offline' ? 'onboarding.nameInfoOffline' : 'onboarding.nameInfoOnline')}
             </p>
 
@@ -247,7 +247,7 @@ export function OnboardingScreen() {
               <Icon name="chevron-down" size={18} color="var(--m-ink-4)" />
             </button>
             {/* NOT nationality — it tunes the category predictor */}
-            <p className="px-1 text-[12px] leading-snug text-ink-4" data-testid="onboarding-country-info">
+            <p className="px-1 text-[12px] leading-snug text-ink-3" data-testid="onboarding-country-info">
               {t('onboarding.countryInfo')}
             </p>
 
@@ -289,7 +289,7 @@ export function OnboardingScreen() {
               }}
               placeholder={t('lock.pinLabel')}
               aria-invalid={lockAttempted && !lockPin}
-              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(lockAttempted && !lockPin)}`}
+              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(lockAttempted && !lockPin)}`}
             />
             <FormBlockerNote show={lockAttempted && !lockPin} text={t('form.needFields')} testId="onboarding-lock-enable-blocker" />
             <input
@@ -303,7 +303,7 @@ export function OnboardingScreen() {
               }}
               placeholder={t('lock.pinConfirm')}
               aria-invalid={lockAttempted && !lockPin2}
-              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(lockAttempted && !lockPin2)}`}
+              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(lockAttempted && !lockPin2)}`}
             />
             <FormBlockerNote
               show={lockAttempted && !!lockPin && !lockPin2}

@@ -198,7 +198,7 @@ export function DebtDetailScreen() {
             ))}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="debtdetail-nopayments">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="debtdetail-nopayments">
             {t('debts.noPayments')}
           </p>
         )}

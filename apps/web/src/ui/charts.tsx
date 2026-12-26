@@ -28,7 +28,7 @@ export function BarChart({ values, labels, selected, onSelect, height = 90, acce
           >
             {valueLabels?.[i] && value !== 0 && (
               <span
-                className={`m-num max-w-full truncate text-[8px] leading-none lg:text-[11px] ${active ? 'font-semibold text-ink' : 'text-ink-4'}`}
+                className={`m-num max-w-full truncate text-[8px] leading-none lg:text-[11px] ${active ? 'font-semibold text-ink' : 'text-ink-3'}`}
               >
                 {valueLabels[i]}
               </span>
@@ -42,7 +42,7 @@ export function BarChart({ values, labels, selected, onSelect, height = 90, acce
                 animationDelay: `${i * 45}ms`,
               }}
             />
-            <span className={`max-w-full truncate text-[9px] lg:text-[11px] ${active ? 'font-semibold text-ink' : 'text-ink-4'}`}>
+            <span className={`max-w-full truncate text-[9px] lg:text-[11px] ${active ? 'font-semibold text-ink' : 'text-ink-3'}`}>
               {labels[i]}
             </span>
           </button>

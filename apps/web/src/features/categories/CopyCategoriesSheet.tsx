@@ -69,7 +69,7 @@ function CopyGroupRows({
           <Icon name={group.main?.icon ?? into?.icon ?? 'shape-outline'} size={19} color={color} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] font-semibold text-ink">{group.main?.name ?? (into ? catName(into, t) : '')}</span>
-            <span className="block truncate text-[11px] text-ink-4">{t(group.main ? 'cats.copyNewMain' : 'cats.copyInto')}</span>
+            <span className="block truncate text-[11px] text-ink-3">{t(group.main ? 'cats.copyNewMain' : 'cats.copyInto')}</span>
           </span>
         </label>
         <button
@@ -198,7 +198,7 @@ export function CopyCategoriesSheet({
           </div>
         ))}
         {hidden > 0 && (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="cats-copy-hidden">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="cats-copy-hidden">
             {t(hidden === 1 ? 'cats.copyHiddenOne' : 'cats.copyHidden', { n: hidden })}{' '}
             <button
               type="button"

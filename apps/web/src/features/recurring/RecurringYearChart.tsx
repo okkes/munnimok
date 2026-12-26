@@ -258,7 +258,7 @@ function MonthSheet({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-ink">{c.rec.name}</span>
-                <span className="block text-[11px] text-ink-4">{t('recurring.chartEstimate')}</span>
+                <span className="block text-[11px] text-ink-3">{t('recurring.chartEstimate')}</span>
               </span>
               <span className="font-mono text-[13px] font-semibold text-ink">
                 {c.occurrences > 1 ? `${c.occurrences}× ` : ''}
@@ -280,7 +280,7 @@ function MonthSheet({
           </div>
         )}
         {(futureEstimate ? expectedRows : txRows).length === 0 && (
-          <p className="py-6 text-center text-[12px] text-ink-4" data-testid="recurring-period-empty">
+          <p className="py-6 text-center text-[12px] text-ink-3" data-testid="recurring-period-empty">
             {t('recurring.periodNoTxs')}
           </p>
         )}

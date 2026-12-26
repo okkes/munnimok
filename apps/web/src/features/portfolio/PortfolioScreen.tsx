@@ -157,7 +157,7 @@ export function HoldingFormSheet({
                     className="m-tap flex w-full items-center gap-2 border-b border-line-2 px-3 py-2.5 text-left text-[13px] text-ink last:border-0"
                   >
                     <span className="min-w-0 flex-1 truncate">{hit.name}</span>
-                    <span className="font-mono text-[11px] text-ink-4">{hit.symbol}</span>
+                    <span className="font-mono text-[11px] text-ink-3">{hit.symbol}</span>
                   </button>
                 ))}
                 {hits.coins.map((hit) => (
@@ -175,7 +175,7 @@ export function HoldingFormSheet({
                   >
                     <Icon name="currency-btc" size={14} color="#F39C12" />
                     <span className="min-w-0 flex-1 truncate">{hit.name}</span>
-                    <span className="font-mono text-[11px] uppercase text-ink-4">{hit.symbol}</span>
+                    <span className="font-mono text-[11px] uppercase text-ink-3">{hit.symbol}</span>
                   </button>
                 ))}
               </div>
@@ -188,7 +188,7 @@ export function HoldingFormSheet({
           onChange={(e) => setName(e.target.value)}
           placeholder={t('pf.namePlaceholder')}
           aria-invalid={attempted && !name.trim()}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && !name.trim())}`}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !name.trim())}`}
         />
         {/* #195: the blocker sits at the field */}
         <FormBlockerNote show={attempted && !name.trim()} text={t('form.needName')} testId="pf-save-blocker" />
@@ -209,7 +209,7 @@ export function HoldingFormSheet({
           <div className="flex items-center gap-2 rounded-card border border-line bg-surface px-3 py-2.5 text-[12px] text-ink-2" data-testid="pf-live-price">
             <Icon name="lightning-bolt-outline" size={15} color="var(--m-accent-deep)" />
             <span className="min-w-0 flex-1 truncate">{t('pf.livePrice', { key: priceKey.key })}</span>
-            <button data-testid="pf-live-clear" onClick={() => setPriceKey(null)} className="m-tap border-none bg-transparent text-ink-4">
+            <button data-testid="pf-live-clear" onClick={() => setPriceKey(null)} className="m-tap border-none bg-transparent text-ink-3">
               ✕
             </button>
           </div>
@@ -225,7 +225,7 @@ export function HoldingFormSheet({
               onValue={setManualPrice}
               placeholder={amountPlaceholder(editing?.currency ?? currency, lang)}
               wrapClassName="mt-1"
-              className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+              className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
             />
           </label>
         )}
@@ -263,7 +263,7 @@ function PortfolioComingSoon() {
       <div className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto px-8 pt-16 text-center" data-testid="pf-coming-soon">
         <Icon name="chart-timeline-variant" size={34} color="var(--m-ink-4)" />
         <p className="text-[15px] font-medium text-ink-2">{t('portfolio.comingSoon')}</p>
-        <p className="max-w-[340px] text-[13px] text-ink-4">{t('pf.soonBody')}</p>
+        <p className="max-w-[340px] text-[13px] text-ink-3">{t('pf.soonBody')}</p>
       </div>
     </div>
   );
@@ -343,7 +343,7 @@ function PortfolioWorkspace() {
             )}
             <NotCountedNote count={model.totals.notCounted} testId="pf-not-counted" className="mt-1" />
             {model.totals.unpricedCount > 0 && (
-              <p className="mt-1 text-[11px] text-ink-4" data-testid="pf-unpriced">
+              <p className="mt-1 text-[11px] text-ink-3" data-testid="pf-unpriced">
                 {t('pf.unpriced', { n: model.totals.unpricedCount })}
               </p>
             )}
@@ -365,7 +365,7 @@ function PortfolioWorkspace() {
               />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] font-medium text-ink">{view.holding.name}</span>
-                <span className="block text-[11px] text-ink-4">
+                <span className="block text-[11px] text-ink-3">
                   {hideSensitive ? MASK : view.position.qty} {view.holding.symbol ? `· ${view.holding.symbol}` : ''}
                 </span>
               </span>
@@ -387,7 +387,7 @@ function PortfolioWorkspace() {
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="pf-empty">
             <Icon name="chart-line" size={34} color="var(--m-ink-4)" />
             <p className="text-[14px] font-medium text-ink-2">{t('pf.emptyTitle')}</p>
-            <p className="text-[12px] text-ink-4">{t('pf.emptyBody')}</p>
+            <p className="text-[12px] text-ink-3">{t('pf.emptyBody')}</p>
           </div>
         )}
 
@@ -402,7 +402,7 @@ function PortfolioWorkspace() {
             <Icon name="file-upload-outline" size={19} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1">
               <span className="block text-[13px] font-medium text-ink">{t('pf.import')}</span>
-              <span className="block text-[11px] text-ink-4">{t('pf.importSub')}</span>
+              <span className="block text-[11px] text-ink-3">{t('pf.importSub')}</span>
             </span>
           </button>
         )}

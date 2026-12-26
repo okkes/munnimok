@@ -47,11 +47,11 @@ function Header({ detail }: Readonly<{ detail: SplitDetail }>) {
       <img src={split.picture ?? EVENT_PICTURES[0]} alt="" className="h-28 w-full object-cover" />
       <div className="flex items-end gap-3 px-4 py-3">
         <span className="min-w-0 flex-1">
-          <span className="block text-[11px] text-ink-4">{[dates, members].filter(Boolean).join(' · ')}</span>
+          <span className="block text-[11px] text-ink-3">{[dates, members].filter(Boolean).join(' · ')}</span>
           <span className="m-num block text-[22px] font-semibold text-ink" data-testid="split-total">
             {fmtCents(split.totalCents, split.currency, lang)}
           </span>
-          <span className="block text-[11px] text-ink-4">{t('splits.totalCap')}</span>
+          <span className="block text-[11px] text-ink-3">{t('splits.totalCap')}</span>
         </span>
         <span className="shrink-0 rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-semibold text-accent-deep" data-testid="split-status" data-status={split.status}>
           {t(`splits.status.${split.status}`)}
@@ -80,7 +80,7 @@ function Notes({ detail, busy, onKeep }: Readonly<{ detail: SplitDetail; busy: b
         </div>
       )}
       {split.status !== 'open' && (
-        <p className="mt-3 px-1 text-[12px] text-ink-4" data-testid="split-closed-note">
+        <p className="mt-3 px-1 text-[12px] text-ink-3" data-testid="split-closed-note">
           {t(`splits.closedNote.${split.status}`)}
         </p>
       )}
@@ -164,8 +164,8 @@ function Plan({
           const mine = payment.fromUserId === me?.userId || payment.toUserId === me?.userId;
           return (
             <div key={payment.id} className="flex items-center gap-2 border-b border-line-2 px-4 py-2.5 text-[13px] last:border-0" data-testid={`split-payment-${payment.id}`} data-paid={payment.paidAt ? 'true' : undefined}>
-              <Icon name={payment.paidAt ? 'check-circle' : 'circle-outline'} size={18} color={payment.paidAt ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
-              <span className={`min-w-0 flex-1 ${payment.paidAt ? 'text-ink-4' : 'text-ink-2'}`}>{line(payment.fromUserId, payment.toUserId, payment.amountCents)}</span>
+              <Icon name={payment.paidAt ? 'check-circle' : 'circle-outline'} size={18} color={payment.paidAt ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
+              <span className={`min-w-0 flex-1 ${payment.paidAt ? 'text-ink-3' : 'text-ink-2'}`}>{line(payment.fromUserId, payment.toUserId, payment.amountCents)}</span>
               {split.status === 'settled' && (mine || owner) && (
                 <button
                   data-testid={`split-payment-toggle-${payment.id}`}
@@ -203,7 +203,7 @@ function Entries({ detail, onOpen, onRemovePayment }: Readonly<{ detail: SplitDe
                   <span className="block truncate text-[14px] text-ink">
                     {payment ? t('splits.settlementLabel', { from: name(entry.paidByUserId), to: name(entry.shares[0]?.userId ?? '') }) : entry.description}
                   </span>
-                  <span className="block truncate text-[11px] text-ink-4">
+                  <span className="block truncate text-[11px] text-ink-3">
                     {payment ? day(entry.date) : `${t('splits.paidBy', { name: name(entry.paidByUserId) })} · ${day(entry.date)}${foreign}`}
                   </span>
                 </span>
@@ -211,14 +211,14 @@ function Entries({ detail, onOpen, onRemovePayment }: Readonly<{ detail: SplitDe
                 <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{fmtCents(entry.amountCents, currency, lang)}</span>
               </button>
               {payment && entry.canEdit && (
-                <button aria-label={t('action.delete')} data-testid={`split-entry-remove-${entry.id}`} onClick={() => onRemovePayment(entry)} className="m-tap flex shrink-0 border-none bg-transparent p-0 text-ink-4">
+                <button aria-label={t('action.delete')} data-testid={`split-entry-remove-${entry.id}`} onClick={() => onRemovePayment(entry)} className="m-tap flex shrink-0 border-none bg-transparent p-0 text-ink-3">
                   <Icon name="close" size={18} />
                 </button>
               )}
             </div>
           );
         })}
-        {detail.entries.length === 0 && <div className="px-4 py-6 text-center text-[13px] text-ink-4">{t('splits.noEntries')}</div>}
+        {detail.entries.length === 0 && <div className="px-4 py-6 text-center text-[13px] text-ink-3">{t('splits.noEntries')}</div>}
       </div>
     </>
   );
@@ -271,7 +271,7 @@ function PaymentSheet({
   return (
     <Sheet open={start !== null} onOpenChange={onOpenChange} title={t('splits.recordPayment')} size="form">
       <div className="flex flex-col gap-3 pt-1" data-testid="split-payment-sheet">
-        <p className="text-[12px] leading-snug text-ink-4">{t('splits.payment.hint')}</p>
+        <p className="text-[12px] leading-snug text-ink-3">{t('splits.payment.hint')}</p>
         {pickers.map(([label, value, set, testId]) => (
           <div key={testId}>
             <div className="mb-1 px-1 text-[12px] text-ink-3">{t(label as 'splits.payment.from')}</div>

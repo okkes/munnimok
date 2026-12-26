@@ -29,7 +29,7 @@ export interface ChallengeCardProps {
   onFrame?: (size: { width: number; height: number }) => void;
 }
 
-const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4';
+const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3';
 
 function useChallengeImage(provider: string, sessionId: string, challenge: ChallengeView): string | null {
   const [url, setUrl] = useState<string | null>(null);
@@ -189,7 +189,7 @@ function ApprovalWait({ party, step, expiresAt, onRestart }: Readonly<{ party: s
         <Icon name="cellphone-check" size={20} color="var(--m-accent-deep)" />
         <span className="min-w-0 flex-1">
           <span className="block text-[13px] text-ink-2">{t('connect.approval.waiting', { party })}</span>
-          <span className="block text-[11px] text-ink-4" data-testid="connect-approval-until">
+          <span className="block text-[11px] text-ink-3" data-testid="connect-approval-until">
             {t('connect.approval.until', { time: until })}
           </span>
         </span>
@@ -288,7 +288,7 @@ export function ChallengeCard({ provider, sessionId, challenge, busy, onAnswer, 
                 onClick={() => onAnswer(option.value)}
                 className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left text-[14px] text-ink last:border-0"
               >
-                <Icon name="radiobox-blank" size={18} color="var(--m-ink-4)" />
+                <Icon name="radiobox-blank" size={18} color="var(--m-ink-3)" />
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
               </button>
             ))}
@@ -305,11 +305,11 @@ export function ChallengeCard({ provider, sessionId, challenge, busy, onAnswer, 
     <div className="flex flex-col gap-3" data-testid={`connect-challenge-${challenge.type}`}>
       <p className="text-[13px] leading-relaxed text-ink-2" data-testid="connect-challenge-prompt">
         {t(challengeKey(challenge.type, challenge.promptKey), { party })}
-        {delivery && <span className="text-ink-4"> · {t(delivery as never, { party })}</span>}
+        {delivery && <span className="text-ink-3"> · {t(delivery as never, { party })}</span>}
       </p>
       {body()}
       {left > 0 && left < 120 && (
-        <p className="text-[11px] text-ink-4" data-testid="connect-challenge-expires">
+        <p className="text-[11px] text-ink-3" data-testid="connect-challenge-expires">
           {t('connect.expiresIn', { s: left })}
         </p>
       )}

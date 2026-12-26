@@ -259,7 +259,7 @@ export function ReceiptScreen({
         {entry === null && (
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="receipt-missing">
             <Icon name="receipt-text-outline" size={34} color="var(--m-ink-4)" />
-            <p className="text-[13px] text-ink-4">{t('receipt.missing')}</p>
+            <p className="text-[13px] text-ink-3">{t('receipt.missing')}</p>
           </div>
         )}
         {entry && receipt && currency && (
@@ -296,7 +296,7 @@ export function ReceiptScreen({
                   onSave={(facts) => receiptOps.setOwnFacts(receipt, facts)}
                 />
                 {receipt.totalCents !== null && receipt.totalCents > 0 && (
-                  <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receipt-waiting">
+                  <p className="px-1 text-[11px] leading-snug text-ink-3" data-testid="receipt-waiting">
                     {t('receipt.waiting')}
                   </p>
                 )}
@@ -356,7 +356,7 @@ export function ReceiptScreen({
                   {t('receipt.readItems')}
                 </Button>
                 {ocrState === 'failed' && (
-                  <p className="text-center text-[12px] text-ink-4" data-testid="receipt-read-failed">
+                  <p className="text-center text-[12px] text-ink-3" data-testid="receipt-read-failed">
                     {t('receipt.readFailed')}
                   </p>
                 )}
@@ -365,12 +365,12 @@ export function ReceiptScreen({
             {toCategorise && <CategoriseDoor key={`categorise:${receipt.id}`} receipt={receipt} />}
             {photoRemovable && <PhotoCleanupDoor key={`cleanup:${receipt.id}`} receipt={receipt} />}
             {photo !== null && pictureIds.length === 0 && (
-              <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receipt-photo-gone">
+              <p className="px-1 text-[11px] leading-snug text-ink-3" data-testid="receipt-photo-gone">
                 {t('receipt.photo.gone')}
               </p>
             )}
             {scope === 'global' && (
-              <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="receipt-space-hint">
+              <p className="px-1 text-[11px] leading-snug text-ink-3" data-testid="receipt-space-hint">
                 {t('receipt.spaceHint')}
               </p>
             )}

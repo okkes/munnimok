@@ -114,7 +114,7 @@ function CategoryTree({ picked, onChange }: Readonly<{ picked: ReadonlySet<strin
                   data-testid={`trends-graph-fold-${main.id}`}
                   aria-label={catName(main, t)}
                   onClick={() => fold(main.id)}
-                  className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-4"
+                  className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-3"
                 >
                   <Icon name={unfolded ? 'chevron-up' : 'chevron-down'} size={18} />
                 </button>
@@ -155,7 +155,7 @@ function LockedCategories() {
       <Icon name="shape-outline" size={18} color="var(--m-ink-3)" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[14px] text-ink-2">{t('trends.recAllCats')}</span>
-        <span className="block truncate text-[11px] text-ink-4">{t('trends.recAllCatsSub')}</span>
+        <span className="block truncate text-[11px] text-ink-3">{t('trends.recAllCatsSub')}</span>
       </span>
       <Icon name="lock-outline" size={16} color="var(--m-ink-4)" />
     </div>
@@ -260,7 +260,7 @@ export function GraphEditorSheet({
                 disabled={builtIn}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t(spending ? 'trends.graphNamePlaceholder' : 'trends.flowNamePlaceholder')}
-                className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4 disabled:bg-bg-2 disabled:text-ink-2 ${builtIn ? 'pr-10' : ''}`}
+                className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3 disabled:bg-bg-2 disabled:text-ink-2 ${builtIn ? 'pr-10' : ''}`}
               />
               {builtIn && (
                 <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center">
@@ -272,7 +272,7 @@ export function GraphEditorSheet({
           {spending && (
             <div className="flex flex-col gap-1.5">
               <span className="m-cap px-1">{t('trends.graphCategories')}</span>
-              <p className="px-1 text-[11px] text-ink-4" data-testid={builtIn ? 'trends-graph-locked-note' : undefined}>
+              <p className="px-1 text-[11px] text-ink-3" data-testid={builtIn ? 'trends-graph-locked-note' : undefined}>
                 {t(builtIn ? 'trends.allExpensesLocked' : 'trends.graphCategoriesHint')}
               </p>
               {builtIn && <LockedCategories />}
@@ -281,7 +281,7 @@ export function GraphEditorSheet({
           )}
           <div className="flex flex-col gap-1.5">
             <span className="m-cap px-1">{t('trends.graphAccounts')}</span>
-            <p className="px-1 text-[11px] text-ink-4">{t(spending ? 'trends.graphAccountsHint' : 'trends.flowAccountsHint')}</p>
+            <p className="px-1 text-[11px] text-ink-3">{t(spending ? 'trends.graphAccountsHint' : 'trends.flowAccountsHint')}</p>
             <AccountTicks accounts={accounts} picked={accountPick} onChange={setAccountPick} allowAll={spending} testId="trends-graph-accounts" />
           </div>
           {/* #455: buying what a goal saved for is real spending, and a graph may still leave it out — never the built-in card, whose promise is every expense */}
@@ -302,7 +302,7 @@ export function GraphEditorSheet({
               <TickBox tick={skipGoals ? 'checked' : 'off'} />
               <span className="min-w-0 flex-1">
                 <span className={`block text-[14px] ${builtIn ? 'text-ink-2' : 'text-ink'}`}>{t('trends.graphSkipGoals')}</span>
-                <span className="block text-[11px] leading-snug text-ink-4">{t('trends.graphSkipGoalsHint')}</span>
+                <span className="block text-[11px] leading-snug text-ink-3">{t('trends.graphSkipGoalsHint')}</span>
               </span>
               {builtIn && <Icon name="lock-outline" size={16} color="var(--m-ink-4)" />}
             </label>

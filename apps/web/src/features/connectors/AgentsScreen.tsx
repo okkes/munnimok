@@ -14,7 +14,7 @@ import { ConnectorError, connectorApi } from './api';
 import { errorKey } from './manifestForm';
 import type { AgentView, EnrollmentView, ErrorEnvelope, PrivateAgentStatus } from './types';
 
-const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4';
+const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3';
 
 /** the clipboard, when the platform offers one — a failure is the person's cue to select the text */
 async function copyText(text: string): Promise<boolean> {
@@ -158,7 +158,7 @@ export function AgentsScreen() {
     const denied = request?.state === 'denied';
     return (
       <div className="mt-2 flex items-center gap-3">
-        <p className="min-w-0 flex-1 text-[12px] text-ink-4" data-testid="agents-private-free">
+        <p className="min-w-0 flex-1 text-[12px] text-ink-3" data-testid="agents-private-free">
           {denied ? `${t('agents.private.denied')} ` : ''}
           {standing.free > 0 ? t('agents.private.free', { n: standing.free }) : t('agents.private.noneFree')}
         </p>
@@ -201,12 +201,12 @@ export function AgentsScreen() {
         </div>
 
         {!signedIn && (
-          <p className="mt-2 px-1 text-[12px] text-ink-4" data-testid="agents-signin-note">
+          <p className="mt-2 px-1 text-[12px] text-ink-3" data-testid="agents-signin-note">
             {t('conn.signInNote')}
           </p>
         )}
         {signedIn && offered === false && (
-          <p className="mt-2 px-1 text-[12px] text-ink-4" data-testid="agents-not-offered">
+          <p className="mt-2 px-1 text-[12px] text-ink-3" data-testid="agents-not-offered">
             {t('agents.notOffered')}
           </p>
         )}
@@ -232,7 +232,7 @@ export function AgentsScreen() {
                           <Pill testId={`agent-hosted-${agent.id}`}>{t('agents.hosted')}</Pill>
                         )}
                       </span>
-                      <span className="block text-[11px] text-ink-4">
+                      <span className="block text-[11px] text-ink-3">
                         {agent.lastHeartbeatAt ? t('agents.lastSeen', { when: fmtTimeAgo(agent.lastHeartbeatAt, lang) }) : t('agents.neverSeen')}
                       </span>
                       {/* #562: munni renews its own agents with every deploy — one on somebody's computer waits for its owner */}
@@ -272,7 +272,7 @@ export function AgentsScreen() {
               <Icon name="plus-circle-outline" size={20} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1">
                 <span className="block text-[15px] text-ink">{t('agents.add')}</span>
-                <span className="block text-[12px] text-ink-4">{t('agents.addSub')}</span>
+                <span className="block text-[12px] text-ink-3">{t('agents.addSub')}</span>
               </span>
               <Button size="sm" data-testid="agents-add-open" onClick={() => setEnrolOpen(true)}>
                 {t('agents.enrol')}
@@ -288,7 +288,7 @@ export function AgentsScreen() {
               <Icon name="desktop-classic" size={20} color="var(--m-accent-deep)" />
               <span className="min-w-0 flex-1">
                 <span className="block text-[15px] text-ink">{t('agents.private.title')}</span>
-                <span className="block text-[12px] leading-relaxed text-ink-4">{t('agents.private.what')}</span>
+                <span className="block text-[12px] leading-relaxed text-ink-3">{t('agents.private.what')}</span>
               </span>
             </div>
             {privateBody(hosted)}

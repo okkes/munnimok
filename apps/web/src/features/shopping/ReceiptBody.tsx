@@ -73,7 +73,7 @@ function LineNotesText({ receipt, id }: Readonly<{ receipt: ReceiptRow; id: (suf
   return (
     <>
       {NOTE_KEYS.filter(([kind]) => notes[kind] > 0).map(([kind, one, many]) => (
-        <p key={kind} className="mt-1 px-1 text-[11px] leading-snug text-ink-4" data-testid={id(kind === 'none' ? 'none-fits' : `lines-${kind}`)}>
+        <p key={kind} className="mt-1 px-1 text-[11px] leading-snug text-ink-3" data-testid={id(kind === 'none' ? 'none-fits' : `lines-${kind}`)}>
           {t(notes[kind] === 1 ? one : many, { n: notes[kind] })}
         </p>
       ))}
@@ -136,7 +136,7 @@ export function ReceiptBody({
               {fmtDate(receipt.date)}
             </span>
             {connectionName && (
-              <span className="block text-[11px] text-ink-4" data-testid={id('connection')}>
+              <span className="block text-[11px] text-ink-3" data-testid={id('connection')}>
                 {t('receipt.fromConnection', { name: connectionName })}
               </span>
             )}
@@ -156,7 +156,7 @@ export function ReceiptBody({
         </div>
         <ReceiptState state={receipt.orderState} testId={id('state')} />
         {receipt.payment?.method && (
-          <p className="mt-1 text-right text-[11px] text-ink-4" data-testid={id('payment')}>
+          <p className="mt-1 text-right text-[11px] text-ink-3" data-testid={id('payment')}>
             {receipt.payment.method}
             {receipt.payment.accountTail ? ` · …${receipt.payment.accountTail}` : ''}
           </p>
@@ -193,7 +193,7 @@ export function ReceiptBody({
             <ReceiptItems items={receipt.items} currency={currency} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix={testIdPrefix} />
           </div>
           {linesDisagree(receipt) && (
-            <p className="mt-1 px-1 text-[11px] text-ink-4" data-testid={id('unreconciled')}>
+            <p className="mt-1 px-1 text-[11px] text-ink-3" data-testid={id('unreconciled')}>
               {t('receipt.unreconciled')}
             </p>
           )}

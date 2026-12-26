@@ -40,7 +40,7 @@ export function ReceiptAiConsentSheet({
     <Sheet open={open} onOpenChange={onOpenChange} title={t('receipt.ai.askTitle')} size="form">
       <div className="flex flex-col gap-3 pt-1" data-testid="receipt-ai-ask">
         <p className="text-[13px] leading-snug text-ink-2">{t('receipt.ai.askBody')}</p>
-        <p className="text-[12px] leading-snug text-ink-4">{t('receipt.ai.askKeep')}</p>
+        <p className="text-[12px] leading-snug text-ink-3">{t('receipt.ai.askKeep')}</p>
         <Button data-testid="receipt-ai-yes" onClick={() => answer(true)}>
           {t('receipt.ai.askYes')}
         </Button>
@@ -213,7 +213,7 @@ export function ReceiptAiRead({
       )}
       {failed && (
         <p
-          className={`text-center text-[12px] leading-snug text-ink-4 ${variant === 'row' ? 'border-t border-line-2 px-4 py-2' : ''}`}
+          className={`text-center text-[12px] leading-snug text-ink-3 ${variant === 'row' ? 'border-t border-line-2 px-4 py-2' : ''}`}
           data-testid={`${testIdPrefix}-note`}
           data-state={reply?.state}
         >
@@ -221,7 +221,7 @@ export function ReceiptAiRead({
         </p>
       )}
       {agreed && variant === 'button' && (
-        <p className="text-center text-[11px] leading-snug text-ink-4" data-testid="receipt-ai-on">
+        <p className="text-center text-[11px] leading-snug text-ink-3" data-testid="receipt-ai-on">
           {t('receipt.ai.onNote')}{' '}
           <button
             data-testid="receipt-ai-off"

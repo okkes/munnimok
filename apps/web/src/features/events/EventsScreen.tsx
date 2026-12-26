@@ -256,7 +256,7 @@ export function EventFormSheet({
           onChange={(e) => setName(e.target.value)}
           placeholder={t('events.namePlaceholder')}
           aria-invalid={attempted && !name.trim()}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && !name.trim())}`}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !name.trim())}`}
         />
         <FormBlockerNote show={attempted && !name.trim()} text={t('form.needName')} testId="eventform-save-blocker" />
         <div className="flex items-end gap-2">
@@ -289,7 +289,7 @@ export function EventFormSheet({
             value={estimate}
             onValue={setEstimate}
             placeholder={amountPlaceholder(budgetCurrency, lang)}
-            className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+            className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
         </label>
         <label className="text-[12px] text-ink-3">
@@ -299,7 +299,7 @@ export function EventFormSheet({
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder={t('events.notePlaceholder')}
-            className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
+            className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
         </label>
         {editing && (
@@ -390,12 +390,12 @@ export function EventsScreen() {
               {event.archived === 1 && <Pill testId={`event-archived-${event.id}`}>{t('events.archivedPill')}</Pill>}
             </span>
             {budgetText ? (
-              <span className="shrink-0 text-[11px] text-ink-4" data-testid={`event-budget-${event.id}`}>
+              <span className="shrink-0 text-[11px] text-ink-3" data-testid={`event-budget-${event.id}`}>
                 {t('budgets.of', { amount: budgetText })}
               </span>
             ) : null}
           </span>
-          <span className="block text-[11px] text-ink-4">{fmtRange(event) ?? t('events.undated')}</span>
+          <span className="block text-[11px] text-ink-3">{fmtRange(event) ?? t('events.undated')}</span>
           {elsewhere?.has(event.id) && (
             <span className="mt-0.5 flex items-center gap-1 text-[11px] text-ink-3" data-testid={`event-also-${event.id}`}>
               <Icon name="share-variant-outline" size={12} color="var(--m-ink-4)" />
@@ -437,7 +437,7 @@ export function EventsScreen() {
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="events-empty">
             <Icon name="party-popper" size={34} color="var(--m-ink-4)" />
             <p className="text-[14px] font-medium text-ink-2">{t('events.emptyTitle')}</p>
-            <p className="text-[12px] text-ink-4">{t('events.emptyBody')}</p>
+            <p className="text-[12px] text-ink-3">{t('events.emptyBody')}</p>
           </div>
         )}
       </div>

@@ -144,7 +144,7 @@ export function ReconcileSheet({
               </button>
               {matchesOpen && (
                 <>
-                  <p className="mb-1 px-1 text-[11px] text-ink-4">{t('reconcile.matchSub')}</p>
+                  <p className="mb-1 px-1 text-[11px] text-ink-3">{t('reconcile.matchSub')}</p>
                   <SelectAllRow
                     total={plan.matches.length}
                     selected={plan.matches.filter((match) => !ignored.has(match.imported.id)).length}
@@ -168,7 +168,7 @@ export function ReconcileSheet({
                         />
                         <span className="grid min-w-0 flex-1 gap-x-4 gap-y-1.5 lg:grid-cols-2">
                           <span className="min-w-0">
-                            <span className="m-cap block text-[10px] text-ink-4">{t('reconcile.sideImported')}</span>
+                            <span className="m-cap block text-[10px] text-ink-3">{t('reconcile.sideImported')}</span>
                             <TxLine tx={match.imported} />
                           </span>
                           <span className="min-w-0">
@@ -187,7 +187,7 @@ export function ReconcileSheet({
           {plan.mismatched.length > 0 && (
             <div>
               <div className="m-cap mb-1 px-1">{t('reconcile.mismatched', { n: plan.mismatched.length })}</div>
-              <p className="mb-1 px-1 text-[11px] text-ink-4">{t('reconcile.mismatchSub')}</p>
+              <p className="mb-1 px-1 text-[11px] text-ink-3">{t('reconcile.mismatchSub')}</p>
               <div className="overflow-hidden rounded-card border border-warning bg-warning-soft/40">
                 {plan.mismatched.map((tx) => (
                   <div key={tx.id} data-testid={`reconcile-mismatch-${tx.id}`} className="flex items-center gap-3 border-b border-line-2 px-4 py-2.5 last:border-0">
@@ -206,7 +206,7 @@ export function ReconcileSheet({
           )}
 
           {plan.kept.length > 0 && (
-            <p className="px-1 text-[11px] text-ink-4" data-testid="reconcile-kept">
+            <p className="px-1 text-[11px] text-ink-3" data-testid="reconcile-kept">
               {t('reconcile.kept', { n: plan.kept.length })}
             </p>
           )}

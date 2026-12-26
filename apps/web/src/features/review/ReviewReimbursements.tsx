@@ -134,9 +134,9 @@ export function ReviewReimbRow({
         className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent py-2.5 text-left text-[14px] text-ink ${inDeck ? 'px-3' : 'px-4'}${enabled ? '' : ' opacity-45'}`}
       >
         <Icon name="cash-refund" size={18} color="var(--m-ink-3)" />
-        <span className={`min-w-0 flex-1 truncate ${face.quiet ? 'text-ink-4' : ''}`}>{face.text}</span>
-        <span className="text-[11px] text-ink-4">{t(card.amountCents < 0 ? 'reimb.section' : 'reimb.reimburses')}</span>
-        {enabled && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+        <span className={`min-w-0 flex-1 truncate ${face.quiet ? 'text-ink-3' : ''}`}>{face.text}</span>
+        <span className="text-[11px] text-ink-3">{t(card.amountCents < 0 ? 'reimb.section' : 'reimb.reimburses')}</span>
+        {enabled && <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />}
       </button>
       <StagedLinkRows staged={staged} currency={card.currency} testIdPrefix={testIdPrefix} indentCls={inDeck ? 'pl-10' : 'pl-11'} onUnstage={onUnstage} />
     </div>

@@ -17,7 +17,7 @@ export function UpdateToast() {
       <button onClick={update} data-testid="pwa-update-reload" className="m-tap rounded-lg bg-brand px-3 py-1.5 text-[13px] font-semibold text-on-brand">
         {t('pwa.reload')}
       </button>
-      <button onClick={dismiss} aria-label={t('action.cancel')} className="m-tap text-ink-4">
+      <button onClick={dismiss} aria-label={t('action.cancel')} className="m-tap text-ink-3">
         <Icon name="close" size={16} />
       </button>
     </div>

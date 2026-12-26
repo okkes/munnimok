@@ -127,7 +127,7 @@ export function LoanCadenceControl({
                 value={dueDay}
                 onChange={(e) => onDueDay(e.target.value)}
                 placeholder="—"
-                className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
+                className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
               />
             </label>
           )}

@@ -111,7 +111,7 @@ function BackupForm({ onBusy, onDone }: Readonly<{ onBusy: (busy: boolean) => vo
       placeholder={label}
       aria-label={label}
       aria-invalid={bad}
-      className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(bad)}`}
+      className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(bad)}`}
     />
   );
   return (
@@ -133,7 +133,7 @@ function BackupForm({ onBusy, onDone }: Readonly<{ onBusy: (busy: boolean) => vo
         {working ? `${t('backup.working')} ${phase.percent}%` : t('backup.save')}
       </Button>
       {copyAt !== undefined && (
-        <p className="px-1 text-[12px] leading-snug text-ink-4" data-testid="backup-copy">
+        <p className="px-1 text-[12px] leading-snug text-ink-3" data-testid="backup-copy">
           {t('backup.phoneCopy', { when: new Date(copyAt).toLocaleString(LOCALES[lang], { dateStyle: 'medium', timeStyle: 'short' }) })}
         </p>
       )}

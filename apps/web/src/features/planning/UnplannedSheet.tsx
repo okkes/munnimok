@@ -66,11 +66,11 @@ function OneOffFunding({
     <div className="flex flex-col gap-2" data-testid="plan-oneoff">
       <div className="grid grid-cols-2 overflow-hidden rounded-card border border-line bg-surface">
         <div className="px-3 py-2" data-testid="plan-oneoff-funded">
-          <div className="text-[11px] text-ink-4">{t('plan.oneOff.fundedLabel')}</div>
+          <div className="text-[11px] text-ink-3">{t('plan.oneOff.fundedLabel')}</div>
           <div className="m-num text-[15px] font-semibold text-ink">{fmt(funded, currency)}</div>
         </div>
         <div className="border-l border-line-2 px-3 py-2" data-testid="plan-oneoff-needed">
-          <div className="text-[11px] text-ink-4">{t('plan.oneOff.neededLabel')}</div>
+          <div className="text-[11px] text-ink-3">{t('plan.oneOff.neededLabel')}</div>
           <div className={`m-num text-[15px] font-semibold ${needed > 0 ? 'text-negative' : 'text-accent-deep'}`}>{fmt(needed, currency)}</div>
         </div>
       </div>
@@ -95,7 +95,7 @@ function OneOffFunding({
         selectedCents={typed}
         onPick={(cents) => setDraft(centsToInput(cents, currency, lang))}
       />
-      <p className="px-1 text-[11px] text-ink-4" data-testid="plan-oneoff-hint">
+      <p className="px-1 text-[11px] text-ink-3" data-testid="plan-oneoff-hint">
         {t('plan.oneOff.hint')}
       </p>
       <OverBudgetSheet guard={overBudget} fmt={fmt} currency={currency} />
@@ -123,7 +123,7 @@ function CategoryBody({
             {t('plan.unplannedSpent', { amount: markEstimated(fmt(row.cents, currency), row.estimated === true) })}
           </div>
           {subs.length > 0 && (
-            <div className="mt-0.5 text-[11px] text-ink-4">{subs.map((s) => `${catName(cats.byId(s.catId), t)} ${fmt(s.cents, currency)}`).join(' · ')}</div>
+            <div className="mt-0.5 text-[11px] text-ink-3">{subs.map((s) => `${catName(cats.byId(s.catId), t)} ${fmt(s.cents, currency)}`).join(' · ')}</div>
           )}
         </div>
       </div>
@@ -133,7 +133,7 @@ function CategoryBody({
           <Row icon="pencil-outline" title={t('plan.unplannedPlan')} sub={t('plan.unplannedPlanSub')} testId="plan-unplanned-plan" onClick={onPlan} />
         </div>
       )}
-      <p className="flex items-start gap-2 text-[11px] text-ink-4" data-testid="plan-unplanned-sheet-hint">
+      <p className="flex items-start gap-2 text-[11px] text-ink-3" data-testid="plan-unplanned-sheet-hint">
         <Icon name="information-outline" size={14} />
         <span>{t('plan.unplannedPlanHint')}</span>
       </p>
@@ -169,7 +169,7 @@ function SourceBody({
           <div className="text-[13px] text-negative" data-testid="plan-unplanned-sheet-spent">
             {unplannedAmount(row, t, fmt, currency)}
           </div>
-          <div className="mt-0.5 text-[11px] text-ink-4">{row.kind === 'goal' ? t('plan.unplannedGoalLine') : t('plan.unplannedSourceLine')}</div>
+          <div className="mt-0.5 text-[11px] text-ink-3">{row.kind === 'goal' ? t('plan.unplannedGoalLine') : t('plan.unplannedSourceLine')}</div>
         </div>
       </div>
       {funding}
@@ -178,7 +178,7 @@ function SourceBody({
           <Row icon="plus-circle-outline" title={t('plan.unplannedPlan')} sub={t('plan.unplannedMirrorSub')} testId="plan-unplanned-plan" onClick={onMirror} />
         </div>
       )}
-      <p className="flex items-start gap-2 text-[11px] text-ink-4" data-testid="plan-unplanned-sheet-hint">
+      <p className="flex items-start gap-2 text-[11px] text-ink-3" data-testid="plan-unplanned-sheet-hint">
         <Icon name="information-outline" size={14} />
         <span>{row.kind === 'goal' ? t('plan.unplannedMirrorHintGoal', vars) : t('plan.unplannedMirrorHint', vars)}</span>
       </p>

@@ -214,7 +214,7 @@ export function CategoryDrillScreen() {
             })}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="catdrill-empty">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="catdrill-empty">
             {t('overview.noPayments')}
           </p>
         )}

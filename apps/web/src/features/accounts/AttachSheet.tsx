@@ -91,7 +91,7 @@ function MergeRows({
           <Icon name="source-merge" size={18} color="var(--m-accent-deep)" />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{t('merge.mergedInto', { name: stay?.account.name ?? '' })}</span>
-            <span className="block text-[11px] text-ink-4">{t('merge.open')}</span>
+            <span className="block text-[11px] text-ink-3">{t('merge.open')}</span>
           </span>
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>
@@ -101,7 +101,7 @@ function MergeRows({
           <Icon name="source-merge" size={18} color="var(--m-accent-deep)" />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{t('merge.holdsHistory', { name: entry.account.name })}</span>
-            <span className="block text-[11px] text-ink-4">{t('merge.open')}</span>
+            <span className="block text-[11px] text-ink-3">{t('merge.open')}</span>
           </span>
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>
@@ -323,7 +323,7 @@ export function AttachSheet({
       )}
       {/* #212: no type here: a global account is just an account, each space decides at attach time */}
       <div className="mb-3 flex items-center justify-between px-1 text-[12px]" data-testid="attach-source">
-        <span className="text-ink-4">{t('acct.source')}</span>
+        <span className="text-ink-3">{t('acct.source')}</span>
         <span className="text-ink-2">{t(sourceKeyFor(account), sourceParamsFor(account))}</span>
       </div>
       {isKeptApart(account) && (
@@ -335,12 +335,12 @@ export function AttachSheet({
       <AccountConnections account={account} canChoose={canEdit && connectorsAvailable()} />
       {account.dataThroughDate && (
         <div className="mb-3 flex items-center justify-between px-1 text-[12px]" data-testid="attach-datathrough">
-          <span className="text-ink-4">{t('acct.dataThroughLabel')}</span>
+          <span className="text-ink-3">{t('acct.dataThroughLabel')}</span>
           <span className="font-mono text-ink-2">{account.dataThroughDate}</span>
         </div>
       )}
       <div className="mb-3 flex items-center justify-between px-1 text-[12px]" data-testid="attach-newest-tx">
-        <span className="text-ink-4">{t('acct.newestTx')}</span>
+        <span className="text-ink-3">{t('acct.newestTx')}</span>
         <span className="font-mono text-ink-2">{newestTx ?? '—'}</span>
       </div>
       <LoanFactsCard account={account} testId="attach-loan" className="mb-3" />
@@ -348,7 +348,7 @@ export function AttachSheet({
       <MergeRows account={account} holds={holds && canEdit} accounts={accounts} onLeave={() => onOpenChange(false)} />
       <p className="pb-2 text-[13px] text-ink-3">{t('acct.attachedSpaces')}</p>
       {attachedSpaces.length === 0 && (
-        <p className="px-1 text-[13px] text-ink-4" data-testid="attach-none">
+        <p className="px-1 text-[13px] text-ink-3" data-testid="attach-none">
           {t('acct.notAttached')}
         </p>
       )}
@@ -378,7 +378,7 @@ export function AttachSheet({
             >
               <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{space.name}</span>
               {space.kind === 'shared' && <SharedSpaceBadge testId={`attach-space-shared-${space.id}`} />}
-              {via?.historyFrom && <span className="font-mono text-[11px] text-ink-4">{via.historyFrom}</span>}
+              {via?.historyFrom && <span className="font-mono text-[11px] text-ink-3">{via.historyFrom}</span>}
               {via?.archived && (
                 <span
                   className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-ink-2"
@@ -394,7 +394,7 @@ export function AttachSheet({
                   data-testid={`attach-detach-${space.id}`}
                   disabled={busy !== null}
                   onClick={() => setDetachSpaceId(space.id)}
-                  className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-4"
+                  className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-3"
                 >
                   <Icon name="link-off" size={16} />
                 </button>
@@ -415,7 +415,7 @@ export function AttachSheet({
                     {t('imports.batch', { n: batch.count, from: batch.from, to: batch.to })}
                   </span>
                   {batch.importedBy && (
-                    <span className="block text-[11px] text-ink-4">{t('imports.by', { name: batch.importedBy })}</span>
+                    <span className="block text-[11px] text-ink-3">{t('imports.by', { name: batch.importedBy })}</span>
                   )}
                 </span>
                 <button

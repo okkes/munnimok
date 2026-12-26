@@ -229,14 +229,14 @@ function Fact({ label, value, sub, testId }: Readonly<{ label: string; value: st
       <div className="m-num truncate text-[13px] font-semibold text-ink" title={value}>
         {value}
       </div>
-      <div className="m-num truncate text-[11px] text-ink-4" title={sub}>
+      <div className="m-num truncate text-[11px] text-ink-3" title={sub}>
         {sub ?? <>&nbsp;</>}
       </div>
     </div>
   );
 }
 
-const INPUT_CLASS = 'h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4';
+const INPUT_CLASS = 'h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3';
 
 function aloneEnd(t: Translate, debt: PlanDebt, r: AloneResult, date: MonthName): string {
   if (r.stuck) return t('debtplan.neverPaid');
@@ -324,7 +324,7 @@ function EndMonthRow({ label, value, today, note, onPick, testId }: Readonly<{ l
     <div className="mt-3">
       <span className="block text-[12px] text-ink-3">{label}</span>
       <MonthField testId={testId} label={label} min={monthAfter(today, 1)} value={value} onPick={onPick} />
-      <p className="mt-1 min-h-[30px] text-[11px] leading-snug text-ink-4" data-testid={`${testId}-note`}>
+      <p className="mt-1 min-h-[30px] text-[11px] leading-snug text-ink-3" data-testid={`${testId}-note`}>
         {note}
       </p>
     </div>
@@ -414,7 +414,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
   return (
     <div className="rounded-card border border-line bg-surface p-3" data-testid={`debtplan-order-${outcome.id}`}>
       <div className="flex items-center gap-3">
-        <span className="m-num w-5 shrink-0 text-center text-[12px] font-semibold text-ink-4">{outcome.order}</span>
+        <span className="m-num w-5 shrink-0 text-center text-[12px] font-semibold text-ink-3">{outcome.order}</span>
         <LoanTile account={account} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline justify-between gap-2">
@@ -422,7 +422,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
             <span className="m-num shrink-0 text-[13px] text-ink">{owed(debt.balanceCents)}</span>
           </span>
           {/* one line whatever it says (#539) */}
-          <span className="block truncate text-[11px] text-ink-4" data-testid={`debtplan-debt-end-${outcome.id}`}>
+          <span className="block truncate text-[11px] text-ink-3" data-testid={`debtplan-debt-end-${outcome.id}`}>
             {rate} · {aloneEnd(t, debt, alone, date)}
           </span>
         </span>
@@ -441,7 +441,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
         />
       </div>
       <ChartLegend plan={t('debtplan.legendOwn')} base={minimumLegend} testId={`debtplan-debt-legend-${outcome.id}`} />
-      <p className="mt-1 text-[11px] text-ink-4" data-testid={`debtplan-debt-alone-${outcome.id}`}>
+      <p className="mt-1 text-[11px] text-ink-3" data-testid={`debtplan-debt-alone-${outcome.id}`}>
         {t('debtplan.alone')}
       </p>
       <DebtNumbers debt={debt} alone={alone} minimum={minimum} extraCents={extraCents} money={money} date={date} testId={`debtplan-debt-numbers-${outcome.id}`} />
@@ -539,7 +539,7 @@ function PayoffOrder({ plan, debts, statuses, strategy, extraByDebt, onExtra, on
   const { t } = useLang();
   const stressChips = (account: AccountRow, open: boolean) => (
     <div className="mt-3 flex items-center gap-1.5" inert={onStress && open ? undefined : true}>
-      <span className="mr-1 text-[11px] text-ink-4">{t('debtplan.stress')}</span>
+      <span className="mr-1 text-[11px] text-ink-3">{t('debtplan.stress')}</span>
       {STRESS_LEVELS.map((level) => (
         <Chip
           key={level}
@@ -654,7 +654,7 @@ function OverallCard({ chart, plan, baseline, budget, rollover, onRollover, mone
         <span className="text-[12px] text-ink-2">{t('debtplan.rollover')}</span>
         <Switch on={rollover} label={t('debtplan.rollover')} testId="debtplan-rollover" onToggle={onRollover} />
       </div>
-      <p className="mt-2 text-[11px] text-ink-4" data-testid="debtplan-rollover-hint">
+      <p className="mt-2 text-[11px] text-ink-3" data-testid="debtplan-rollover-hint">
         {rollover ? t('debtplan.rolloverHint', { amount: money(budget) }) : t('debtplan.rolloverOff')}
       </p>
     </div>
@@ -907,7 +907,7 @@ export function DebtPlanScreen() {
                 onPick={pickFreeBy}
                 testId="debtplan-free-by"
               />
-              <p className="text-[11px] text-ink-4" data-testid="debtplan-budget">
+              <p className="text-[11px] text-ink-3" data-testid="debtplan-budget">
                 {t('debtplan.minimums', { amount: money(plan.minimumsCents) })} · {t('debtplan.budget', { amount: money(budget) })}
               </p>
             </div>

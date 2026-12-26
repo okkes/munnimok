@@ -197,7 +197,7 @@ function renderExploreList(
               <Icon name={row.icon} size={17} color="var(--m-accent-deep)" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-ink">{t(row.titleKey)}</span>
-                <span className="block truncate text-[11px] text-ink-4">{t(row.subKey)}</span>
+                <span className="block truncate text-[11px] text-ink-3">{t(row.subKey)}</span>
               </span>
               <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />
             </button>
@@ -682,7 +682,7 @@ export function HomeScreen() {
         <div className="m-cap mt-5 mb-1 flex items-baseline justify-between px-1">
           <span>{t('overview.thisPeriod')}</span>
           <span className="flex items-baseline gap-2">
-            <span className="text-[10px] font-medium normal-case text-ink-4" data-testid="home-period-range">
+            <span className="text-[10px] font-medium normal-case text-ink-3" data-testid="home-period-range">
               {fmtShort(period.start)} – {fmtShort(period.end)}
             </span>
             <button
@@ -761,7 +761,7 @@ export function HomeScreen() {
               <span className="m-num block text-[15px] font-semibold" style={{ color }} data-testid="home-cashflow-amount">
                 {markEstimated(fmtSensitive(forecast.cents, currency), forecast.estimated)}
               </span>
-              <span className="block text-[11px] text-ink-4">
+              <span className="block text-[11px] text-ink-3">
                 {t('cashflow.untilEnd', {
                   date: parseLocalDate(forecast.period.end).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' }),
                   perDay: fmtSensitive(forecast.perDayCents, currency),
@@ -849,7 +849,7 @@ export function HomeScreen() {
                   <span className="flex items-baseline justify-between gap-2">
                     <span className="truncate text-[13px] font-medium text-ink">{status.budget.name}</span>
                     <span className="flex shrink-0 items-baseline gap-1.5">
-                      <span className="text-[10px] text-ink-4" data-testid={`home-budget-days-${status.budget.id}`}>
+                      <span className="text-[10px] text-ink-3" data-testid={`home-budget-days-${status.budget.id}`}>
                         {t('budgets.daysLeft', { n: budgetDaysLeft(status.budget, localToday(), budgetOptsFor(space)) })}
                       </span>
                       <span className="m-num text-[12px] font-semibold" style={{ color }}>
@@ -900,7 +900,7 @@ export function HomeScreen() {
               <RecurringVisual rec={rec} size={16} active={false} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-ink">{rec.name}</span>
-                <span className="block truncate text-[11px] text-ink-4">
+                <span className="block truncate text-[11px] text-ink-3">
                   {dueLabel(nextDue)} · {t('home.upcomingRecurring')}
                 </span>
               </span>
@@ -920,7 +920,7 @@ export function HomeScreen() {
               <LoanFace loan={loan} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-ink">{loan.name}</span>
-                <span className="block truncate text-[11px] text-ink-4">
+                <span className="block truncate text-[11px] text-ink-3">
                   {dueLabel(nextDue)} · {t('home.upcomingLoan')}
                 </span>
               </span>
@@ -960,7 +960,7 @@ export function HomeScreen() {
               onClick={() => void navigate({ to: '/recurring' })}
               className="m-tap flex w-full items-center gap-3 px-4 py-3 text-left text-[13px] text-ink-3"
             >
-              <Icon name="autorenew" size={16} color="var(--m-ink-4)" />
+              <Icon name="autorenew" size={16} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1">{t('home.recurringNone')}</span>
               <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
             </button>
@@ -975,7 +975,7 @@ export function HomeScreen() {
               <RecurringVisual rec={rec} size={16} active={false} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-ink">{rec.name}</span>
-                <span className="block truncate text-[11px] text-ink-4">
+                <span className="block truncate text-[11px] text-ink-3">
                   {nextDue ? t('home.recurringNext', { date: fmtShort(nextDue) }) : t('recurring.inactive')}
                 </span>
               </span>
@@ -1022,7 +1022,7 @@ export function HomeScreen() {
               {/* #530: what is left to give is the balance seen through the plan */}
               {markEstimated(fmtSensitive(left, currency), counted.estimated)}
             </span>
-            <span className="block text-[11px] text-ink-4">{line}</span>
+            <span className="block text-[11px] text-ink-3">{line}</span>
             <NotCountedNote count={counted.notCounted} testId="home-planning-not-counted" />
           </span>
           {red > 0 && (
@@ -1107,7 +1107,7 @@ export function HomeScreen() {
               <span className="m-num shrink-0 pl-2 text-[13px] font-semibold text-white">{markEstimated(eventNetText(netCents, currency, fmt), eventCounted.estimated)}</span>
             </span>
           </span>
-          <span className="block px-3 py-1.5 text-[11px] text-ink-4">{statusLine}</span>
+          <span className="block px-3 py-1.5 text-[11px] text-ink-3">{statusLine}</span>
           <NotCountedNote count={eventCounted.missing.length} testId="home-event-not-counted" className="mx-2 -mt-1 pb-1.5" />
         </button>
       </>
@@ -1184,7 +1184,7 @@ export function HomeScreen() {
                 {debtTotals.byCurrency.map((group) => fmtSensitive(group.owedCents, group.currency, { asRecorded: true })).join(' · ')}
               </span>
             )}
-            <span className="block text-[11px] text-ink-4">
+            <span className="block text-[11px] text-ink-3">
               {debtTotals.monthly.cents > 0
                 ? t('debts.perMonth', { amount: markEstimated(fmt(debtTotals.monthly.cents, currency), debtTotals.monthly.estimated) })
                 : t(countKey, { n: activeDebts.length })}
@@ -1222,7 +1222,7 @@ export function HomeScreen() {
               </span>
               <span className="min-w-0 flex-1">
                 <span className="m-num block text-[15px] font-semibold text-ink">{t('trends.thisPeriod', { amount: trendMoney(current) })}</span>
-                <span className="block text-[11px] text-ink-4">{t('trends.avgShort', { amount: trendMoney(average) })}</span>
+                <span className="block text-[11px] text-ink-3">{t('trends.avgShort', { amount: trendMoney(average) })}</span>
               </span>
             </>
           ) : (
@@ -1263,7 +1263,7 @@ export function HomeScreen() {
           <Tile icon={top.members[0].icon} tone="warning" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[13px] font-medium text-ink">{insightText.title(top)}</span>
-            <span className="block text-[11px] text-ink-4">{t('ins.homeSub', { n: insights.length })}</span>
+            <span className="block text-[11px] text-ink-3">{t('ins.homeSub', { n: insights.length })}</span>
           </span>
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>

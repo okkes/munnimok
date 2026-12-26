@@ -201,7 +201,7 @@ export function RecurringDetailScreen() {
             ] as const
           ).map(([key, value]) => (
             <div key={key}>
-              <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t(key)}</div>
+              <div className="text-[10px] font-semibold tracking-wide text-ink-3 uppercase">{t(key)}</div>
               <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{value}</div>
             </div>
           ))}
@@ -218,7 +218,7 @@ export function RecurringDetailScreen() {
             ))}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="recdetail-no-payments">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="recdetail-no-payments">
             {t('recurring.detailNoPayments')}
           </p>
         )}

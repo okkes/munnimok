@@ -246,9 +246,9 @@ function CardNotesRow({
         onBlur={onBlur ? (e) => onBlur(e.target.value) : undefined}
         placeholder={t('tx.notesPlaceholder')}
         rows={1}
-        className="min-w-0 flex-1 resize-none rounded-input border border-line bg-surface px-3 py-2 text-[14px] leading-snug text-ink outline-none placeholder:text-ink-4"
+        className="min-w-0 flex-1 resize-none rounded-input border border-line bg-surface px-3 py-2 text-[14px] leading-snug text-ink outline-none placeholder:text-ink-3"
       />
-      <span className="text-[11px] text-ink-4" style={{ marginTop: 10 }}>{t('tx.notes')}</span>
+      <span className="text-[11px] text-ink-3" style={{ marginTop: 10 }}>{t('tx.notes')}</span>
     </div>
   );
 }
@@ -312,7 +312,7 @@ const counterRowRing = (required: boolean | undefined): string =>
 
 function counterValueTone(required: boolean | undefined, linkedAccountId: string | undefined): string {
   if (required) return 'text-negative';
-  return linkedAccountId ? '' : 'text-ink-4';
+  return linkedAccountId ? '' : 'text-ink-3';
 }
 
 const heldDeckProps = (held: boolean): { marker: '1' | undefined; inertCls: string } =>
@@ -536,15 +536,15 @@ function ReviewReceiptRow({
     >
       <Icon name="receipt-text-outline" size={18} color={row.asks ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
       {/* the line wraps between its facts and cuts none: an order's state at its end is what says it is no purchase yet */}
-      <span className={`min-w-0 flex-1 leading-snug break-words ${receipt || row.asks ? '' : 'text-ink-4'}`}>
+      <span className={`min-w-0 flex-1 leading-snug break-words ${receipt || row.asks ? '' : 'text-ink-3'}`}>
         {row.facts.map((fact, i) => (
           <span key={fact} className={i ? 'whitespace-nowrap' : undefined}>
             {i < row.facts.length - 1 ? `${fact} · ` : fact}
           </span>
         ))}
       </span>
-      <span className="text-[11px] text-ink-4">{label ?? t('receipt.title')}</span>
-      <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+      <span className="text-[11px] text-ink-3">{label ?? t('receipt.title')}</span>
+      <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />
     </button>
   );
 }
@@ -825,7 +825,7 @@ function CardCategoryRows({
         </span>
       </span>
       <span className="m-num text-[12px] text-ink-2">{fmtCents(amountCents, currency, lang)}</span>
-      <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+      <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />
     </button>
   );
   return (
@@ -845,14 +845,14 @@ function CardCategoryRows({
             {single || draft?.catId ? (
               <>
                 <CatSaid said={catParts(singleCat, cats, t)} />
-                {spread && <span className="block truncate text-[11px] font-normal text-ink-4">{spread}</span>}
+                {spread && <span className="block truncate text-[11px] font-normal text-ink-3">{spread}</span>}
               </>
             ) : (
               t('review.pickPrompt')
             )}
           </span>
           {single && <span className="m-num text-[12px] text-ink-2">{fmtCents(single.amountCents, currency, lang)}</span>}
-          <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+          <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />
         </button>
       )}
       {settled.map((slice) => catRow(slice.catId, slice.amountCents, `settled-${slice.catId}`))}
@@ -891,13 +891,13 @@ function CardCounterRows({
         <span className="min-w-0 flex-1">
           <span className={`block truncate ${counterValueTone(required, linkedAccountId)}`}>{linked?.name ?? t('tx.counterNone')}</span>
           {linked?.outside && (
-            <span className="block truncate text-[11px] text-ink-4" data-testid="review-counter-outside">
+            <span className="block truncate text-[11px] text-ink-3" data-testid="review-counter-outside">
               {t('tx.counterOutsideMark')}
             </span>
           )}
         </span>
-        <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
-        {onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+        <span className="text-[11px] text-ink-3">{t('tx.counterAccount')}</span>
+        {onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />}
       </button>
       <FormBlockerNote show={!!required} text={t('review.counterRequired')} testId="review-counter-required" className="px-4 pb-2" />
       {note && (
@@ -914,9 +914,9 @@ function CardCounterRows({
         className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-4 py-2.5 text-left text-[14px] text-ink${rowOff(!!counterTx)}`}
       >
         <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
-        <span className={`min-w-0 flex-1 leading-snug break-words ${counterTx ? '' : 'text-ink-4'}`}>{counterTx?.face ?? t('review.counterTxNone')}</span>
-        <span className="shrink-0 text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
-        {counterTx?.onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+        <span className={`min-w-0 flex-1 leading-snug break-words ${counterTx ? '' : 'text-ink-3'}`}>{counterTx?.face ?? t('review.counterTxNone')}</span>
+        <span className="shrink-0 text-[11px] text-ink-3">{t('tx.counterTxRow')}</span>
+        {counterTx?.onEdit && <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />}
       </button>
     </>
   );
@@ -1041,7 +1041,7 @@ export function ReviewPartDeck({
           {t('review.manageSplits')}
         </button>
       </div>
-      <div className="mt-1 flex items-center gap-1.5 px-1 text-[11px] text-ink-4">
+      <div className="mt-1 flex items-center gap-1.5 px-1 text-[11px] text-ink-3">
         <Icon name="layers-outline" size={13} color="var(--m-ink-4)" />
         {t('review.splitsCount', { n: parts.length })}
       </div>
@@ -1073,7 +1073,7 @@ export function ReviewPartDeck({
               </span>
               <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
                 {partLabel(slice, i)}
-                <span className="text-[11px] font-normal text-ink-4"> · {catParts(sliceCat, cats, t).name}</span>
+                <span className="text-[11px] font-normal text-ink-3"> · {catParts(sliceCat, cats, t).name}</span>
               </span>
               <span className="m-num text-[12px] text-ink-2">{fmtCents(faceOf(slice).cents, tx.currency, lang)}</span>
             </button>
@@ -1107,7 +1107,7 @@ export function ReviewPartDeck({
                 const trimmed = e.target.value.trim();
                 if (trimmed !== e.target.value) patchPart(openIdx, { label: trimmed || undefined });
               }}
-              className="h-9 min-w-0 flex-1 rounded-input border border-line bg-bg-2 px-3 text-[13px] text-ink outline-none placeholder:text-ink-4"
+              className="h-9 min-w-0 flex-1 rounded-input border border-line bg-bg-2 px-3 text-[13px] text-ink outline-none placeholder:text-ink-3"
             />
             <span data-testid={`deck-amount-${openIdx}`} className="m-num text-right text-[14px] font-semibold text-ink">
               {fmtCents(activeFace.cents, tx.currency, lang)}
@@ -1134,7 +1134,7 @@ export function ReviewPartDeck({
                   <span className="m-num text-[12px] font-normal text-ink-2">
                     {fmtCents(entry ? entry.amountCents : partNetCents(active), tx.currency, lang)}
                   </span>
-                  <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+                  <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />
                 </button>
               );
             })}
@@ -1149,17 +1149,17 @@ export function ReviewPartDeck({
             >
               <Icon name="bank-transfer" size={18} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1">
-                <span className={`block truncate ${active.linkedAccountId ? '' : 'text-ink-4'}`}>
+                <span className={`block truncate ${active.linkedAccountId ? '' : 'text-ink-3'}`}>
                   {(partCounterAcct ?? partOutsideAcct)?.name ?? t('tx.counterNone')}
                 </span>
                 {partOutsideAcct && (
-                  <span className="block truncate text-[11px] text-ink-4" data-testid={`deck-counter-outside-${openIdx}`}>
+                  <span className="block truncate text-[11px] text-ink-3" data-testid={`deck-counter-outside-${openIdx}`}>
                     {t('tx.counterOutsideMark')}
                   </span>
                 )}
               </span>
-              <span className="text-[11px] text-ink-4">{t('tx.counterAccount')}</span>
-              {partGates.counter && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+              <span className="text-[11px] text-ink-3">{t('tx.counterAccount')}</span>
+              {partGates.counter && <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />}
             </button>
             <button
               data-testid={`deck-countertx-${openIdx}`}
@@ -1169,9 +1169,9 @@ export function ReviewPartDeck({
               className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent px-3 py-2.5 text-left text-[14px] text-ink${rowOff(!!partCounterTxFace)}`}
             >
               <Icon name="swap-horizontal" size={18} color="var(--m-ink-3)" />
-              <span className={`min-w-0 flex-1 leading-snug break-words ${partCounterTxFace ? '' : 'text-ink-4'}`}>{partCounterTxFace ?? t('review.counterTxNone')}</span>
-              <span className="shrink-0 text-[11px] text-ink-4">{t('tx.counterTxRow')}</span>
-              {partCounterTxFace && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+              <span className={`min-w-0 flex-1 leading-snug break-words ${partCounterTxFace ? '' : 'text-ink-3'}`}>{partCounterTxFace ?? t('review.counterTxNone')}</span>
+              <span className="shrink-0 text-[11px] text-ink-3">{t('tx.counterTxRow')}</span>
+              {partCounterTxFace && <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />}
             </button>
             <button
               data-testid={`deck-rec-${openIdx}`}
@@ -1182,8 +1182,8 @@ export function ReviewPartDeck({
             >
               <Icon name="autorenew" size={18} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1 truncate">{partGates.recurring ? activeRecFace : t('recurring.linkNone')}</span>
-              <span className="text-[11px] text-ink-4">{t('recurring.linkTitle')}</span>
-              {partGates.recurring && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+              <span className="text-[11px] text-ink-3">{t('recurring.linkTitle')}</span>
+              {partGates.recurring && <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />}
             </button>
             <button
               data-testid={`deck-event-${openIdx}`}
@@ -1194,8 +1194,8 @@ export function ReviewPartDeck({
             >
               <Icon name="party-popper" size={18} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1 truncate">{partGates.event ? activeEventFace : t('events.linkNone')}</span>
-              <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
-              {partGates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+              <span className="text-[11px] text-ink-3">{t('events.linkTitle')}</span>
+              {partGates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />}
             </button>
             {renderPartRows?.(active, openIdx)}
           </RowGroup>
@@ -1311,7 +1311,7 @@ export function ReviewPartDeck({
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
           >
-            <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+            <Icon name="close-circle-outline" size={18} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate">{t('events.linkNone')}</span>
           </button>
           <EventPickList
@@ -1354,7 +1354,7 @@ export function ReviewPartDeck({
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
           >
-            <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+            <Icon name="close-circle-outline" size={18} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate">{t('recurring.linkNone')}</span>
           </button>
           {recurrings.map((rec) => (
@@ -1434,7 +1434,7 @@ function BulkTxPeek({ tx }: Readonly<{ tx: SpaceTx }>) {
     <div className="flex items-center gap-3 border-b border-line-2 px-4 py-2.5 last:border-0">
       <Icon name={icon} size={18} color={color ?? 'var(--m-ink-3)'} />
       <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{value}</span>
-      <span className="text-xs text-ink-4">{label}</span>
+      <span className="text-xs text-ink-3">{label}</span>
     </div>
   );
   return (
@@ -1442,7 +1442,7 @@ function BulkTxPeek({ tx }: Readonly<{ tx: SpaceTx }>) {
       <div className="m-num text-center text-[26px] text-ink">
         {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
       </div>
-      <p className="text-center text-[12px] text-ink-4">
+      <p className="text-center text-[12px] text-ink-3">
         {localDate(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
       </p>
       <div className="overflow-hidden rounded-card border border-line bg-surface">
@@ -1599,8 +1599,8 @@ function DebtOrRecurringRow({
           <Icon name="autorenew" size={18} color="var(--m-ink-3)" />
         )}
         <span className="min-w-0 flex-1 truncate">{enabled ? recurringRowLabel(recMatch, linkRecurring, manualRec, t) : t('recurring.linkNone')}</span>
-        <span className="text-[11px] text-ink-4">{t('recurring.linkTitle')}</span>
-        {enabled && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+        <span className="text-[11px] text-ink-3">{t('recurring.linkTitle')}</span>
+        {enabled && <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />}
       </button>
       {enabled && recMatch && linkRecurring && delta >= 50 && (
         <div className="flex items-center gap-1 px-4 pb-1 text-[11px] text-warning" data-testid="review-rec-delta">
@@ -1656,7 +1656,7 @@ function RecurringPickSheet({
           onClick={() => onPick(null)}
           className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-4 py-3 text-left"
         >
-          <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+          <Icon name="close-circle-outline" size={18} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1 text-[14px] text-ink-2">{t('review.recNone')}</span>
           {!selectedId && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
         </button>
@@ -1670,7 +1670,7 @@ function RecurringPickSheet({
             <RecurringVisual rec={rec} size={18} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] text-ink">{rec.name}</span>
-              <span className="block text-[11px] text-ink-4">{cadenceLabel(rec, t)}</span>
+              <span className="block text-[11px] text-ink-3">{cadenceLabel(rec, t)}</span>
             </span>
             <span className="m-num text-[13px] text-ink-2">{fmtCents(rec.amountCents, recurringCurrency(rec, currency), lang)}</span>
             {selectedId === rec.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
@@ -2556,7 +2556,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           data-held={heldDeck.marker}
         >
           <div className="px-4 pt-3 pb-2.5">
-            <div className="text-[11px] text-ink-4" data-testid="review-card-meta">
+            <div className="text-[11px] text-ink-3" data-testid="review-card-meta">
               {new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long' }).format(localDate(tx.date))}
               {cardAccount && <span> · {cardAccount.name}</span>}
             </div>
@@ -2581,7 +2581,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                 data-testid="review-description"
                 aria-expanded={descExpanded}
                 onClick={() => setDescExpanded((v) => !v)}
-                className="m-tap mt-1 block w-full border-none bg-transparent p-0 text-left font-mono text-[11px] text-ink-4"
+                className="m-tap mt-1 block w-full border-none bg-transparent p-0 text-left font-mono text-[11px] text-ink-3"
               >
                 <span data-testid="review-description-text" className={descExpanded ? '' : 'line-clamp-2'}>
                   {cleanBankText(tx.description)}
@@ -2631,7 +2631,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                   >
                     <Icon name="call-split" size={18} color="var(--m-ink-3)" />
                     <span className="min-w-0 flex-1 truncate">{t('split.title')}</span>
-                    <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+                    <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />
                   </button>
                   <CardCounterRows
                     linkedAccountId={draft.linkedAccountId}
@@ -2659,8 +2659,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                   >
                     <Icon name="party-popper" size={18} color="var(--m-ink-3)" />
                     <span className="min-w-0 flex-1 truncate">{(gates.event ? pickedEvent?.name : undefined) ?? t('events.linkNone')}</span>
-                    <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
-                    {gates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />}
+                    <span className="text-[11px] text-ink-3">{t('events.linkTitle')}</span>
+                    {gates.event && <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />}
                   </button>
                   <ReviewReceiptRow row={receiptRow} onLook={lookAtReceipt} onAsk={() => setReceiptPickOpen(true)} />
                   {reimbs.card && (
@@ -3005,7 +3005,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
           >
-            <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+            <Icon name="close-circle-outline" size={18} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate">{t('events.linkNone')}</span>
             {!eventPick && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
           </button>

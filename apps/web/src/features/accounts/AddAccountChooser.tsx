@@ -298,10 +298,10 @@ export function AddAccountChooser({
               }}
               className="m-tap flex items-center gap-3 rounded-card border border-dashed border-line bg-transparent p-4 text-left"
             >
-              <Icon name="pencil-plus-outline" size={24} color="var(--m-ink-4)" />
+              <Icon name="pencil-plus-outline" size={24} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1">
                 <span className="block text-[14px] font-semibold text-ink-2">{t('chooser.manual')}</span>
-                <span className="block text-[12px] text-ink-4">{t('chooser.manualSpaceDoor', { space: space?.name ?? '' })}</span>
+                <span className="block text-[12px] text-ink-3">{t('chooser.manualSpaceDoor', { space: space?.name ?? '' })}</span>
               </span>
               <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
             </button>
@@ -340,7 +340,7 @@ export function AddAccountChooser({
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t('acct.accountName')}
                 aria-invalid={nameBad}
-                className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(nameBad)}`}
+                className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(nameBad)}`}
               />
               <FormBlockerNote show={nameBad} text={t('form.needName')} testId="chooser-acctform-save-blocker" />
               {/* #342: a funding pot counts nowhere and starts at zero: no balance field */}
@@ -375,7 +375,7 @@ export function AddAccountChooser({
                   placeholder={t(isLiability(newType) ? 'debts.current' : 'acct.initialBalance')}
                   invalid={balanceBad}
                   wrapClassName="min-w-0 flex-1"
-                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(balanceBad)}`}
+                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(balanceBad)}`}
                 />
               </div>
               )}
@@ -396,7 +396,7 @@ export function AddAccountChooser({
                     value={iban}
                     onChange={(e) => setIban(e.target.value)}
                     placeholder={t('debts.iban')}
-                    className="h-11 w-full rounded-input border border-line bg-surface px-4 font-mono text-[13px] text-ink outline-none placeholder:text-ink-4"
+                    className="h-11 w-full rounded-input border border-line bg-surface px-4 font-mono text-[13px] text-ink outline-none placeholder:text-ink-3"
                   />
                   <div className="flex gap-2">
                     <label className="min-w-0 flex-1 text-[12px] text-ink-3">
@@ -411,7 +411,7 @@ export function AddAccountChooser({
                         onBlur={() => evalField(original, setOriginal)}
                         placeholder={amountPlaceholder(effectiveCurrency, lang)}
                         wrapClassName="mt-1"
-                        className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+                        className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
                       />
                     </label>
                     <label className="min-w-0 flex-1 text-[12px] text-ink-3">
@@ -421,7 +421,7 @@ export function AddAccountChooser({
                         value={apr}
                         onValue={setApr}
                         placeholder={decimalPlaceholder(1, lang)}
-                        className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+                        className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
                       />
                     </label>
                   </div>
@@ -450,7 +450,7 @@ export function AddAccountChooser({
                           onBlur={() => evalField(payment, setPayment)}
                           placeholder={amountPlaceholder(effectiveCurrency, lang)}
                           wrapClassName="mt-1"
-                          className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+                          className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
                         />
                       </label>
                     }
@@ -464,7 +464,7 @@ export function AddAccountChooser({
                     onChange={(e) => setNote(e.target.value)}
                     placeholder={t('debts.note')}
                     rows={2}
-                    className="w-full resize-none rounded-input border border-line bg-surface px-4 py-2.5 text-[14px] text-ink outline-none placeholder:text-ink-4"
+                    className="w-full resize-none rounded-input border border-line bg-surface px-4 py-2.5 text-[14px] text-ink outline-none placeholder:text-ink-3"
                   />
                 </>
               )}

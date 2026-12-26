@@ -68,7 +68,7 @@ export function MoneyMovement({
       </span>
       {/* a renamed card read as its masked number here while the sheet called it by its name */}
       {other.number && (
-        <span className="w-full truncate font-mono text-[10px] text-ink-4" data-testid="tx-detail-linked-number">
+        <span className="w-full truncate font-mono text-[10px] text-ink-3" data-testid="tx-detail-linked-number">
           {other.number}
         </span>
       )}

@@ -5,7 +5,7 @@ export function CatSaid({ said }: Readonly<{ said: ReturnType<typeof catParts> }
   return (
     <>
       {said.name}
-      {said.main && <span className="text-[12px] font-normal text-ink-4"> · {said.main}</span>}
+      {said.main && <span className="text-[12px] font-normal text-ink-3"> · {said.main}</span>}
     </>
   );
 }

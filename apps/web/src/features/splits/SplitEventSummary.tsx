@@ -25,7 +25,7 @@ function SplitCard({ split, pending }: Readonly<{ split: SplitSummary; pending: 
       <Icon name="account-cash-outline" size={20} color="var(--m-accent-deep)" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[14px] text-ink">{split.name}</span>
-        <span className="block text-[11px] text-ink-4" data-testid={`event-split-standing-${split.id}`}>
+        <span className="block text-[11px] text-ink-3" data-testid={`event-split-standing-${split.id}`}>
           {standing()}
         </span>
         {pending > 0 && (
@@ -38,7 +38,7 @@ function SplitCard({ split, pending }: Readonly<{ split: SplitSummary; pending: 
         <span className="m-num block text-[14px] font-semibold text-ink" data-testid={`event-split-total-${split.id}`}>
           {fmtCents(split.totalCents, split.currency, lang)}
         </span>
-        <span className="block text-[10px] text-ink-4">{t('splits.totalCap')}</span>
+        <span className="block text-[10px] text-ink-3">{t('splits.totalCap')}</span>
       </span>
       <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
     </button>

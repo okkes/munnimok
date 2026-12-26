@@ -26,7 +26,7 @@ function Pick({ testId, label, value, onChange, children }: Readonly<{ testId: s
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className={`h-12 w-full min-w-0 appearance-none rounded-input border border-line bg-surface pr-9 pl-4 text-[14px] outline-none ${value ? 'text-ink' : 'text-ink-4'}`}
+        className={`h-12 w-full min-w-0 appearance-none rounded-input border border-line bg-surface pr-9 pl-4 text-[14px] outline-none ${value ? 'text-ink' : 'text-ink-3'}`}
       >
         {children}
       </select>

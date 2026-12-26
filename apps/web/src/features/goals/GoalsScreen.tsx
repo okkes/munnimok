@@ -187,7 +187,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
           onChange={(e) => setName(e.target.value)}
           placeholder={t('goals.namePlaceholder')}
           aria-invalid={attempted && nameMissing}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && nameMissing)}`}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && nameMissing)}`}
         />
         <FormBlockerNote show={attempted && nameMissing} text={t('form.needName')} testId="goalform-save-blocker" />
         <div className="m-cap px-1">{t('goals.target')}</div>
@@ -197,7 +197,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
           onValue={setTarget}
           placeholder={amountPlaceholder(currency, lang)}
           aria-invalid={attempted && amountMissing}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && amountMissing)}`}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && amountMissing)}`}
         />
         <FormBlockerNote show={attempted && !nameMissing && amountMissing} text={t('form.needAmount')} testId="goalform-save-blocker" />
         <label className="flex items-center gap-3 text-[13px] text-ink-2">
@@ -290,7 +290,7 @@ function GoalPoolCard({
         <div className="border-t border-line-2 px-4 pt-2 pb-3">
           <p className="pb-2 text-[12px] leading-snug text-ink-3">{t('goals.poolSub')}</p>
           {candidates.length === 0 && (
-            <p className="text-[12px] text-ink-4" data-testid="goals-pool-empty">
+            <p className="text-[12px] text-ink-3" data-testid="goals-pool-empty">
               {t('goals.poolEmpty')}
             </p>
           )}
@@ -377,7 +377,7 @@ export function GoalsScreen() {
                 ] as const
               ).map(([key, cents, color]) => (
                 <div key={key} data-testid={`goals-overview-${key.slice('goals.'.length)}`}>
-                  <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t(key)}</div>
+                  <div className="text-[10px] font-semibold tracking-wide text-ink-3 uppercase">{t(key)}</div>
                   <div className="mt-0.5 font-mono text-[15px] font-semibold" style={{ color }}>
                     {/* what is allocated is the space's own money; the pool's figures hold the converted balances */}
                     {markEstimated(balance(cents), overview.estimated && key !== 'goals.allocated')}
@@ -438,7 +438,7 @@ export function GoalsScreen() {
                         {balance(goal.allocatedCents)} / {money(goal.targetCents)}
                       </span>
                     </span>
-                    <span className="block text-[11px] text-ink-4">{subtitle}</span>
+                    <span className="block text-[11px] text-ink-3">{subtitle}</span>
                   </span>
                 </div>
                 {/* beside the visible target a filled bar would give the hidden amount away */}
@@ -455,7 +455,7 @@ export function GoalsScreen() {
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="goals-empty">
             <Icon name="flag-outline" size={34} color="var(--m-ink-4)" />
             <p className="text-[14px] font-medium text-ink-2">{t('goals.emptyTitle')}</p>
-            <p className="text-[12px] text-ink-4">{t('goals.emptyBody')}</p>
+            <p className="text-[12px] text-ink-3">{t('goals.emptyBody')}</p>
           </div>
         )}
       </div>

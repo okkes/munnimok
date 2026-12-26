@@ -152,12 +152,12 @@ export function DeviceAfresh({ deviceName }: Readonly<{ deviceName: string }>) {
         <Icon name="restart" size={20} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1">
           <span className="block text-[14px] text-ink">{t('devices.afresh')}</span>
-          <span className="block text-[11px] leading-snug text-ink-4">{t('devices.afreshSub')}</span>
+          <span className="block text-[11px] leading-snug text-ink-3">{t('devices.afreshSub')}</span>
         </span>
         <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
       </button>
       {note && (
-        <p className="mt-2 px-1 text-[11px] leading-snug text-ink-4" data-testid="devices-store">
+        <p className="mt-2 px-1 text-[11px] leading-snug text-ink-3" data-testid="devices-store">
           {note.checkedAt === undefined ? t('devices.store') : t('devices.storeChecked', { when: ago(note.checkedAt) })}
           {rebuiltAt !== undefined && ` ${t('devices.storeRebuilt', { when: ago(rebuiltAt) })}`}
         </p>

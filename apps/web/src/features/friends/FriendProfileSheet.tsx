@@ -69,7 +69,7 @@ export function FriendProfileSheet({
               <span className="min-w-0 flex-1 font-mono text-[12px] break-all text-ink-2 select-text" data-testid="friend-profile-id">
                 {friend?.userId ?? ''}
               </span>
-              <Icon name={copied ? 'check' : 'content-copy'} size={16} color={copied ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+              <Icon name={copied ? 'check' : 'content-copy'} size={16} color={copied ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
             </button>
           </div>
           <Button

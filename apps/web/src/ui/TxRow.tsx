@@ -51,7 +51,7 @@ function txVisual(
 /** a reimbursed amount's gross, struck through under the net that is shown */
 export function StruckGross({ text, testId }: Readonly<{ text: string; testId?: string }>) {
   return (
-    <span className="m-num block text-[11px] text-ink-4 line-through" data-testid={testId}>
+    <span className="m-num block text-[11px] text-ink-3 line-through" data-testid={testId}>
       {text}
     </span>
   );
@@ -159,7 +159,7 @@ export function TxRow({
         <span className="flex min-w-0 items-center overflow-hidden text-xs text-ink-3">
           <span className="min-w-0 truncate">
             {showDate && (
-              <span className="text-ink-4">
+              <span className="text-ink-3">
                 {localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}
                 {!hideCategory && ' · '}
               </span>
@@ -204,7 +204,7 @@ export function TxRow({
         </span>
       </span>
       {accountName && (
-        <span className="hidden max-w-[180px] shrink-0 truncate text-right text-[12px] leading-10 text-ink-4 md:block">
+        <span className="hidden max-w-[180px] shrink-0 truncate text-right text-[12px] leading-10 text-ink-3 md:block">
           {accountName}
         </span>
       )}
@@ -217,7 +217,7 @@ export function TxRow({
         </span>
         {amountOverrideCents === undefined && reimbursed && <StruckGross text={fmt(tx.amountCents, tx.currency, { sign: true, date: tx.date })} />}
         {amountOverrideCents !== undefined && amountOverrideCents !== net && (
-          <span className="m-num block text-[11px] text-ink-4">{fmt(net, tx.currency, { sign: true, date: tx.date })}</span>
+          <span className="m-num block text-[11px] text-ink-3">{fmt(net, tx.currency, { sign: true, date: tx.date })}</span>
         )}
       </span>
     </button>

@@ -515,7 +515,7 @@ export function CatsSheet({
                   aria-label={t('action.delete')}
                   data-testid={`part-cat-remove-${i}`}
                   onClick={() => removeEntry(i)}
-                  className="m-tap border-none bg-transparent text-ink-4"
+                  className="m-tap border-none bg-transparent text-ink-3"
                 >
                   <Icon name="close" size={16} />
                 </button>
@@ -532,7 +532,7 @@ export function CatsSheet({
             {t('split.addRow')}
           </button>
           {specialClaims && (
-            <p className="px-1 text-[12px] leading-snug text-ink-4" data-testid="part-cat-one-special">
+            <p className="px-1 text-[12px] leading-snug text-ink-3" data-testid="part-cat-one-special">
               {t('split.oneSpecialHint')}
             </p>
           )}

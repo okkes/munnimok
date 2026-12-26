@@ -80,7 +80,7 @@ export function AccountTicks({
           <Icon name="bank-outline" size={18} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] text-ink">{t('trends.allAccounts')}</span>
-            <span className="block truncate text-[11px] text-ink-4">{t('trends.allAccountsSub')}</span>
+            <span className="block truncate text-[11px] text-ink-3">{t('trends.allAccountsSub')}</span>
           </span>
         </button>
       )}

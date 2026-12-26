@@ -45,7 +45,7 @@ export function MemberSheet({
         <div className="max-w-full truncate text-[17px] font-semibold text-ink">
           {member?.displayName ?? short(member?.userId ?? '')}
         </div>
-        <p className="w-full text-center font-mono text-[11px] break-all text-ink-4" data-testid="member-sheet-id">
+        <p className="w-full text-center font-mono text-[11px] break-all text-ink-3" data-testid="member-sheet-id">
           {member?.userId ?? ''}
         </p>
         <p className="text-[12px] text-ink-3" data-testid="member-sheet-since">

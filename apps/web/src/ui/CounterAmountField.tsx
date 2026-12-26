@@ -55,10 +55,10 @@ export function CounterAmountField({
           wrapClassName="w-32"
           className={`h-9 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none${blockerRing(invalid)}`}
         />
-        {hint && <span className="text-[11px] text-ink-4">{hint}</span>}
+        {hint && <span className="text-[11px] text-ink-3">{hint}</span>}
       </div>
       {estimate && (
-        <p className="text-[11px] leading-snug text-ink-4" data-testid={`${testId}-estimate`}>
+        <p className="text-[11px] leading-snug text-ink-3" data-testid={`${testId}-estimate`}>
           {t('reimb.estimateNote', {
             rate: estimate.rate,
             day: day(estimate.on),

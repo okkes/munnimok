@@ -62,7 +62,7 @@ export interface ResumeLogin {
 }
 
 const POLL_MS = 2_500;
-const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4';
+const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3';
 
 
 type ReportState = 'pending' | 'ask' | 'yes' | 'no';
@@ -590,9 +590,9 @@ export function ConnectFlowSheet({
                   onClick={() => setAgentId(agent.id)}
                   className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left last:border-0 disabled:opacity-60"
                 >
-                  <Icon name={agentId === agent.id ? 'radiobox-marked' : 'radiobox-blank'} size={18} color={agentId === agent.id ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+                  <Icon name={agentId === agent.id ? 'radiobox-marked' : 'radiobox-blank'} size={18} color={agentId === agent.id ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
                   <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{agent.name}</span>
-                  {!agent.online && <span className="text-[11px] text-ink-4">{t('connect.agentOffline')}</span>}
+                  {!agent.online && <span className="text-[11px] text-ink-3">{t('connect.agentOffline')}</span>}
                 </button>
               ))}
             </div>
@@ -647,15 +647,15 @@ export function ConnectFlowSheet({
           </p>
         )}
         {current === 'opening_provider' && (
-          <p className="text-[12px] text-ink-4" data-testid="connect-progress-hint">
+          <p className="text-[12px] text-ink-3" data-testid="connect-progress-hint">
             {t('connect.progress.openingHint')}
           </p>
         )}
-        <p className="text-[11px] text-ink-4" data-testid="connect-progress-elapsed">
+        <p className="text-[11px] text-ink-3" data-testid="connect-progress-elapsed">
           {t('connect.progress.elapsed', { s: elapsed })}
         </p>
-        {view.notes?.[0] && <p className="text-[12px] text-ink-4">{view.notes[0]}</p>}
-        <p className="mt-2 text-[11px] text-ink-4" data-testid="connect-progress-closenote">
+        {view.notes?.[0] && <p className="text-[12px] text-ink-3">{view.notes[0]}</p>}
+        <p className="mt-2 text-[11px] text-ink-3" data-testid="connect-progress-closenote">
           {t('connect.progress.closeNote')}
         </p>
         <Button size="sm" variant="ghost" data-testid="connect-running-close" onClick={close}>
@@ -715,7 +715,7 @@ export function ConnectFlowSheet({
           <div className="flex flex-col items-center gap-2 px-4 py-10 text-center" data-testid="connect-done">
             <Icon name="check-circle" size={34} color="var(--m-accent-deep)" />
             <p className="text-[14px] font-medium text-ink">{t('connect.done')}</p>
-            <p className="text-[12px] text-ink-4">{t('connect.doneSub')}</p>
+            <p className="text-[12px] text-ink-3">{t('connect.doneSub')}</p>
           </div>
         );
       default:

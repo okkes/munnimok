@@ -127,7 +127,7 @@ function CounterAdjustRows({
       >
         <Icon name="bank-transfer" size={20} color={counterBlocker ? 'var(--m-negative)' : 'var(--m-ink-3)'} />
         <span className={`flex-1${counterBlocker ? ' text-negative' : ''}`}>{counterName ?? t('tx.counterNone')}</span>
-        <span className="text-xs text-ink-4">{t('tx.counterparty')}</span>
+        <span className="text-xs text-ink-3">{t('tx.counterparty')}</span>
         <Icon name={locked ? 'lock-outline' : 'chevron-right'} size={locked ? 14 : 18} color="var(--m-ink-4)" />
       </button>
       <FormBlockerNote show={!!counterBlocker} text={counterBlocker ?? ''} testId="txform-save-blocker" />
@@ -145,7 +145,7 @@ function CounterAdjustRows({
         >
           <Icon name="tune-variant" size={18} color="var(--m-ink-3)" />
           <span className="flex-1">{t('txform.adjustment')}</span>
-          <Icon name={adjustment ? 'checkbox-marked' : 'checkbox-blank-outline'} size={18} color={adjustment ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
+          <Icon name={adjustment ? 'checkbox-marked' : 'checkbox-blank-outline'} size={18} color={adjustment ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
         </button>
       )}
     </>
@@ -435,7 +435,7 @@ function AccountPickSheet({
             <Icon name={typeDef(account.type).icon} size={18} color="var(--m-ink-2)" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] text-ink">{account.name}</span>
-              <span className="block truncate text-[11px] text-ink-4">
+              <span className="block truncate text-[11px] text-ink-3">
                 {t(typeDef(account.type).labelKey)}
                 {account.iban ? ` · …${account.iban.slice(-4)}` : ''}
               </span>
@@ -489,7 +489,7 @@ function AccountFieldRow({ account, onOpen, bad = false }: Readonly<{ account: A
     >
       <Icon name={account ? typeDef(account.type).icon : 'bank-outline'} size={20} color="var(--m-ink-3)" />
       <span className={`min-w-0 flex-1 truncate ${account ? '' : 'text-warning'}`}>{account?.name ?? t('txform.pickAccount')}</span>
-      <span className="text-xs text-ink-4">{t('txform.account')}</span>
+      <span className="text-xs text-ink-3">{t('txform.account')}</span>
       <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
     </button>
   );
@@ -627,10 +627,10 @@ function RecurringLinkRow({
       className="m-tap flex w-full items-center gap-3 rounded-input border border-line bg-surface px-4 py-3 text-left text-[15px] text-ink"
     >
       <Icon name="autorenew" size={20} color="var(--m-ink-3)" />
-      <span className={`flex-1 ${recurringId ? '' : 'text-ink-4'}`}>
+      <span className={`flex-1 ${recurringId ? '' : 'text-ink-3'}`}>
         {recurrings?.find((r) => r.id === recurringId)?.name ?? t('recurring.linkNone')}
       </span>
-      <span className="text-xs text-ink-4">{t('recurring.linkTitle')}</span>
+      <span className="text-xs text-ink-3">{t('recurring.linkTitle')}</span>
       <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
     </button>
   );
@@ -681,7 +681,7 @@ function BankEntryNote({
         <span className="min-w-0 flex-1">{t('txform.bankNote')}</span>
         <InfoHint text={t('txform.bankHelp')} testId="txform-bank-help" />
       </p>
-      <div className={`flex items-start gap-2 text-[12px] leading-snug ${canCount ? 'text-ink-2' : 'text-ink-4'}`}>
+      <div className={`flex items-start gap-2 text-[12px] leading-snug ${canCount ? 'text-ink-2' : 'text-ink-3'}`}>
         <input
           id="txform-in-balance"
           type="checkbox"
@@ -696,7 +696,7 @@ function BankEntryNote({
           <label htmlFor="txform-in-balance" className="block">
             {t('txform.inBalance')}
           </label>
-          <span id="txform-in-balance-note" className="block text-[11px] text-ink-4" data-testid="txform-in-balance-note">
+          <span id="txform-in-balance-note" className="block text-[11px] text-ink-3" data-testid="txform-in-balance-note">
             {canCount ? t('txform.inBalanceSub') : t('txform.inBalanceLocked', { date: balanceAsOf ?? '' })}
           </span>
         </span>
@@ -1202,7 +1202,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
               placeholder={t('txform.amount')}
               invalid={attempted && noAmount}
               wrapClassName="min-w-0 flex-1"
-              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && noAmount)}`}
+              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && noAmount)}`}
             />
           </div>
           <FormBlockerNote show={blockerField === 'amount'} text={blockerText} testId="txform-save-blocker" />
@@ -1213,7 +1213,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
             onChange={(e) => setMerchant(e.target.value)}
             placeholder={t('txform.merchant')}
             aria-invalid={attempted && !merchant.trim()}
-            className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && !merchant.trim())}`}
+            className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !merchant.trim())}`}
           />
           <FormBlockerNote show={blockerField === 'merchant'} text={blockerText} testId="txform-save-blocker" />
 
@@ -1254,7 +1254,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
           <FormBlockerNote show={blockerField === 'account'} text={blockerText} testId="txform-save-blocker" />
           {onBank && <BankEntryNote canCount={canCount} balanceAsOf={selectedAccount?.balanceAsOf} countIn={countIn} onCountIn={setCountIn} />}
           {writable.length === 0 && (
-            <p className="px-1 text-[12px] text-ink-4" data-testid="txform-no-manual-account">
+            <p className="px-1 text-[12px] text-ink-3" data-testid="txform-no-manual-account">
               {t('txform.manualOnly')}
             </p>
           )}
@@ -1402,7 +1402,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
           >
-            <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+            <Icon name="close-circle-outline" size={18} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate">{t('events.linkNone')}</span>
             {!eventId && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
           </button>
@@ -1461,8 +1461,8 @@ function StoryRows({
         className="m-tap flex w-full items-center gap-3 rounded-input border border-line bg-surface px-4 py-3 text-left text-[15px] text-ink"
       >
         <Icon name="party-popper" size={20} color="var(--m-ink-3)" />
-        <span className={`min-w-0 flex-1 truncate ${eventName ? '' : 'text-ink-4'}`}>{eventName ?? t('events.linkNone')}</span>
-        <span className="text-xs text-ink-4">{t('events.linkTitle')}</span>
+        <span className={`min-w-0 flex-1 truncate ${eventName ? '' : 'text-ink-3'}`}>{eventName ?? t('events.linkNone')}</span>
+        <span className="text-xs text-ink-3">{t('events.linkTitle')}</span>
         <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
       </button>
       <textarea
@@ -1471,7 +1471,7 @@ function StoryRows({
         onChange={(e) => onNotes(e.target.value)}
         placeholder={t('tx.notesPlaceholder')}
         rows={3}
-        className="w-full resize-none rounded-input border border-line bg-surface px-4 py-3 text-[15px] text-ink outline-none placeholder:text-ink-4"
+        className="w-full resize-none rounded-input border border-line bg-surface px-4 py-3 text-[15px] text-ink outline-none placeholder:text-ink-3"
       />
       {canLinkReimb && (
         <div className="overflow-hidden rounded-input border border-line bg-surface" data-testid="txform-reimb">
@@ -1483,7 +1483,7 @@ function StoryRows({
             <Icon name="cash-refund" size={20} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1">
               <span className="block truncate">{t(credit ? 'txform.reimbCredit' : 'txform.reimbExpense')}</span>
-              <span className="block truncate text-[11px] text-ink-4" data-testid="txform-reimb-sub">
+              <span className="block truncate text-[11px] text-ink-3" data-testid="txform-reimb-sub">
                 {staged.length > 0 ? t('txform.reimbStaged', { n: staged.length, amount: fmtCents(stagedCents, currency, lang) }) : t('txform.reimbOnAdd')}
               </span>
             </span>

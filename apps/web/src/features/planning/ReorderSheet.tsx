@@ -24,7 +24,7 @@ function SubjectList({ rows, onMove }: Readonly<{ rows: PlanSubjectRow[]; onMove
             aria-label={t('home.dragHandle')}
             data-testid={`plan-reorder-drag-${row.id}`}
             {...handleProps(index)}
-            className="m-tap flex h-9 w-9 shrink-0 cursor-grab touch-none items-center justify-center border-none bg-transparent text-ink-4 select-none"
+            className="m-tap flex h-9 w-9 shrink-0 cursor-grab touch-none items-center justify-center border-none bg-transparent text-ink-3 select-none"
           >
             <Icon name="drag-horizontal-variant" size={18} />
           </button>
@@ -41,7 +41,7 @@ function SubjectList({ rows, onMove }: Readonly<{ rows: PlanSubjectRow[]; onMove
           >
             {face(rows[drag.from])}
             <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{rows[drag.from].name}</span>
-            <Icon name="drag-horizontal-variant" size={18} color="var(--m-ink-4)" />
+            <Icon name="drag-horizontal-variant" size={18} color="var(--m-ink-3)" />
           </div>,
           document.body,
         )}

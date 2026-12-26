@@ -35,7 +35,7 @@ function SuggestionRow({
     <div className="flex items-center gap-3 border-b border-line-2 px-4 py-2.5 last:border-0" data-testid={`split-suggest-${tx.id}`}>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] text-ink">{txTitle(tx)}</span>
-        <span className="m-num block text-[11px] text-ink-4">{fmtCents(Math.abs(tx.amountCents), tx.currency, lang)}</span>
+        <span className="m-num block text-[11px] text-ink-3">{fmtCents(Math.abs(tx.amountCents), tx.currency, lang)}</span>
       </span>
       <button className={`${QUIET} text-accent-deep`} data-testid={`split-suggest-add-${tx.id}`} onClick={onPrimary}>
         {primary}
@@ -142,7 +142,7 @@ export function SplitEventsSection({ detail, onAddToSplit }: Readonly<{ detail: 
       {/* steady: unfolding the archived events scrolls inside the dialog on desktop too, it never grows or shrinks */}
       <Sheet open={open} onOpenChange={showSheet} title={t('splits.events.cap')} size="tall" steady>
         <div className="flex flex-col gap-3 pt-1" data-testid="split-events-sheet">
-          <p className="text-[12px] leading-snug text-ink-4">{t('splits.events.hint')}</p>
+          <p className="text-[12px] leading-snug text-ink-3">{t('splits.events.hint')}</p>
           {said && (
             <output className={`block text-[12px] leading-snug ${said.refused ? 'text-warning' : 'text-ink-3'}`} data-testid={said.refused ? 'split-events-refused' : 'split-events-moved'}>
               {said.text}
@@ -152,7 +152,7 @@ export function SplitEventsSection({ detail, onAddToSplit }: Readonly<{ detail: 
               pickers keep them in line with their label */}
           <div className={`${CARD} px-3`}>
             <EventPickList events={all?.events ?? []} selectedIds={chosen} onPick={(eventId) => void pick(eventId)} testIdPrefix="split-event-" subOf={subOf} foldArchived />
-            {all?.events.length === 0 && <div className="py-6 text-center text-[13px] text-ink-4">{t('splits.events.empty')}</div>}
+            {all?.events.length === 0 && <div className="py-6 text-center text-[13px] text-ink-3">{t('splits.events.empty')}</div>}
           </div>
           <Button variant="outline" data-testid="split-events-done" onClick={() => showSheet(false)}>
             {t('action.done')}

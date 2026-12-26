@@ -196,11 +196,11 @@ export function RecurringScreen() {
             );
           })()}
         </span>
-        <span className="block truncate text-[11px] text-ink-4">{subtitleFor(c)}</span>
+        <span className="block truncate text-[11px] text-ink-3">{subtitleFor(c)}</span>
       </span>
       <span className="text-right">
         <span className="block font-mono text-[14px] font-semibold text-ink">{own(c, c.effectiveCents)}</span>
-        <span className="block font-mono text-[10px] text-ink-4">{t('recurring.perYear', { amount: own(c, yearlyCents(c.rec)) })}</span>
+        <span className="block font-mono text-[10px] text-ink-3">{t('recurring.perYear', { amount: own(c, yearlyCents(c.rec)) })}</span>
       </span>
       <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />
     </button>
@@ -294,7 +294,7 @@ export function RecurringScreen() {
         <div className="mt-3 rounded-card border border-line bg-surface p-4" data-testid="recurring-summary">
           {view !== 'all' && futureView && (
             <div data-testid="recurring-summary-future">
-              <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t('recurring.total')}</div>
+              <div className="text-[10px] font-semibold tracking-wide text-ink-3 uppercase">{t('recurring.total')}</div>
               <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{totalText(summary.totalCents)}</div>
             </div>
           )}
@@ -309,7 +309,7 @@ export function RecurringScreen() {
                   ] as const
                 ).map(([key, cents, color]) => (
                   <div key={key}>
-                    <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t(key)}</div>
+                    <div className="text-[10px] font-semibold tracking-wide text-ink-3 uppercase">{t(key)}</div>
                     <div className="mt-0.5 font-mono text-[15px] font-semibold" style={{ color }}>
                       {totalText(cents)}
                     </div>
@@ -365,7 +365,7 @@ export function RecurringScreen() {
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="recurring-empty">
             <Icon name="autorenew" size={34} color="var(--m-ink-4)" />
             <p className="text-[14px] font-medium text-ink-2">{t('recurring.emptyTitle')}</p>
-            <p className="text-[12px] text-ink-4">{t('recurring.emptyBody')}</p>
+            <p className="text-[12px] text-ink-3">{t('recurring.emptyBody')}</p>
           </div>
         )}
       </div>

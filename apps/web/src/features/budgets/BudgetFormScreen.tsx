@@ -288,7 +288,7 @@ export function BudgetFormScreen() {
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder={t('budgets.namePlaceholder')}
-            className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4"
+            className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3"
           />
           <FormBlockerNote show={blockerField === 'name'} text={blockerText} testId="budgetform-blocker" />
 
@@ -301,7 +301,7 @@ export function BudgetFormScreen() {
             value={amount}
             onValue={setAmount}
             placeholder={amountPlaceholder(currency, lang)}
-            className="h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4"
+            className="h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3"
           />
           <FormBlockerNote show={blockerField === 'amount'} text={blockerText} testId="budgetform-blocker" />
 
@@ -347,13 +347,13 @@ export function BudgetFormScreen() {
                   setResetDayText(String(Math.min(28, Math.max(1, Number(resetDayText) || 1))));
                 }}
                 placeholder={String(Number(anchor.slice(8, 10)) || 1)}
-                className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
+                className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
               />
-              <span className="text-[11px] text-ink-4">{t('budgets.resetDayHint')}</span>
+              <span className="text-[11px] text-ink-3">{t('budgets.resetDayHint')}</span>
             </label>
           )}
           {every === 'period' && (
-            <p className="px-1 text-[11px] text-ink-4" data-testid="budgetform-period-note">
+            <p className="px-1 text-[11px] text-ink-3" data-testid="budgetform-period-note">
               {t('budgets.everyPeriodNote')}
             </p>
           )}
@@ -391,7 +391,7 @@ export function BudgetFormScreen() {
                           return next;
                         })
                       }
-                      className="m-tap flex h-9 w-7 shrink-0 items-center justify-center border-none bg-transparent text-ink-4"
+                      className="m-tap flex h-9 w-7 shrink-0 items-center justify-center border-none bg-transparent text-ink-3"
                     >
                       <Icon name={open ? 'chevron-down' : 'chevron-right'} size={16} />
                     </button>
@@ -413,7 +413,7 @@ export function BudgetFormScreen() {
           >
             <span className="min-w-0 flex-1">
               <span className="block text-[14px] text-ink">{t('budgets.carryOver')}</span>
-              <span className="block text-[11px] text-ink-4">{t('budgets.carryHint')}</span>
+              <span className="block text-[11px] text-ink-3">{t('budgets.carryHint')}</span>
             </span>
             <span className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${carryOver ? 'justify-end bg-accent' : 'justify-start bg-bg-2'}`}>
               <span className="h-5 w-5 rounded-full bg-surface shadow" />
@@ -448,11 +448,11 @@ export function BudgetFormScreen() {
                   value={carryCap}
                   onValue={setCarryCap}
                   placeholder={amountPlaceholder(currency, lang)}
-                  className="h-10 w-28 rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+                  className="h-10 w-28 rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
                 />
               )}
               <FormBlockerNote show={blockerField === 'carrycap'} text={blockerText} testId="budgetform-carrycap-blocker" />
-              <p className="w-full text-[11px] text-ink-4" data-testid="budgetform-carry-explain">
+              <p className="w-full text-[11px] text-ink-3" data-testid="budgetform-carry-explain">
                 {carryMode === 'periods' ? t('budgets.carryPeriodsExplain', { n: Math.max(1, Number(carryPeriodsText) || 1) }) : t('budgets.carryCapExplain')}
               </p>
             </div>

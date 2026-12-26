@@ -533,7 +533,7 @@ export function MinaTutorial() {
               <h1 className="m-h2 mt-5 text-ink">{t(step.titleKey)}</h1>
               <p className="mt-2 max-w-[360px] text-[14px] leading-relaxed text-ink-2">{t(step.bodyKey)}</p>
               {step.id === 'sharing' && identity?.kind === 'offline' && (
-                <p className="mt-2 max-w-[360px] text-[12px] text-ink-4">{t('mina.sharing.offlineNote')}</p>
+                <p className="mt-2 max-w-[360px] text-[12px] text-ink-3">{t('mina.sharing.offlineNote')}</p>
               )}
               {step.id === 'wrap' ? (
                 <div className="mt-6 flex w-full max-w-[360px] flex-col gap-2">
@@ -549,7 +549,7 @@ export function MinaTutorial() {
                   <Button data-testid="mina-next" onClick={advance}>
                     {step.id === 'welcome' ? t('mina.start') : t('mina.continue')}
                   </Button>
-                  <button data-testid="mina-skip" onClick={() => setSkipOpen(true)} className="m-tap border-none bg-transparent py-2 text-[13px] text-ink-4">
+                  <button data-testid="mina-skip" onClick={() => setSkipOpen(true)} className="m-tap border-none bg-transparent py-2 text-[13px] text-ink-3">
                     {t('mina.skip')}
                   </button>
                 </div>
@@ -590,7 +590,7 @@ export function MinaTutorial() {
                 aria-label={t('mina.minimize')}
                 data-testid="mina-minimize"
                 onClick={() => setMinimized(true)}
-                className="m-tap absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full border-none bg-transparent text-ink-4"
+                className="m-tap absolute top-1.5 right-1.5 flex h-7 w-7 items-center justify-center rounded-full border-none bg-transparent text-ink-3"
               >
                 <Icon name="arrow-collapse" size={15} />
               </button>
@@ -602,7 +602,7 @@ export function MinaTutorial() {
                 </span>
               </div>
               <div className="mt-2 flex items-center justify-between gap-2">
-                <button data-testid="mina-skip" onClick={() => setSkipOpen(true)} className="m-tap border-none bg-transparent text-[12px] text-ink-4">
+                <button data-testid="mina-skip" onClick={() => setSkipOpen(true)} className="m-tap border-none bg-transparent text-[12px] text-ink-3">
                   {t('mina.skip')}
                 </button>
                 {!step.gate && !step.act && (

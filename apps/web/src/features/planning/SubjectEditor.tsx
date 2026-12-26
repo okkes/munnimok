@@ -159,7 +159,7 @@ function CategoryTree({
                     else next.add(main.id);
                     return next;
                   })}
-                  className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-4"
+                  className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-3"
                 >
                   <Icon name={open ? 'chevron-up' : 'chevron-down'} size={18} />
                 </button>
@@ -306,12 +306,12 @@ export function SubjectEditor({
           value={draft.name}
           onChange={(e) => patch({ name: e.target.value })}
           placeholder={t('plan.subject.namePlaceholder')}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && blocker === 'name')}`}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && blocker === 'name')}`}
         />
         <FormBlockerNote show={attempted && blocker === 'name'} text={t(BLOCKER_KEY.name)} testId="plan-editor-blocker" />
 
         <div className="m-cap px-1">{t('plan.subject.categories')}</div>
-        <p className="-mt-2 px-1 text-[11px] text-ink-4">{t('plan.subject.categoriesHint')}</p>
+        <p className="-mt-2 px-1 text-[11px] text-ink-3">{t('plan.subject.categoriesHint')}</p>
         <CategoryTree
           draft={draft}
           conflicts={conflicts}
@@ -330,7 +330,7 @@ export function SubjectEditor({
           value={draft.target}
           onChange={(e) => patch({ target: e.target.value })}
           placeholder={amountPlaceholder(currency, lang)}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && blocker === 'target')}`}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && blocker === 'target')}`}
         />
         {/* the note keeps its room: when it went away the field jumped under the caret */}
         <div className="min-h-[18px]">
@@ -347,7 +347,7 @@ export function SubjectEditor({
           selectedCents={target}
           onPick={(cents) => patch({ target: centsToInput(cents, currency, lang) })}
         />
-        <p className="px-1 text-[11px] text-ink-4">{t('plan.targetHint')}</p>
+        <p className="px-1 text-[11px] text-ink-3">{t('plan.targetHint')}</p>
       </div>
     </Sheet>
   );

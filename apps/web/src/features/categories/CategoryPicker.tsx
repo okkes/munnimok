@@ -151,7 +151,7 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
         )}
         {!counterLinked && counterAccounts && counterAccounts.length > 0 && (
           <div className="mt-2" data-testid="catpicker-counter-filter">
-            <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-ink-4">
+            <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-ink-3">
               {t('cats.counterFilter')}
               <span title={t('cats.counterFilterHint')} aria-label={t('cats.counterFilterHint')}>
                 <Icon name="information-outline" size={13} color="var(--m-ink-4)" />
@@ -170,7 +170,7 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
               ))}
             </ScrollRow>
             {counterAcct && (
-              <p className="px-1 pt-0.5 text-[11px] text-ink-4" data-testid="catpicker-counter-note">
+              <p className="px-1 pt-0.5 text-[11px] text-ink-3" data-testid="catpicker-counter-note">
                 {t('cats.counterFilterActive')}
               </p>
             )}

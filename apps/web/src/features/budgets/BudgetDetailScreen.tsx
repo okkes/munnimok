@@ -130,10 +130,10 @@ export function BudgetDetailScreen() {
           </IconButton>
         </div>
         {atStart && offset < 0 && (
-          <p className="pb-2 text-center text-[11px] text-ink-4">{t('budgets.firstPeriod')}</p>
+          <p className="pb-2 text-center text-[11px] text-ink-3">{t('budgets.firstPeriod')}</p>
         )}
         {offset === 0 && (
-          <p className="pb-2 text-center text-[11px] text-ink-4" data-testid="budgetdetail-daysleft">
+          <p className="pb-2 text-center text-[11px] text-ink-3" data-testid="budgetdetail-daysleft">
             {t('budgets.daysLeft', { n: daysLeft })}
           </p>
         )}
@@ -195,7 +195,7 @@ export function BudgetDetailScreen() {
                 // #375 (user): a tap on a bar walks the period nav to that cycle
                 onSelect={(i) => setOffset(historyStart + i - currentIndex)}
               />
-              <p className="mt-1 text-[11px] text-ink-4" data-testid="budgetdetail-limit-legend">
+              <p className="mt-1 text-[11px] text-ink-3" data-testid="budgetdetail-limit-legend">
                 {t(budget.carryOver === 1 ? 'budgets.limitLegendCarry' : 'budgets.limitLegend')}
               </p>
             </div>
@@ -263,7 +263,7 @@ export function BudgetDetailScreen() {
             })}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="budgetdetail-empty">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="budgetdetail-empty">
             {t('overview.noPayments')}
           </p>
         )}

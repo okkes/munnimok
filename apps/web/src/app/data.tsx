@@ -653,7 +653,7 @@ function BootSteps() {
         else if (index === now) state = 'now';
         const icons = { done: 'check-circle', now: 'progress-clock', ahead: 'circle-outline' } as const;
         return (
-          <li key={step} data-step={step} data-state={state} className={`flex items-center gap-2 ${state === 'ahead' ? 'text-ink-4' : 'text-ink-2'}`}>
+          <li key={step} data-step={step} data-state={state} className={`flex items-center gap-2 ${state === 'ahead' ? 'text-ink-3' : 'text-ink-2'}`}>
             <Icon name={icons[state]} size={15} color={state === 'done' ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
             <span className={state === 'now' ? 'font-semibold' : ''}>
               {t(STEP_LABEL[step])}
@@ -736,7 +736,7 @@ function ConnectingScreen({ failedAttempts = 0, errorDetail }: { failedAttempts?
             </p>
           )}
           {unreachable && errorDetail && (
-            <p className="max-w-[280px] text-center font-mono text-[10px] break-words text-ink-4" data-testid="connect-error-detail">
+            <p className="max-w-[280px] text-center font-mono text-[10px] break-words text-ink-3" data-testid="connect-error-detail">
               {errorDetail}
             </p>
           )}

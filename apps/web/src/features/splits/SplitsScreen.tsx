@@ -44,7 +44,7 @@ function SplitRow({ split, onOpen }: Readonly<{ split: SplitSummary; onOpen: () 
       <img src={split.picture ?? EVENT_PICTURES[0]} alt="" loading="lazy" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] text-ink">{split.name}</span>
-        <span className="block truncate text-[11px] text-ink-4">{[dates, members].filter(Boolean).join(' · ')}</span>
+        <span className="block truncate text-[11px] text-ink-3">{[dates, members].filter(Boolean).join(' · ')}</span>
         {split.totalCents > 0 && <span className="m-num block text-[11px] text-ink-3">{t('splits.total', { amount: fmtCents(split.totalCents, split.currency, lang) })}</span>}
       </span>
       <Standing split={split} />
@@ -121,12 +121,12 @@ export function SplitsScreen() {
           </p>
         )}
         {identity?.kind === 'demo' && (
-          <p className="py-2 text-center text-[11px] text-ink-4" data-testid="splits-demo-note">
+          <p className="py-2 text-center text-[11px] text-ink-3" data-testid="splits-demo-note">
             {t('splits.demoNote')}
           </p>
         )}
         {offline && (
-          <p className="py-2 text-center text-[12px] text-ink-4" data-testid="splits-offline">
+          <p className="py-2 text-center text-[12px] text-ink-3" data-testid="splits-offline">
             {t('splits.offline')}
           </p>
         )}
@@ -152,7 +152,7 @@ export function SplitsScreen() {
             <p className="mx-auto mt-1 max-w-[280px] text-[13px] text-ink-3">{t('splits.emptyBody')}</p>
           </div>
         )}
-        {api && splits === null && <div className="px-4 py-6 text-center text-[13px] text-ink-4">…</div>}
+        {api && splits === null && <div className="px-4 py-6 text-center text-[13px] text-ink-3">…</div>}
 
         {SECTIONS.filter((phase) => phase !== 'archived').map((phase) => {
           const rows = inPhase(phase);

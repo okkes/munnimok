@@ -93,7 +93,7 @@ function ProposalRow({
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] font-medium text-ink">{title}</span>
         {/* wraps: beside an order's state the line lost its date on a phone */}
-        <span className="block text-[11px] leading-snug text-ink-4">{sub}</span>
+        <span className="block text-[11px] leading-snug text-ink-3">{sub}</span>
       </span>
       <span className="shrink-0 text-right">
         <span className="m-num text-[13px] font-semibold text-ink">{amount}</span>
@@ -267,7 +267,7 @@ function ReceiptPickRow({
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[14px] font-semibold text-ink">{receiptName(receipt, t('receipt.sourcePhoto'))}</span>
-          <span className="block text-[12px] text-ink-4">{`${fmtReceiptDay(receipt.date, lang)}${items}`}</span>
+          <span className="block text-[12px] text-ink-3">{`${fmtReceiptDay(receipt.date, lang)}${items}`}</span>
           {note && (
             <span className="mt-0.5 flex items-center gap-1 text-[11px] text-warning" data-testid={`${pickTestId}-attached`}>
               <Icon name="link-variant" size={11} />
@@ -288,7 +288,7 @@ function ReceiptPickRow({
           )}
           <ReceiptState state={receipt.orderState} testId={`${pickTestId}-state`} />
         </span>
-        <Icon name={markIcon(selected, several)} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+        <Icon name={markIcon(selected, several)} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
       </button>
       {/* the look is offered on the chosen row only: one target a row, and the receipt is a tap away before it is attached */}
       {selected && (
@@ -566,7 +566,7 @@ export function ReceiptPickSheet({
             <>
               <div className="flex items-baseline justify-between gap-3 px-1 pt-1 text-[12px]">
                 <span className="font-semibold text-ink-3">{t(suggested.length > 0 ? 'receipt.others' : 'review.receiptAll')}</span>
-                <span className="text-ink-4" data-testid={id('count')}>
+                <span className="text-ink-3" data-testid={id('count')}>
                   {filtering ? t('receipt.countOf', { n: rest.length + suggested.length, total: all.length }) : t('receipt.inLibrary', { n: all.length })}
                 </span>
               </div>
@@ -580,7 +580,7 @@ export function ReceiptPickSheet({
                   {span.from + span.count < rest.length && more(id('older'), t('receipt.showOlder'), () => setSpan((s) => ({ ...s, count: s.count + WINDOW })))}
                 </div>
               ) : (
-                <p className="px-1 py-4 text-center text-[12px] text-ink-4" data-testid={id('all-empty')}>
+                <p className="px-1 py-4 text-center text-[12px] text-ink-3" data-testid={id('all-empty')}>
                   {t(filtering || suggested.length === 0 ? 'review.receiptNoneFound' : 'receipt.noOthers')}
                 </p>
               )}

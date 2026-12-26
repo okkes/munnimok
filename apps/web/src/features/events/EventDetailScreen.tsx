@@ -53,7 +53,7 @@ function OtherPaymentRow({ claim, spaceName, onOpen }: Readonly<{ claim: EventTx
       </span>
       <span className="flex min-h-10 min-w-0 flex-1 flex-col justify-center">
         <span className="block text-[14px] font-medium wrap-anywhere text-ink">{claim.title}</span>
-        <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-4">
+        <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink-3">
           <span className="shrink-0">{day}</span>
           <span className="inline-block min-w-0 truncate rounded-full bg-bg-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-2" data-testid={`eventdetail-other-space-${claim.id}`}>
             <SpaceNameText name={spaceName} />
@@ -553,7 +553,7 @@ export function EventDetailScreen() {
           onOpen={(claimId) => void navigate({ to: '/events/$eventId/payment/$claimId', params: { eventId: event.id, claimId } })}
         />
         {filteredList.length + filteredOthers.length === 0 && (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="eventdetail-empty">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="eventdetail-empty">
             {t('events.noTxs')}
           </p>
         )}

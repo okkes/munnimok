@@ -7,7 +7,7 @@ import { Button } from '@/ui/Button';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { Field } from '@/ui/primitives';
 
-const INPUT = 'h-11 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4';
+const INPUT = 'h-11 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3';
 
 /** #567: the amount is what the payment is recognised by, so a receipt without one waits unmatched */
 export function ReceiptFacts({
@@ -72,7 +72,7 @@ export function ReceiptFacts({
           />
         </Field>
       </div>
-      <p className="px-1 text-[11px] leading-snug text-ink-4">{t('receipt.facts.hint')}</p>
+      <p className="px-1 text-[11px] leading-snug text-ink-3">{t('receipt.facts.hint')}</p>
       <Button variant="outline" className="w-full" data-testid="receipt-facts-save" disabled={busy || !valid || !changed} onClick={() => void save()}>
         {t('action.save')}
       </Button>

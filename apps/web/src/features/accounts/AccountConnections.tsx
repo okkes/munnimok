@@ -63,7 +63,7 @@ export function AccountConnections({ account, canChoose }: Readonly<{ account: A
                 <Icon name={primary ? 'check-decagram-outline' : 'timer-sand'} size={18} color={primary ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{labelOf(source)}</span>
-                  <span className="block text-[11px] leading-snug text-ink-4">{t(primary ? 'acct.src.primaryHint' : 'acct.src.standbyHint')}</span>
+                  <span className="block text-[11px] leading-snug text-ink-3">{t(primary ? 'acct.src.primaryHint' : 'acct.src.standbyHint')}</span>
                 </span>
                 <span
                   className={`${CHIP} ${primary ? 'bg-accent-soft text-accent-deep' : 'bg-bg-2 text-ink-3'}`}

@@ -153,10 +153,10 @@ export function useReviewReceiptLines(args: {
     >
       <Icon name="shape-outline" size={18} color="var(--m-ink-3)" />
       <span className="min-w-0 flex-1 truncate">{t('receiptcats.door')}</span>
-      <span className="text-[11px] text-ink-4" data-testid="review-receipt-categorise-lines">
+      <span className="text-[11px] text-ink-3" data-testid="review-receipt-categorise-lines">
         {lineCount === 1 ? t('receiptcats.lineOne') : t('receiptcats.lineN', { n: lineCount })}
       </span>
-      <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
+      <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />
     </button>
   ) : null;
 

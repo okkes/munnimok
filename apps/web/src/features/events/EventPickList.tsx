@@ -134,7 +134,7 @@ function EventPickRow({
             <Icon
               name={selected ? 'checkbox-marked' : 'checkbox-blank-outline'}
               size={22}
-              color={selected ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'}
+              color={selected ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'}
             />
           )}
           <img
@@ -145,7 +145,7 @@ function EventPickRow({
           />
           <span className="min-w-0 flex-1">
             <span className={`block truncate text-[14px] ${archived ? 'text-ink-3' : 'text-ink'}`}>{event.name}</span>
-            <span className="block truncate text-[12px] text-ink-4">{sub ? `${range} · ${sub}` : range}</span>
+            <span className="block truncate text-[12px] text-ink-3">{sub ? `${range} · ${sub}` : range}</span>
           </span>
           {archived && <Pill testId={`${testId}-archived`}>{t('events.archivedPill')}</Pill>}
           {variant === 'check' && selected && <Icon name="check" size={17} color="var(--m-accent-deep)" />}

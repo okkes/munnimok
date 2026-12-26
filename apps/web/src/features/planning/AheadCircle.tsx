@@ -44,7 +44,7 @@ export function AheadCircle({
         <span className="m-num font-semibold" style={{ color, fontSize: size >= 56 ? 15 : 11 }} data-testid={testId ? `${testId}-count` : undefined}>
           {shown}/{suggested}
         </span>
-        {label && size >= 56 && <span className="mt-0.5 text-[9px] font-medium uppercase tracking-wide text-ink-4">{label}</span>}
+        {label && size >= 56 && <span className="mt-0.5 text-[9px] font-medium uppercase tracking-wide text-ink-3">{label}</span>}
       </span>
     </span>
   );

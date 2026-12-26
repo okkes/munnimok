@@ -143,7 +143,7 @@ export function TrendsScreen() {
                 labels={labels}
                 color="var(--m-accent-deep)"
               />
-              <div className="mt-2 flex items-baseline justify-between text-[11px] text-ink-4">
+              <div className="mt-2 flex items-baseline justify-between text-[11px] text-ink-3">
                 <span>{t('trends.worthNote')}</span>
                 <span className="m-num text-[13px] font-semibold text-ink" data-testid="trends-worth-now">
                   {markEstimated(fmtBalance(worth.at(-1)?.cents ?? 0), worthEstimated)}

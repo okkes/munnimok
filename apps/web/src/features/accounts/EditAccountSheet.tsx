@@ -421,7 +421,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                   autoComplete="off"
                   placeholder={t('acct.balanceNow')}
                   wrapClassName="min-w-0 flex-1"
-                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.balance)}`}
+                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(unread.marked.balance)}`}
                 />
               </div>
               {account && adjustDelta !== null && (
@@ -430,7 +430,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                 </p>
               )}
               {account?.balanceAsOf && (
-                <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="acctedit-balance-asof">
+                <p className="px-1 text-[11px] leading-snug text-ink-3" data-testid="acctedit-balance-asof">
                   {t('acct.balanceAsOf', { date: fmtDay(account.balanceAsOf, lang) })}
                 </p>
               )}
@@ -440,7 +440,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
             <>
               <div className="m-cap px-1 pt-1">{t('debts.loanDetails')}</div>
               {account?.bankTerms && (
-                <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="acctedit-bank-terms">{t('acct.bankTerms')}</p>
+                <p className="px-1 text-[11px] leading-snug text-ink-3" data-testid="acctedit-bank-terms">{t('acct.bankTerms')}</p>
               )}
               {manual && (
                 <input
@@ -448,7 +448,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                   value={iban}
                   onChange={(e) => setIban(e.target.value)}
                   placeholder={t('debts.iban')}
-                  className="h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[13px] text-ink outline-none placeholder:text-ink-4"
+                  className="h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[13px] text-ink outline-none placeholder:text-ink-3"
                 />
               )}
               <div className="flex gap-2">
@@ -466,7 +466,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                     onValue={setOriginal}
                     placeholder={amountPlaceholder(account?.currency ?? 'EUR', lang)}
                     wrapClassName="mt-1"
-                    className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.original)}`}
+                    className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(unread.marked.original)}`}
                   />
                 </label>
                 <label className="min-w-0 flex-1 text-[12px] text-ink-3">
@@ -477,7 +477,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                     value={apr}
                     onValue={setApr}
                     placeholder={decimalPlaceholder(1, lang)}
-                    className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.apr)}`}
+                    className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(unread.marked.apr)}`}
                   />
                 </label>
               </div>
@@ -506,7 +506,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                       onValue={setPayment}
                       placeholder={amountPlaceholder(account?.currency ?? 'EUR', lang)}
                       wrapClassName="mt-1"
-                      className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.payment)}`}
+                      className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(unread.marked.payment)}`}
                     />
                   </label>
                 }
@@ -531,7 +531,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                 onChange={(e) => setNote(e.target.value)}
                 placeholder={t('debts.note')}
                 rows={2}
-                className="w-full resize-none rounded-input border border-line bg-surface px-4 py-2.5 text-[14px] text-ink outline-none placeholder:text-ink-4"
+                className="w-full resize-none rounded-input border border-line bg-surface px-4 py-2.5 text-[14px] text-ink outline-none placeholder:text-ink-3"
               />
               {/* a loan/mortgage is a debt by nature, a credit card only when the user says so */}
               <label className="flex items-center justify-between rounded-input border border-line bg-surface px-4 py-3 text-[14px] text-ink">

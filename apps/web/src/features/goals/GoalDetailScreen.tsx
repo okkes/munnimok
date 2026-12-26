@@ -307,7 +307,7 @@ export function GoalDetailScreen() {
                 />
                 <span className="min-w-0 flex-1">
                   <span className="block text-[13px] text-ink">{c.note ?? (c.amountCents >= 0 ? t('goals.fund') : t('goals.withdraw'))}</span>
-                  <span className="block text-[11px] text-ink-4">{fmtDate(c.date)}</span>
+                  <span className="block text-[11px] text-ink-3">{fmtDate(c.date)}</span>
                 </span>
                 <span className={`m-num text-[13px] font-semibold ${c.amountCents >= 0 ? 'text-accent-deep' : 'text-warning'}`}>
                   {fmt(c.amountCents, currency, { sign: true })}
@@ -316,7 +316,7 @@ export function GoalDetailScreen() {
             ))}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4">{t('goals.noHistory')}</p>
+          <p className="px-1 text-[12px] text-ink-3">{t('goals.noHistory')}</p>
         )}
       </div>
 
@@ -337,7 +337,7 @@ export function GoalDetailScreen() {
             onValue={setAmount}
             placeholder={amountPlaceholder(currency, lang)}
             aria-invalid={attempted && fundBad}
-            className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && fundBad)}`}
+            className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && fundBad)}`}
           />
           <FormBlockerNote show={attempted && fundBad} text={t('form.needAmount')} testId="goalfund-save-blocker" />
           {fundOpen === 'fund' && (
@@ -356,7 +356,7 @@ export function GoalDetailScreen() {
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder={t('goals.notePlaceholder')}
-            className="h-11 w-full rounded-input border border-line bg-surface px-4 text-[14px] text-ink outline-none placeholder:text-ink-4"
+            className="h-11 w-full rounded-input border border-line bg-surface px-4 text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
           <Button
             data-testid="goalfund-save"

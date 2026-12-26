@@ -158,7 +158,7 @@ export function GoalCashOutScreen() {
             <div className="grid grid-cols-3 gap-3 rounded-card border border-line bg-surface p-4" data-testid="goalcashout-summary">
               {figures.map(([id, label, text]) => (
                 <div key={id} data-testid={`goalcashout-fig-${id}`}>
-                  <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{label}</div>
+                  <div className="text-[10px] font-semibold tracking-wide text-ink-3 uppercase">{label}</div>
                   <div className="m-num mt-0.5 text-[15px] font-semibold text-ink">{text}</div>
                 </div>
               ))}
@@ -186,7 +186,7 @@ export function GoalCashOutScreen() {
                 />
               ))}
               {candidates?.length === 0 && (
-                <p className="px-1 py-4 text-[12px] leading-snug text-ink-4" data-testid="goalcashout-empty">
+                <p className="px-1 py-4 text-[12px] leading-snug text-ink-3" data-testid="goalcashout-empty">
                   {t('goals.cashOutNone')}
                 </p>
               )}
@@ -223,7 +223,7 @@ export function GoalCashOutScreen() {
             />
           ))}
           {shown.length === 0 && (
-            <p className="px-1 py-4 text-[12px] leading-snug text-ink-4" data-testid="goalcashout-bought-empty">
+            <p className="px-1 py-4 text-[12px] leading-snug text-ink-3" data-testid="goalcashout-bought-empty">
               {t(query ? 'tx.emptyFiltered' : 'goals.boughtNone')}
             </p>
           )}

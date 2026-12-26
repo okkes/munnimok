@@ -37,7 +37,7 @@ export function AmountSuggestions({
   return (
     <div data-testid={`${testIdPrefix}s`}>
       {hint && (
-        <p className="mb-1.5 px-1 text-[11px] text-ink-4" data-testid={`${testIdPrefix}s-hint`}>
+        <p className="mb-1.5 px-1 text-[11px] text-ink-3" data-testid={`${testIdPrefix}s-hint`}>
           {t('plan.suggestions.hint')}
         </p>
       )}
@@ -57,7 +57,7 @@ export function AmountSuggestions({
             >
               <Icon name="arrow-up-left" size={14} color={pressed ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
               <span className="flex flex-col items-start">
-                <span className={`text-[10px] font-medium uppercase tracking-wide ${pressed ? 'text-accent-deep' : 'text-ink-4'}`}>{item.label}</span>
+                <span className={`text-[10px] font-medium uppercase tracking-wide ${pressed ? 'text-accent-deep' : 'text-ink-3'}`}>{item.label}</span>
                 <span className={`m-num text-[13px] font-semibold ${pressed ? 'text-accent-deep' : 'text-ink'}`}>{fmt(item.cents, currency)}</span>
               </span>
             </button>

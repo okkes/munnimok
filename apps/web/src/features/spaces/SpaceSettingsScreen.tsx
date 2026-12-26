@@ -315,7 +315,7 @@ export function SpaceSettingsScreen() {
               testIdPrefix="space-icon"
             />
             {picture !== '' && (
-              <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="space-icon-picture-note">
+              <p className="px-1 text-[11px] leading-snug text-ink-3" data-testid="space-icon-picture-note">
                 {t('space.picStompsIcon')}
               </p>
             )}

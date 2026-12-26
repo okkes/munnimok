@@ -18,7 +18,7 @@ import { ScrollRow } from '@/ui/ScrollRow';
 import { Sheet } from '@/ui/Sheet';
 import { memberName } from './splitsCore';
 
-const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4';
+const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3';
 const SMALL_INPUT = 'm-num h-10 w-24 rounded-input border border-line bg-surface px-2 text-right text-[14px] text-ink outline-none';
 const MODES: readonly SplitShareMode[] = ['equal', 'exact', 'percent'];
 const parseShare = (text: string): number => Math.max(0, parsePct(text));
@@ -228,7 +228,7 @@ function ForeignAmount({
             onChange={(e) => onChange({ foreign: { ...foreign, amount: e.target.value } })}
             className={`${INPUT} m-num`}
           />
-          <p className="px-1 text-[11px] leading-snug text-ink-4">{t('splits.entry.rateNote')}</p>
+          <p className="px-1 text-[11px] leading-snug text-ink-3">{t('splits.entry.rateNote')}</p>
         </div>
       )}
     </div>
@@ -392,12 +392,12 @@ export function SplitEntrySheet({
     <Sheet open={open} onOpenChange={onOpenChange} title={t(entry ? 'splits.entry.edit' : 'splits.addEntry')} size="full">
       <fieldset disabled={!editable} className="m-0 flex min-w-0 flex-col gap-3 border-none p-0 pt-1" data-testid="splitentry-form" data-readonly={editable ? undefined : 'true'}>
         {!editable && (
-          <p className="px-1 text-[12px] leading-snug text-ink-4" data-testid="splitentry-readonly">
+          <p className="px-1 text-[12px] leading-snug text-ink-3" data-testid="splitentry-readonly">
             {t('splits.entry.readonly')}
           </p>
         )}
         {(seed ?? entry?.sourceTxId) && (
-          <p className="flex items-center gap-1.5 px-1 text-[12px] text-ink-4" data-testid="splitentry-from-tx">
+          <p className="flex items-center gap-1.5 px-1 text-[12px] text-ink-3" data-testid="splitentry-from-tx">
             <Icon name="link-variant" size={14} />
             {t('splits.entry.fromTx')}
           </p>
@@ -419,7 +419,7 @@ export function SplitEntrySheet({
           </label>
         </div>
         <FormBlockerNote show={attempted && blockers.amount} text={t('form.needAmount')} testId="splitentry-amount-blocker" />
-        {!editable && <p className="px-1 text-[12px] text-ink-4">{day}</p>}
+        {!editable && <p className="px-1 text-[12px] text-ink-3">{day}</p>}
 
         <div>
           <div className="mb-1 px-1 text-[12px] text-ink-3">{t('splits.whoPaid')}</div>

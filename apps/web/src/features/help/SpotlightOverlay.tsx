@@ -161,7 +161,7 @@ export function SpotlightOverlay({
         </p>
         <p className="mt-1 text-[12px] leading-relaxed text-ink-2">{t(current.bodyKey)}</p>
         {phase === 'missing' && current.anchor && (
-          <p className="mt-1 text-[11px] text-ink-4" data-testid="spotlight-sample-note">
+          <p className="mt-1 text-[11px] text-ink-3" data-testid="spotlight-sample-note">
             {t('help.sample')}
           </p>
         )}
@@ -171,7 +171,7 @@ export function SpotlightOverlay({
               <span key={s.titleKey} className={`h-1.5 w-1.5 rounded-full ${i === step ? 'bg-accent' : 'bg-track'}`} />
             ))}
           </div>
-          <button data-testid="spotlight-end" onClick={onEnd} className="m-tap border-none bg-transparent text-[12px] text-ink-4">
+          <button data-testid="spotlight-end" onClick={onEnd} className="m-tap border-none bg-transparent text-[12px] text-ink-3">
             {t('help.end')}
           </button>
           {!(spotlight && current.advanceOn === 'tap') && (

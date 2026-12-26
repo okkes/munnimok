@@ -43,7 +43,7 @@ export function JoinAccountSheet({
             {t('acct.joinRole')}
           </p>
           <p className="text-[13px] leading-snug text-ink-3">{t('acct.joinTold')}</p>
-          {!signedIn && <p className="text-[12px] text-ink-4">{t('conn.bankSignInNote')}</p>}
+          {!signedIn && <p className="text-[12px] text-ink-3">{t('conn.bankSignInNote')}</p>}
           <Button data-testid="join-account-go" disabled={!manifest || !signedIn} onClick={() => manifest && onSignIn(manifest)}>
             {t('acct.joinGo', words)}
           </Button>

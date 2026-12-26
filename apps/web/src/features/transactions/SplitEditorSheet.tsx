@@ -150,7 +150,7 @@ function ValuesRow({
         value={row.label}
         placeholder={defaultLabel(title, index, t)}
         onChange={(e) => onLabel(index, e.target.value)}
-        className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
+        className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
       />
       <input
         data-testid={`split-amount-${index}`}
@@ -166,7 +166,7 @@ function ValuesRow({
           aria-label={t('action.delete')}
           data-testid={`split-remove-${index}`}
           onClick={() => handlers.onRemove(index)}
-          className="m-tap border-none bg-transparent text-ink-4"
+          className="m-tap border-none bg-transparent text-ink-3"
         >
           <Icon name="close" size={16} />
         </button>

@@ -147,7 +147,7 @@ function SubCatRow({
         <SpecialCatMark cat={cat} color={parentColor} />
         <span className="min-w-0 flex-1 truncate">{catName(cat, t)}</span>
         {/* #386: no badge or wash: the pencil and the handle say "yours" */}
-        {canHold && <Icon name="pencil-outline" size={16} color="var(--m-ink-4)" />}
+        {canHold && <Icon name="pencil-outline" size={16} color="var(--m-ink-3)" />}
       </button>
       {/* touch-none keeps the whole gesture ours on Android */}
       {onDragStart && (
@@ -158,7 +158,7 @@ function SubCatRow({
             e.preventDefault();
             onDragStart(e.clientY);
           }}
-          className="m-tap flex h-9 w-9 shrink-0 touch-none items-center justify-center border-none bg-transparent text-ink-4 select-none"
+          className="m-tap flex h-9 w-9 shrink-0 touch-none items-center justify-center border-none bg-transparent text-ink-3 select-none"
         >
           <Icon name="drag-horizontal-variant" size={18} />
         </button>
@@ -247,7 +247,7 @@ function DropRow({ parent, state, target, home, t }: Readonly<{ parent: Cat; sta
       >
         <Icon name={state === 'locked' ? 'lock-outline' : parent.icon} size={17} color="var(--m-ink-4)" />
         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-3">{catName(parent, t)}</span>
-        <span className="text-[11px] text-ink-4">{t(state === 'locked' ? 'cats.noDropLocked' : 'cats.noDropIcon')}</span>
+        <span className="text-[11px] text-ink-3">{t(state === 'locked' ? 'cats.noDropLocked' : 'cats.noDropIcon')}</span>
       </div>
     );
   }
@@ -642,7 +642,7 @@ export function ManageCategoriesScreen() {
                 t={t}
               />
               {mainHidden && (
-                <p className={`pr-3 pb-2.5 text-[11px] text-ink-4 ${SUB_INSET}`} data-testid={`cats-hiddennote-${parent.id}`}>
+                <p className={`pr-3 pb-2.5 text-[11px] text-ink-3 ${SUB_INSET}`} data-testid={`cats-hiddennote-${parent.id}`}>
                   {t('cats.hiddenNote')}
                 </p>
               )}
@@ -709,7 +709,7 @@ export function ManageCategoriesScreen() {
             <div className="flex items-center gap-3 rounded-card border border-accent bg-surface px-4 py-3 shadow-xl">
               <Icon name={dragging.icon} size={19} color={cats.byId(dragging.parentId ?? '')?.color} />
               <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{dragging.name}</span>
-              <Icon name="drag-horizontal-variant" size={18} color="var(--m-ink-4)" />
+              <Icon name="drag-horizontal-variant" size={18} color="var(--m-ink-3)" />
             </div>
           </div>
         )}
@@ -856,7 +856,7 @@ export function ManageCategoriesScreen() {
             }}
             placeholder={t('cats.name')}
             aria-invalid={attempted && !name.trim()}
-            className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && !name.trim())}`}
+            className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !name.trim())}`}
           />
           {/* #195: the blocker sits AT the field; the sheet scrolls it into view */}
           <FormBlockerNote show={attempted && !name.trim()} text={t('form.needName')} testId="catform-save-blocker" />
@@ -944,7 +944,7 @@ export function ManageCategoriesScreen() {
               }}
               className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
             >
-              <Icon name="undo-variant" size={18} color="var(--m-ink-4)" />
+              <Icon name="undo-variant" size={18} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1 truncate">{t('cats.moveNone')}</span>
               {moveTo === null && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
             </button>

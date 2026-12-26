@@ -87,7 +87,7 @@ function OneOffLine({ row, fmt, currency }: Readonly<{ row: UnplannedRow; fmt: M
   const { t } = useLang();
   if (!row.fundedCents) return null;
   return (
-    <span className="mt-0.5 block text-[11px] text-ink-4" data-testid={`plan-unplanned-oneoff-${row.kind === 'category' ? row.mainId : row.sourceId}`}>
+    <span className="mt-0.5 block text-[11px] text-ink-3" data-testid={`plan-unplanned-oneoff-${row.kind === 'category' ? row.mainId : row.sourceId}`}>
       {t('plan.oneOff.line', { funded: fmt(row.fundedCents, currency), spent: fmt(row.cents, currency) })}
     </span>
   );
@@ -108,7 +108,7 @@ function UnplannedCategoryRow({ row, fmt, currency, onOpen }: Readonly<{ row: Ex
           <Pill tone={pill.tone}>{pill.text}</Pill>
         </span>
         {subs.length > 0 && (
-          <span className="mt-0.5 block truncate text-[11px] text-ink-4">
+          <span className="mt-0.5 block truncate text-[11px] text-ink-3">
             {subs.map((s) => `${catName(cats.byId(s.catId), t)} ${fmt(s.cents, currency)}`).join(' · ')}
           </span>
         )}
@@ -143,7 +143,7 @@ function UnplannedSourceRow({
           <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{row.name}</span>
           <Pill tone={pill.tone}>{pill.text}</Pill>
         </span>
-        <span className="mt-0.5 block truncate text-[11px] text-ink-4">{t(UNPLANNED_KIND_KEY[row.kind])}</span>
+        <span className="mt-0.5 block truncate text-[11px] text-ink-3">{t(UNPLANNED_KIND_KEY[row.kind])}</span>
         <OneOffLine row={row} fmt={fmt} currency={currency} />
       </span>
       <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
@@ -169,7 +169,7 @@ function GoalBoughtRow({ purchase, model, fmt, currency }: Readonly<{ purchase: 
           <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{goal.name}</span>
           <Pill tone="neutral">{t('plan.spentShort', { amount: fmt(cents, currency) })}</Pill>
         </span>
-        <span className="mt-0.5 block truncate text-[11px] text-ink-4">{t('plan.goalBought')}</span>
+        <span className="mt-0.5 block truncate text-[11px] text-ink-3">{t('plan.goalBought')}</span>
       </span>
       <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
     </button>
@@ -199,7 +199,7 @@ function UnplannedSection({
           </span>
         </span>
       </div>
-      <p className="mb-1 px-1 text-[11px] text-ink-4">{t('plan.unplannedHint')}</p>
+      <p className="mb-1 px-1 text-[11px] text-ink-3">{t('plan.unplannedHint')}</p>
       <div className="overflow-hidden rounded-card border border-line bg-surface">
         {rows.map((row) =>
           row.kind === 'category' ? (
@@ -418,14 +418,14 @@ export function PlanningScreen() {
     if (!plan) {
       if (viewBack === 0 && carrying) {
         return (
-          <p className="py-8 text-center text-[13px] text-ink-4" data-testid="plan-carrying">
+          <p className="py-8 text-center text-[13px] text-ink-3" data-testid="plan-carrying">
             {t('plan.carryingOver')}
           </p>
         );
       }
       if (viewBack === 0 && !canEdit) {
         return (
-          <p className="py-8 text-center text-[13px] text-ink-4" data-testid="plan-none-readonly">
+          <p className="py-8 text-center text-[13px] text-ink-3" data-testid="plan-none-readonly">
             {t('plan.noPlanPast')}
           </p>
         );
@@ -433,7 +433,7 @@ export function PlanningScreen() {
       if (viewBack === 0) return <StartPlanCard model={model} ops={ops} currency={currency} />;
       if (viewBack > 0) {
         return (
-          <p className="py-8 text-center text-[13px] text-ink-4" data-testid="plan-nopast">
+          <p className="py-8 text-center text-[13px] text-ink-3" data-testid="plan-nopast">
             {t('plan.noPlanPast')}
           </p>
         );
@@ -446,7 +446,7 @@ export function PlanningScreen() {
               {t('plan.aheadStart')}
             </Button>
           ) : (
-            <p className="mt-2 text-[11px] text-ink-4">{t('plan.aheadNeedsCurrent')}</p>
+            <p className="mt-2 text-[11px] text-ink-3">{t('plan.aheadNeedsCurrent')}</p>
           )}
         </div>
       );
@@ -464,12 +464,12 @@ export function PlanningScreen() {
           onAhead={() => canEdit && setSheet('ahead')}
         />
         {editability === 'moveOnly' && (
-          <p className="mt-2 px-1 text-center text-[11px] text-ink-4" data-testid="plan-moveonly">
+          <p className="mt-2 px-1 text-center text-[11px] text-ink-3" data-testid="plan-moveonly">
             {t('plan.previous')}
           </p>
         )}
         {editability === 'readOnly' && canEdit && (
-          <p className="mt-2 px-1 text-center text-[11px] text-ink-4" data-testid="plan-readonly">
+          <p className="mt-2 px-1 text-center text-[11px] text-ink-3" data-testid="plan-readonly">
             {t('plan.readOnly')}
           </p>
         )}

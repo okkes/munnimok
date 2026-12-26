@@ -91,7 +91,7 @@ function LinkPanel({ api, splitId, splitName }: Readonly<{ api: SplitsApi; split
     void read();
   }, [read]);
 
-  if (link === null) return <p className="py-3 text-center text-[13px] text-ink-4">…</p>;
+  if (link === null) return <p className="py-3 text-center text-[13px] text-ink-3">…</p>;
   if (link === 'failed') {
     return (
       <>
@@ -123,7 +123,7 @@ function LinkPanel({ api, splitId, splitName }: Readonly<{ api: SplitsApi; split
   if (!link.token) {
     return (
       <>
-        <p className="text-[12px] text-ink-4" data-testid="split-invite-none">
+        <p className="text-[12px] text-ink-3" data-testid="split-invite-none">
           {t('splits.inviteNone')}
         </p>
         <LinkOptions busy={busy} onCreate={(options) => void create(options)} />
@@ -147,7 +147,7 @@ function LinkPanel({ api, splitId, splitName }: Readonly<{ api: SplitsApi; split
       <div data-testid="split-invite-link" className="w-full overflow-x-auto rounded-input border border-line bg-surface px-4 py-3 font-mono text-[12px] whitespace-nowrap text-ink-2">
         {url}
       </div>
-      <p className="text-[12px] text-ink-4" data-testid="split-invite-facts">
+      <p className="text-[12px] text-ink-3" data-testid="split-invite-facts">
         {linkFacts(link, LOCALES[lang], t)}
       </p>
       <Button data-testid="split-invite-share" onClick={() => void share()}>
@@ -208,7 +208,7 @@ function FriendsPanel({
 
   if (friends !== null && outside.length === 0) {
     return (
-      <p className="text-[12px] text-ink-4" data-testid="split-friends-none">
+      <p className="text-[12px] text-ink-3" data-testid="split-friends-none">
         {t('splits.friends.none')}
       </p>
     );
@@ -223,7 +223,7 @@ function FriendsPanel({
             <Avatar picture={friend.picture} size={32} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] text-ink">{friend.displayName ?? t('splits.someone')}</span>
-              {last && <span className="block text-[11px] text-ink-4">{t(`splits.friends.${last.status}`)}</span>}
+              {last && <span className="block text-[11px] text-ink-3">{t(`splits.friends.${last.status}`)}</span>}
             </span>
             {pending ? (
               <button className={`${QUIET} text-ink-3`} disabled={busy !== null} data-testid={`split-friend-cancel-${friend.userId}`} onClick={() => void act(friend.userId, () => api.cancelFriendInvite(splitId, last.id))}>
@@ -272,8 +272,8 @@ export function SplitPeopleSheet({
             <div key={member.userId} className={ROW} data-testid={`split-member-${member.userId}`} data-state={member.state}>
               <Avatar picture={member.picture} size={32} />
               <span className="min-w-0 flex-1">
-                <span className={`block truncate text-[14px] ${member.state === 'active' ? 'text-ink' : 'text-ink-4'}`}>{memberName(member, t)}</span>
-                <span className="block text-[11px] text-ink-4">{standing(member)}</span>
+                <span className={`block truncate text-[14px] ${member.state === 'active' ? 'text-ink' : 'text-ink-3'}`}>{memberName(member, t)}</span>
+                <span className="block text-[11px] text-ink-3">{standing(member)}</span>
               </span>
               {owner && !member.isMe && member.state === 'active' && (
                 <>
@@ -320,7 +320,7 @@ export function SplitPeopleSheet({
           <>
             <section className="flex flex-col gap-3" data-testid="split-invite-panel">
               <div className="m-cap px-1">{t('splits.people.link')}</div>
-              <p className="px-1 text-[12px] leading-snug text-ink-4">{t('splits.inviteHint')}</p>
+              <p className="px-1 text-[12px] leading-snug text-ink-3">{t('splits.inviteHint')}</p>
               <LinkPanel api={api} splitId={split.id} splitName={split.name} />
             </section>
             <section className="flex flex-col gap-2">
@@ -330,7 +330,7 @@ export function SplitPeopleSheet({
           </>
         )}
         {!owner && openSplit && (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="split-people-owner-note">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="split-people-owner-note">
             {t('splits.people.ownersInvite')}
           </p>
         )}

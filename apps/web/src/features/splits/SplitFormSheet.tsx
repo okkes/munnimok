@@ -131,7 +131,7 @@ export function SplitFormSheet({
           onChange={(e) => setName(e.target.value)}
           placeholder={t('splits.namePlaceholder')}
           aria-invalid={attempted && nameMissing}
-          className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4"
+          className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3"
         />
         <FormBlockerNote show={attempted && nameMissing} text={t('form.needName')} testId="splitform-name-blocker" />
 
@@ -151,7 +151,7 @@ export function SplitFormSheet({
           <div className="mb-1 px-1 text-[12px] text-ink-3">{t('splits.form.currency')}</div>
           {currencyFixed ? (
             <p className="px-1 text-[13px] text-ink-2" data-testid="splitform-currency-fixed">
-              {currency} · <span className="text-ink-4">{t('splits.form.currencyFixed')}</span>
+              {currency} · <span className="text-ink-3">{t('splits.form.currencyFixed')}</span>
             </p>
           ) : (
             <ScrollRow testId="splitform-currencies">
@@ -164,7 +164,7 @@ export function SplitFormSheet({
           )}
         </div>
 
-        {!editing && <p className="text-[12px] text-ink-4">{t('splits.createHint')}</p>}
+        {!editing && <p className="text-[12px] text-ink-3">{t('splits.createHint')}</p>}
         {failed && (
           <p className="text-[12px] text-negative" data-testid="splitform-failed">
             {t('splits.saveFailed')}

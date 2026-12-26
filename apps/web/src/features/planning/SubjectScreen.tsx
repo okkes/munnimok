@@ -95,13 +95,13 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
           value={draft}
           placeholder={estimate === null ? amountPlaceholder(currency, lang) : centsText(estimate, currency, lang)}
           onChange={(e) => setDraft(e.target.value)}
-          className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+          className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
         />
         <Button size="sm" variant="outline" data-testid="plan-event-total-save" disabled={!valid || typed === own} onClick={() => void ops.setOwnTarget(view.subject.id, typed).then(fill.saved)}>
           {t('action.save')}
         </Button>
       </div>
-      <p className="mt-1 px-1 text-[11px] text-ink-4" data-testid="plan-event-total-note">
+      <p className="mt-1 px-1 text-[11px] text-ink-3" data-testid="plan-event-total-note">
         {note}
       </p>
     </div>
@@ -197,7 +197,7 @@ export function CoverSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={t('plan.cover.title')} size="tall">
       <div data-testid="plan-cover-list">
-        {candidates.all.length === 0 && <p className="py-4 text-center text-[13px] text-ink-4">{t('plan.cover.none')}</p>}
+        {candidates.all.length === 0 && <p className="py-4 text-center text-[13px] text-ink-3">{t('plan.cover.none')}</p>}
         {candidates.picks.length > 0 && <div className="m-cap mt-1 mb-1 px-1">{t('plan.cover.picks')}</div>}
         {candidates.picks.length > 0 && <div className="overflow-hidden rounded-card border border-line bg-surface">{candidates.picks.map(row)}</div>}
         {others.length > 0 && <div className="m-cap mt-3 mb-1 px-1">{t('plan.cover.others')}</div>}
@@ -288,7 +288,7 @@ function FundingPlan({
                     onClick={() => onPace(offer.pace)}
                     className={`m-tap flex w-full items-start gap-3 rounded-card border px-3 py-2.5 text-left disabled:opacity-70 ${on ? 'border-accent bg-accent-soft/40' : 'border-line bg-surface'}`}
                   >
-                    <Icon name={on ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={on ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
+                    <Icon name={on ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={on ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline justify-between gap-3">
                         <span className="text-[14px] font-medium text-ink">{t(PACE_TITLE[offer.pace])}</span>
@@ -448,7 +448,7 @@ export function SubjectScreen({
               </p>
             )}
             <label className="mt-1.5 flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3.5 focus-within:border-accent">
-              <span className="text-[22px] font-medium text-ink-4">{currencySign(currency, LOCALES[lang])}</span>
+              <span className="text-[22px] font-medium text-ink-3">{currencySign(currency, LOCALES[lang])}</span>
               <DecimalInput
                 data-testid="plan-fund-input"
                 // the card's border is the focus cue

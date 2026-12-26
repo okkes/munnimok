@@ -170,7 +170,7 @@ export function OverspentReview({
                 />
               ))}
               {overdraws && candidates.length === 0 && (
-                <p className="px-4 py-3 text-[12px] text-ink-4" data-testid="plan-review-nowhere">
+                <p className="px-4 py-3 text-[12px] text-ink-3" data-testid="plan-review-nowhere">
                   {t('plan.review.nowhere')}
                 </p>
               )}

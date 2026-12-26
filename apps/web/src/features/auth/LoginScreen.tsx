@@ -415,7 +415,7 @@ export function LoginScreen() {
               onChange={(e) => setProfileName(e.target.value)}
               placeholder={t('login.namePlaceholder')}
               aria-invalid={attempted && !profileName.trim()}
-              className={`h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && !profileName.trim())}`}
+              className={`h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !profileName.trim())}`}
             />
             <Button
               size="sm"
@@ -491,7 +491,7 @@ export function LoginScreen() {
             {logtoConfigured && (
               <div className="flex items-center gap-3 py-1">
                 <div className="h-px flex-1 bg-line" />
-                <span className="text-xs text-ink-4">{t('login.or')}</span>
+                <span className="text-xs text-ink-3">{t('login.or')}</span>
                 <div className="h-px flex-1 bg-line" />
               </div>
             )}
@@ -514,7 +514,7 @@ export function LoginScreen() {
                   <Icon name="certificate-outline" size={14} />
                   {t('login.trustCa')}
                 </button>
-                <p className="mt-1 text-[11px] leading-snug text-ink-4" data-testid="login-trust-ca-hint">
+                <p className="mt-1 text-[11px] leading-snug text-ink-3" data-testid="login-trust-ca-hint">
                   {t('login.trustCaHint')}
                 </p>
               </div>
@@ -522,7 +522,7 @@ export function LoginScreen() {
           </div>
         </div>
 
-        <p className="px-6 pb-[max(24px,env(safe-area-inset-bottom))] text-center text-[11px] text-ink-4 md:w-[440px] md:px-0 md:pt-3 md:pb-0">
+        <p className="px-6 pb-[max(24px,env(safe-area-inset-bottom))] text-center text-[11px] text-ink-3 md:w-[440px] md:px-0 md:pt-3 md:pb-0">
           {t('login.terms')}
         </p>
       </div>

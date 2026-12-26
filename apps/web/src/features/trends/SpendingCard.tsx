@@ -52,7 +52,7 @@ function PeriodNav({
 }: Readonly<{ graphId: string; text: string; canPrev: boolean; canNext: boolean; onStep: (delta: number) => void }>) {
   const { t } = useLang();
   return (
-    <div className="mt-2 flex items-center justify-between text-[11px] text-ink-4">
+    <div className="mt-2 flex items-center justify-between text-[11px] text-ink-3">
       <button
         data-testid={`trends-graph-prev-${graphId}`}
         aria-label={t('action.back')}
@@ -194,11 +194,11 @@ export function SpendingCard({
               onSelect={setSelected}
             />
             {nothing && (
-              <p className="mt-1 text-center text-[12px] text-ink-4" data-testid={`trends-graph-empty-${graph.id}`}>
+              <p className="mt-1 text-center text-[12px] text-ink-3" data-testid={`trends-graph-empty-${graph.id}`}>
                 {t('trends.noSpend')}
               </p>
             )}
-            <div className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-ink-4">
+            <div className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-ink-3">
               <span>{t('trends.avgLine', { amount: markEstimated(fmt(average), averageEstimated) })}</span>
               <span className="text-right" data-testid={currentTestId}>
                 {periodText} · <span className="m-num font-semibold text-ink">{figureAt(index)}</span>
@@ -231,7 +231,7 @@ export function SpendingCard({
         <span className="flex-1">
           {t('tab.transactions')} · {doorCount}
         </span>
-        <span className="font-normal text-ink-4">{periodRangeText(period, lang)}</span>
+        <span className="font-normal text-ink-3">{periodRangeText(period, lang)}</span>
         <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
       </button>
       <GraphTxSheet

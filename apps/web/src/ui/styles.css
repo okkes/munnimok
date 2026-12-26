@@ -18,6 +18,7 @@
   --m-ink: #1b1a17;
   --m-ink-2: #3d3a33;
   --m-ink-3: #6b6558;
+  /* about 3:1 on a card in both themes: for what only decorates or is switched off, never for words (ink-3 is the lightest a word gets) */
   --m-ink-4: #9a9384;
   --m-line: #e2dcce;
   --m-line-2: #efeae0;

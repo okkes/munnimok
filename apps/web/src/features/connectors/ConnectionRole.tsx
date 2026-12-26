@@ -25,7 +25,7 @@ export function ConnectionRole({
   const lead = primaryOf(account);
   const party = lead ? (names.get(lead.connectionId) ?? partyName(lead.provider)) : '';
   return (
-    <span className="block truncate text-[11px] text-ink-4" data-testid={`conn-role-${connectionId}-${account.id}`}>
+    <span className="block truncate text-[11px] text-ink-3" data-testid={`conn-role-${connectionId}-${account.id}`}>
       {t('conn.role.standbyOf', { party })}
     </span>
   );

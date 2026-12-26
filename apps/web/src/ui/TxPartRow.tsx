@@ -51,7 +51,7 @@ export function TxPartRow({
         </span>
         <span className="block truncate text-[12px] text-ink-3">
           {showDate && (
-            <span className="text-ink-4">
+            <span className="text-ink-3">
               {localDate(tx.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' })}
               {' · '}
             </span>

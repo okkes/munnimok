@@ -7,7 +7,7 @@ import type { LookupOption } from './types';
 
 // a lookup field (§15): values the party lists at connect time, searched as typed;
 // the step's other values ride along as context (the country picks the list)
-const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4';
+const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3';
 const DEBOUNCE_MS = 250;
 
 export function LookupField({
@@ -72,7 +72,7 @@ export function LookupField({
       >
         {picked.hasLogo && <Picture src={connectorApi.optionLogoUrl(provider, field, picked.value)} className="h-6 w-6 rounded-full object-contain" />}
         <span className="min-w-0 flex-1 truncate">{picked.label}</span>
-        <Icon name="close" size={16} color="var(--m-ink-4)" />
+        <Icon name="close" size={16} color="var(--m-ink-3)" />
       </button>
     );
   }
@@ -89,7 +89,7 @@ export function LookupField({
         className={INPUT}
       />
       {options === null && !failed && (
-        <p className="px-1 text-[12px] text-ink-4" data-testid={`connect-lookup-${field}-loading`}>
+        <p className="px-1 text-[12px] text-ink-3" data-testid={`connect-lookup-${field}-loading`}>
           {t('connect.lookup.loading')}
         </p>
       )}
@@ -99,7 +99,7 @@ export function LookupField({
         </p>
       )}
       {options !== null && !failed && options.length === 0 && (
-        <p className="px-1 text-[12px] text-ink-4" data-testid={`connect-lookup-${field}-none`}>
+        <p className="px-1 text-[12px] text-ink-3" data-testid={`connect-lookup-${field}-none`}>
           {t('connect.lookup.none')}
         </p>
       )}

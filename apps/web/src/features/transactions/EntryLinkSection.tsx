@@ -165,7 +165,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
             : t('entry.waitingBody')}
         </p>
         {waiting && (
-          <label className={`mt-2 flex items-start gap-2 text-[12px] leading-snug ${canCount ? 'cursor-pointer text-ink-2' : 'text-ink-4'}`}>
+          <label className={`mt-2 flex items-start gap-2 text-[12px] leading-snug ${canCount ? 'cursor-pointer text-ink-2' : 'text-ink-3'}`}>
             <input
               type="checkbox"
               data-testid="tx-entry-in-balance"
@@ -207,7 +207,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
             </div>
           ))}
           {bank?.candidates.length === 0 && (
-            <p className="px-1 py-4 text-[12px] leading-snug text-ink-4" data-testid="tx-entry-candidates-empty">
+            <p className="px-1 py-4 text-[12px] leading-snug text-ink-3" data-testid="tx-entry-candidates-empty">
               {t('entry.pickEmpty')}
             </p>
           )}

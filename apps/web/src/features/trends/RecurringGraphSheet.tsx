@@ -127,7 +127,7 @@ export function RecurringGraphSheet({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t('trends.recNamePlaceholder')}
-              className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4"
+              className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3"
             />
           </label>
 
@@ -146,7 +146,7 @@ export function RecurringGraphSheet({
 
           <div className="flex flex-col gap-1.5">
             <span className="m-cap px-1">{t('recurring.luxury')}</span>
-            <p className="px-1 text-[11px] text-ink-4">{t('trends.recLuxuryHint')}</p>
+            <p className="px-1 text-[11px] text-ink-3">{t('trends.recLuxuryHint')}</p>
             <div className="flex rounded-xl bg-bg-2 p-0.5" role="radiogroup" aria-label={t('recurring.luxury')}>
               {LUXURY.map(({ value, labelKey }) => (
                 <button
@@ -168,14 +168,14 @@ export function RecurringGraphSheet({
 
           <div className="flex flex-col gap-1.5">
             <span className="m-cap px-1">{t('trends.graphCategories')}</span>
-            <p className="px-1 text-[11px] text-ink-4">{t('trends.recCategoriesHint')}</p>
+            <p className="px-1 text-[11px] text-ink-3">{t('trends.recCategoriesHint')}</p>
             <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="trends-rec-cats">
               <button type="button" data-testid="trends-rec-cat-all" aria-pressed={catPick === null} onClick={() => setCatPick(catPick === null ? new Set() : null)} className={ROW}>
                 <TickBox tick={catPick === null ? 'checked' : 'off'} />
                 <Icon name="shape-outline" size={18} color="var(--m-ink-3)" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{t('trends.recAllCats')}</span>
-                  <span className="block truncate text-[11px] text-ink-4">{t('trends.recAllCatsSub')}</span>
+                  <span className="block truncate text-[11px] text-ink-3">{t('trends.recAllCatsSub')}</span>
                 </span>
               </button>
               {options.map((option) => {
@@ -185,7 +185,7 @@ export function RecurringGraphSheet({
                     <TickBox tick={on ? 'checked' : 'off'} />
                     <Icon name={option.icon} size={18} color={option.color ?? 'var(--m-ink-3)'} />
                     <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{option.name}</span>
-                    <span className="m-num shrink-0 text-[12px] text-ink-4">{option.count}</span>
+                    <span className="m-num shrink-0 text-[12px] text-ink-3">{option.count}</span>
                   </button>
                 );
               })}

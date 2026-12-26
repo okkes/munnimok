@@ -97,7 +97,7 @@ export function Row({
   const nav = kind === 'nav';
   const pad = nav ? 'gap-3 px-4 py-3.5' : 'gap-3 px-4 py-2.5';
   const titleCls = nav ? 'text-[15px] text-ink' : 'text-[13px] font-medium text-ink';
-  const subCls = nav ? 'text-[12px] text-ink-3' : 'text-[11px] text-ink-4';
+  const subCls = nav ? 'text-[12px] text-ink-3' : 'text-[11px] text-ink-3';
   const showChevron = chevron ?? (nav && !!onClick);
   const body = (
     <>

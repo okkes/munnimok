@@ -56,7 +56,7 @@ export function PoolSheet({
           {t('plan.poolRule')}
         </p>
         {candidates.some((a) => a.type === 'credit') && (
-          <p className="px-1 text-[11px] text-ink-4" data-testid="plan-pool-credit">
+          <p className="px-1 text-[11px] text-ink-3" data-testid="plan-pool-credit">
             {t('plan.poolCreditHint')}
           </p>
         )}

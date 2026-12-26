@@ -364,12 +364,12 @@ export function LiveView({
             </p>
           )}
           {origin && (
-            <p className="truncate text-[11px] text-ink-4" data-testid="connect-live-origin">
+            <p className="truncate text-[11px] text-ink-3" data-testid="connect-live-origin">
               {t('connect.live.origin', { origin })}
             </p>
           )}
           {desktop && !refused && (
-            <p className="truncate text-[11px] text-ink-4" data-testid="connect-live-keys">
+            <p className="truncate text-[11px] text-ink-3" data-testid="connect-live-keys">
               {t(keysToPage ? 'connect.live.keys.on' : 'connect.live.keys.click')}
             </p>
           )}
@@ -406,7 +406,7 @@ export function LiveView({
           {frameUrl ? (
             <img src={frameUrl} alt="" className="h-full w-full object-contain" draggable={false} />
           ) : (
-            <p className="absolute inset-0 flex items-center justify-center text-[12px] text-ink-4" data-testid="connect-live-waiting">
+            <p className="absolute inset-0 flex items-center justify-center text-[12px] text-ink-3" data-testid="connect-live-waiting">
               {t('connect.live.waiting')}
             </p>
           )}
@@ -426,7 +426,7 @@ export function LiveView({
           }}
           autoComplete="off"
           placeholder={t('connect.live.type')}
-          className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none placeholder:text-ink-4"
+          className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none placeholder:text-ink-3"
         />
         <Button size="sm" variant="outline" data-testid="connect-live-send" onClick={sendText} disabled={!text}>
           {t('connect.live.send')}

@@ -324,7 +324,7 @@ export function ProfileScreen() {
           onChange={(e) => setName(e.target.value)}
           placeholder={t('profile.displayName')}
           aria-invalid={attempted && !name.trim()}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && !name.trim())}`}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !name.trim())}`}
         />
         <FormBlockerNote show={attempted && !name.trim()} text={t('form.needName')} testId="profile-save-blocker" className="mt-1 px-1" />
 
@@ -338,7 +338,7 @@ export function ProfileScreen() {
           <span className="flex-1">{COUNTRIES.find((c) => c.code === country)?.[lang] ?? country}</span>
           <Icon name="chevron-down" size={18} color="var(--m-ink-4)" />
         </button>
-        <p className="mt-1 px-1 text-[12px] leading-snug text-ink-4">{t('profile.countryInfo')}</p>
+        <p className="mt-1 px-1 text-[12px] leading-snug text-ink-3">{t('profile.countryInfo')}</p>
 
         <Sheet open={countryOpen} onOpenChange={setCountryOpen} title={t('onboarding.countryLabel')} size="tall" dragHandle>
           {COUNTRIES.map((c) => (
@@ -369,7 +369,7 @@ export function ProfileScreen() {
           <span className="flex-1">{displayCurrency ?? t('profile.displayCurrencyAsRecorded')}</span>
           <Icon name="chevron-down" size={18} color="var(--m-ink-4)" />
         </button>
-        <p className="mt-1 px-1 text-[12px] leading-snug text-ink-4">{t('profile.displayCurrencyInfo')}</p>
+        <p className="mt-1 px-1 text-[12px] leading-snug text-ink-3">{t('profile.displayCurrencyInfo')}</p>
         <ManualRatesEditor display={displayCurrency} />
 
         <Sheet open={displayCurrencyOpen} onOpenChange={setDisplayCurrencyOpen} title={t('profile.displayCurrency')} size="form" dragHandle>
@@ -434,7 +434,7 @@ export function ProfileScreen() {
                 <span className="m-cap block">{t('profile.userId')}</span>
                 <span className="block truncate font-mono text-[12px] text-ink-2">{userId ?? '…'}</span>
               </span>
-              <Icon name={copied ? 'check' : 'content-copy'} size={16} color={copied ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+              <Icon name={copied ? 'check' : 'content-copy'} size={16} color={copied ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
             </button>
             <div className="mx-4 h-px bg-line-2" />
             <div className="px-4 py-3">
@@ -470,7 +470,7 @@ export function ProfileScreen() {
               <Icon name="account-remove-outline" size={20} />
               <span className="min-w-0 flex-1">
                 <span className="block">{t('settings.deleteAccount')}</span>
-                <span className="block text-[11px] text-ink-4">{t('settings.deleteAccountSub')}</span>
+                <span className="block text-[11px] text-ink-3">{t('settings.deleteAccountSub')}</span>
               </span>
             </button>
           </div>
@@ -485,7 +485,7 @@ export function ProfileScreen() {
               <Icon name="account-remove-outline" size={20} />
               <span className="min-w-0 flex-1">
                 <span className="block">{t('offline.deleteRow')}</span>
-                <span className="block text-[11px] text-ink-4">{t('offline.deleteRowSub')}</span>
+                <span className="block text-[11px] text-ink-3">{t('offline.deleteRowSub')}</span>
               </span>
             </button>
           </div>
@@ -577,7 +577,7 @@ function ManualRatesEditor({ display }: Readonly<{ display: string | null }>) {
   return (
     <div className="mt-3 flex flex-col gap-2">
       <div className="m-cap px-1">{t('profile.manualRates')}</div>
-      <p className="-mt-1 px-1 text-[12px] leading-snug text-ink-4">{t(online ? 'profile.manualRatesInfoUnpublished' : 'profile.manualRatesInfo')}</p>
+      <p className="-mt-1 px-1 text-[12px] leading-snug text-ink-3">{t(online ? 'profile.manualRatesInfoUnpublished' : 'profile.manualRatesInfo')}</p>
       {pairs.map(([from, to]) => (
         <label key={`${from}>${to}`} className="flex items-center gap-3 text-[13px] text-ink-2">
           <span className="w-24 font-mono">1 {from} =</span>
@@ -588,7 +588,7 @@ function ManualRatesEditor({ display }: Readonly<{ display: string | null }>) {
             defaultValue={rateText(manual[`${from}>${to}`], lang)}
             onBlur={(e) => saveRate(from, to, e.target.value)}
             placeholder={decimalPlaceholder(2, lang)}
-            className="h-10 w-28 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
+            className="h-10 w-28 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
           <span className="font-mono text-ink-3">{to}</span>
         </label>

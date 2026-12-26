@@ -78,7 +78,7 @@ export function InsightsScreen() {
         className="m-tap flex w-full items-center gap-2 border-none bg-transparent py-2.5 text-left"
       >
         {body}
-        <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />
+        <Icon name="chevron-right" size={14} color="var(--m-ink-3)" />
       </button>
     );
   };
@@ -100,7 +100,7 @@ export function InsightsScreen() {
           <span className="min-w-0 flex-1">
             <span className="block text-[14px] font-semibold text-ink">{text.title(group)}</span>
             <span className="block text-[12px]">
-              <span className="text-ink-4">{text.topic(group)} · </span>
+              <span className="text-ink-3">{text.topic(group)} · </span>
               <span className="m-num" style={{ color }} data-testid={`insight-sub-${group.id}`}>
                 {text.sub(group)}
               </span>
@@ -133,7 +133,7 @@ export function InsightsScreen() {
                 <button
                   data-testid="insight-dismiss"
                   onClick={() => void ops.dismiss(group.members.map((m) => m.id))}
-                  className="m-tap border-none bg-transparent text-[12px] text-ink-4"
+                  className="m-tap border-none bg-transparent text-[12px] text-ink-3"
                 >
                   {t(single ? 'action.dismiss' : 'ins.dismissAll')}
                 </button>
@@ -163,7 +163,7 @@ export function InsightsScreen() {
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="insights-empty">
             <Icon name="lightbulb-outline" size={34} color="var(--m-ink-4)" />
             <p className="text-[14px] font-medium text-ink-2">{t('ins.emptyTitle')}</p>
-            <p className="text-[12px] text-ink-4">{t('ins.emptyBody')}</p>
+            <p className="text-[12px] text-ink-3">{t('ins.emptyBody')}</p>
           </div>
         )}
       </div>

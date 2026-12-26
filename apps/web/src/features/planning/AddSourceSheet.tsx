@@ -117,7 +117,7 @@ export function AddSourceSheet({
       }
     >
       <div data-testid="plan-add-source">
-        {candidates.length === 0 && <p className="px-4 py-4 text-center text-[13px] text-ink-4">{t('plan.addSourceNone')}</p>}
+        {candidates.length === 0 && <p className="px-4 py-4 text-center text-[13px] text-ink-3">{t('plan.addSourceNone')}</p>}
         {open.length > 0 && (
           <SelectAllRow
             total={open.length}
@@ -132,7 +132,7 @@ export function AddSourceSheet({
             if (overlaps) {
               return (
                 <div key={source.id} data-testid={`plan-add-source-${source.id}`} aria-disabled className="flex w-full items-center gap-3 border-b border-line-2 px-4 py-3 last:border-0">
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 border-line bg-bg-2 text-ink-4">
+                  <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 border-line bg-bg-2 text-ink-3">
                     <Icon name="lock-outline" size={12} />
                   </span>
                   <SourceTile segment={segment} sourceId={source.id} icon={source.icon} color={source.color} model={model} />

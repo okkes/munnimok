@@ -196,10 +196,10 @@ function PhotoCleanupRow() {
               onClick={() => pick(option)}
               className={`m-tap flex w-full items-start gap-3 rounded-card border bg-surface px-4 py-3 text-left ${option === mode ? 'border-accent' : 'border-line'}`}
             >
-              <Icon name={option === mode ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={option === mode ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
+              <Icon name={option === mode ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={option === mode ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-medium text-ink">{t(`receipts.photoCleanup.${option}`)}</span>
-                <span className="text-[11px] leading-snug text-ink-4">{t(`receipts.photoCleanup.${option}Sub`)}</span>
+                <span className="text-[11px] leading-snug text-ink-3">{t(`receipts.photoCleanup.${option}Sub`)}</span>
               </span>
             </button>
           ))}
@@ -222,7 +222,7 @@ function ScansSharing() {
   return (
     <div className="mb-3 flex flex-col gap-1" data-testid="receipts-scans-sharing">
       <div className="m-cap px-1">{t('receipts.scansSpaces')}</div>
-      <p className="px-1 text-[11px] leading-snug text-ink-4">{t('receipts.scansSpacesSub')}</p>
+      <p className="px-1 text-[11px] leading-snug text-ink-3">{t('receipts.scansSpacesSub')}</p>
       {sharing.picker}
       {sharing.confirm}
     </div>
@@ -258,7 +258,7 @@ export function ConnectionReceiptsScreen() {
         }
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
-        <p className="mb-2 px-1 text-[12px] leading-relaxed text-ink-4" data-testid="receipts-global-note">
+        <p className="mb-2 px-1 text-[12px] leading-relaxed text-ink-3" data-testid="receipts-global-note">
           {t('receipts.globalNote')}
         </p>
         {aiReader && (
@@ -287,7 +287,7 @@ export function ConnectionReceiptsScreen() {
             <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="receipts-global-empty">
               <Icon name="receipt-text-outline" size={34} color="var(--m-ink-4)" />
               <p className="text-[14px] font-medium text-ink-2">{t('receipts.globalEmpty')}</p>
-              <p className="text-[12px] text-ink-4">{t('receipts.globalEmptyBody')}</p>
+              <p className="text-[12px] text-ink-3">{t('receipts.globalEmptyBody')}</p>
               <Button variant="outline" size="sm" data-testid="receipts-global-connect" onClick={() => void navigate({ to: '/connections' })}>
                 {t('conn.title')}
               </Button>

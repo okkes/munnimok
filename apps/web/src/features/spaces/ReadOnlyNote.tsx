@@ -16,7 +16,7 @@ export function ReadOnlyNote({
       data-testid={testId}
       className={`flex items-center gap-2 rounded-card bg-bg-2 px-4 py-2.5 text-[13px] leading-snug text-ink-3 ${className}`}
     >
-      <Icon name="eye-outline" size={16} color="var(--m-ink-4)" />
+      <Icon name="eye-outline" size={16} color="var(--m-ink-3)" />
       <span className="min-w-0">{t('space.readerNote')}</span>
     </p>
   );

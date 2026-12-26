@@ -185,7 +185,7 @@ export function SpacesScreen() {
                         <span className="min-w-0 truncate text-[15px] font-medium text-ink">{space.name}</span>
                         {space.kind === 'shared' && <SharedSpaceBadge testId={`space-shared-badge-${space.id}`} />}
                       </span>
-                      <span className="block truncate text-xs text-ink-4">
+                      <span className="block truncate text-xs text-ink-3">
                         {t(space.kind === 'shared' ? 'space.kindShared' : 'space.kindPersonal')}
                         {/* #277: shared rows ALWAYS name their creator */}
                         {space.kind === 'shared' && space.createdByName && (
@@ -216,7 +216,7 @@ export function SpacesScreen() {
                     aria-label={t('space.settings')}
                     data-testid={`space-edit-${space.id}`}
                     onClick={() => void navigate({ to: '/spaces/$spaceId', params: { spaceId: space.id } })}
-                    className="m-tap flex h-11 w-11 shrink-0 items-center justify-center border-none bg-transparent text-ink-4"
+                    className="m-tap flex h-11 w-11 shrink-0 items-center justify-center border-none bg-transparent text-ink-3"
                   >
                     {/* #178: the screen edits the space's LOOK: a palette says that, a cog promised more */}
                     <Icon name="palette-outline" size={19} />
@@ -226,7 +226,7 @@ export function SpacesScreen() {
             );
           })}
         </div>
-        <p className="mt-2 px-1 text-[11px] leading-snug text-ink-4">{t('space.listHint')}</p>
+        <p className="mt-2 px-1 text-[11px] leading-snug text-ink-3">{t('space.listHint')}</p>
       </div>
 
       <Sheet open={createOpen} onOpenChange={setCreateOpen} title={t('space.new')} size="tall" dirty={name.trim() !== ''}>
@@ -240,7 +240,7 @@ export function SpacesScreen() {
             }}
             placeholder={t('space.nameThisSpace')}
             aria-invalid={attempted && !name.trim()}
-            className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && !name.trim())}`}
+            className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !name.trim())}`}
           />
           <FormBlockerNote show={attempted && !name.trim()} text={t('form.needName')} testId="space-create-blocker" />
           {nameError && (
@@ -282,7 +282,7 @@ export function SpacesScreen() {
             testIdPrefix="space-create-icon"
           />
           {picture !== '' && (
-            <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="space-create-icon-picture-note">
+            <p className="px-1 text-[11px] leading-snug text-ink-3" data-testid="space-create-icon-picture-note">
               {t('space.picStompsIcon')}
             </p>
           )}

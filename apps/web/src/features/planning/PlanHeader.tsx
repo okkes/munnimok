@@ -59,7 +59,7 @@ export function PlanHeader({
           {shown(balance(left, currency))}
         </div>
         <div className="text-[12px] text-ink-3">{line}</div>
-        <div className="mt-1 text-[11px] text-ink-4" data-testid="plan-pool-line">
+        <div className="mt-1 text-[11px] text-ink-3" data-testid="plan-pool-line">
           {poolLine}
         </div>
         <NotCountedNote count={money.notCounted} testId="plan-not-counted" className="mt-1" />
