@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, renderWithData } from '@/test/harness';
 import { useSession } from '@/app/session';
@@ -556,6 +556,17 @@ describe('Receipts (demo identity)', () => {
     // where each lives: the shop's in a feed the space reads, the photo in the space itself
     expect(screen.getByTestId(`receipt-scope-${JUMBO}`).dataset.scope).toBe('global');
     expect([...document.querySelectorAll('[data-scope="space"]')]).toHaveLength(everything - 1);
+    // a mark is an icon: its words are still there to be read out, and the name beside it keeps the row's width
+    const shared = screen.getByTestId(`receipt-scope-${JUMBO}`);
+    expect(shared.querySelector('.mdi-earth')).toBeTruthy();
+    expect(shared.title).toBe('Global');
+    expect(shared.querySelector('.sr-only')?.textContent).toBe('Global');
+    const open = screen.getByTestId(`receipt-unmatched-${JUMBO}`);
+    expect(open.querySelector('.mdi-link-off')).toBeTruthy();
+    expect(open.querySelector('.sr-only')?.textContent).toBe('Unmatched');
+    expect(document.querySelector('[data-scope="space"] .mdi-account-group-outline')).toBeTruthy();
+    // the filter for what is not linked wears the same icon beside its words
+    expect(screen.getByTestId('receipts-filter-unlinked').querySelector('.mdi-link-off')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('receipts-filter-scanned'));
     await waitFor(() => expect(screen.queryByTestId(jumbo)).toBeNull());
@@ -597,7 +608,9 @@ describe('Receipts (demo identity)', () => {
     });
     db.close();
     const row = await screen.findByTestId(`receipt-row-${INVOICED}`, {}, { timeout: 5000 });
-    expect(row.textContent).toContain('Invoice');
+    const invoice = within(row).getByTestId(`receipt-invoice-${INVOICED}`);
+    expect(invoice.querySelector('.mdi-file-pdf-box')).toBeTruthy();
+    expect(invoice.title).toBe('Invoice');
     fireEvent.click(row);
     await screen.findByTestId('receipt-documents');
     fireEvent.click(screen.getByTestId('receipt-document-0'));
@@ -1549,7 +1562,9 @@ describe('Receipts (demo identity)', () => {
     cleanup();
     renderApp('/receipts');
     await screen.findByTestId('screen-receipts');
-    expect((await screen.findByTestId(`receipt-multi-${BOL}`, {}, { timeout: 5000 })).textContent).toContain('2');
+    const several = await screen.findByTestId(`receipt-multi-${BOL}`, {}, { timeout: 5000 });
+    expect(several.querySelector('[aria-hidden="true"]:not(i)')?.textContent).toBe('2');
+    expect(several.querySelector('.sr-only')?.textContent).toBe('Attached to 2 transactions');
     fireEvent.click(screen.getByTestId(`receipt-row-${BOL}`));
     await screen.findByTestId('screen-receipt');
     await screen.findByTestId('receipt-linked-pay1', {}, { timeout: 5000 });
