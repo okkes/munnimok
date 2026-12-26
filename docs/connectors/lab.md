@@ -28,6 +28,14 @@ does not make is a bug in this file.
   shares no runtime code with the member app; its tests run in the Web
   CI job beside the admin's and the cockpit's, under the same coverage
   floor.
+- Production's lab runs and reads; it builds nothing. The two tools
+  that make a new connector, *Explore* and *Scaffold an adapter*, are
+  on only where the api has `Connectors:LabAuthoring`, which the
+  wizard renders true for every environment but production (like the
+  stand-in shops of `Connectors:StandIns`). Where it is off the api
+  answers both with 404, `/lab/me` says `authoring: false`, and the
+  console leaves the address row and the scaffold card out and says so
+  under Settings.
 
 ## The lab subject
 

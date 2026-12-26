@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { getJson } from '../../app/api';
+import { useAuthoring } from '../../app/authoring';
 import type { ScreenProps } from '../../app/LabApp';
 import { hrefOf, navigate } from '../../app/router';
 import { when } from '../../lib/format';
@@ -39,6 +40,7 @@ export function TraceScreen({ id, call, busy, act }: Readonly<{ id: string } & S
   const [text, setText] = useState('');
   const [worthReading, setWorthReading] = useState(true);
   const [open, setOpen] = useState<number | null>(null);
+  const authoring = useAuthoring(call);
 
   useEffect(() => {
     void (async () => setTrace(await getJson<JobTrace>(call, `/lab/jobs/${encodeURIComponent(id)}/trace`)))();
@@ -155,7 +157,7 @@ export function TraceScreen({ id, call, busy, act }: Readonly<{ id: string } & S
         </table>
       </section>
 
-      <ScaffoldCard jobId={id} provider={trace.provider} call={call} />
+      {authoring && <ScaffoldCard jobId={id} provider={trace.provider} call={call} />}
 
       <section className="card" data-testid="trace-cookies">
         <h2>Cookies at the end</h2>

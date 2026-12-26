@@ -65,6 +65,34 @@ public class ConnectorScaffoldTests(ConnectorApiFactory factory) : IClassFixture
         Assert.True(gone.IsSuccessStatusCode, await gone.Content.ReadAsStringAsync());
     }
 
+    // S6-14, the owner's word: production keeps the lab's running and reading, not its tools for building a connector
+    [Fact]
+    public async Task Where_authoring_is_off_the_lab_opens_no_browser_on_an_address_and_writes_no_adapter_and_says_so()
+    {
+        using var operatorClient = factory.ClientFor("authoring-operator", scope: Admin);
+        var here = await operatorClient.GetFromJsonAsync<JsonObject>("/lab/me");
+        Assert.True(here!["authoring"]!.GetValue<bool>());
+
+        using var plain = factory.WithWebHostBuilder(builder => builder.UseSetting("Connectors:LabAuthoring", "false"));
+        using var client = plain.CreateClient();
+        client.DefaultRequestHeaders.Add("X-User-Sub", "authoring-operator");
+        client.DefaultRequestHeaders.Add("X-Munni-Device", "device-authoring-operator");
+        client.DefaultRequestHeaders.Add("X-User-Scope", Admin);
+
+        var me = await client.GetFromJsonAsync<JsonObject>("/lab/me");
+        Assert.False(me!["authoring"]!.GetValue<bool>());
+
+        using var explore = await client.PostAsJsonAsync("/lab/bench/explore", new { url = "https://www.example.com/" });
+        Assert.Equal(HttpStatusCode.NotFound, explore.StatusCode);
+
+        using var scaffold = await client.GetAsync("/lab/jobs/job_made_up/scaffold?provider=example-shop&name=ExampleShop&product=shop");
+        Assert.Equal(HttpStatusCode.NotFound, scaffold.StatusCode);
+
+        // what an operator runs and reads stays
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/lab/bench/sessions")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/lab/jobs")).StatusCode);
+    }
+
     private static async Task AwaitStateAsync(HttpClient client, string sessionId)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(20);

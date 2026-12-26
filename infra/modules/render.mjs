@@ -652,7 +652,9 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}${w
       Connectors__SubjectSalt: \${CONNECTOR_SUBJECT_SALT}
       Connectors__AgentPublicUrl: ${s.urls.connector}/
       # the stand-in banks and shops: people may connect them only where nobody's real ledger is; the lab reaches them everywhere
-      Connectors__OfferFixtures: "${s.appChannel === 'production' ? 'false' : 'true'}"` : ''}
+      Connectors__OfferFixtures: "${s.appChannel === 'production' ? 'false' : 'true'}"
+      # the lab's tools for building a connector (a browser on any address, an adapter from a recording): not in production
+      Connectors__LabAuthoring: "${s.appChannel === 'production' ? 'false' : 'true'}"` : ''}
     # the migrations run before the api listens, so a start that fails on them never turns healthy;
     # the start period keeps a long migration from counting as failed tries
     healthcheck:

@@ -163,8 +163,9 @@ public static class LabBenchEndpoints
 
     // an explore run is a login to the control plane's own explore provider with the address as input,
     // recorded from the first byte (#441 L3)
-    private static Task<IResult> Explore(LabExploreRequest request, HttpContext http, ConnectorRelay relay, CancellationToken ct) =>
-        Login(
+    private static Task<IResult> Explore(
+        LabExploreRequest request, HttpContext http, ConnectorRelay relay, ConnectorOptions options, CancellationToken ct) =>
+        !options.LabAuthoring ? Task.FromResult(Results.NotFound()) : Login(
             ExploreProviderId,
             new LabLoginRequest(
                 new Dictionary<string, string>(StringComparer.Ordinal) { ["url"] = request.Url.Trim() },

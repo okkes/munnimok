@@ -215,6 +215,8 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
         builder.UseSetting("Connectors:BankRunsPerDay", BankRunsPerDay.ToString(System.Globalization.CultureInfo.InvariantCulture));
         // the stand-in parties are how these tests drive the protocol end to end (#526 keeps them from people)
         builder.UseSetting("Connectors:OfferFixtures", "true");
+        // the lab's tools for building a connector are tested here; an environment has them only outside production
+        builder.UseSetting("Connectors:LabAuthoring", "true");
         builder.ConfigureServices(services =>
         {
             foreach (var d in services

@@ -122,6 +122,8 @@ test('people are offered the stand-in banks and shops everywhere but production:
     try {
       const { compose } = render(`munni-${platform}-${env}`, platform === 'lcl' ? lclValues : undefined);
       assert.equal(envOf(block(compose, `api-${env}`)).Connectors__OfferFixtures, offered, `${platform} ${env}`);
+      // and so are the lab's tools for building a connector
+      assert.equal(envOf(block(compose, `api-${env}`)).Connectors__LabAuthoring, offered, `${platform} ${env}`);
       // what is not offered is not registered either: a production control plane and its agents hold no stand-in at all
       assert.equal(envOf(block(compose, `connector-${env}`)).Connectors__StandIns, offered, `${platform} ${env}`);
     } finally {

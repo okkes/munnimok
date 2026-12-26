@@ -59,6 +59,7 @@ describe('Canaries and Settings', () => {
     scriptFetch(HAPPY());
     renderLab('#/settings');
     await waitFor(() => expect(screen.getByTestId('settings-subject').textContent).toBe('u_labsubjectabc'));
+    expect(screen.getByTestId('settings-authoring').textContent).toBe('on: explore a site, scaffold an adapter');
     expect(screen.getByTestId('settings-identity').textContent).toContain('The Operator');
     expect(screen.getByTestId('settings-identity').textContent).toContain('test subject');
     expect(screen.getByTestId('settings-environment').textContent).toContain('http://api.test');
@@ -67,5 +68,6 @@ describe('Canaries and Settings', () => {
     scriptFetch({ ...HAPPY(), 'GET /lab/me': () => ({ status: 404 }) });
     renderLab('#/settings');
     await waitFor(() => expect(screen.getByTestId('settings-subject').textContent).toContain('runs no connectors'));
+    expect(screen.getByTestId('settings-authoring').textContent).toBe('off here: this lab runs and reads');
   });
 });

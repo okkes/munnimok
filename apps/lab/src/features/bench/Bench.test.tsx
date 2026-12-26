@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { AGENTS, BENCH_SESSIONS, CATALOGUE, HAPPY, HOSTED_AGENT, JOBS, renderLab, scriptFetch } from '../../test/harness';
+import { AGENTS, BENCH_SESSIONS, CATALOGUE, HAPPY, HOSTED_AGENT, JOBS, ME, renderLab, scriptFetch } from '../../test/harness';
 import { signingInLine } from './BenchScreen';
 import { cellText, columnsOf, encodeTaps, figureText, paramsBody } from './benchFacts';
 import { agentWhere, waitingLine } from './ConnectScreen';
@@ -24,6 +24,15 @@ describe('Bench', () => {
   afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
+  });
+
+  it('a lab that builds no connectors offers no site to explore; the bench still connects a party', async () => {
+    const calls = scriptFetch({ ...HAPPY(), 'GET /lab/me': () => ({ body: { ...ME, authoring: false } }) });
+    renderLab('#/bench');
+    await screen.findByTestId('bench-connect');
+    await waitFor(() => expect(calls).toContain('GET /lab/me'));
+    await screen.findByTestId('bench-sessions');
+    expect(screen.queryByTestId('bench-explore')).toBeNull();
   });
 
   it('lists the lab sessions with their state and bundle, and opens the connect screen for a picked party', async () => {

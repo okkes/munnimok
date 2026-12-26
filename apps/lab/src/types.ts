@@ -190,6 +190,8 @@ export interface LabMe {
   subject: string;
   name?: string | null;
   email?: string | null;
+  /** the tools for building a connector (explore a site, scaffold an adapter): off in production */
+  authoring?: boolean;
 }
 
 export interface HealthInfo {
