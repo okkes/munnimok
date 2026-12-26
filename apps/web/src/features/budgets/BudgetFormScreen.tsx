@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
@@ -18,6 +18,7 @@ import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Button } from '@/ui/Button';
 import { Collapse } from '@/ui/Collapse';
 import { Icon } from '@/ui/Icon';
@@ -27,7 +28,7 @@ import type { TickState } from '@/ui/TickBox';
 import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
-import type { TranslationKey } from '@/i18n';
+import type { Lang, TranslationKey } from '@/i18n';
 import { BUDGET_ICONS } from './budgetUi';
 import { DecimalInput } from '@/ui/DecimalInput';
 
@@ -45,6 +46,40 @@ const tickStateOf = (checked: boolean, half: boolean): TickState => {
   return 'off';
 };
 
+interface StoredBudget {
+  name: string;
+  icon: string;
+  amount: string;
+  every: BudgetEvery;
+  anchor: string;
+  resetDayText: string;
+  catIds: string[];
+  carryOver: boolean;
+  carryMode: BudgetCarryMode;
+  carryPeriods: number;
+  carryCap: string;
+  notifyAtPct: number;
+}
+
+/** what the fields show until they are changed: the budget's own values, or a new budget's; its amounts once `currency` is known */
+function storedBudget(budget: BudgetRow | undefined, currency: string | undefined, lang: Lang): StoredBudget {
+  const written = (cents: number | null | undefined): string => (cents == null || !currency ? '' : centsToInput(cents, currency, lang));
+  return {
+    name: budget?.name ?? '',
+    icon: budget?.icon ?? BUDGET_ICONS[0],
+    amount: written(budget?.amountCents),
+    every: budget?.every ?? 'month',
+    anchor: budget?.anchor ?? localToday(),
+    resetDayText: budget?.resetDay ? String(budget.resetDay) : '',
+    catIds: budget?.catIds ?? [],
+    carryOver: budget?.carryOver === 1,
+    carryMode: budget?.carryMode ?? 'periods',
+    carryPeriods: budget?.carryPeriods ?? 1,
+    carryCap: written(budget && periodMaxOf(budget)),
+    notifyAtPct: budget?.notifyAtPct ?? 0,
+  };
+}
+
 export function BudgetFormScreen() {
   const { t, lang } = useLang();
   const navigate = useNavigate();
@@ -57,48 +92,32 @@ export function BudgetFormScreen() {
   const canEdit = useCanEdit();
 
   const editing = budgets?.find((b) => b.id === budgetId);
-  const [name, setName] = useState('');
-  const [icon, setIcon] = useState<string>(BUDGET_ICONS[0]);
+  // the budget on this address is still read: a save now would make a new one
+  const awaited = !!budgetId && !editing;
+  const currency = space?.currency ?? 'EUR';
+  const stored = storedBudget(editing, space?.currency, lang);
+  const fill = useFormFill(budgetId ?? 'new');
+  const [name, setName] = useFormField(fill, stored.name);
+  const [icon, setIcon] = useFormField<string>(fill, stored.icon);
   const [iconQuery, setIconQuery] = useState('');
-  const [amount, setAmount] = useState('');
-  const [every, setEvery] = useState<BudgetEvery>('month');
-  const [anchor, setAnchor] = useState(localToday());
-  const [resetDayText, setResetDayText] = useState('');
-  const [catIds, setCatIds] = useState<string[]>([]);
+  const [amount, setAmount, amountTyped] = useFormField(fill, stored.amount);
+  const [every, setEvery] = useFormField<BudgetEvery>(fill, stored.every);
+  const [anchor, setAnchor] = useFormField(fill, stored.anchor);
+  const [resetDayText, setResetDayText] = useFormField(fill, stored.resetDayText);
+  const [catIds, setCatIds] = useFormField(fill, stored.catIds);
   const [catQuery, setCatQuery] = useState('');
   const [openCats, setOpenCats] = useState<ReadonlySet<string>>(new Set());
-  const [carryOver, setCarryOver] = useState(false);
-  const [carryMode, setCarryMode] = useState<BudgetCarryMode>('periods');
-  const [carryPeriods, setCarryPeriods] = useState(1);
+  const [carryOver, setCarryOver] = useFormField(fill, stored.carryOver);
+  const [carryMode, setCarryMode] = useFormField<BudgetCarryMode>(fill, stored.carryMode);
+  const [carryPeriods, setCarryPeriods] = useFormField(fill, stored.carryPeriods);
   // free-typed draft so the '1' can be deleted while editing; clamped on blur
-  const [carryPeriodsText, setCarryPeriodsText] = useState('1');
-  const [carryCap, setCarryCap] = useState('');
-  const [notifyAtPct, setNotifyAtPct] = useState(0);
+  const [carryPeriodsText, setCarryPeriodsText] = useFormField(fill, String(stored.carryPeriods));
+  const [carryCap, setCarryCap, carryCapTyped] = useFormField(fill, stored.carryCap);
+  const [notifyAtPct, setNotifyAtPct] = useFormField(fill, stored.notifyAtPct);
   // #534: a warning arrives as a notification — none can reach this device while the device or this space has them off (#549)
   const push = usePushState(store, spaceId);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [loaded, setLoaded] = useState(false);
 
-  // a budget is kept in its space's currency: the form fills once the space is read
-  const currency = space?.currency ?? 'EUR';
-  useEffect(() => {
-    if (!editing || loaded || !space) return;
-    setName(editing.name);
-    setIcon(editing.icon ?? BUDGET_ICONS[0]);
-    setAmount(centsToInput(editing.amountCents, currency, lang));
-    setEvery(editing.every);
-    setAnchor(editing.anchor);
-    setResetDayText(editing.resetDay ? String(editing.resetDay) : '');
-    setCatIds(editing.catIds);
-    setCarryOver(editing.carryOver === 1);
-    setCarryMode(editing.carryMode ?? 'periods');
-    setCarryPeriods(editing.carryPeriods ?? 1);
-    setCarryPeriodsText(String(editing.carryPeriods ?? 1));
-    const periodMax = periodMaxOf(editing);
-    setCarryCap(periodMax === null ? '' : centsToInput(periodMax, currency, lang));
-    setNotifyAtPct(editing.notifyAtPct ?? 0);
-    setLoaded(true);
-  }, [editing, loaded, space, currency, lang]);
 
   const otherBudgets = useMemo(
     () => (budgets ?? []).filter((b): b is BudgetRow => b.id !== budgetId),
@@ -141,12 +160,19 @@ export function BudgetFormScreen() {
     setCatIds((prev) => (allFree ? prev.filter((x) => !free.includes(x)) : [...new Set([...prev, ...free])]));
   };
 
-  const amountCents = parseCents(amount, currency, lang) ?? Number.NaN;
-  // #534: the maximum is the most a period may hold — one that leaves nothing above the amount would pile nothing up
-  const periodMaxCents = parseCents(carryCap, currency, lang) ?? Number.NaN;
+  // an amount nobody typed over is the stored one, also while the space's currency to write it in is still read
+  const amountsIn = (money: string): { amountCents: number; periodMaxCents: number } => ({
+    amountCents: (editing && !amountTyped ? editing.amountCents : parseCents(amount, money, lang)) ?? Number.NaN,
+    // #534: the maximum is the most a period may hold — one that leaves nothing above the amount would pile nothing up
+    periodMaxCents: (editing && !carryCapTyped ? periodMaxOf(editing) : parseCents(carryCap, money, lang)) ?? Number.NaN,
+  });
+  const { amountCents, periodMaxCents } = amountsIn(currency);
   const capped = carryOver && carryMode === 'cap';
-  const maxFits = !capped || (Number.isFinite(periodMaxCents) && periodMaxCents > amountCents);
-  const valid = name.trim().length > 0 && Number.isFinite(amountCents) && amountCents > 0 && catIds.length > 0 && !!anchor && maxFits;
+  const amountsFit = (sums: { amountCents: number; periodMaxCents: number }): boolean =>
+    sums.amountCents > 0 && (!capped || sums.periodMaxCents > sums.amountCents);
+  // until the space's currency is known, a typed amount and a stored one cannot be held against each other: the save does it
+  const amountsPass = space ? amountsFit({ amountCents, periodMaxCents }) : amountCents > 0;
+  const valid = name.trim().length > 0 && catIds.length > 0 && !!anchor && amountsPass;
   const [attempted, setAttempted] = useState(false);
   const once = useSingleFlight();
   const [blockerField, blockerText] = ((): [string, string] => {
@@ -157,19 +183,23 @@ export function BudgetFormScreen() {
     if (!anchor) return ['anchor', t('form.needFields')];
     return ['carrycap', t('budgets.carryCapNeedsRoom')];
   })();
-  const draftPrint = JSON.stringify([name, icon, amount, every, anchor, resetDayText, catIds, carryOver, carryMode, carryPeriods, carryCap, notifyAtPct]);
-  const baselineRef = useRef<string | null>(null);
-  if (baselineRef.current === null && (!budgetId || loaded)) baselineRef.current = draftPrint;
-  const formDirty = baselineRef.current !== null && draftPrint !== baselineRef.current;
+  const draft: StoredBudget = { name, icon, amount, every, anchor, resetDayText, catIds, carryOver, carryMode, carryPeriods, carryCap, notifyAtPct };
+  const formDirty = (Object.keys(draft) as (keyof StoredBudget)[]).some((field) => JSON.stringify(draft[field]) !== JSON.stringify(stored[field]));
   const { guardedBack, sheet: discardSheet } = useDiscardGuard(formDirty);
 
   const save = () => once(async () => {
-    if (!valid) return;
+    if (!valid || awaited) return;
+    // a budget is kept in its space's currency: a save made before the space is read waits for it
+    const sums = amountsIn(space?.currency ?? (await store.get('space', spaceId))?.currency ?? 'EUR');
+    if (!amountsFit(sums)) {
+      setAttempted(true);
+      return;
+    }
     const resetDay = Math.min(28, Math.max(1, Number(resetDayText) || 0));
     await ops.save(editing?.id ?? null, {
       name: name.trim(),
       icon,
-      amountCents,
+      amountCents: sums.amountCents,
       every,
       anchor,
       // null, never undefined: JSON drops an undefined field, so a choice taken back would not reach the other devices
@@ -178,7 +208,7 @@ export function BudgetFormScreen() {
       carryOver: carryOver ? 1 : 0,
       carryMode: carryOver ? carryMode : null,
       carryPeriods: carryOver && carryMode === 'periods' ? Math.max(1, carryPeriods) : null,
-      carryCapCents: capped ? carryCapFor(periodMaxCents, amountCents) : null,
+      carryCapCents: capped ? carryCapFor(sums.periodMaxCents, sums.amountCents) : null,
       notifyAtPct: notifyAtPct || null,
       active: editing?.active ?? 1,
     });
@@ -450,7 +480,7 @@ export function BudgetFormScreen() {
           <ReadOnlyNote testId="budgetform-readonly-note" />
           <Button
             data-testid="budgetform-save"
-            disabled={!canEdit}
+            disabled={!canEdit || awaited}
             onClick={() => {
               if (!valid) {
                 setAttempted(true);
@@ -459,7 +489,7 @@ export function BudgetFormScreen() {
               void save();
             }}
           >
-            {editing ? t('action.save') : t('action.create')}
+            {budgetId ? t('action.save') : t('action.create')}
           </Button>
           {editing && canEdit && (
             <Button variant="danger" data-testid="budgetform-delete" onClick={() => void removeBudget()}>

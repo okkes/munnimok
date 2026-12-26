@@ -13,19 +13,25 @@ export async function fromAnotherDevice(dbName: string, write: (repo: Repo) => P
   db.close();
 }
 
-/** Holds back every read of one row of `entity` until the returned function lets them all through. */
+/** Holds back every read of `entity`, one row or a space's, until the returned function lets them all through. */
 export function holdReads(entity: EntityName): () => Promise<void> {
-  const real = DexieBackend.prototype.get;
+  const { get, bySpace } = DexieBackend.prototype;
   let release: () => void = () => undefined;
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const spy = vi.spyOn(DexieBackend.prototype, 'get').mockImplementation(async function (this: DexieBackend, of, id) {
-    if (of === entity) await held;
-    return real.call(this, of, id) as never;
-  });
+  const spies = [
+    vi.spyOn(DexieBackend.prototype, 'get').mockImplementation(async function (this: DexieBackend, of, id) {
+      if (of === entity) await held;
+      return get.call(this, of, id) as never;
+    }),
+    vi.spyOn(DexieBackend.prototype, 'bySpace').mockImplementation(async function (this: DexieBackend, of, spaceId) {
+      if (of === entity) await held;
+      return bySpace.call(this, of, spaceId) as never;
+    }),
+  ];
   return async () => {
-    spy.mockRestore();
+    for (const spy of spies) spy.mockRestore();
     await act(async () => {
       release();
       await held;

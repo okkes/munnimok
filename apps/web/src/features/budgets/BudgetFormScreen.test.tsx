@@ -2,8 +2,10 @@
 import 'fake-indexeddb/auto';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { fromAnotherDevice, holdReads } from '@/test/lateData';
 import type { PushState } from '@/application/pushState';
+import { MunniDB, identityDbName } from '@/db/schema';
 import { settingsArrived } from '@/lib/settingsBus';
 
 const device = vi.hoisted(() => ({ push: 'on' as PushState | null }));
@@ -159,5 +161,87 @@ describe('the budget form, signed in', () => {
       db.close();
       await waitFor(() => expect((screen.getByTestId('budgetform-amount') as HTMLInputElement).placeholder, currency).toBe(hint));
     }
+  }, 20_000);
+});
+
+describe('a budget form typed into before everything is read', () => {
+  const value = (field: string): string => (screen.getByTestId(`budgetform-${field}`) as HTMLInputElement).value;
+  const type = (field: string, text: string) => fireEvent.change(screen.getByTestId(`budgetform-${field}`), { target: { value: text } });
+
+  /** an offline profile whose space keeps yen, with one budget that lets its rest pile up to a maximum */
+  const yenProfile = async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, { currency: 'JPY' });
+      await repo.upsert('budget', OFFLINE_TEST_SPACE, 'b-fun', {
+        name: 'Fun', icon: 'wallet-outline', amountCents: 5_000, every: 'month', anchor: '2026-01-01', resetDay: 7, catIds: ['entertainment'], carryOver: 1, carryMode: 'cap', carryCapCents: 3_000, active: 1,
+      });
+    });
+    return { identity, dbName: identityDbName(`offline_${(identity as { profileId: string }).profileId}`) };
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('shows the budget at once, keeps what is typed while the space is still read, and then adds the amounts', async () => {
+    const { identity, dbName } = await yenProfile();
+    const app = renderApp('/budgets/b-fun', { identity });
+    await screen.findByTestId('budgetdetail-edit');
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/budgets/$budgetId/edit', params: { budgetId: 'b-fun' } }));
+    await screen.findByTestId('screen-budget-form');
+    expect(['name', 'amount', 'resetday', 'carrycap'].map(value)).toEqual(['Fun', '', '7', '']);
+    type('name', 'Outings');
+    type('resetday', '');
+    await release();
+    await waitFor(() => expect(value('amount')).toBe('5000'));
+    expect(['name', 'resetday', 'carrycap'].map(value)).toEqual(['Outings', '', '8000']);
+    fireEvent.click(screen.getByTestId('budgetform-save'));
+    const db = new MunniDB(dbName);
+    await waitFor(async () => expect(await db.budgets.get('b-fun')).toMatchObject({ name: 'Outings', amountCents: 5_000, carryCapCents: 3_000, resetDay: null }));
+    db.close();
+  }, 20_000);
+
+  it('saves an amount typed before the space is read in the space’s currency', async () => {
+    const { identity, dbName } = await yenProfile();
+    const app = renderApp('/budgets/b-fun', { identity });
+    await screen.findByTestId('budgetdetail-edit');
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/budgets/$budgetId/edit', params: { budgetId: 'b-fun' } }));
+    await screen.findByTestId('screen-budget-form');
+    type('amount', '6500');
+    fireEvent.click(screen.getByTestId('budgetform-save'));
+    await release();
+    const db = new MunniDB(dbName);
+    await waitFor(async () => expect((await db.budgets.get('b-fun'))?.amountCents).toBe(6_500));
+    expect(await db.budgets.count()).toBe(1);
+    db.close();
+  }, 20_000);
+
+  it('opened by its address, it keeps a name typed before the budget is read and saves nothing until it is', async () => {
+    const { identity } = await yenProfile();
+    const app = renderApp('/settings', { identity });
+    await screen.findByTestId('screen-settings');
+    const release = holdReads('budget');
+    await act(() => app.router.navigate({ to: '/budgets/$budgetId/edit', params: { budgetId: 'b-fun' } }));
+    fireEvent.change(await screen.findByTestId('budgetform-name'), { target: { value: 'Outings' } });
+    expect((screen.getByTestId('budgetform-save') as HTMLButtonElement).disabled).toBe(true);
+    await release();
+    await waitFor(() => expect(value('resetday')).toBe('7'));
+    expect(value('name')).toBe('Outings');
+    expect((screen.getByTestId('budgetform-save') as HTMLButtonElement).disabled).toBe(false);
+  }, 20_000);
+
+  it('a change from another device reaches the fields nobody touched, and no other', async () => {
+    const { identity, dbName } = await yenProfile();
+    renderApp('/budgets/b-fun/edit', { identity });
+    await waitFor(() => expect(document.querySelector<HTMLInputElement>('[data-testid="budgetform-amount"]')?.value).toBe('5000'));
+    type('name', 'Outings');
+    await fromAnotherDevice(dbName, async (repo) => {
+      await repo.upsert('budget', OFFLINE_TEST_SPACE, 'b-fun', { name: 'Leisure', amountCents: 5_500 });
+    });
+    await waitFor(() => expect(value('amount')).toBe('5500'));
+    expect(value('name')).toBe('Outings');
   }, 20_000);
 });
