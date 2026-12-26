@@ -289,6 +289,23 @@ function popSheetSoon(id: number) {
   );
 }
 
+/**
+ * While `open`, one entry in the router's history that back steps off by calling `close` (false: it stays, and keeps
+ * its entry). Every Sheet has one; an overlay that is no Sheet (a full-screen picture) takes its step here too, so back
+ * closes whatever is on top before the screen under it is left
+ */
+export function useHistoryEntry(open: boolean, close: () => boolean): void {
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  // outside a router (a component rendered alone) there is no history to own an entry in
+  const router: AnyRouter | undefined = useRouter({ warn: false });
+  const routerHistory = router?.history;
+  useEffect(() => {
+    if (!open || !routerHistory) return;
+    return sheetHistory(routerHistory).opened(() => closeRef.current());
+  }, [open, routerHistory]);
+}
+
 // the dialog grows out of where the user pressed and shrinks back into it; the last pointerdown is the best proxy for the source
 interface Point {
   x: number;
@@ -612,14 +629,8 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
   // the lib does no keyboard dismissal: Escape closes the TOP sheet
   const requestRef = useRef(requestDismiss);
   requestRef.current = requestDismiss;
-  // back (the button, the mouse's, a gesture, the Android key) closes the top sheet through the backdrop's path;
-  // outside a router (a component rendered alone) there is no history to own an entry in
-  const router: AnyRouter | undefined = useRouter({ warn: false });
-  const routerHistory = router?.history;
-  useEffect(() => {
-    if (!open || !routerHistory || !historyEntry) return;
-    return sheetHistory(routerHistory).opened(() => requestRef.current());
-  }, [open, routerHistory, historyEntry]);
+  // back (the button, the mouse's, a gesture, the Android key) closes the top sheet through the backdrop's path
+  useHistoryEntry(open && historyEntry, () => requestRef.current());
   useEffect(() => {
     if (!open || panel || isLocked) return;
     const onKey = (e: KeyboardEvent) => {
