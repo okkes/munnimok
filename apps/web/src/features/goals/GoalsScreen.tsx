@@ -3,7 +3,7 @@ import { ScrollRow } from '@/ui/ScrollRow';
 import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
 import { attachScrollMemory } from '@/lib/scrollMemory';
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import { LOCALES, useLang } from '@/i18n';
@@ -26,6 +26,7 @@ import { IntroCard } from '@/features/help/IntroCard';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { IconPicker } from '@/ui/IconPicker';
 import { ProgressBar, Tile } from '@/ui/primitives';
@@ -57,27 +58,18 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   // a goal's target is kept in its space's currency
   const currency = space?.currency ?? 'EUR';
   const editing = initial !== 'new' && initial !== null ? initial : null;
-  const [name, setName] = useState('');
-  const [icon, setIcon] = useState<string>(GOAL_ICONS[0]);
-  const [iconQuery, setIconQuery] = useState('');
-  const [picture, setPicture] = useState<string | null>(null);
-  const [target, setTarget] = useState('');
-  const [targetDate, setTargetDate] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const storedTarget = editing?.targetCents && space ? centsToInput(editing.targetCents, space.currency, lang) : '';
+  const fill = useFormFill(initial === null ? null : (editing?.id ?? 'new'));
+  const [name, setName] = useFormField(fill, editing?.name ?? '');
+  const [icon, setIcon] = useFormField<string>(fill, editing?.icon ?? GOAL_ICONS[0]);
+  const [iconQuery, setIconQuery] = useFormField(fill, '');
+  const [picture, setPicture] = useFormField<string | null>(fill, editing?.picture ?? null);
+  const [target, setTarget, targetTyped] = useFormField(fill, storedTarget);
+  const [targetDate, setTargetDate] = useFormField(fill, editing?.targetDate ?? '');
+  const [confirmDelete, setConfirmDelete] = useFormField(fill, false);
   // #195: tappable — an invalid tap names the blocker
-  const [attempted, setAttempted] = useState(false);
+  const [attempted, setAttempted] = useFormField(fill, false);
   const once = useSingleFlight();
-
-  useEffect(() => {
-    setName(editing?.name ?? '');
-    setIcon(editing?.icon ?? GOAL_ICONS[0]);
-    setIconQuery('');
-    setPicture(editing?.picture ?? null);
-    setTarget(editing?.targetCents ? centsToInput(editing.targetCents, currency, lang) : '');
-    setTargetDate(editing?.targetDate ?? '');
-    setConfirmDelete(false);
-    setAttempted(false);
-  }, [initial, editing, currency, lang]);
 
   const uploadRef = useRef<HTMLInputElement>(null);
   const webcamDoor = useWebcamDoor();
@@ -90,19 +82,27 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => uploadRef.current?.click(), name.trim());
 
-  const targetCents = parseCents(target, currency, lang);
+  // a target nobody typed over is the stored one, also while the currency to write it in is still read
+  const targetIn = (money: string): number | null => (editing && !targetTyped ? editing.targetCents : parseCents(target, money, lang));
+  const targetCents = targetIn(currency);
   const nameMissing = name.trim().length === 0;
   const amountMissing = targetCents === null || targetCents <= 0;
   const valid = !nameMissing && !amountMissing;
 
   const save = () => once(async () => {
-    if (!valid || targetCents === null) return;
+    if (!valid) return;
+    // a save made before the space is read waits for its currency
+    const savedCents = targetIn(space?.currency ?? (await store.get('space', spaceId))?.currency ?? 'EUR');
+    if (!savedCents || savedCents <= 0) {
+      setAttempted(true);
+      return;
+    }
     await ops.save(editing?.id ?? null, {
       name: name.trim(),
       icon,
       // null, never undefined: JSON drops an undefined field, so a picture or deadline taken off would not reach the other devices
       picture,
-      targetCents,
+      targetCents: savedCents,
       targetDate: targetDate || null,
       allocatedCents: editing?.allocatedCents ?? 0,
       archived: editing?.archived ?? 0,
@@ -123,7 +123,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const dirty =
     initial !== null &&
     (name !== (editing?.name ?? '') ||
-      target !== (editing?.targetCents ? centsToInput(editing.targetCents, currency, lang) : '') ||
+      target !== storedTarget ||
       targetDate !== (editing?.targetDate ?? ''));
 
   return (

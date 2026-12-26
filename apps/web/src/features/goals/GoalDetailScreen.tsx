@@ -176,7 +176,7 @@ export function GoalDetailScreen() {
     },
     [spaceId, goalId],
   );
-  const [formInitial, setFormInitial] = useState<GoalRow | 'new' | null>(null);
+  const [editing, setEditing] = useState(false);
   const [fundOpen, setFundOpen] = useState<'fund' | 'withdraw' | null>(null);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -240,7 +240,7 @@ export function GoalDetailScreen() {
         }
         trailing={
           canEdit && (
-            <IconButton label={t('goals.edit')} testId="goaldetail-edit" onClick={() => setFormInitial(goal)}>
+            <IconButton label={t('goals.edit')} testId="goaldetail-edit" onClick={() => setEditing(true)}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )
@@ -366,7 +366,8 @@ export function GoalDetailScreen() {
         </div>
       </Sheet>
 
-      <GoalFormSheet initial={formInitial} onClose={() => setFormInitial(null)} />
+      {/* the live row: what another device changes meanwhile reaches the fields nobody touched, so a save never puts it back */}
+      <GoalFormSheet initial={editing ? goal : null} onClose={() => setEditing(false)} />
     </div>
   );
 }
