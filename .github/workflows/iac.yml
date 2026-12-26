@@ -162,6 +162,17 @@ jobs:
           LOGTO_APPLE_KEY_ID: ${{ secrets.LOGTO_APPLE_KEY_ID }}
           LOGTO_APPLE_PRIVATE_KEY: ${{ secrets.LOGTO_APPLE_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Does the key here open the stack's last backup
+        # a verify says it, an apply does not: the pair an apply just minted is not the one the last night was made with
+        if: ${{ github.event_name == 'push' || inputs.verify_only == true }}
+        run: node infra/ci/backup.mjs pair --stack "$STACK"
+        env:
+          STACK: ${{ matrix.stack }}
+          SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
+          SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
+          SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
+          SYNOLOGY_PATH: ${{ secrets.SYNOLOGY_PATH }}
+          BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
       - name: Mask the domain in the artifact (this repository is public — the domain is a secret)
         if: ${{ !cancelled() }}
         run: |

@@ -72,6 +72,14 @@ export function canaryOpens(canary, keyPem, run = execFileSync) {
   }
 }
 
+/** for a run that is not the alarm: one sentence on whether the key held here opens what the NAS encrypted */
+export function pairVerdict(status, keyPem, { stack, opens = canaryOpens } = {}) {
+  if (!status?.canary) return { ok: true, text: `Backup of ${stack}: the NAS holds no verified night yet, so there is nothing to open.` };
+  if (!keyPem) return { ok: true, text: `Backup of ${stack}: this environment holds no BACKUP_KEY (the stack's Bootstrap mints the pair).` };
+  if (opens(status.canary, keyPem)) return { ok: true, text: `Backup of ${stack}: the key held here opens what the NAS encrypted (last night: ${status.result?.night ?? 'none'}).` };
+  return { ok: false, text: `Backup of ${stack}: THE KEY HELD HERE DOES NOT OPEN WHAT THE NAS ENCRYPTED. Right after a new pair that is so until the stack is deployed and has made its next night; otherwise deploy the stack after its Bootstrap.` };
+}
+
 const NIGHT = /^(latest|\d{4}-\d{2}-\d{2}(_\d{6})?)$/;
 // all, vault, a database, or service/database: these land in a file a root script reads
 const WHAT = /^(all|vault|[a-z_][a-z0-9_]*|[a-z][a-z0-9-]*\/[a-z_][a-z0-9_]*)$/;

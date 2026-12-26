@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // run: node infra/ci/backup.mjs check   --stack munni-nas-prod [--max-age-hours 30]
 //      node infra/ci/backup.mjs request --stack munni-nas-prod [--wait-minutes 60]
+//      node infra/ci/backup.mjs pair    --stack munni-nas-prod
 //      node infra/ci/backup.mjs restore --stack munni-nas-prod --mode check|swap [--night latest] [--database all] [--confirm munni-nas-prod]
 // The NAS makes and reads the backups (deploy/nas/backup.sh, restore.sh); this only asks through the published
 // folder and reads the verdict the scripts leave in the live dir. Red when the verdict is not a good one.
 import { appendFileSync } from 'node:fs';
 import { publishFiles, readLiveFile } from '../modules/dsm.mjs';
-import { backupProblems, backupStatusFile, canaryOpens, parseBackupStatus, parseRestoreStatus, requestId, restoreRequest, restoreStatusFile, stampKey } from '../modules/backup.mjs';
+import { backupProblems, backupStatusFile, canaryOpens, pairVerdict, parseBackupStatus, parseRestoreStatus, requestId, restoreRequest, restoreStatusFile, stampKey } from '../modules/backup.mjs';
 
 const [command, ...args] = process.argv.slice(2);
 const arg = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback; };
@@ -46,6 +47,18 @@ async function check() {
   if (status.result) summary(`${status.result.verdict === 'ok' ? 'verified' : 'NOT verified'}: ${status.result.night ?? 'no night'}, ${status.result.files} files, ${status.result.bytes} bytes, finished ${new Date(status.result.at * 1000).toISOString()}`);
   if (!problems.length) summary('The key GitHub holds opens what the NAS encrypted.');
   for (const p of problems) { summary(`- ${p}`); fail(`Backup of ${stack}`, p); }
+}
+
+// said by a stack's verify, which is not the alarm: a warning and never a red run, because a pair minted a moment ago
+// is not the one the last night was made with
+async function pair() {
+  try {
+    const verdict = pairVerdict(parseBackupStatus(await live(backupStatusFile(stack))), BACKUP_KEY, { stack });
+    summary(verdict.text);
+    if (!verdict.ok) console.log(`::warning title=Backup of ${stack}::${verdict.text}`);
+  } catch {
+    console.log('::notice::the stack\'s backup was not looked at: the key could not be tried on this machine');
+  }
 }
 
 async function request() {
@@ -90,9 +103,13 @@ async function restore() {
   else fail(`Restore of ${stack}`, 'the NAS did not finish this request well — the lines above say where it stopped');
 }
 
-if (!SYNOLOGY_URL || !SYNOLOGY_USER || !SYNOLOGY_PASS || !SYNOLOGY_PATH || !/^munni-[a-z]+-[a-z0-9]+$/.test(stack) || !['check', 'request', 'restore'].includes(command)) {
-  console.log('::error::usage: backup.mjs check|request|restore --stack munni-<platform>-<env|shared>, with SYNOLOGY_URL/USER/PASS/PATH');
+const reachable = SYNOLOGY_URL && SYNOLOGY_USER && SYNOLOGY_PASS && SYNOLOGY_PATH && /^munni-[a-z]+-[a-z0-9]+$/.test(stack);
+if (command === 'pair' && !reachable) {
+  // a verify's remark never turns its run red
+  console.log('::notice::the stack\'s backup was not looked at: this run holds no address or account of the NAS');
+} else if (!reachable || !['check', 'request', 'pair', 'restore'].includes(command)) {
+  console.log('::error::usage: backup.mjs check|request|pair|restore --stack munni-<platform>-<env|shared>, with SYNOLOGY_URL/USER/PASS/PATH');
   process.exitCode = 2;
 } else {
-  await { check, request, restore }[command]();
+  await { check, request, pair, restore }[command]();
 }

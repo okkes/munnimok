@@ -146,7 +146,10 @@ stack it reads the verdict and is red when the night was not verified or
 none was made in thirty hours. It also opens one small file of the night
 with `BACKUP_KEY`: proof that the key GitHub holds fits what the NAS
 encrypts. With `run_now` it asks the NAS for a backup at once (a
-`BACKUP_<STACK>` stamp) and waits for the verdict.
+`BACKUP_<STACK>` stamp) and waits for the verdict. A stack's verify (a
+push that touches `infra/`, or the Bootstrap with `verify_only`) tries
+the key the same way and says so in one line: a warning when it does not
+fit, never a red run, because that is this workflow's part.
 
 **Restoring.** `restore.yml`, by hand only, runs `deploy/nas/restore.sh`
 through the poller:

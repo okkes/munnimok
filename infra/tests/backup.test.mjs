@@ -8,7 +8,7 @@ const gh = fakeGh();
 const { MANIFEST, BACKUP_PAIR, backupPair, backupKeyItem, generateValue, ensureSecrets, entriesFor, verifySecrets } = await import('../modules/secrets.mjs');
 const { renderStack, templatePlaceholders } = await import('../modules/render.mjs');
 const { loadStack, BACKUP_DEFAULTS } = await import('../modules/stack.mjs');
-const { stampKey, parseBackupStatus, parseRestoreStatus, backupProblems, restoreRequest, requestId } = await import('../modules/backup.mjs');
+const { stampKey, parseBackupStatus, parseRestoreStatus, backupProblems, pairVerdict, restoreRequest, requestId } = await import('../modules/backup.mjs');
 test.after(() => { gh.cleanup(); fx.cleanup(); });
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
@@ -112,6 +112,19 @@ test('the status a backup leaves: its lines, its verdict and the file CI opens; 
   assert.match(backupProblems(failed, { stack: 'munni-nas-prod', now })[0], /NOT verified/);
   assert.match(backupProblems(parseBackupStatus(''), { stack: 'munni-nas-prod', now })[0], /no verdict/);
   assert.match(backupProblems(parseBackupStatus('RESULT ok nonsense'), { stack: 'munni-nas-prod', now })[0], /no verdict/, 'a line that is no verdict is none');
+  // a verify's one sentence: only a key that does not open the file is a warning
+  const tried = [];
+  const opens = (answer) => (canary, key) => { tried.push([canary.cms, key]); return answer; };
+  assert.deepEqual(pairVerdict(s, 'KEY', { stack: 'munni-nas-prod', opens: opens(true) }), { ok: true, text: 'Backup of munni-nas-prod: the key held here opens what the NAS encrypted (last night: 2026-12-26).' });
+  assert.deepEqual(tried, [['TUlJQg==', 'KEY']]);
+  const wrong = pairVerdict(s, 'KEY', { stack: 'munni-nas-prod', opens: opens(false) });
+  assert.equal(wrong.ok, false);
+  assert.match(wrong.text, /DOES NOT OPEN/);
+  for (const [status, key, says] of [[parseBackupStatus(''), 'KEY', /no verified night yet/], [failed, 'KEY', /no verified night yet/], [s, '', /holds no BACKUP_KEY/]]) {
+    const quiet = pairVerdict(status, key, { stack: 'munni-nas-prod', opens: () => { throw new Error('nothing to try'); } });
+    assert.equal(quiet.ok, true);
+    assert.match(quiet.text, says);
+  }
   assert.deepEqual(parseRestoreStatus('2026-12-26 12:00:00 RESTORE DONE (check): night 2026-12-25\nRESULT ok 1798286400 munni-nas-prod 20261226120000 check\n').result, { verdict: 'ok', at: 1798286400, stack: 'munni-nas-prod', id: '20261226120000', mode: 'check' });
   assert.equal(parseRestoreStatus('RESULT failed 1798286400 munni-nas-prod 20261226120000 -\n').result.mode, null);
 });
@@ -133,7 +146,9 @@ test('the workflows: every deploy carries both scripts and the certificate, the 
   assert.match(deploy, /cp "\$SRC\/docker-compose\.\$STACK\.yml" deploy\/update\.sh deploy\/nas\/backup\.sh deploy\/nas\/restore\.sh "\$STAGE\/"/);
   assert.match(deploy, /^ {10}BACKUP_CERT: \$\{\{ secrets\.BACKUP_CERT \}\}$/m);
   assert.ok(!deploy.includes('BACKUP_KEY'), 'a deploy never holds the key');
-  assert.match(read('.github/workflows/iac.yml'), /^ {10}BACKUP_KEY: \$\{\{ secrets\.BACKUP_KEY \}\}$/m);
+  const iac = read('.github/workflows/iac.yml');
+  assert.match(iac, /^ {10}BACKUP_KEY: \$\{\{ secrets\.BACKUP_KEY \}\}$/m);
+  assert.match(iac, /^ {8}if: \$\{\{ github\.event_name == 'push' \|\| inputs\.verify_only == true \}\}\n {8}run: node infra\/ci\/backup\.mjs pair --stack "\$STACK"$/m, 'a verify says whether the key opens the last night; an apply, which may just have minted a pair, does not');
 
   const backup = read('.github/workflows/backup.yml');
   assert.match(backup, /^ {2}schedule:\n(?: {4}#.*\n)* {4}- cron: '\d+ \d+ \* \* \*'$/m);
