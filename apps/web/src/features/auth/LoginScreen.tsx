@@ -164,7 +164,7 @@ function LangPill() {
         {LANG_NAMES[lang]}
         <Icon name={open ? 'chevron-up' : 'chevron-down'} size={14} color="var(--m-ink-3)" />
       </button>
-      <Sheet historyEntry={false} open={open} onOpenChange={setOpen} title={t('login.language')} size="compact">
+      <Sheet open={open} onOpenChange={setOpen} title={t('login.language')} size="compact">
         <div className="overflow-hidden rounded-card border border-line bg-surface">
           {LANGS.map((code) => (
             <button
