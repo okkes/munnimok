@@ -296,8 +296,15 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const save = () => once(write);
 
   const write = async () => {
-    if (form === null || blockerKeyFor(form, currency, lang) !== null) return;
-    const amountCents = parseCents(form.amount, currency, lang) ?? Number.NaN;
+    if (form === null) return;
+    // a save made before the space is read waits for its currency: an amount is never read as euro for want of it
+    const spaceMoney = space?.currency ?? (await store.get('space', spaceId))?.currency ?? 'EUR';
+    const money = form.currency ?? spaceMoney;
+    if (blockerKeyFor(form, money, lang) !== null) {
+      setAttempted(true);
+      return;
+    }
+    const amountCents = parseCents(form.amount, money, lang) ?? Number.NaN;
     if (!Number.isFinite(amountCents) || amountCents <= 0) return;
     const fromSuggestion = form.id === null && !!form.merchantKey;
     const cadence = cadenceFieldsFor(form);
@@ -307,7 +314,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
       // #332: a fixed cost is never a luxury
       luxury: form.luxury ? 1 : 0,
       amountCents,
-      ...currencyPatch(form, spaceCurrency),
+      ...currencyPatch(form, spaceMoney),
       icon: form.icon ?? KIND_ICON[form.kind],
       logo: form.logo ?? '', // '' clears — an absent field would not sync
       ...cadence,

@@ -211,8 +211,15 @@ export function GoalDetailScreen() {
   const fundOverPool = fundOpen === 'fund' && fundCents !== null && fundCents > available;
 
   const submitFunding = () => once(async () => {
-    const cents = parseCents(amount, currency, lang);
+    // a save made before the space is read waits for its currency: an amount is never read as euro for want of it
+    const read = space ?? (await store.get('space', spaceId));
+    const money = read?.currency ?? 'EUR';
+    const cents = parseCents(amount, money, lang);
     if (!fundOpen || cents === null || cents <= 0) return;
+    if (fundOpen === 'fund' && cents > goalOverview(goals ?? [], accounts ?? [], { currency: money, book }, read).unallocatedCents) {
+      setAttempted(true);
+      return;
+    }
     await ops.contribute(goal.id, fundOpen === 'fund' ? cents : -cents, note.trim() || undefined);
     setFundOpen(null);
     setAmount('');

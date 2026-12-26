@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { holdReads } from '@/test/lateData';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { clearRecurringView } from './recurringView';
@@ -24,7 +25,7 @@ import { mintId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
-import { MunniDB } from '@/db/schema';
+import { MunniDB, identityDbName } from '@/db/schema';
 
 vi.mock('@/application/recurring', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/application/recurring')>();
@@ -1434,5 +1435,33 @@ describe('link a payment from the detail screen (user 2026-10-06)', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     const payments = await screen.findByTestId('recdetail-payments', {}, { timeout: 5000 });
     expect(payments.textContent).toContain('GYM CLUB');
+  }, 20_000);
+});
+
+describe('#832: a recurring cost saved before the space is read', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  afterEach(() => cleanup());
+
+  it('waits for the space’s currency: the amount is kept as typed in it, not read as euro', async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, { currency: 'JPY' });
+    });
+    const dbName = identityDbName(`offline_${(identity as { profileId: string }).profileId}`);
+    const app = renderApp('/settings', { identity });
+    await screen.findByTestId('screen-settings');
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/recurring' }));
+    fireEvent.click(await screen.findByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Gym' } });
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '1500' } });
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await release();
+    const db = new MunniDB(dbName);
+    await waitFor(async () => expect(await db.recurrings.toArray()).toMatchObject([{ name: 'Gym', amountCents: 1500 }]));
+    expect((await db.recurrings.toArray())[0].currency).toBeUndefined();
+    db.close();
   }, 20_000);
 });

@@ -487,6 +487,21 @@ describe('a goal form typed into before everything is read', () => {
     db.close();
   }, 20_000);
 
+  it('a withdrawal saved before the space is read waits for its currency: the amount leaves as typed, not read as euro', async () => {
+    const { identity, dbName } = await yenProfile();
+    const app = renderApp('/settings', { identity });
+    await screen.findByTestId('screen-settings');
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/goals/$goalId', params: { goalId: 'g-bike' } }));
+    fireEvent.click(await screen.findByTestId('goaldetail-withdraw'));
+    fireEvent.change(await screen.findByTestId('goalfund-amount'), { target: { value: '300' } });
+    fireEvent.click(screen.getByTestId('goalfund-save'));
+    await release();
+    const db = new MunniDB(dbName);
+    await waitFor(async () => expect(await db.goalContributions.toArray()).toMatchObject([{ goalId: 'g-bike', amountCents: -300 }]));
+    db.close();
+  }, 20_000);
+
   it('a change from another device reaches the fields nobody touched, and the save keeps it', async () => {
     const { identity, dbName } = await yenProfile();
     renderApp('/goals/g-bike', { identity });
