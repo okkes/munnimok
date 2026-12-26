@@ -17,7 +17,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         en: 'Every amount now keeps its own currency. Home, Trends, budgets, goals, events and Safe to spend convert an amount in another currency at the rate of its own day before they add it. A figure that holds a converted amount shows “≈”; an amount without an exchange rate is left out, and a line under the figure says so.',
-        nl: 'Elk bedrag houdt nu zijn eigen valuta. Thuis, Trends, budgetten, doelen, evenementen en Vrij te besteden rekenen een bedrag in een andere valuta eerst om tegen de koers van zijn eigen dag en tellen het dan pas mee. Een cijfer waarin een omgerekend bedrag zit, toont “≈”; een bedrag zonder wisselkoers telt niet mee, en een regel onder het cijfer zegt dat.',
+        nl: 'Elk bedrag houdt nu zijn eigen valuta. Start, Trends, budgetten, doelen, evenementen en Vrij te besteden rekenen een bedrag in een andere valuta eerst om tegen de koers van zijn eigen dag en tellen het dan pas mee. Een cijfer waarin een omgerekend bedrag zit, toont “≈”; een bedrag zonder wisselkoers telt niet mee, en een regel onder het cijfer zegt dat.',
         tr: 'Her tutar artık kendi para birimini koruyor. Ana sayfa, Eğilimler, bütçeler, hedefler, etkinlikler ve Harcanabilir, başka para birimindeki bir tutarı toplamadan önce kendi gününün kuruyla çevirir. İçinde çevrilmiş tutar olan bir rakam “≈” gösterir; döviz kuru olmayan bir tutar hesaba katılmaz ve rakamın altındaki bir satır bunu söyler.',
       },
       {
@@ -93,7 +93,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Trends with nothing spent yet: Home says so in one line, and the page no longer shows an empty ring.',
-        nl: 'Trends zonder uitgaven: Thuis zegt dat in één regel, en de pagina toont geen lege ring meer.',
+        nl: 'Trends zonder uitgaven: Start zegt dat in één regel, en de pagina toont geen lege ring meer.',
         tr: 'Henüz harcama olmayan Eğilimler: Ana sayfa bunu tek satırda söyler, sayfa da artık boş bir halka göstermez.',
       },
       {
@@ -422,7 +422,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Home’s “Sync now” lists only the connections that need you; the others sync by themselves. Approving a sign-in in your bank’s app needs no tap in munni any more: it notices by itself.',
-        nl: '“Nu synchroniseren” op Thuis toont alleen de koppelingen die jou nodig hebben; de andere synchroniseren vanzelf. Een aanmelding goedkeuren in de app van je bank vraagt geen tik meer in munni: munni merkt het zelf.',
+        nl: '“Nu synchroniseren” op Start toont alleen de koppelingen die jou nodig hebben; de andere synchroniseren vanzelf. Een aanmelding goedkeuren in de app van je bank vraagt geen tik meer in munni: munni merkt het zelf.',
         tr: 'Ana sayfadaki “Şimdi eşitle” yalnızca sana ihtiyaç duyan bağlantıları listeler; diğerleri kendiliğinden eşitlenir. Bankanın uygulamasında bir girişi onaylamak artık munni’de dokunma gerektirmez: munni bunu kendisi fark eder.',
       },
       {
@@ -640,7 +640,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Home in a desktop window: a block is one card, without a second frame inside it.',
-        nl: 'Thuis in een desktopvenster: een blok is één kaart, zonder een tweede kader erin.',
+        nl: 'Start in een desktopvenster: een blok is één kaart, zonder een tweede kader erin.',
         tr: 'Masaüstü penceresinde Ana sayfa: her blok tek bir karttır, içinde ikinci bir çerçeve yoktur.',
       },
       {
@@ -687,7 +687,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         en: 'Home in a desktop window is tidier: every block is a card with its title and “See all” inside, and the two columns are about the same length.',
-        nl: 'Thuis is in een desktopvenster overzichtelijker: elk blok is een kaart met zijn titel en “Alles zien” erin, en de twee kolommen zijn ongeveer even lang.',
+        nl: 'Start is in een desktopvenster overzichtelijker: elk blok is een kaart met zijn titel en “Alles zien” erin, en de twee kolommen zijn ongeveer even lang.',
         tr: 'Ana sayfa masaüstü penceresinde daha düzenli: her blok, başlığı ve “Tümünü gör” bağlantısı içinde olan bir kart; iki sütun da yaklaşık aynı uzunlukta.',
       },
       {
@@ -754,7 +754,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'A sync that fails no longer looks fine. The connection’s card says that the last attempt failed and why, and the bell on Home tells you too; the row leaves by itself once a sync works again.',
-        nl: 'Een synchronisatie die mislukt ziet er niet langer goed uit. De kaart van de koppeling zegt dat de laatste poging mislukte en waarom, en de bel op Thuis meldt het ook; de melding verdwijnt vanzelf zodra een synchronisatie weer lukt.',
+        nl: 'Een synchronisatie die mislukt ziet er niet langer goed uit. De kaart van de koppeling zegt dat de laatste poging mislukte en waarom, en de bel op Start meldt het ook; de melding verdwijnt vanzelf zodra een synchronisatie weer lukt.',
         tr: 'Başarısız olan bir eşitleme artık sorunsuz görünmüyor. Bağlantının kartı son denemenin başarısız olduğunu ve nedenini söyler, Ana sayfadaki zil de haber verir; bir eşitleme yeniden çalıştığında satır kendiliğinden kaybolur.',
       },
       {
@@ -886,7 +886,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Receipts: categorise a payment by the lines of its receipt — tick lines, pick a category, and munni keeps count of what is left; a receipt that says exactly the payment’s amount is filed by itself from what you chose before. Keep a receipt from Home before its transaction exists and munni proposes it when the payment arrives. Discounts on single lines of shop receipts are kept. Where your munni has it switched on, a photo is read into lines by AI — it asks you first.',
-        nl: 'Bonnen: categoriseer een betaling per regel van de bon — vink regels aan, kies een categorie en munni houdt bij wat er over is; een bon met precies het bedrag van de betaling wordt vanzelf ingedeeld op basis van wat je eerder koos. Bewaar een bon vanaf Home nog voordat de transactie er is en munni stelt hem voor zodra de betaling binnenkomt. Kortingen op losse regels van winkelbonnen blijven bewaard. Waar jouw munni het aan heeft staan, leest AI een foto uit tot regels — het vraagt het je eerst.',
+        nl: 'Bonnen: categoriseer een betaling per regel van de bon — vink regels aan, kies een categorie en munni houdt bij wat er over is; een bon met precies het bedrag van de betaling wordt vanzelf ingedeeld op basis van wat je eerder koos. Bewaar een bon vanaf Start nog voordat de transactie er is en munni stelt hem voor zodra de betaling binnenkomt. Kortingen op losse regels van winkelbonnen blijven bewaard. Waar jouw munni het aan heeft staan, leest AI een foto uit tot regels — het vraagt het je eerst.',
         tr: 'Fişler: bir ödemeyi fişinin satırlarına göre kategorileyin — satırları işaretleyin, bir kategori seçin, munni kalanı takip eder; tutarı ödemeyle birebir aynı olan fiş, daha önce seçtiklerinize göre kendiliğinden kategorilenir. İşlemi henüz yokken Ana sayfadan bir fiş saklayın; ödeme geldiğinde munni onu önerir. Mağaza fişlerinde tek tek satırlardaki indirimler korunur. munni’nizde açıksa bir fotoğraf yapay zekâyla satırlara dönüştürülür — önce size sorar.',
       },
       {
@@ -927,7 +927,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Banks and accounts: banks are connected and managed under All accounts (Connections is now Connected services, for shops and registries), through a picker that goes straight into Enable Banking, GoCardless or munni’s own connector. Consents last the bank’s full term (up to 180 days), PayPal keeps one account across reconnects, Reconnect only shows when a connection really needs you and takes you there, a sync button on Home lists the connections you sync by hand, ING keeps your login on your device, DUO shows as the loan it is, ASN works again, older history is fetched by itself, and the "too many requests" errors are gone. Accounts are grouped by type, archived ones fold away, and new spaces start with just the cash wallet.',
-        nl: 'Banken en rekeningen: banken koppel en beheer je onder Alle rekeningen (Koppelingen heet nu Gekoppelde diensten, voor winkels en registers), via een kiezer die direct naar Enable Banking, GoCardless of munni’s eigen connector gaat. Toestemmingen duren de volle termijn van de bank (tot 180 dagen), PayPal houdt één rekening bij opnieuw koppelen, Opnieuw koppelen verschijnt alleen als een koppeling je echt nodig heeft en brengt je erheen, een synchroniseerknop op Home toont de koppelingen die je zelf synchroniseert, ING bewaart je login op je toestel, DUO staat er als de lening die het is, ASN werkt weer, oudere geschiedenis wordt vanzelf opgehaald en de "te veel verzoeken"-fouten zijn weg. Rekeningen zijn per type gegroepeerd, gearchiveerde klappen weg en nieuwe spaces beginnen met alleen de contantportemonnee.',
+        nl: 'Banken en rekeningen: banken koppel en beheer je onder Alle rekeningen (Koppelingen heet nu Gekoppelde diensten, voor winkels en registers), via een kiezer die direct naar Enable Banking, GoCardless of munni’s eigen connector gaat. Toestemmingen duren de volle termijn van de bank (tot 180 dagen), PayPal houdt één rekening bij opnieuw koppelen, Opnieuw koppelen verschijnt alleen als een koppeling je echt nodig heeft en brengt je erheen, een synchroniseerknop op Start toont de koppelingen die je zelf synchroniseert, ING bewaart je login op je toestel, DUO staat er als de lening die het is, ASN werkt weer, oudere geschiedenis wordt vanzelf opgehaald en de "te veel verzoeken"-fouten zijn weg. Rekeningen zijn per type gegroepeerd, gearchiveerde klappen weg en nieuwe spaces beginnen met alleen de contantportemonnee.',
         tr: 'Bankalar ve hesaplar: bankalar Tüm hesaplar altında bağlanır ve yönetilir (Bağlantılar artık mağazalar ve kayıt kurumları için Bağlı hizmetler), doğrudan Enable Banking’e, GoCardless’a ya da munni’nin kendi bağlayıcısına giden bir seçiciyle. İzinler bankanın tam süresi kadar geçerli (180 güne kadar), PayPal yeniden bağlanınca tek hesabını korur, Yeniden bağlan yalnızca bir bağlantı gerçekten sizi gerektirdiğinde görünür ve sizi oraya götürür, Ana sayfadaki bir eşitleme düğmesi elle eşitlediğiniz bağlantıları listeler, ING girişinizi cihazınızda saklar, DUO olduğu gibi bir kredi olarak görünür, ASN yeniden çalışır, eski geçmiş kendiliğinden alınır ve "çok fazla istek" hataları kalktı. Hesaplar türe göre gruplanır, arşivlenenler katlanır ve yeni alanlar yalnızca nakit cüzdanla başlar.',
       },
       {
@@ -947,7 +947,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Home and navigation: choose the bar at the bottom per space (Home plus up to seven), the side panel on a tablet or computer lists every feature, Safe to spend is rebuilt around the accounts you spend from and what your plan keeps aside, "Hide sensitive figures" masks your balances for a demo, notifications are set per space, name their space and open the right screen, the bell has Clear all, and "Continue as" goes straight to Google or Apple.',
-        nl: 'Home en navigatie: kies per space de balk onderin (Home plus tot zeven), het zijpaneel op tablet of computer toont elke functie, Vrij te besteden is herbouwd rond de rekeningen waarmee je betaalt en wat je plan opzijzet, "Gevoelige bedragen verbergen" maskeert je saldi voor een demo, meldingen stel je per space in, noemen hun space en openen het juiste scherm, de bel heeft Alles wissen en "Doorgaan als" gaat direct naar Google of Apple.',
+        nl: 'Start en navigatie: kies per space de balk onderin (Start plus tot zeven), het zijpaneel op tablet of computer toont elke functie, Vrij te besteden is herbouwd rond de rekeningen waarmee je betaalt en wat je plan opzijzet, "Gevoelige bedragen verbergen" maskeert je saldi voor een demo, meldingen stel je per space in, noemen hun space en openen het juiste scherm, de bel heeft Alles wissen en "Doorgaan als" gaat direct naar Google of Apple.',
         tr: 'Ana sayfa ve gezinme: alttaki çubuğu alan başına seçin (Ana sayfa artı yediye kadar), tablet ya da bilgisayardaki yan panel her özelliği listeler, Harcanabilir tutar harcama yaptığınız hesaplar ve planınızın ayırdıkları etrafında yeniden kuruldu, "Hassas tutarları gizle" bir demo için bakiyelerinizi maskeler, bildirimler alan başına ayarlanır, alanlarını adlandırır ve doğru ekranı açar, zilde Tümünü temizle var ve "Şu kişi olarak devam et" doğrudan Google’a ya da Apple’a gider.',
       },
       {
@@ -1004,7 +1004,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         en: 'Trends, rebuilt: spending cards with the amount on every bar, your own graphs over any mix of categories, a "vs last period" view that compares today with the same day of the previous periods, a breakdown by sub-category, and the transactions behind every chart. The periods follow your space’s period dates. Cash flow is a filled balance line with the expected path to the end of the period and a range view of each period’s high and low — drag over any chart to read a value. Trends has a block on Home.',
-        nl: 'Trends, opnieuw gebouwd: uitgavenkaarten met het bedrag op elke balk, je eigen grafieken over elke mix van categorieën, een "t.o.v. vorige periode"-weergave die vandaag vergelijkt met dezelfde dag van vorige periodes, een uitsplitsing per subcategorie en de transacties achter elke grafiek. De periodes volgen de periodedata van je space. Cashflow is een gevulde saldolijn met het verwachte pad tot het einde van de periode en een bereikweergave van het hoogste en laagste punt per periode — sleep over een grafiek om een waarde te lezen. Trends heeft een blok op Home.',
+        nl: 'Trends, opnieuw gebouwd: uitgavenkaarten met het bedrag op elke balk, je eigen grafieken over elke mix van categorieën, een "t.o.v. vorige periode"-weergave die vandaag vergelijkt met dezelfde dag van vorige periodes, een uitsplitsing per subcategorie en de transacties achter elke grafiek. De periodes volgen de periodedata van je space. Cashflow is een gevulde saldolijn met het verwachte pad tot het einde van de periode en een bereikweergave van het hoogste en laagste punt per periode — sleep over een grafiek om een waarde te lezen. Trends heeft een blok op Start.',
         tr: 'Trendler yeniden kuruldu: her çubukta tutarıyla harcama kartları, istediğiniz kategori karışımı üzerinde kendi grafikleriniz, bugünü önceki dönemlerin aynı günüyle karşılaştıran "önceki döneme göre" görünümü, alt kategoriye göre dağılım ve her grafiğin arkasındaki işlemler. Dönemler alanınızın dönem tarihlerini izler. Nakit akışı, dönem sonuna kadar beklenen yolu gösteren dolgulu bir bakiye çizgisi ve her dönemin en yüksek ve en düşük noktasını gösteren bir aralık görünümüdür — bir değeri okumak için grafiğin üzerinde sürükleyin. Trendlerin Ana sayfada bir bloğu var.',
       },
       {
@@ -1102,7 +1102,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         en: 'Every period side by side: This period on Home gained See all — page through earlier periods, see the six tiles for each, and a chart per tile shows how you are doing against the periods before.',
-        nl: 'Elke periode naast elkaar: Deze periode op Home kreeg Alles bekijken — blader door eerdere periodes, zie de zes tegels van elk, en een grafiek per tegel laat zien hoe je het doet ten opzichte van de periodes ervoor.',
+        nl: 'Elke periode naast elkaar: Deze periode op Start kreeg Alles bekijken — blader door eerdere periodes, zie de zes tegels van elk, en een grafiek per tegel laat zien hoe je het doet ten opzichte van de periodes ervoor.',
         tr: 'Her dönem yan yana: Ana ekrandaki Bu dönem kutusuna Tümünü gör eklendi — önceki dönemleri gezin, her birinin altı kutusunu görün; kutu başına bir grafik önceki dönemlere göre nasıl gittiğinizi gösterir.',
       },
       {
@@ -1122,7 +1122,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'A small pill on Home counts the changes still waiting to sync — they go out by themselves once you are online. New: a Gift category under Income; fetched receipts fold per shop.',
-        nl: 'Een kleine pil op Home telt de wijzigingen die nog wachten op sync — ze gaan vanzelf weg zodra je online bent. Nieuw: een categorie Cadeau onder Inkomsten; opgehaalde bonnen klappen per winkel in.',
+        nl: 'Een kleine pil op Start telt de wijzigingen die nog wachten op sync — ze gaan vanzelf weg zodra je online bent. Nieuw: een categorie Cadeau onder Inkomsten; opgehaalde bonnen klappen per winkel in.',
         tr: 'Ana ekrandaki küçük bir rozet eşitlenmeyi bekleyen değişiklikleri sayar — çevrimiçi olunca kendiliğinden gider. Yeni: Gelir altında Hediye kategorisi; getirilen fişler mağaza başına katlanır.',
       },
       {
@@ -1249,7 +1249,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Receipts ask first. A fetched receipt never attaches by itself: the review card asks (yes, no, or another receipt), transactions you already reviewed list their matches under Matches to check and on Home, and a match opens both the receipt and the transaction so you can compare.',
-        nl: 'Bonnen vragen eerst. Een opgehaalde bon koppelt zichzelf nooit: de beoordelingskaart vraagt het (ja, nee, of een andere bon), transacties die je al beoordeeld hebt tonen hun matches onder Te controleren matches en op Home, en een match opent zowel de bon als de transactie om te vergelijken.',
+        nl: 'Bonnen vragen eerst. Een opgehaalde bon koppelt zichzelf nooit: de beoordelingskaart vraagt het (ja, nee, of een andere bon), transacties die je al beoordeeld hebt tonen hun matches onder Te controleren matches en op Start, en een match opent zowel de bon als de transactie om te vergelijken.',
         tr: 'Fişler önce sorar. Çekilen bir fiş kendiliğinden asla bağlanmaz: inceleme kartı sorar (evet, hayır ya da başka bir fiş), zaten incelediğin işlemler eşleşmelerini Kontrol edilecek eşleşmeler altında ve Ana sayfada gösterir, ve bir eşleşme karşılaştırman için hem fişi hem işlemi açar.',
       },
       {
@@ -1306,7 +1306,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'The Spent, Income, Savings and Invested overviews start at the current period again once you have been back Home or on another tab. Stepping into a category or a transaction and back still keeps the period you chose.',
-        nl: 'De overzichten Uitgegeven, Inkomen, Sparen en Belegd beginnen weer bij de huidige periode zodra je terug op Home of op een ander tabblad bent geweest. Een categorie of transactie openen en terug houdt de gekozen periode nog steeds vast.',
+        nl: 'De overzichten Uitgegeven, Inkomen, Sparen en Belegd beginnen weer bij de huidige periode zodra je terug op Start of op een ander tabblad bent geweest. Een categorie of transactie openen en terug houdt de gekozen periode nog steeds vast.',
         tr: 'Harcanan, Gelir, Birikim ve Yatırım görünümleri, Ana sayfaya ya da başka bir sekmeye dönüp geldiğinde yeniden mevcut dönemden başlıyor. Bir kategoriye ya da işleme girip çıkmak seçtiğin dönemi hâlâ koruyor.',
       },
       {
@@ -1438,7 +1438,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Planning gained an Unplanned segment for what you spent outside the plan, grouped by main category and empty every new period, with a Plan it door; the arrow walks into the periods ahead; Take all back asks first; a weekly cost targets every week of the month. Home keeps Coming up and gained a Recurring block of its own.',
-        nl: 'Plannen kreeg een segment Ongepland voor wat je buiten het plan uitgaf, gegroepeerd per hoofdcategorie en elke nieuwe periode leeg, met een deur Plan het; de pijl loopt de periodes vooruit in; Alles terugnemen vraagt eerst; een wekelijkse last mikt op elke week van de maand. Thuis houdt Binnenkort en kreeg een eigen blok Terugkerend.',
+        nl: 'Plannen kreeg een segment Ongepland voor wat je buiten het plan uitgaf, gegroepeerd per hoofdcategorie en elke nieuwe periode leeg, met een deur Plan het; de pijl loopt de periodes vooruit in; Alles terugnemen vraagt eerst; een wekelijkse last mikt op elke week van de maand. Start houdt Binnenkort en kreeg een eigen blok Terugkerend.',
         tr: 'Planlama, plan dışında harcadıkların için ana kategoriye göre gruplanan, her yeni dönemde boşalan ve Planla kapısı olan bir Plansız bölümü kazandı; ok ilerideki dönemlere yürür; Hepsini geri al önce sorar; haftalık bir gider ayın her haftasını hedefler. Ana sayfa Yaklaşanlar’ı korur ve kendi Düzenli bloğunu kazandı.',
       },
     ],
@@ -1454,7 +1454,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Planning took the recurring tab’s place at the bottom; the recurring manager opens from the Recurring block on Home and from Settings → Track.',
-        nl: 'Plannen nam onderaan de plek van het tabblad Terugkerend; het beheer van vaste lasten opent via het blok Terugkerend op Thuis en via Instellingen → Volgen.',
+        nl: 'Plannen nam onderaan de plek van het tabblad Terugkerend; het beheer van vaste lasten opent via het blok Terugkerend op Start en via Instellingen → Volgen.',
         tr: 'Planlama alttaki düzenli giderler sekmesinin yerini aldı; düzenli giderler yöneticisi Ana sayfadaki Düzenli bloğundan ve Ayarlar → Takip’ten açılır.',
       },
     ],
@@ -1569,7 +1569,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Recurring detection tells apart several fixed amounts from one provider, forgives a charge that lands a few days late or skips a month, and reads "B.V." and "BV" as the same company. Upcoming rows on Home say how many days are left, and a loan’s due day is asked after its rhythm.',
-        nl: 'Herkenning van vaste lasten onderscheidt meerdere vaste bedragen van één aanbieder, vergeeft een afschrijving die een paar dagen later valt of een maand overslaat, en leest "B.V." en "BV" als hetzelfde bedrijf. Aankomende regels op Home zeggen hoeveel dagen er nog zijn, en de vervaldag van een lening wordt na het ritme gevraagd.',
+        nl: 'Herkenning van vaste lasten onderscheidt meerdere vaste bedragen van één aanbieder, vergeeft een afschrijving die een paar dagen later valt of een maand overslaat, en leest "B.V." en "BV" als hetzelfde bedrijf. Aankomende regels op Start zeggen hoeveel dagen er nog zijn, en de vervaldag van een lening wordt na het ritme gevraagd.',
         tr: 'Düzenli ödeme algılama tek bir sağlayıcının birden fazla sabit tutarını ayırt eder, birkaç gün geç gelen ya da bir ay atlayan ödemeyi affeder ve "B.V." ile "BV"yi aynı şirket olarak okur. Ana ekrandaki yaklaşan satırlar kaç gün kaldığını söyler ve bir kredinin vade günü ritminden sonra sorulur.',
       },
       {
@@ -1584,7 +1584,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Invitations are switched on and off on the members page, an event that already has payments offers a quiet "find more", a strip that scrolls sideways now fades at the edge with more, the desktop frame is centred, and Home returns from another tab without a flash.',
-        nl: 'Uitnodigingen zet je aan en uit op de ledenpagina, een gebeurtenis met betalingen biedt een rustige "meer zoeken", een zijwaarts scrollende strook vervaagt nu aan de kant met meer, het desktopkader is gecentreerd, en Home komt zonder flits terug van een ander tabblad.',
+        nl: 'Uitnodigingen zet je aan en uit op de ledenpagina, een gebeurtenis met betalingen biedt een rustige "meer zoeken", een zijwaarts scrollende strook vervaagt nu aan de kant met meer, het desktopkader is gecentreerd, en Start komt zonder flits terug van een ander tabblad.',
         tr: 'Davetler üyeler sayfasından açılıp kapatılır, ödemeleri olan bir etkinlik sessiz bir "daha fazla bul" sunar, yana kayan bir şerit artık devamı olan kenarda solar, masaüstü çerçevesi ortalanır ve Ana ekran başka bir sekmeden yanıp sönmeden döner.',
       },
       {
@@ -1631,7 +1631,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Home settles down: returning to the tab shows your data instantly instead of a reload flash, safe to spend follows your display currency like everything else, tapping a new transaction lands on the list already filtered to New, and the redundant see-all on the debts block is gone.',
-        nl: 'Home komt tot rust: terugkeren naar het tabblad toont je gegevens direct in plaats van een herlaadflits, vrij te besteden volgt je weergavevaluta zoals al het andere, tikken op een nieuwe transactie landt op de lijst al gefilterd op Nieuw, en de overbodige alles-tonen op het schuldenblok is weg.',
+        nl: 'Start komt tot rust: terugkeren naar het tabblad toont je gegevens direct in plaats van een herlaadflits, vrij te besteden volgt je weergavevaluta zoals al het andere, tikken op een nieuwe transactie landt op de lijst al gefilterd op Nieuw, en de overbodige alles-tonen op het schuldenblok is weg.',
         tr: 'Ana ekran duruldu: sekmeye dönünce verilerin yeniden yükleme parlaması yerine anında görünür, harcanabilir tutar diğer her şey gibi görüntü para birimini izler, yeni bir işleme dokununca liste zaten Yeni süzgeciyle açılır ve borç bloğundaki gereksiz tümünü gör kalktı.',
       },
       {
@@ -1657,7 +1657,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'The big number on Home is your choice now, per space: net worth, total cash, safe to spend, or hand-picked accounts — unfold the band to switch and to give each account a say in the sum.',
-        nl: 'Het grote getal op Home is nu jouw keuze, per space: vermogen, totaal contant, vrij te besteden of gekozen rekeningen — klap de balk uit om te wisselen en elke rekening zeggenschap in de som te geven.',
+        nl: 'Het grote getal op Start is nu jouw keuze, per space: vermogen, totaal contant, vrij te besteden of gekozen rekeningen — klap de balk uit om te wisselen en elke rekening zeggenschap in de som te geven.',
         tr: 'Ana ekrandaki büyük sayı artık senin seçimin, alan başına: net varlık, toplam nakit, harcanabilir veya seçilen hesaplar — bandı aç, değiştir ve her hesaba toplamda söz hakkı ver.',
       },
       {
@@ -1765,7 +1765,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Imports and sheets, steadied: the rare "200 transactions imported, then everything disappeared" is fixed at the root (a double-tapped Import raced itself — the button now waits, and the server forgives), PayPal CSV exports import too, the notes field scrolls into view when the keyboard opens and the tab bar steps aside, a sheet you are dragging can no longer be stolen by the content under your finger, and the Home and transaction-detail customize sheets got icons and the same drag handle as categories.',
-        nl: 'Imports en panelen, gestabiliseerd: het zeldzame "200 transacties geïmporteerd en toen verdween alles" is bij de wortel opgelost (een dubbel getikte Importeren racete tegen zichzelf — de knop wacht nu, en de server vergeeft), PayPal-CSV-exports importeren ook, het notitieveld scrolt in beeld wanneer het toetsenbord opent en de tabbalk stapt opzij, een paneel dat je sleept kan niet langer worden gekaapt door de inhoud onder je vinger, en de aanpas-panelen van Home en transactiedetails kregen iconen en dezelfde sleepgreep als categorieën.',
+        nl: 'Imports en panelen, gestabiliseerd: het zeldzame "200 transacties geïmporteerd en toen verdween alles" is bij de wortel opgelost (een dubbel getikte Importeren racete tegen zichzelf — de knop wacht nu, en de server vergeeft), PayPal-CSV-exports importeren ook, het notitieveld scrolt in beeld wanneer het toetsenbord opent en de tabbalk stapt opzij, een paneel dat je sleept kan niet langer worden gekaapt door de inhoud onder je vinger, en de aanpas-panelen van Start en transactiedetails kregen iconen en dezelfde sleepgreep als categorieën.',
         tr: 'İçe aktarma ve paneller sağlamlaştı: nadir görülen "200 işlem içe aktarıldı, sonra her şey kayboldu" kökünden düzeltildi (çift dokunulan İçe aktar kendisiyle yarışıyordu — düğme artık bekliyor, sunucu affediyor), PayPal CSV dışa aktarımları da içe aktarılıyor, klavye açılınca not alanı görünüme kayıyor ve sekme çubuğu kenara çekiliyor, sürüklediğin bir panel artık parmağının altındaki içerik tarafından çalınamıyor ve Ana sayfa ile işlem detayının özelleştirme panelleri simgeler ve kategorilerdekiyle aynı sürükleme tutamacını kazandı.',
       },
     ],
@@ -1797,7 +1797,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'The currency lens, everywhere: budgets, goals, the overview, trends, debts, events, envelopes, recurring costs and every Home block now render in your display currency (marked ≈) — budget and goal progress still computes in the ledger currency, so a bar never moves because an exchange rate did. Switch or clear the lens right from the balance band’s fold-out. And a freshly connected bank account that isn’t visible in any space yet now offers a one-tap attach to your active space.',
-        nl: 'De valutalens, overal: budgetten, doelen, het overzicht, trends, schulden, gebeurtenissen, enveloppen, vaste lasten en elk Home-blok tonen nu je weergavevaluta (gemarkeerd met ≈) — budget- en doelvoortgang rekent nog steeds in de grootboekvaluta, dus een balk beweegt nooit omdat een wisselkoers bewoog. Wissel of wis de lens direct vanuit de uitklap van de saldobalk. En een net verbonden bankrekening die nog in geen enkele space zichtbaar is, biedt nu één tik om aan je actieve space te koppelen.',
+        nl: 'De valutalens, overal: budgetten, doelen, het overzicht, trends, schulden, gebeurtenissen, enveloppen, vaste lasten en elk Start-blok tonen nu je weergavevaluta (gemarkeerd met ≈) — budget- en doelvoortgang rekent nog steeds in de grootboekvaluta, dus een balk beweegt nooit omdat een wisselkoers bewoog. Wissel of wis de lens direct vanuit de uitklap van de saldobalk. En een net verbonden bankrekening die nog in geen enkele space zichtbaar is, biedt nu één tik om aan je actieve space te koppelen.',
         tr: 'Para birimi merceği her yerde: bütçeler, hedefler, genel bakış, eğilimler, borçlar, etkinlikler, zarflar, düzenli giderler ve her Ana sayfa bloğu artık görüntüleme para biriminde gösteriliyor (≈ ile işaretli) — bütçe ve hedef ilerlemesi hâlâ defter para biriminde hesaplanır, yani bir çubuk kur oynadı diye asla oynamaz. Merceği bakiye bandının açılır kısmından değiştir veya temizle. Ayrıca henüz hiçbir alanda görünmeyen yeni bağlanmış bir banka hesabı, aktif alanına tek dokunuşla eklenmeyi öneriyor.',
       },
       {
@@ -1868,7 +1868,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Sharper day-to-day flows: manual accounts finally keep a live balance as you add and edit transactions, budgets show a per-period bar chart with days-until-reset and category rows that filter the payments, the category editor blocks a save when a category no longer fits the chosen type, counterparty and type open their own pickers on the transaction detail, destructive deletes all share one careful confirm sheet with a short cooldown, Home and detail sections reorder by drag, and the demo comes with six months of history plus a review backlog to try bulk-apply on.',
-        nl: 'Scherpere dagelijkse flows: handmatige rekeningen houden eindelijk een live saldo bij terwijl je transacties toevoegt en bewerkt, budgetten tonen een staafgrafiek per periode met dagen-tot-reset en categorierijen die de betalingen filteren, de categoriebewerker blokkeert opslaan wanneer een categorie niet meer bij het gekozen type past, tegenpartij en type openen hun eigen kiezers op de transactiedetails, alle verwijderacties delen één zorgvuldig bevestigingspaneel met korte aftelling, Home- en detailsecties herschik je door te slepen, en de demo komt met zes maanden geschiedenis plus een beoordelingsachterstand om bulk-toepassen op te proberen.',
+        nl: 'Scherpere dagelijkse flows: handmatige rekeningen houden eindelijk een live saldo bij terwijl je transacties toevoegt en bewerkt, budgetten tonen een staafgrafiek per periode met dagen-tot-reset en categorierijen die de betalingen filteren, de categoriebewerker blokkeert opslaan wanneer een categorie niet meer bij het gekozen type past, tegenpartij en type openen hun eigen kiezers op de transactiedetails, alle verwijderacties delen één zorgvuldig bevestigingspaneel met korte aftelling, Start- en detailsecties herschik je door te slepen, en de demo komt met zes maanden geschiedenis plus een beoordelingsachterstand om bulk-toepassen op te proberen.',
         tr: 'Daha keskin günlük akışlar: manuel hesaplar işlem ekleyip düzenledikçe nihayet canlı bakiye tutuyor, bütçeler dönem başına çubuk grafik, sıfırlanmaya kalan gün ve ödemeleri filtreleyen kategori satırları gösteriyor, kategori düzenleyici seçilen türe uymayan bir kategoriyle kaydetmeyi engelliyor, karşı taraf ve tür işlem detayında kendi seçicilerini açıyor, tüm silme işlemleri kısa geri sayımlı tek bir özenli onay sayfasını paylaşıyor, Ana ekran ve detay bölümleri sürükleyerek sıralanıyor ve demo, toplu uygulamayı denemek için altı aylık geçmiş ve bekleyen incelemelerle geliyor.',
       },
       {
@@ -2008,7 +2008,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Native sign-in loses its last popup: login and logout return through verified https links on the new builds. Also: budget category picking got search and folded groups, progress bars animate again when you switch periods, the budget back-arrow stops at your first cycle, and every Home block has a "See all".',
-        nl: 'Native inloggen verliest zijn laatste popup: in- en uitloggen keren terug via geverifieerde https-links op de nieuwe builds. Verder: budgetcategorieën kiezen kreeg zoeken en ingeklapte groepen, voortgangsbalken animeren weer bij periodewissels, de terugpijl van budgetten stopt bij je eerste cyclus, en elk Home-blok heeft een "Bekijk alles".',
+        nl: 'Native inloggen verliest zijn laatste popup: in- en uitloggen keren terug via geverifieerde https-links op de nieuwe builds. Verder: budgetcategorieën kiezen kreeg zoeken en ingeklapte groepen, voortgangsbalken animeren weer bij periodewissels, de terugpijl van budgetten stopt bij je eerste cyclus, en elk Start-blok heeft een "Bekijk alles".',
         tr: 'Yerel giriş son penceresini de kaybetti: yeni sürümlerde giriş ve çıkış doğrulanmış https bağlantılarıyla dönüyor. Ayrıca: bütçe kategorisi seçimine arama ve katlanmış gruplar geldi, ilerleme çubukları dönem değişiminde yeniden animasyonlu, bütçenin geri oku ilk döngünde duruyor ve her Ana sayfa bloğunda "Tümünü gör" var.',
       },
       {
@@ -2302,7 +2302,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Splits moved into the space settings where the rest of your tools live, and Home gained a Splits block showing your current split and who owes whom. Recurring and Portfolio now share the same big left-aligned header as Home.',
-        nl: 'Splits verhuisde naar de space-instellingen bij je andere tools, en Home kreeg een Splits-blok met je huidige split en wie wie wat schuldig is. Terugkerend en Portfolio hebben nu dezelfde grote kop als Home.',
+        nl: 'Splits verhuisde naar de space-instellingen bij je andere tools, en Start kreeg een Splits-blok met je huidige split en wie wie wat schuldig is. Terugkerend en Portfolio hebben nu dezelfde grote kop als Start.',
         tr: 'Bölüşmeler diğer araçlarının yanına, alan ayarlarına taşındı; Ana sayfaya mevcut bölüşmeni ve kimin kime borçlu olduğunu gösteren bir Bölüşmeler bloğu eklendi. Yinelenen ve Portföy artık Ana sayfayla aynı büyük başlığı kullanıyor.',
       },
     ],
@@ -2389,7 +2389,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'The apps take real receipt photos with the camera, tell you right on Home when a newer version is in the store, and theme & language can follow your device.',
-        nl: 'De apps maken nu echte bonnetjesfoto\'s met de camera, melden op Home wanneer er een nieuwere versie in de store staat, en thema & taal kunnen je toestel volgen.',
+        nl: 'De apps maken nu echte bonnetjesfoto\'s met de camera, melden op Start wanneer er een nieuwere versie in de store staat, en thema & taal kunnen je toestel volgen.',
         tr: 'Uygulamalar artık kamerayla gerçek fiş fotoğrafı çekiyor, mağazada yeni sürüm olduğunda Ana sayfada söylüyor ve tema ile dil cihazını takip edebiliyor.',
       },
       {
@@ -2436,12 +2436,12 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         en: 'Trends: monthly bars per category, income vs expenses, and your net worth over time — under Settings → Trends, with an optional Home block.',
-        nl: 'Trends: maandbalken per categorie, inkomsten vs uitgaven en je vermogen door de tijd — onder Instellingen → Trends, met een optioneel Home-blok.',
+        nl: 'Trends: maandbalken per categorie, inkomsten vs uitgaven en je vermogen door de tijd — onder Instellingen → Trends, met een optioneel Start-blok.',
         tr: 'Eğilimler: kategori başına aylık çubuklar, gelir-gider karşılaştırması ve zaman içinde net varlığın — Ayarlar → Eğilimler altında, isteğe bağlı Ana ekran bloğuyla.',
       },
       {
         en: '"Safe to spend": Home can now tell you what is really free until payday — liquid balance minus upcoming fixed costs and allocation promises, with a transparent breakdown.',
-        nl: '"Vrij te besteden": Home vertelt nu wat er echt vrij is tot je betaaldag — saldo minus komende vaste lasten en allocatiebeloften, met een transparante uitsplitsing.',
+        nl: '"Vrij te besteden": Start vertelt nu wat er echt vrij is tot je betaaldag — saldo minus komende vaste lasten en allocatiebeloften, met een transparante uitsplitsing.',
         tr: '"Harcanabilir": Ana ekran maaş gününe kadar gerçekte neyin serbest olduğunu söylüyor — bakiye eksi yaklaşan sabit giderler ve tahsisler, şeffaf dökümüyle.',
       },
       {
@@ -2493,7 +2493,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         en: 'Portfolio has its own tab, and the Home blocks follow a new order — long-press-free reordering stays in Customize Home.',
-        nl: 'Portefeuille heeft een eigen tab en de blokken op Home volgen een nieuwe volgorde — herschikken kan nog steeds via Home aanpassen.',
+        nl: 'Portefeuille heeft een eigen tab en de blokken op Start volgen een nieuwe volgorde — herschikken kan nog steeds via Start aanpassen.',
         tr: 'Portföy artık kendi sekmesinde ve Ana ekran blokları yeni bir sırada — yeniden sıralama Ana ekranı özelleştir bölümünde.',
       },
       {
