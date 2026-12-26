@@ -96,7 +96,8 @@ a Jumbo deposit) carries the same mark on the line.
 
 MediaMarkt lists an order from the moment it is made, so its receipts carry
 `order_state` (contract.md). Every other shop hands over purchases and leaves
-it out.
+it out; the mock stores carry one pending and one cancelled order in every
+four weeks.
 
 | MediaMarkt's word | `order_state` | Seen |
 | --- | --- | --- |

@@ -54,13 +54,15 @@ internal static class MockReceiptFixture
             var total = MoneyReader.Require(row, MoneyUnit.Minor, MoneyFormat.Machine, currency, "receipt.total", "total_minor");
             IReadOnlyList<ReceiptItem> items = withItems ? Items(row, currency) : [];
             var sequence = Sequence(externalId, first, providerId);
+            var state = OrderState(row, externalId);
 
             foreach (var purchasedAt in Repeats(first, now))
             {
                 var day = DateOnly.FromDateTime(purchasedAt.DateTime);
                 if (day < oldest) continue;
 
-                receipts.Add(ReceiptFactory.Build(sessionId, IdOn(day, sequence), merchant, purchasedAt, total, payment, items));
+                var receipt = ReceiptFactory.Build(sessionId, IdOn(day, sequence), merchant, purchasedAt, total, payment, items);
+                receipts.Add(state is null ? receipt : ReceiptFactory.InState(receipt, state));
             }
         }
 
@@ -124,6 +126,15 @@ internal static class MockReceiptFixture
         }
 
         return items;
+    }
+
+    // a state outside the vocabulary is a broken fixture, as a nameless line is
+    private static string? OrderState(JsonElement row, string externalId)
+    {
+        var state = JsonAccess.StrOf(row, "order_state");
+        return state is null || ReceiptOrderStates.All.Contains(state, StringComparer.Ordinal)
+            ? state
+            : throw ConnectorException.ProviderChanged($"mock: fixture receipt '{externalId}' is in an unknown state");
     }
 
     // a unit outside the vocabulary is a broken fixture, as a nameless line is
