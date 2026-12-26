@@ -28,6 +28,8 @@ export interface StorageBackend {
   spaceIdsOf(entity: SpaceScopedEntity): Promise<string[]>;
   /** every id of an entity, none of its rows */
   idsOf(entity: EntityName): Promise<string[]>;
+  /** the ids a space holds of an entity, none of its rows: a space's pictures are never loaded to learn which there are */
+  idsBySpace(entity: SpaceScopedEntity, spaceId: string): Promise<string[]>;
   /** raw row write: only Repo/applyOp's LWW merge calls it; loosely typed because merged rows are built field-by-field */
   put(entity: EntityName, row: Record<string, unknown> & { id: string }): Promise<void>;
   /** many-row get/put: a pulled page goes through these, since on a phone every call is a trip into native code (#594) */
@@ -137,6 +139,10 @@ export class DexieBackend implements StorageBackend {
 
   idsOf(entity: EntityName) {
     return (this.db.tableFor(entity) as unknown as Table<unknown, string>).toCollection().primaryKeys();
+  }
+
+  idsBySpace(entity: SpaceScopedEntity, spaceId: string) {
+    return (this.db.tableFor(entity) as unknown as Table<unknown, string>).where('spaceId').equals(spaceId).primaryKeys();
   }
 
   async put(entity: EntityName, row: Record<string, unknown> & { id: string }) {

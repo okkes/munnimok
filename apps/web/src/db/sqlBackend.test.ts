@@ -69,6 +69,8 @@ describe('SqlStorageBackend parity with DexieBackend', () => {
       expect(a2?.deleted, name).toBe(1);
       expect((await store.bySpace('account', SPACE)).length, name).toBe(2);
       expect(await store.countBySpace('account', SPACE), name).toBe(2);
+      expect((await store.idsBySpace('account', SPACE)).sort(), name).toEqual(['a1', 'a2']);
+      expect(await store.idsBySpace('account', 'another-space'), name).toEqual([]);
       const outbox = await store.outboxBySpace(SPACE);
       expect(outbox.length, name).toBe(4);
       expect([...outbox].sort((x, y) => x.hlc.localeCompare(y.hlc)), name).toEqual(outbox);

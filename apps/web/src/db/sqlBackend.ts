@@ -361,6 +361,7 @@ export class SqlStorageBackend implements StorageBackend {
     countBySpace: (entity, spaceId) => this.countBySpace(entity, spaceId),
     spaceIdsOf: (entity) => this.spaceIdsOf(entity),
     idsOf: (entity) => this.idsOf(entity),
+    idsBySpace: (entity, spaceId) => this.idsBySpace(entity, spaceId),
     put: (entity, row) => this.putNow(entity, row),
     getMany: (entity, ids) => this.getMany(entity, ids),
     putMany: (entity, rows) => this.putManyNow(entity, rows),
@@ -428,11 +429,15 @@ export class SqlStorageBackend implements StorageBackend {
 
   // one column of a table, paged like every read: a hundred thousand ids are more than one message from native code. A
   // row written while this runs takes a new place at the end, and would be listed twice
-  private async column(table: string, name: string): Promise<string[]> {
+  private async column(table: string, name: string, spaceId?: string): Promise<string[]> {
     const out = new Set<string>();
+    const ofSpace = spaceId === undefined ? '' : ' AND spaceId = ?';
     let after = 0;
     for (;;) {
-      const page = await this.sql.query(`SELECT rowid AS place, ${name} AS value FROM ${table} WHERE rowid > ? ORDER BY rowid LIMIT ${ID_PAGE}`, [after]);
+      const page = await this.sql.query(
+        `SELECT rowid AS place, ${name} AS value FROM ${table} WHERE rowid > ?${ofSpace} ORDER BY rowid LIMIT ${ID_PAGE}`,
+        spaceId === undefined ? [after] : [after, spaceId],
+      );
       for (const row of page) out.add(row.value as string);
       if (page.length < ID_PAGE) return [...out];
       after = Number(page.at(-1)?.place);
@@ -442,6 +447,10 @@ export class SqlStorageBackend implements StorageBackend {
   /** the ids a table holds and nothing of its rows: a copy is checked against them */
   idsOf(entity: EntityName): Promise<string[]> {
     return this.column(entityTable(entity), 'id');
+  }
+
+  idsBySpace(entity: Exclude<EntityName, 'space'>, spaceId: string): Promise<string[]> {
+    return this.column(entityTable(entity), 'id', spaceId);
   }
 
   outboxIds(): Promise<string[]> {
