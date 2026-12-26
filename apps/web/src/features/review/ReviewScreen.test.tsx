@@ -505,6 +505,10 @@ describe('ReviewScreen (demo identity)', () => {
     cleanup();
     renderApp('/review');
     await waitFor(() => expect(screen.getByTestId('review-receipt-row').textContent).toMatch(/MediaMarkt · €20[.,]06 · Pending/), { timeout: 5000 });
+    // the line wraps before the state and cuts no fact: a phone in Dutch showed half the word
+    const whole = [...screen.getByTestId('review-receipt-row').querySelectorAll('.whitespace-nowrap')].map((el) => el.textContent ?? '');
+    expect(whole.some((fact) => fact.startsWith('Pending'))).toBe(true);
+    expect(screen.getByTestId('review-receipt-row').querySelector('.truncate')).toBeNull();
 
     await seedRepo.upsert('receipt', feed, ORDER, { orderState: 'cancelled' });
     seed.close();

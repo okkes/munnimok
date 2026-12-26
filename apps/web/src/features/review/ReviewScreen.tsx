@@ -535,7 +535,14 @@ function ReviewReceiptRow({
       className={`m-tap flex w-full items-center gap-2.5 border-none bg-transparent py-2.5 ${edge} text-left text-[14px] text-ink`}
     >
       <Icon name="receipt-text-outline" size={18} color={row.asks ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
-      <span className={`min-w-0 flex-1 truncate ${receipt || row.asks ? '' : 'text-ink-4'}`}>{row.face}</span>
+      {/* the line wraps between its facts and cuts none: an order's state at its end is what says it is no purchase yet */}
+      <span className={`min-w-0 flex-1 leading-snug break-words ${receipt || row.asks ? '' : 'text-ink-4'}`}>
+        {row.facts.map((fact, i) => (
+          <span key={fact} className={i ? 'whitespace-nowrap' : undefined}>
+            {i < row.facts.length - 1 ? `${fact} · ` : fact}
+          </span>
+        ))}
+      </span>
       <span className="text-[11px] text-ink-4">{label ?? t('receipt.title')}</span>
       <Icon name="pencil-outline" size={13} color="var(--m-ink-4)" />
     </button>
@@ -554,34 +561,34 @@ function receiptRowFor(
   money: { currency: string; convert: ConvertOnDay },
   lang: ReturnType<typeof useLang>['lang'],
   t: ReturnType<typeof useLang>['t'],
-): { face: string; receipt?: ReceiptRow; asks: boolean } {
+): { facts: string[]; receipt?: ReceiptRow; asks: boolean } {
   const { attached, proposal, stage, auto } = state;
   const name = (r: ReceiptRow) => {
     const who = receiptName(r, t('receipt.sourcePhoto'));
     const shownIn = currencyOf(r);
     const figure = shownIn ? receiptFigureText(knownTotal(r), r.totalSure, shownIn, lang, t) : '';
-    return [who, figure, receiptStateText(r.orderState, t)].filter(Boolean).join(' · ');
+    return [who, figure, receiptStateText(r.orderState, t)].filter(Boolean);
   };
   // #806: several receipts are named by their count and sum; a tap opens the sheet that lists them
   const many = (rows: readonly ReceiptRow[]) => {
     const count = t('receipt.markedN', { n: rows.length });
     const sum = markedSum(rows, money.currency, money.convert);
-    if (sum !== null) return `${count} · ${fmtCents(sum, money.currency, lang)}`;
-    return t(markedGap(rows, money.currency, money.convert) === 'rate' ? 'receipt.markedNoRate' : 'receipt.markedUnknown', { count });
+    if (sum !== null) return [count, fmtCents(sum, money.currency, lang)];
+    return [t(markedGap(rows, money.currency, money.convert) === 'rate' ? 'receipt.markedNoRate' : 'receipt.markedUnknown', { count })];
   };
-  const none = { face: t('review.receiptNone'), asks: false };
+  const none = { facts: [t('review.receiptNone')], asks: false };
   if (stage.kind === 'picked') {
     const [only] = stage.receipts;
-    return stage.receipts.length > 1 ? { face: many(stage.receipts), asks: true } : { face: name(only), receipt: only, asks: true };
+    return stage.receipts.length > 1 ? { facts: many(stage.receipts), asks: true } : { facts: name(only), receipt: only, asks: true };
   }
   if (stage.kind === 'none') return none;
-  if (attached.length > 1) return { face: many(attached), asks: false };
-  if (attached.length === 1) return { face: name(attached[0]), receipt: attached[0], asks: false };
+  if (attached.length > 1) return { facts: many(attached), asks: false };
+  if (attached.length === 1) return { facts: name(attached[0]), receipt: attached[0], asks: false };
   if (proposal) {
     const asked = linkAsEntry(proposal).data;
-    return { face: `${name(asked)} · ${t('receipts.proposedBadge')}`, receipt: asked, asks: true };
+    return { facts: [...name(asked), t('receipts.proposedBadge')], receipt: asked, asks: true };
   }
-  return auto ? { face: `${name(auto)} · ${t('review.receiptAuto')}`, receipt: auto, asks: true } : none;
+  return auto ? { facts: [...name(auto), t('review.receiptAuto')], receipt: auto, asks: true } : none;
 }
 
 /** % entries rescale to the sibling's amount; exact euros travel only when the sum still fits */
