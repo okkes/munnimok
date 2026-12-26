@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AreaLine } from './AreaLine';
+import { wordsClear } from './frame';
 import { SCRUB_HOLD_MS } from './scrub';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
@@ -204,5 +205,111 @@ describe('AreaLine (user 2026-10-08: the filled balance line)', () => {
     const words = [...screen.getByTestId('thin').querySelectorAll('text')].map((node) => node.textContent);
     expect(words).toContain('2026-06-01 closing balance');
     expect(words.filter((word) => word?.endsWith('closing balance')).length).toBeLessThan(days.length);
+  });
+});
+
+describe('#822: the balance chart draws at its box’s width', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const all = [...points, ...projection.slice(1)];
+  const days = Array.from({ length: 10 }, (_, i) => `2026-06-${String(i + 1).padStart(2, '0')}`);
+
+  function renderAt(width: number, onScrub = vi.fn()) {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const view = render(
+      <AreaLine
+        testId="wide"
+        points={points}
+        projection={projection}
+        markers={[{ date: '2026-06-04', text: 'Demo Corp' }]}
+        labels={days.map((date) => ({ date, text: `Day ${date.slice(8)}` }))}
+        todayLabel="Today"
+        projectedLabel="expected"
+        formatValue={(cents) => `€${cents / 100}`}
+        formatDate={(date) => date}
+        onScrub={onScrub}
+      />,
+    );
+    const svg = screen.getByTestId('wide');
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, width, top: 0, height: 200, right: width, bottom: 200, x: 0, y: 0, toJSON: () => ({}) });
+    return { svg, onScrub, unmount: view.unmount };
+  }
+
+  const sizes = (svg: Element) => ({
+    fonts: [...new Set([...svg.querySelectorAll('[font-size]')].map((el) => el.getAttribute('font-size')))].sort((a, b) => String(a).localeCompare(String(b))),
+    strokes: [...new Set([...svg.querySelectorAll('[stroke-width]')].map((el) => el.getAttribute('stroke-width')))].sort((a, b) => String(a).localeCompare(String(b))),
+    dots: [...new Set([...svg.querySelectorAll('circle')].map((el) => el.getAttribute('r')))].sort((a, b) => String(a).localeCompare(String(b))),
+  });
+
+  const axisWords = (svg: Element) =>
+    [...svg.querySelectorAll('text')]
+      .filter((el) => el.textContent?.startsWith('Day '))
+      .map((el) => ({ at: Number(el.getAttribute('x')), text: el.textContent ?? '', anchor: (el.getAttribute('text-anchor') ?? 'middle') as 'start' | 'middle' | 'end' }));
+
+  it('at a phone width and a desktop width the words, the lines and the dots keep their sizes; the wide one is a little taller, not three times', () => {
+    const narrow = renderAt(300);
+    const phone = sizes(narrow.svg);
+    const phoneHeight = Number(narrow.svg.getAttribute('height'));
+    expect(narrow.svg.getAttribute('viewBox')).toBe(`0 0 300 ${phoneHeight}`);
+    narrow.unmount();
+    const wide = renderAt(1100);
+    expect(wide.svg.getAttribute('viewBox')).toMatch(/^0 0 1100 /);
+    expect(sizes(wide.svg)).toEqual(phone);
+    const desktopHeight = Number(wide.svg.getAttribute('height'));
+    expect(desktopHeight).toBeGreaterThan(phoneHeight);
+    expect(desktopHeight).toBeLessThan(phoneHeight * 2);
+  });
+
+  it('a wide chart names at least as many days on its axis as a narrow one, and none touch at either width', () => {
+    const narrow = renderAt(240);
+    const few = axisWords(narrow.svg);
+    expect(wordsClear(few, 8.5)).toBe(true);
+    expect(few.length).toBeLessThan(days.length);
+    expect(few[0].text).toBe('Day 01');
+    narrow.unmount();
+    const wide = renderAt(1100);
+    const many = axisWords(wide.svg);
+    expect(wordsClear(many, 8.5)).toBe(true);
+    expect(many.length).toBeGreaterThanOrEqual(few.length);
+    expect(many).toHaveLength(days.length);
+  });
+
+  it('the pointer lands on the same day at both widths, and right after the box is resized', () => {
+    for (const width of [300, 1100]) {
+      const { svg, onScrub, unmount } = renderAt(width);
+      // the fifth of the ten days stands four ninths across
+      fireEvent.pointerDown(svg, { pointerId: 1, clientX: (4 / 9) * width });
+      expect(onScrub).toHaveBeenLastCalledWith({ ...all[4], projected: false });
+      fireEvent.pointerMove(svg, { pointerId: 1, clientX: width });
+      expect(onScrub).toHaveBeenLastCalledWith({ ...all[6], projected: true });
+      unmount();
+    }
+    let resize: (width: number) => void = () => undefined;
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(cb: (entries: { contentRect: { width: number } }[]) => void) {
+          resize = (width) => act(() => cb([{ contentRect: { width } }]));
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const { svg, onScrub } = renderAt(300);
+    resize(900);
+    expect(svg.getAttribute('viewBox')).toMatch(/^0 0 900 /);
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 900, top: 0, height: 200, right: 900, bottom: 200, x: 0, y: 0, toJSON: () => ({}) });
+    fireEvent.pointerDown(svg, { pointerId: 1, clientX: 400 });
+    expect(onScrub).toHaveBeenLastCalledWith({ ...all[4], projected: false });
+  });
+
+  it('without an observer and with nothing laid out it still draws, in the phone frame', () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    const { svg } = renderAt(0);
+    expect(svg.getAttribute('viewBox')).toBe('0 0 320 176');
+    expect(screen.getByTestId('wide-line')).toBeTruthy();
   });
 });
