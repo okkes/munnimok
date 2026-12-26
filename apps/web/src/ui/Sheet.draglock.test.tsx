@@ -262,6 +262,92 @@ describe('#821: a sheet under another steps back opaque and dimmed, and only the
     expect(isCovered('open-third')).toEqual(ON_TOP);
   });
 
+  const tab = (shiftKey = false) => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Tab', shiftKey });
+
+  it('the first Tab lands on the sheet’s first control, also from the control behind it that opened it; its backdrop is named and no stop', () => {
+    render(
+      <LangProvider>
+        <button data-testid="behind">open</button>
+        <Sheet open onOpenChange={() => undefined} title="t" titleAction={<button data-testid="one">1</button>} footer={<button data-testid="three">3</button>}>
+          <button disabled>off</button>
+          <input data-testid="two" defaultValue="12" />
+        </Sheet>
+      </LangProvider>,
+    );
+    const backdrop = document.querySelector<HTMLElement>('.react-modal-sheet-backdrop')!;
+    expect(backdrop.tabIndex).toBe(-1);
+    expect(backdrop.getAttribute('aria-label')).toBe('Close');
+    tab();
+    expect(document.activeElement).toBe(screen.getByTestId('one'));
+    act(() => screen.getByTestId('behind').focus());
+    tab();
+    expect(document.activeElement).toBe(screen.getByTestId('one'));
+    act(() => screen.getByTestId('behind').focus());
+    tab(true);
+    expect(document.activeElement).toBe(screen.getByTestId('three'));
+  });
+
+  it('Tab goes round in the sheet: from the last control to the first, back from the first to the last; between them the browser moves it', () => {
+    render(
+      <LangProvider>
+        <button data-testid="behind">open</button>
+        <Sheet open onOpenChange={() => undefined} title="t" footer={<button data-testid="three">3</button>}>
+          <button data-testid="one">1</button>
+          <input data-testid="two" />
+        </Sheet>
+      </LangProvider>,
+    );
+    act(() => screen.getByTestId('three').focus());
+    // false: the key was taken, the browser does not move the focus on by itself
+    expect(tab()).toBe(false);
+    expect(document.activeElement).toBe(screen.getByTestId('one'));
+    expect(tab(true)).toBe(false);
+    expect(document.activeElement).toBe(screen.getByTestId('three'));
+    act(() => screen.getByTestId('two').focus());
+    expect(tab()).toBe(true);
+    // Safari passes over the button and lands behind the sheet: the sheet takes the step it skipped
+    act(() => screen.getByTestId('behind').focus());
+    expect(document.activeElement).toBe(screen.getByTestId('three'));
+  });
+
+  it('with a sheet over a sheet Tab stays in the top one, and is the lower one’s again right after it closes', () => {
+    renderStack();
+    act(() => screen.getByTestId('open-second').focus());
+    fireEvent.click(screen.getByTestId('open-second'));
+    tab();
+    const top = bodyOf('open-third');
+    expect(top.contains(document.activeElement)).toBe(true);
+    tab(true);
+    expect(top.contains(document.activeElement)).toBe(true);
+    fireEvent.click(screen.getByTestId('close-second'));
+    act(() => (document.activeElement as HTMLElement).blur());
+    tab();
+    expect(bodyOf('open-second').contains(document.activeElement)).toBe(true);
+  });
+
+  it('something shown over the sheet keeps its own Tab, and so does the page once the sheet is closed', () => {
+    const ui = (open: boolean) => (
+      <LangProvider>
+        <button data-testid="behind">open</button>
+        {/* far up: the sheets of the tests before this one still hold their places for a moment */}
+        <div style={{ position: 'fixed', zIndex: 1000 }}>
+          <button data-testid="above">picture</button>
+        </div>
+        <Sheet open={open} onOpenChange={() => undefined} title="t">
+          <button data-testid="one">1</button>
+        </Sheet>
+      </LangProvider>
+    );
+    const view = render(ui(true));
+    act(() => screen.getByTestId('above').focus());
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(screen.getByTestId('above'));
+    view.rerender(ui(false));
+    act(() => screen.getByTestId('behind').focus());
+    expect(tab()).toBe(true);
+    expect(document.activeElement).toBe(screen.getByTestId('behind'));
+  });
+
   it('a covered sheet takes no focus, no tap and no key: Escape closes the top one alone', async () => {
     const onFirstChange = vi.fn();
     renderStack(onFirstChange);

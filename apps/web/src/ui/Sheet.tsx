@@ -9,6 +9,7 @@ import { isMinaSheetGuarded } from '@/features/mina/lock';
 import { useLgViewport as usePanelMode } from '@/lib/viewport';
 import { isIOS, isNativeApp } from '@/lib/platform';
 import { Button } from './Button';
+import { holdTab } from './sheetFocus';
 import { sheetHistory } from './sheetHistory';
 
 /** `full` is the whole screen bar the status bar (the streamed login needs every pixel); on desktop the dialog's ceiling */
@@ -253,6 +254,7 @@ function Veil({ id }: Readonly<{ id: number }>) {
 // before it: at one shared height it opened behind the parent. Ranked by the stack that outlives the exit, so a closing
 // sheet slides out over its parent
 const SHEET_Z = 50;
+const sheetZ = (rank: number): number => SHEET_Z + Math.max(0, rank);
 
 function useSheetStack(open: boolean): { id: number; isLocked: boolean; depth: number; zIndex: number } {
   const idRef = useRef(-1);
@@ -271,7 +273,7 @@ function useSheetStack(open: boolean): { id: number; isLocked: boolean; depth: n
     id: idRef.current,
     isLocked: open && top !== idRef.current,
     depth: Math.max(0, visualIndex),
-    zIndex: SHEET_Z + Math.max(0, rank),
+    zIndex: sheetZ(rank),
   };
 }
 
@@ -615,6 +617,15 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
     sheetClosers.set(id, () => onOpenChange(false));
     return () => void sheetClosers.delete(id);
   }, [open, id, onOpenChange]);
+  // the page under a sheet is still in the browser's Tab order: the keyboard goes round in the top sheet instead.
+  // The tutorial's own buttons stand outside every sheet, so while it runs the order is left alone
+  useEffect(() => {
+    if (!open) return;
+    return holdTab(() => {
+      const panel = visualStack.at(-1) === id && !isMinaSheetGuarded() ? coveredEls.get(id) : undefined;
+      return panel ? { panel, zIndex: sheetZ(sheetStack.indexOf(id)) } : null;
+    });
+  }, [open, id]);
   // stacked sheets step down in height (28px per level, floor 280) so the parent's receded edge stays visible
   const fixedHeight = requested === undefined ? undefined : Math.max(280, requested - depth * 28);
   const panel = usePanelMode();
@@ -784,6 +795,9 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
     >
       <ModalSheet.Backdrop
         className="bg-black/40"
+        // the library makes it a button: named for a screen reader, no stop for Tab
+        aria-label={t('action.close')}
+        tabIndex={-1}
         onTap={() => {
           if (!isLocked) requestDismiss();
         }}
