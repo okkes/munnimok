@@ -4,7 +4,7 @@ import { useLang } from '@/i18n';
 import { Avatar } from '@/features/profile/ProfileScreen';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
-import { Sheet } from '@/ui/Sheet';
+import { Sheet, useHistoryEntry } from '@/ui/Sheet';
 
 export interface FriendProfile {
   userId: string;
@@ -32,6 +32,11 @@ export function FriendProfileSheet({
 
   // presets ("icon|#color") have nothing to zoom — only real pictures do
   const hasPicture = friend?.picture?.startsWith('data:') === true;
+  // back closes the picture first, the profile sheet under it with the next back
+  useHistoryEntry(viewerOpen && hasPicture, () => {
+    setViewerOpen(false);
+    return true;
+  });
   const copyId = () => {
     if (!friend) return;
     void navigator.clipboard?.writeText(friend.userId);
