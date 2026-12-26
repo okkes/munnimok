@@ -7,6 +7,7 @@ import { DexieBackend } from './backend';
 import { HlcClock } from '@/sync/hlc';
 import { DEMO_SPACE_ID, seedDemoIfNeeded } from './seed';
 import { seedRichDemo } from './demo-rich';
+import { budgetOptsFor, budgetPeriodAt } from '@/domain/budgets';
 import { eventsOfSpace } from '@/application/eventStore';
 
 /** seedRichDemo is gated off in the unit-test runner, so this suite drives it explicitly */
@@ -79,6 +80,13 @@ describe('rich demo seed', () => {
     expect(live(await db.lots.toArray()).some((l) => l.kind === 'dividend')).toBe(true);
     expect((await db.recurrings.get('demo_rec_disney'))!.active).toBe(0);
     db.close();
+  });
+
+  it('the weekly budget starts with a whole week, so its bars stand a week apart whatever day the demo is opened', async () => {
+    const coffee = live(await db.budgets.toArray()).find((budget) => budget.every === 'week')!;
+    const opts = budgetOptsFor(await db.spaces.get(DEMO_SPACE_ID));
+    const starts = [0, 1, 2].map((i) => Date.parse(budgetPeriodAt(coffee, i, opts).start));
+    expect(starts.slice(1).map((start, i) => (start - starts[i]) / 86_400_000)).toEqual([7, 7]);
   });
 
   it('#352 (user): two accounts move money between them — the legs pair up on the same day', async () => {

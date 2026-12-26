@@ -90,6 +90,11 @@ describe('Bars (user 2026-10-08: numbers on top, a pick with a ring)', () => {
     vi.restoreAllMocks();
   });
 
+  it('a short first period and the running last one are outlined, the whole ones between them filled', () => {
+    render(<Bars testId="ends" values={[5, 10, 8]} hollowFirst hollowLast />);
+    expect([0, 1, 2].map((i) => screen.getByTestId(`ends-bar-${i}`).querySelector('rect')?.getAttribute('fill'))).toEqual(['transparent', 'var(--m-accent)', 'transparent']);
+  });
+
   it('without value labels the chart keeps its old shape', () => {
     render(<Bars testId="plain" values={[5, 10]} />);
     expect(screen.getByTestId('plain').querySelectorAll('text')).toHaveLength(0);

@@ -128,6 +128,7 @@ export function Bars({
   labels,
   ariaLabels,
   color = 'var(--m-accent)',
+  hollowFirst = false,
   hollowLast = false,
   height: phoneHeight = 140,
   average,
@@ -145,6 +146,8 @@ export function Bars({
   labels?: string[];
   ariaLabels?: string[];
   color?: string;
+  /** the first period was shorter than the others: outlined, like the running one */
+  hollowFirst?: boolean;
   /** the running (incomplete) period renders outlined */
   hollowLast?: boolean;
   height?: number;
@@ -212,7 +215,7 @@ export function Bars({
                 zeroY={zeroY}
                 h={h}
                 down={negativeValues ? barHeight(negativeValues[i], downScale) : undefined}
-                hollow={hollowLast && i === n - 1}
+                hollow={(hollowLast && i === n - 1) || (hollowFirst && i === 0)}
                 mark={empty}
                 selected={selectedIndex === i}
                 color={color}
