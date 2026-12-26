@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { takeAfterLogin } from '@/app/afterLogin';
 import { DexieBackend } from '@/db/backend';
@@ -9,6 +9,7 @@ import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { fromAnotherDevice, holdReads } from '@/test/lateData';
 import { saveEvent } from '@/application/eventStore';
 import type { EventFields } from '@/application/eventStore';
 import type { EventSplitRow } from '@/db/types';
@@ -1257,3 +1258,22 @@ describe('Splits: entering an expense', () => {
     await waitFor(() => expect(counts()).toBe('100.00'));
   }, 15_000);
 });
+
+  it('a new split opened before the space is read takes the space’s currency when it comes, and keeps the name typed meanwhile', async () => {
+    const app = renderAppAsUser('/settings', { api: { 'GET /splits': () => [], 'GET /splits/friend-invites': () => [] } });
+    await screen.findByTestId('screen-settings');
+    await fromAnotherDevice(USER_TEST_DB, async (repo) => void (await repo.upsert('space', 's-user', 's-user', { currency: 'CHF' })));
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/splits' }));
+    fireEvent.click(await screen.findByTestId('splits-add'));
+    type('split-name', 'Weekend Antwerp');
+    await release();
+    const chosen = (code: string) => screen.getByTestId(`splitform-currency-${code}`).getAttribute('aria-pressed');
+    await waitFor(() => expect(chosen('CHF')).toBe('true'));
+    expect((screen.getByTestId('split-name') as HTMLInputElement).value).toBe('Weekend Antwerp');
+
+    fireEvent.click(screen.getByTestId('splitform-currency-USD'));
+    await fromAnotherDevice(USER_TEST_DB, async (repo) => void (await repo.upsert('space', 's-user', 's-user', { currency: 'GBP' })));
+    await act(async () => undefined);
+    expect(chosen('USD')).toBe('true');
+  }, 20_000);

@@ -8,6 +8,7 @@ import { EVENT_PICTURES } from '@/features/events/EventsScreen';
 import { downscaleImage } from '@/lib/image';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { usePictureSource } from '@/ui/PictureSource';
 import { Chip } from '@/ui/primitives';
@@ -38,7 +39,8 @@ export function SplitFormSheet({
   const [picture, setPicture] = useState<string>(EVENT_PICTURES[0]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [currency, setCurrency] = useState(defaultCurrency);
+  // the space's currency may be read after the form opens: it shows until one is picked
+  const [currency, setCurrency] = useFormField(useFormFill(open ? (editing?.id ?? 'new') : null), editing?.currency ?? defaultCurrency);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -53,7 +55,7 @@ export function SplitFormSheet({
     setPicture(editing?.picture ?? EVENT_PICTURES[0]);
     setFrom(editing?.startDate ?? '');
     setTo(editing?.endDate ?? '');
-    setCurrency(editing?.currency ?? defaultCurrency);
+
     setAttempted(false);
     setFailed(false);
     // deliberately only on open: the sheet owns its fields while open
