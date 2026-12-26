@@ -1256,6 +1256,9 @@ describe('AccountsScreen (demo identity)', () => {
     expect([shown('acctedit-original'), shown('acctedit-payment')]).toEqual(['5000,00', '123,45']);
     expect(shown('acctedit-apr')).toBe('7,4');
     expect((screen.getByTestId('acctedit-apr') as HTMLInputElement).placeholder).toBe('0,0');
+    // figures under each other in one sheet are written in one typeface and size
+    const type = (id: string) => [...screen.getByTestId(id).classList].filter((name) => /^(font-|text-\[)/.test(name));
+    for (const id of ['acctedit-balance', 'acctedit-original', 'acctedit-apr', 'acctedit-payment']) expect(type(id), id).toEqual(['font-mono', 'text-[14px]']);
   }, 15_000);
 
   it('a typed amount that reads as no number stops the save: nothing stored is cleared by a slip of the finger', async () => {

@@ -420,7 +420,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                   autoComplete="off"
                   placeholder={t('acct.balanceNow')}
                   wrapClassName="min-w-0 flex-1"
-                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.balance)}`}
+                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.balance)}`}
                 />
               </div>
               {account && adjustDelta !== null && (
