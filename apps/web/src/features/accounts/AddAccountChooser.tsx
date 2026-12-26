@@ -375,7 +375,7 @@ export function AddAccountChooser({
                   placeholder={t(isLiability(newType) ? 'debts.current' : 'acct.initialBalance')}
                   invalid={balanceBad}
                   wrapClassName="min-w-0 flex-1"
-                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(balanceBad)}`}
+                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(balanceBad)}`}
                 />
               </div>
               )}

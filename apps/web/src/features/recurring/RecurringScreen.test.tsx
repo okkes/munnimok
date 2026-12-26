@@ -537,6 +537,12 @@ describe('RecurringScreen (demo identity)', () => {
       expect(checked).toHaveLength(4);
     });
     expect(await db.transactions.filter((t) => !!t.recurringId).count()).toBe(0);
+    // the button counts what is ticked, and one payment reads as one
+    expect(screen.getByTestId('recmatch-apply').textContent).toBe('Link 4 payments');
+    const others = [...screen.getByTestId('recmatch-list').querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].slice(1);
+    for (const pick of others) fireEvent.click(pick);
+    expect(screen.getByTestId('recmatch-apply').textContent).toBe('Link 1 payment');
+    for (const pick of others) fireEvent.click(pick);
     fireEvent.click(screen.getByTestId('recmatch-apply'));
     await waitFor(
       async () => {
@@ -1100,7 +1106,12 @@ describe('RecurringScreen editing (demo identity)', () => {
     fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '10' } });
     fireEvent.click(screen.getByTestId('recform-luxury'));
     fireEvent.click(screen.getByTestId('recform-every-custom'));
-    fireEvent.change(await screen.findByTestId('recform-everyn'), { target: { value: '2' } });
+    // the unit reads with the count typed before it
+    const units = () => [...(screen.getByTestId('recform-every-unit') as HTMLSelectElement).options].map((option) => option.textContent);
+    expect((await screen.findByTestId('recform-everyn') as HTMLInputElement).value).toBe('1');
+    expect(units()).toEqual(['week', 'month', 'year']);
+    fireEvent.change(screen.getByTestId('recform-everyn'), { target: { value: '2' } });
+    expect(units()).toEqual(['weeks', 'months', 'years']);
     fireEvent.blur(screen.getByTestId('recform-everyn'));
     fireEvent.change(screen.getByTestId('recform-every-unit'), { target: { value: 'week' } });
     fireEvent.change(screen.getByTestId('recform-firstdue'), { target: { value: iso(new Date()) } });

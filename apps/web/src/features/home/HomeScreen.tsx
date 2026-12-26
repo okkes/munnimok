@@ -1186,7 +1186,7 @@ export function HomeScreen() {
             <span className="block text-[11px] text-ink-4">
               {debtTotals.monthly.cents > 0
                 ? t('debts.perMonth', { amount: markEstimated(fmt(debtTotals.monthly.cents, currency), debtTotals.monthly.estimated) })
-                : t('debts.count', { n: activeDebts.length })}
+                : t(activeDebts.length === 1 ? 'debts.countOne' : 'debts.count', { n: activeDebts.length })}
             </span>
             <NotCountedNote count={debtTotals.owed.missing.length} testId="home-debts-not-counted" />
           </span>

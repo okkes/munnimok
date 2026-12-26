@@ -178,7 +178,11 @@ describe('Debts (demo identity)', () => {
     fireEvent.change(screen.getByTestId('chooser-acctform-apr'), { target: { value: '12' } });
     fireEvent.change(screen.getByTestId('chooser-acctform-payment'), { target: { value: '120' } });
     fireEvent.click(screen.getByTestId('chooser-acctform-every-custom'));
+    expect([...(screen.getByTestId('chooser-acctform-every-unit') as HTMLSelectElement).options].map((option) => option.textContent)).toEqual(['week', 'month', 'year']);
     fireEvent.change(screen.getByTestId('chooser-acctform-every-unit'), { target: { value: 'week' } });
+    // figures under each other in one form are written in one typeface and size
+    const type = (id: string) => [...screen.getByTestId(id).classList].filter((name) => /^(font-|text-\[)/.test(name));
+    for (const id of ['chooser-acctform-balance', 'chooser-acctform-original', 'chooser-acctform-apr', 'chooser-acctform-payment']) expect(type(id), id).toEqual(['font-mono', 'text-[14px]']);
     fireEvent.change(screen.getByTestId('chooser-acctform-note'), { target: { value: 'DUO, samen met Kim' } });
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
 
@@ -307,6 +311,18 @@ describe('Debts (demo identity)', () => {
     await waitFor(() => expect((screen.getByTestId('chooser-acctform-name') as HTMLInputElement).value).toBe('Bike loan'));
     expect(screen.getByTestId('chooser-currency-JPY').getAttribute('aria-pressed')).toBe('true');
     expect((screen.getByTestId('chooser-acctform-payment') as HTMLInputElement).value).toBe('25000');
+  }, 15_000);
+
+  it('the home block counts a single debt without a monthly payment as one debt', async () => {
+    renderApp('/debts');
+    await screen.findByTestId('screen-debts');
+    await createLoan('Car loan', '5000');
+
+    cleanup();
+    renderApp('/home');
+    const block = await screen.findByTestId('home-debts', {}, { timeout: 5000 });
+    expect(block.textContent).toContain('1 debt');
+    expect(block.textContent).not.toContain('1 debts');
   }, 15_000);
 
   it('the home block totals the debts; the settings row reaches debts', async () => {

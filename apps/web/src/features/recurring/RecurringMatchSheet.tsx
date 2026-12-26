@@ -156,7 +156,7 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
       <WriteFailedNote show={linkFailure.failed} testId="recmatch-failed" className="mt-3" />
       {candidates.length > 0 && (
         <Button className="mt-3 w-full" data-testid="recmatch-apply" disabled={busy || picked.size === 0} onClick={() => void apply()}>
-          {t('recurring.matchApply', { n: picked.size })}
+          {picked.size === 1 ? t('recurring.matchApplyOne') : t('recurring.matchApply', { n: picked.size })}
         </Button>
       )}
       </Sheet>

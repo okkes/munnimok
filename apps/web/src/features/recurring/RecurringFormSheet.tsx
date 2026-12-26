@@ -23,6 +23,7 @@ import type { RecurringEvery, RecurringKind, RecurringRow } from '@/db/types';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { BrandIconPicker } from './BrandIconPicker';
+import { everyUnitKey } from './everyUnit';
 import { KIND_ICON, RECURRING_ICONS, ownIcon } from './RecurringVisual';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { Button } from '@/ui/Button';
@@ -484,9 +485,9 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
                     onChange={(e) => setForm({ ...form, every: e.target.value as RecurringEvery })}
                     className="h-10 rounded-input border border-line bg-surface px-2 text-[13px] text-ink"
                   >
-                    <option value="week">{t('recurring.unitWeeks')}</option>
-                    <option value="month">{t('recurring.unitMonths')}</option>
-                    <option value="year">{t('recurring.unitYears')}</option>
+                    <option value="week">{t(everyUnitKey('week', everyNText))}</option>
+                    <option value="month">{t(everyUnitKey('month', everyNText))}</option>
+                    <option value="year">{t(everyUnitKey('year', everyNText))}</option>
                   </select>
                 </label>
                 <label className="flex items-center gap-2 text-[13px] text-ink-2">

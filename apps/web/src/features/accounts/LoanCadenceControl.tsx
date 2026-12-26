@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useLang } from '@/i18n';
 import type { AccountType, RecurringEvery } from '@/db/types';
+import { everyUnitKey } from '@/features/recurring/everyUnit';
 import { Chip } from '@/ui/primitives';
 
 export interface LoanCadence {
@@ -107,9 +108,9 @@ export function LoanCadenceControl({
                 onChange={(e) => onChange({ ...value, every: e.target.value as RecurringEvery }, true)}
                 className="h-10 rounded-input border border-line bg-surface px-2 text-[13px] text-ink"
               >
-                <option value="week">{t('recurring.unitWeeks')}</option>
-                <option value="month">{t('recurring.unitMonths')}</option>
-                <option value="year">{t('recurring.unitYears')}</option>
+                <option value="week">{t(everyUnitKey('week', nText))}</option>
+                <option value="month">{t(everyUnitKey('month', nText))}</option>
+                <option value="year">{t(everyUnitKey('year', nText))}</option>
               </select>
             </label>
           )}
