@@ -19,7 +19,15 @@ public sealed class ClientProtocolFilter : IEndpointFilter
         }
         // every sync answer names the database it comes from: a device acts on none that names another than it holds
         var db = http.RequestServices.GetRequiredService<AppDbContext>();
-        http.Response.Headers[RestoreGenerations.Header] = await RestoreGenerations.CurrentAsync(db, http.RequestAborted);
+        var current = await RestoreGenerations.CurrentAsync(db, http.RequestAborted);
+        http.Response.Headers[RestoreGenerations.Header] = current;
+        // and a request that names another is refused whole: a push from a worker that has not heard yet would otherwise
+        // be kept before its device has settled what the put-back database lost
+        var held = http.Request.Headers[RestoreGenerations.Header].FirstOrDefault();
+        if (!string.IsNullOrEmpty(held) && !string.Equals(held, current, StringComparison.Ordinal))
+        {
+            return Results.Json(new { error = RestoreGenerations.Moved }, statusCode: StatusCodes.Status409Conflict);
+        }
         return await next(context);
     }
 

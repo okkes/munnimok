@@ -581,6 +581,31 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
     }
 
     [Fact]
+    public async Task A_request_in_step_with_another_database_is_refused_before_anything_of_it_is_kept()
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var vera = ClientFor($"moved-{Guid.NewGuid():N}");
+        var current = GenerationOf(await vera.GetAsync("/sync/heads"));
+
+        using var stale = new HttpRequestMessage(HttpMethod.Post, $"/sync/{spaceId}/push")
+        {
+            Content = JsonContent.Create(new PushRequest("dev1", [Op(spaceId, "c1", "name", "Food", "000000100-0000-devA")])),
+        };
+        stale.Headers.Add(RestoreGenerations.Header, "the-one-before");
+        var refused = await vera.SendAsync(stale);
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal(current, GenerationOf(refused));
+        Assert.Equal(RestoreGenerations.Moved, (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        // the push would have made the space: it was not
+        Assert.DoesNotContain(spaceId, (await vera.GetFromJsonAsync<List<string>>("/me/spaces"))!);
+
+        using var inStep = new HttpRequestMessage(HttpMethod.Get, "/sync/heads");
+        inStep.Headers.Add(RestoreGenerations.Header, current);
+        Assert.Equal(HttpStatusCode.OK, (await vera.SendAsync(inStep)).StatusCode);
+    }
+
+    [Fact]
     public async Task The_list_of_restores_is_for_a_signed_in_app_on_a_current_protocol()
     {
         var anon = _factory.CreateClient();

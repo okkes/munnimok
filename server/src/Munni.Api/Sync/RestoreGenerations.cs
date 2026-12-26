@@ -30,6 +30,9 @@ public static class RestoreGenerations
     /// <summary>The newer state was put away on purpose: the devices take the server's and send nothing back.</summary>
     public const string Rollback = "rollback";
 
+    /// <summary>The word of the 409 a request gets that names another database than the one that answers.</summary>
+    public const string Moved = "generation-moved";
+
     private const int Listed = 50;
 
     /// <summary>The restore the database stands at; <see cref="None"/> when it was never put back.</summary>
