@@ -57,3 +57,18 @@ case "${MUNNI_API_URL:-}" in
     fi
     ;;
 esac
+
+# the baked connect-src lets a page reach any host, because one image serves every deployment. A deployment that
+# names its servers narrows it to exactly those; with no MUNNI_API_URL the baked config applies and they are not known
+if [ -w "$SNIPPET" ] && [ -n "${MUNNI_API_URL:-}" ] && grep -q "connect-src \*;" "$SNIPPET"; then
+  origins=""
+  for name in API_URL LOGTO_ENDPOINT GLITCHTIP_DSN PUBLIC_ORIGIN LAB_URL; do
+    eval "val=\${MUNNI_${name}:-}"
+    # scheme and host only: a crash-report address carries a key before its host, and nothing else may reach the header
+    origin=$(printf '%s' "$val" | sed -n 's#^\(https\{0,1\}://\)\([^/@]*@\)\{0,1\}\([A-Za-z0-9.-]\{1,\}\(:[0-9]\{1,5\}\)\{0,1\}\).*$#\1\3#p')
+    [ -n "$origin" ] || continue
+    case " $origins " in *" $origin "*) ;; *) origins="${origins}${origins:+ }$origin" ;; esac
+  done
+  sed -i "s|connect-src \*;|connect-src 'self'${origins:+ }$origins data: blob:;|" "$SNIPPET"
+  echo "40-runtime-config: CSP connect-src narrowed to this deployment's own servers ($(echo "$origins" | wc -w | tr -d ' '))"
+fi

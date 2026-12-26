@@ -128,3 +128,53 @@ test('shell rescue: a second try lets the worker go too, a third never comes, an
 test('shell rescue: a page whose storage is closed starts as if the script were not there', () => {
   assert.equal(page({ storage: false }).seen.ticks.length, 0);
 });
+
+// ── the content policy's connect-src: open in the image, narrowed per deployment at start ────────────────────────────
+const SNIPPET = join(dirname(SCRIPT), 'security-headers.conf');
+const policyLine = (text) => /add_header Content-Security-Policy "([^"]*)" always;/.exec(text)[1];
+const directives = (policy) => Object.fromEntries(policy.split('; ').map((part) => [part.split(' ')[0], part.split(' ').slice(1)]));
+
+function policyAfter(env, runs = 1) {
+  const root = mkdtempSync(join(tmpdir(), 'munni-web-root-'));
+  const snippet = join(root, 'security-headers.conf');
+  writeFileSync(snippet, readFileSync(SNIPPET, 'utf8'));
+  let out = '';
+  for (let i = 0; i < runs; i += 1) out = execFileSync('sh', [SCRIPT], { env: { PATH: process.env.PATH, MUNNI_HTML_ROOT: root, MUNNI_CSP_SNIPPET: snippet, ...env }, encoding: 'utf8' });
+  return { out, text: readFileSync(snippet, 'utf8'), policy: directives(policyLine(readFileSync(snippet, 'utf8'))) };
+}
+
+test('40-runtime-config: a deployment that names its servers lets a page reach those and itself, nothing else; the rest of the policy stays as baked', () => {
+  const baked = directives(policyLine(readFileSync(SNIPPET, 'utf8')));
+  assert.deepEqual(baked['connect-src'], ['*'], 'the image itself serves every deployment');
+  const r = policyAfter({
+    MUNNI_API_URL: 'https://api.munni.example/v1',
+    MUNNI_LOGTO_ENDPOINT: 'https://login.munni.example/',
+    MUNNI_GLITCHTIP_DSN: 'https://0123456789abcdef@reports.munni.example/7',
+    MUNNI_PUBLIC_ORIGIN: 'https://api.munni.example',
+    MUNNI_LAB_URL: 'https://lab.munni.example:8443/x',
+  });
+  assert.deepEqual(r.policy['connect-src'], ["'self'", 'https://api.munni.example', 'https://login.munni.example', 'https://reports.munni.example', 'https://lab.munni.example:8443', 'data:', 'blob:']);
+  assert.ok(!r.text.includes('0123456789abcdef'), 'the key of the crash-report address stays out of the header');
+  assert.deepEqual({ ...r.policy, 'connect-src': baked['connect-src'] }, baked, 'no other directive moved');
+  assert.match(r.out, /connect-src narrowed to this deployment's own servers \(4\)/);
+});
+
+test('40-runtime-config: a container that starts again finds its policy narrowed and leaves it; one without MUNNI_API_URL keeps the baked one', () => {
+  const env = { MUNNI_API_URL: 'https://api.munni.example', MUNNI_LOGTO_ENDPOINT: 'https://login.munni.example' };
+  assert.equal(policyAfter(env, 2).text, policyAfter(env, 1).text);
+  assert.deepEqual(policyAfter({ MUNNI_LOGTO_ENDPOINT: 'https://login.munni.example' }).policy['connect-src'], ['*'], 'the baked config applies there and its servers are not known at start');
+});
+
+test('40-runtime-config: the local twin over plain http reaches its API for requests and for logos; a server on the web app\'s own host needs no entry', () => {
+  const local = policyAfter({ MUNNI_API_URL: 'http://localhost:8180', MUNNI_LOGTO_ENDPOINT: 'http://localhost:3301' });
+  assert.deepEqual(local.policy['connect-src'], ["'self'", 'http://localhost:8180', 'http://localhost:3301', 'data:', 'blob:']);
+  assert.ok(local.policy['img-src'].includes('http://localhost:8180'));
+  assert.deepEqual(policyAfter({ MUNNI_API_URL: '/api' }).policy['connect-src'], ["'self'", 'data:', 'blob:']);
+});
+
+test('40-runtime-config: only a scheme and a host ever reach the header, whatever an address holds', () => {
+  const r = policyAfter({ MUNNI_API_URL: 'https://api.munni.example', MUNNI_PUBLIC_ORIGIN: 'https://app.munni.example"; script-src *; x "', MUNNI_LAB_URL: 'javascript:alert(1)' });
+  assert.deepEqual(r.policy['connect-src'], ["'self'", 'https://api.munni.example', 'https://app.munni.example', 'data:', 'blob:']);
+  assert.deepEqual(r.policy['script-src'], ["'self'"]);
+  assert.equal(r.text.split('\n').filter((line) => line.startsWith('add_header Content-Security-Policy')).length, 1);
+});
