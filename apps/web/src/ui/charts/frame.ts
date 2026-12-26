@@ -1,0 +1,111 @@
+/** What every chart shares to draw at its box's own width (#822): a viewBox stretched to the window scaled its words
+ *  and lines with it. The sizes written in the charts are the phone sizes and stay; only the room changes. */
+import { useCallback, useState } from 'react';
+
+/** the frame the charts were drawn in on a phone; a chart draws at it until its box is measured */
+export const FRAME_W = 320;
+
+/** a wide chart grows this share as fast as its width, up to this much of its phone height */
+const GROW_RATE = 0.25;
+const GROW_MAX = 1.5;
+
+/** the air two axis words keep between them, in their own font size */
+const GAP_EM = 0.6;
+
+export type Anchor = 'start' | 'middle' | 'end';
+
+export interface PlacedWord {
+  /** the x the word is anchored at */
+  at: number;
+  text: string;
+  anchor: Anchor;
+}
+
+/**
+ * The box's width, measured: its layout width at once (a sheet scaling in still reports its final width there) and then
+ * every resize. A box that measures nothing (hidden, not laid out, no observer as in the unit tests) keeps the last width.
+ */
+export function useChartWidth(): readonly [(node: HTMLElement | null) => (() => void) | undefined, number] {
+  const [width, setWidth] = useState(FRAME_W);
+  const ref = useCallback((node: HTMLElement | null) => {
+    if (!node) return undefined;
+    const take = (measured: number) => {
+      if (measured > 0) setWidth(Math.round(measured));
+    };
+    take(node.clientWidth);
+    if (typeof ResizeObserver !== 'function') return undefined;
+    const observer = new ResizeObserver(([entry]) => take(entry.contentRect.width));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
+
+/** a chart three times as wide is not three times as tall, nor a strip; under the phone frame it shrinks with its width */
+export function chartHeight(base: number, width: number): number {
+  const ratio = width / FRAME_W;
+  const grow = ratio <= 1 ? ratio : Math.min(GROW_MAX, 1 + (ratio - 1) * GROW_RATE);
+  return Math.round(base * grow);
+}
+
+const NARROW = new Set([...'iljtfrI.,:;\'’!|ı -']);
+const WIDE = new Set([...'mwMW%@']);
+
+/** a letter's width in ems, near enough in the app's typeface to tell whether two words would touch */
+function letterEm(letter: string): number {
+  if (NARROW.has(letter)) return 0.32;
+  if (WIDE.has(letter)) return 0.84;
+  if (letter >= '0' && letter <= '9') return 0.56;
+  return letter === letter.toLowerCase() ? 0.53 : 0.68;
+}
+
+/** estimated from the word's own letters: month and weekday words differ in length between the app's languages */
+export function wordWidth(text: string, fontSize: number): number {
+  let ems = 0;
+  for (const letter of text) ems += letterEm(letter);
+  return ems * fontSize;
+}
+
+export function wordSpan(word: PlacedWord, fontSize: number): readonly [number, number] {
+  const width = wordWidth(word.text, fontSize);
+  if (word.anchor === 'start') return [word.at, word.at + width];
+  if (word.anchor === 'end') return [word.at - width, word.at];
+  return [word.at - width / 2, word.at + width / 2];
+}
+
+/** a word stands centred on its mark; only where it would leave the picture is it turned inward */
+export function inwardAnchor(at: number, text: string, fontSize: number, right: number, left = 0): Anchor {
+  const half = wordWidth(text, fontSize) / 2;
+  if (at - half < left) return 'start';
+  return at + half > right ? 'end' : 'middle';
+}
+
+const touches = (before: PlacedWord, after: PlacedWord, fontSize: number): boolean =>
+  wordSpan(after, fontSize)[0] < wordSpan(before, fontSize)[1] + GAP_EM * fontSize;
+
+/** no two words, left to right, closer than the air they keep */
+export function wordsClear(words: readonly PlacedWord[], fontSize: number): boolean {
+  return words.every((word, i) => i === 0 || !touches(words[i - 1], word, fontSize));
+}
+
+function everyKth<T extends PlacedWord>(words: readonly T[], step: number, fontSize: number): T[] {
+  const last = words.length - 1;
+  const picked: T[] = [];
+  for (let i = 0; i < last; i += step) picked.push(words[i]);
+  // the last word always stands: a stride word crowding it gives way
+  const before = picked.at(-1);
+  if (picked.length > 1 && before && touches(before, words[last], fontSize)) picked.pop();
+  picked.push(words[last]);
+  return picked;
+}
+
+/** the axis words that fit: the first and the last, and between them every k-th at the smallest k where none touch */
+export function fittingWords<T extends PlacedWord>(words: readonly T[], fontSize: number): T[] {
+  const shown = words.filter((word) => word.text !== '');
+  if (shown.length === 0) return [];
+  for (let step = 1; step < shown.length; step++) {
+    const picked = everyKth(shown, step, fontSize);
+    if (wordsClear(picked, fontSize)) return picked;
+  }
+  return [shown[0]];
+}

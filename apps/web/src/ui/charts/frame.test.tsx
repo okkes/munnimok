@@ -1,0 +1,136 @@
+// @vitest-environment happy-dom
+import { act, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { FRAME_W, chartHeight, fittingWords, inwardAnchor, useChartWidth, wordSpan, wordWidth, wordsClear } from './frame';
+import type { PlacedWord } from './frame';
+// harness registers RTL cleanup between tests
+import '@/test/harness';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function Probe() {
+  const [ref, width] = useChartWidth();
+  return (
+    <div ref={ref} data-testid="probe">
+      {width}
+    </div>
+  );
+}
+
+/** a ResizeObserver the test drives: `resize(w)` reports the box at that width */
+function drivenObserver() {
+  let notify: ((entries: { contentRect: { width: number } }[]) => void) | null = null;
+  const disconnect = vi.fn();
+  class Driven {
+    constructor(cb: (entries: { contentRect: { width: number } }[]) => void) {
+      notify = cb;
+    }
+    observe() {}
+    disconnect() {
+      disconnect();
+      notify = null;
+    }
+  }
+  vi.stubGlobal('ResizeObserver', Driven);
+  return {
+    disconnect,
+    resize(width: number) {
+      act(() => notify?.([{ contentRect: { width } }]));
+    },
+  };
+}
+
+const word = (at: number, text: string, anchor: PlacedWord['anchor'] = 'middle'): PlacedWord => ({ at, text, anchor });
+
+describe('the measured chart frame (#822)', () => {
+  it('without an observer and without a laid-out box the chart draws at the phone frame', () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    render(<Probe />);
+    expect(screen.getByTestId('probe').textContent).toBe(String(FRAME_W));
+  });
+
+  it('takes the box’s layout width at once, follows every resize and keeps its width through a zero measure', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1100);
+    const observer = drivenObserver();
+    const { unmount } = render(<Probe />);
+    expect(screen.getByTestId('probe').textContent).toBe('1100');
+    observer.resize(390.4);
+    expect(screen.getByTestId('probe').textContent).toBe('390');
+    // a sheet on its way in, or a hidden tab, can report nothing: the last real width stands
+    observer.resize(0);
+    expect(screen.getByTestId('probe').textContent).toBe('390');
+    unmount();
+    expect(observer.disconnect).toHaveBeenCalled();
+  });
+
+  it('a box that measures nothing yet waits for the observer', () => {
+    const observer = drivenObserver();
+    render(<Probe />);
+    expect(screen.getByTestId('probe').textContent).toBe(String(FRAME_W));
+    observer.resize(700);
+    expect(screen.getByTestId('probe').textContent).toBe('700');
+  });
+
+  it('a wide chart grows a little taller, never in step with its width; a narrow one shrinks with it like the stretched frame did', () => {
+    expect(chartHeight(140, FRAME_W)).toBe(140);
+    expect(chartHeight(140, 640)).toBeGreaterThan(140);
+    expect(chartHeight(140, 640)).toBeLessThan(140 * 1.5);
+    expect(chartHeight(140, 1100)).toBe(210);
+    expect(chartHeight(140, 4000)).toBe(210);
+    expect(chartHeight(36, 96)).toBe(11);
+  });
+
+  it('a word’s width comes from its own letters at its own size: longer, capital and wide letters take more room in any language', () => {
+    expect(wordWidth('', 8.5)).toBe(0);
+    expect(wordWidth('Sept', 8.5)).toBeGreaterThan(wordWidth('Sep', 8.5));
+    expect(wordWidth('Sep', 17)).toBeCloseTo(2 * wordWidth('Sep', 8.5));
+    expect(wordWidth('MW', 9)).toBeGreaterThan(wordWidth('ab', 9));
+    expect(wordWidth('Ağu', 8.5)).toBeGreaterThan(wordWidth('il.', 8.5));
+    // the Dutch and Turkish month words differ in length from the English ones: each is read as it is
+    expect(wordWidth('mrt.', 8.5)).toBeGreaterThan(wordWidth('Mar', 8.5) * 0.9);
+    expect(wordWidth('Şub', 8.5)).toBeGreaterThan(0);
+  });
+
+  it('a word stands where its anchor puts it, and turns inward only at the picture’s edges', () => {
+    const width = wordWidth('2026', 9);
+    expect(wordSpan(word(10, '2026', 'start'), 9)).toEqual([10, 10 + width]);
+    expect(wordSpan(word(100, '2026', 'end'), 9)).toEqual([100 - width, 100]);
+    expect(wordSpan(word(100, '2026'), 9)).toEqual([100 - width / 2, 100 + width / 2]);
+    expect(inwardAnchor(2, '2026', 9, 320)).toBe('start');
+    expect(inwardAnchor(318, '2026', 9, 320)).toBe('end');
+    expect(inwardAnchor(160, '2026', 9, 320)).toBe('middle');
+    expect(inwardAnchor(40, '2026', 9, 320, 32)).toBe('start');
+  });
+
+  it('the axis words that fit: the first and the last, and every k-th between them at the smallest k where none touch', () => {
+    expect(fittingWords([], 9)).toEqual([]);
+    expect(fittingWords([word(5, '2026', 'start')], 9).map((w) => w.text)).toEqual(['2026']);
+    expect(fittingWords([word(5, '2026', 'start'), word(30, '2028'), word(80, '2030'), word(108, '2032')], 9).map((w) => w.text)).toEqual([
+      '2026',
+      '2030',
+      '2032',
+    ]);
+    expect(fittingWords([word(20, 'Nov ’26'), word(50, 'May ’27'), word(90, 'Nov ’27'), word(320, '2052', 'end')], 9).map((w) => w.text)).toEqual([
+      'Nov ’26',
+      'Nov ’27',
+      '2052',
+    ]);
+    // twelve months: all of them where there is room, every other one where there is not, the last month always
+    const months = (width: number) =>
+      ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].map((text, i) => word((i / 11) * width, text, i === 0 ? 'start' : 'middle'));
+    expect(fittingWords(months(1000), 8.5)).toHaveLength(12);
+    const narrow = fittingWords(months(150), 8.5);
+    expect(narrow.length).toBeLessThan(12);
+    expect(narrow[0].text).toBe('Jan');
+    expect(narrow.at(-1)?.text).toBe('Dec');
+    expect(wordsClear(narrow, 8.5)).toBe(true);
+    expect(wordsClear(months(150), 8.5)).toBe(false);
+    // two words with no room between them: the first stands alone
+    expect(fittingWords([word(0, 'Monday', 'start'), word(10, 'Tuesday', 'end')], 8.5).map((w) => w.text)).toEqual(['Monday']);
+    // a word that is empty is never shown and takes no room
+    expect(fittingWords([word(0, 'Jan', 'start'), word(10, ''), word(300, 'Dec', 'end')], 8.5).map((w) => w.text)).toEqual(['Jan', 'Dec']);
+  });
+});
