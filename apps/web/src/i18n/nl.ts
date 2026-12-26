@@ -1802,6 +1802,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'home.reviewSub': '{n} transacties wachten op je bevestiging',
   'home.reviewSubOne': '1 transactie wacht op je bevestiging',
   'home.receiptsSub': '{n} bonnen passen bij transacties die je al beoordeeld hebt — zeg ja of nee',
+  'home.receiptsSubOne': '1 bon past bij een transactie die je al beoordeeld hebt — zeg ja of nee',
   'home.customize': 'Start aanpassen',
   'home.dragHandle': 'Sleep om te herschikken',
   'home.customizeSub': 'Bepaal de volgorde en zichtbaarheid van de blokken op Start voor deze space.',

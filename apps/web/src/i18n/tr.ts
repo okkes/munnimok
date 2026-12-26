@@ -1802,6 +1802,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'home.reviewSub': '{n} işlem onayını bekliyor',
   'home.reviewSubOne': '1 işlem onayını bekliyor',
   'home.receiptsSub': '{n} fiş zaten incelediğin işlemlere uyuyor — evet ya da hayır de',
+  'home.receiptsSubOne': '1 fiş zaten incelediğin bir işleme uyuyor — evet ya da hayır de',
   'home.customize': 'Ana sayfayı özelleştir',
   'home.dragHandle': 'Sıralamak için sürükle',
   'home.customizeSub': 'Bu alanın Ana sayfasındaki blokların sırasını ve görünürlüğünü ayarla.',

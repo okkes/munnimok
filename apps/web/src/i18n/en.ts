@@ -1800,6 +1800,7 @@ export const en = {
   'home.reviewSub': '{n} transactions need your confirmation',
   'home.reviewSubOne': '1 transaction needs your confirmation',
   'home.receiptsSub': '{n} receipts fit transactions you already reviewed — say yes or no',
+  'home.receiptsSubOne': '1 receipt fits a transaction you already reviewed — say yes or no',
   'home.customize': 'Customize Home',
   'home.dragHandle': 'Drag to reorder',
   'home.customizeSub': 'Order and show/hide the blocks on this space’s Home.',

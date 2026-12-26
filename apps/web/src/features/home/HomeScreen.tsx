@@ -787,7 +787,7 @@ export function HomeScreen() {
         <Tile icon="receipt-text-outline" bg="var(--m-accent-soft)" color="var(--m-accent-deep)" />
         <span className="min-w-0 flex-1">
           <span className="block text-[14px] font-semibold text-ink">{t('receipts.toCheckTitle')}</span>
-          <span className="block text-[12px] text-ink-3">{t('home.receiptsSub', { n: receiptsToCheck })}</span>
+          <span className="block text-[12px] text-ink-3">{t(receiptsToCheck === 1 ? 'home.receiptsSubOne' : 'home.receiptsSub', { n: receiptsToCheck })}</span>
         </span>
         <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-accent px-2 text-[12px] font-bold text-white">
           {receiptsToCheck}
