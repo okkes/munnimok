@@ -217,6 +217,17 @@ export function applyDragToCovered(pct: number) {
   }
 }
 
+/**
+ * The top sheet's own position (1 resting open, 0 gone) for the sheet under it. Its way up is no drag: the settle
+ * transition that began when it opened carries the sheet beneath, and following the rise too snapped that sheet back to
+ * bright for a frame and could leave it there
+ */
+export function followTopSheet(progress: number, hasOpened: boolean) {
+  if (!hasOpened) return;
+  if (progress >= 0.999) syncCoveredStyles();
+  else applyDragToCovered(1 - progress);
+}
+
 function registerIn(els: Map<number, HTMLElement>, id: number, el: HTMLElement | null) {
   if (el) {
     els.set(id, el);
@@ -626,6 +637,7 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
   useEffect(() => {
     isLockedRef.current = isLocked;
   }, [isLocked]);
+  const hasOpenedRef = useRef(false);
   // the lib does no keyboard dismissal: Escape closes the TOP sheet
   const requestRef = useRef(requestDismiss);
   requestRef.current = requestDismiss;
@@ -648,8 +660,7 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
       if (!progress) return;
       unsubscribe = progress.on('change', (value) => {
         if (isLockedRef.current) return; // only the top sheet drives parents
-        if (value >= 0.999) syncCoveredStyles();
-        else applyDragToCovered(1 - value);
+        followTopSheet(value, hasOpenedRef.current);
       });
     });
     return () => {
@@ -741,9 +752,14 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
         onOpenChange(false);
       }}
       onOpenStart={() => {
+        hasOpenedRef.current = false;
         // #366: a body ghosted for a close animation answers taps again when the same element opens once more
         const body = coveredEls.get(id);
         if (body) body.style.pointerEvents = '';
+      }}
+      onOpenEnd={() => {
+        hasOpenedRef.current = true;
+        syncCoveredStyles();
       }}
       onCloseStart={() => {
         syncCoveredStyles();

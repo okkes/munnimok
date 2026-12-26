@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { LangProvider } from '@/i18n';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
-import { Sheet, applyDragToCovered } from './Sheet';
+import { Sheet, applyDragToCovered, followTopSheet } from './Sheet';
 
 /** a scroller that is scrolled away from its top, as the keyboard reveal leaves the sheet's own */
 function scrolledAway(el: HTMLElement) {
@@ -235,6 +235,19 @@ describe('#821: a sheet under another steps back opaque and dimmed, and only the
     expect(isCovered('open-second')).toEqual(COVERED);
     act(() => applyDragToCovered(0));
     expect(veilOf('open-third').style.opacity).toBe('1');
+  });
+
+  it('a top sheet on its way up leaves the sheet under it to its settle; once it has opened, its drag is followed', () => {
+    renderStack();
+    fireEvent.click(screen.getByTestId('open-second'));
+    act(() => followTopSheet(0.02, false));
+    expect(isCovered('open-second')).toEqual(COVERED);
+    expect(veilOf('open-second').style.transition).toBe('opacity 300ms ease-out');
+    act(() => followTopSheet(0.5, true));
+    expect(veilOf('open-second').style.opacity).toBe('0.5');
+    expect(bodyOf('open-second').style.transform).toBe('scale(0.96)');
+    act(() => followTopSheet(1, true));
+    expect(isCovered('open-second')).toEqual(COVERED);
   });
 
   it('three deep, each sheet beneath is covered and only the top one is not; closing the top uncovers the one under it alone', () => {
