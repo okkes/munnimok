@@ -109,7 +109,7 @@ describe('buildNotification', () => {
       tag: 'event-shared',
       url: './#/events',
     });
-    expect(buildNotification({ type: 'event-shared' }, 'nl')!.body).toBe('Iemand heeft "een evenement" gedeeld met "een ruimte"');
+    expect(buildNotification({ type: 'event-shared' }, 'nl')!.body).toBe('Iemand heeft "een evenement" gedeeld met "een space"');
   });
 
   it('unknown payloads and unknown languages degrade safely', () => {
