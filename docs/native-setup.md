@@ -20,6 +20,12 @@ status list — the Setup status rail on the page is.
   GlitchTip projects, its own Logto native app. CI builds it
   (`native-android.yml`, `native-ios.yml`) from the committed platform
   config and delivers to the Play internal track and TestFlight.
+- The bundle inside an app carries its own **content policy**, written
+  into the page by the build (`apps/web/src/app/contentPolicy.ts`): script
+  only from the bundle, requests only to the servers the build was given
+  (`NATIVE_API_URL`, `NATIVE_LOGTO_ENDPOINT`, the GlitchTip address,
+  `NATIVE_PUBLIC_ORIGIN`). The hosted web gets its policy from nginx
+  instead (`deploy/nginx/security-headers.conf`).
 - The tiles under **Features & accounts** hold the credentials
   (Google Play, App Store Connect key, Firebase Cloud Messaging); the
   **Phones** tab of an environment holds the buttons (Build, Wire
@@ -169,6 +175,11 @@ names the console steps).
 - The Firebase button says *not stored yet*: the Google Play tile of
   this platform has no service account JSON — every platform has its
   own.
+- The app reaches the server in a browser but not on a phone, and says
+  nothing: the phone refuses a request to a host its content policy does
+  not name. The policy lists the origins of the four addresses the build
+  was given (section 1); a server on another host must be added in
+  `contentPolicy.ts`.
 - Android builds fine but Play shows nothing: the app record (step
   2.6) or the Play Console invite (2.5) is missing; the store pill on
   the Phones tab names which.
