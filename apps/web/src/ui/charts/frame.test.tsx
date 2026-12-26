@@ -1,8 +1,14 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FRAME_W, chartHeight, fittingWords, inwardAnchor, pointWords, useChartWidth, wordSpan, wordWidth, wordsClear } from './frame';
 import type { PlacedWord } from './frame';
+import { AreaLine } from './AreaLine';
+import { Bars } from './Bars';
+import { Line } from './Line';
+import { MultiLine } from './MultiLine';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
 
@@ -41,6 +47,24 @@ function drivenObserver() {
       act(() => notify?.([{ contentRect: { width } }]));
     },
   };
+}
+
+/** WCAG's contrast of two #rrggbb colours */
+function contrast(one: string, other: string): number {
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [a, b] = [luminance(one), luminance(other)];
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+/** the colours a theme gives its tokens, read from the stylesheet itself */
+function themeTokens(selector: string): Map<string, string> {
+  const css = readFileSync(path.resolve(__dirname, '../styles.css'), 'utf8');
+  const from = css.indexOf(`\n${selector} {`);
+  const block = css.slice(from, css.indexOf('\n}', from));
+  return new Map([...block.matchAll(/(--m-[\w-]+): (#[0-9a-f]{6});/g)].map((found) => [found[1], found[2]]));
 }
 
 const word = (at: number, text: string, anchor: PlacedWord['anchor'] = 'middle'): PlacedWord => ({ at, text, anchor });
@@ -89,6 +113,33 @@ describe('the measured chart frame (#822)', () => {
     expect(chartHeight(140, 1100)).toBe(210);
     expect(chartHeight(140, 4000)).toBe(210);
     expect(chartHeight(36, 96)).toBe(11);
+  });
+
+  it('every word a chart writes on its card reads at 4.5 to 1 or better, in the light and in the dark theme', () => {
+    const { container } = render(
+      <>
+        <Line values={[-100, 300]} labels={['Jan', 'Feb']} />
+        <Bars values={[100, 300]} labels={['Jan', 'Feb']} valueLabels={['€1', '€3']} average={200} averageLabel="Budget" selectedIndex={1} />
+        <MultiLine series={[{ values: [100, 300], color: 'var(--m-accent)' }]} labels={['Jan', 'Feb']} scale={String} />
+        <AreaLine
+          points={[{ date: '2026-06-01', cents: 100 }, { date: '2026-06-20', cents: 300 }]}
+          projection={[{ date: '2026-06-30', cents: 200 }]}
+          markers={[{ date: '2026-06-20', text: 'Demo' }]}
+          labels={[{ date: '2026-06-01', text: '1 Jun' }]}
+          todayLabel="Today"
+          projectedLabel="expected"
+          formatValue={String}
+          formatDate={String}
+        />
+      </>,
+    );
+    // a halo wears the card's own colour on purpose: the word itself is drawn over it
+    const inks = new Set([...container.querySelectorAll('text:not([aria-hidden])')].map((el) => /^var\((--m-[\w-]+)\)$/.exec(el.getAttribute('fill') ?? '')?.[1] ?? ''));
+    expect(inks.size).toBeGreaterThan(0);
+    for (const theme of [':root', "[data-theme='dark']"]) {
+      const tokens = themeTokens(theme);
+      for (const ink of inks) expect(contrast(tokens.get(ink) ?? '#000000', tokens.get('--m-surface') ?? '#000000'), `${theme} ${ink}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it('a word’s width comes from its own letters at its own size: longer, capital and wide letters take more room in any language', () => {

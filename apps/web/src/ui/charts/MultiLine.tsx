@@ -2,7 +2,7 @@
  *  aria-hidden, one end dot per series; `markerIndex` pins the tracking start (#168) */
 import { useMemo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { chartHeight, pointWords, useChartWidth } from './frame';
+import { WORD_INK, chartHeight, pointWords, useChartWidth } from './frame';
 import { monotonePath, monotonePointAt } from './monotone';
 import type { ChartPt } from './monotone';
 import { scrubKeyTarget, useScrubPointer } from './scrub';
@@ -398,7 +398,7 @@ export function MultiLine({
           {scaleTicks(min, max).map((tick) => (
             <g key={tick}>
               <line x1={axisZone} x2={width} y1={y(tick)} y2={y(tick)} stroke="var(--m-line-2)" strokeWidth={1} />
-              <text x={axisZone - 5} y={y(tick) + 3} textAnchor="end" fontSize={8} fill="var(--m-ink-4)" className="m-num">
+              <text x={axisZone - 5} y={y(tick) + 3} textAnchor="end" fontSize={8} fill={WORD_INK} className="m-num">
                 {scale(tick)}
               </text>
             </g>
@@ -466,7 +466,7 @@ export function MultiLine({
         <ScrubLayer series={series} at={scrubAt} tip={scrub.tip(scrubbed)} height={height} width={width} x={x} y={y} testId={testId} />
       )}
       {pointWords(labels ?? [], n, x, WORD_SIZE, narrowLabels).map((word) => (
-        <text key={word.index} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill="var(--m-ink-4)">
+        <text key={word.index} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill={WORD_INK}>
           {word.text}
         </text>
       ))}

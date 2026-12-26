@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react';
-import { baseAbove, chartHeight, fittingWords, useChartWidth, wordReach } from './frame';
+import { WORD_INK, baseAbove, chartHeight, fittingWords, useChartWidth, wordReach } from './frame';
 import { HaloText } from './HaloText';
 
 const WORD_SIZE = 8.5;
@@ -115,7 +115,7 @@ function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeC
       {down !== undefined && <rect x={x} y={zeroY + 1} width={barW} height={down} rx={corner} fill={negativeColor} opacity={0.85} />}
       {valueLabel && <ValueLabel x={x + barW / 2} y={valueY} text={valueLabel} selected={selected} />}
       {label && (
-        <text x={x + barW / 2} y={labelY} textAnchor="middle" fontSize={WORD_SIZE} fill="var(--m-ink-4)">
+        <text x={x + barW / 2} y={labelY} textAnchor="middle" fontSize={WORD_SIZE} fill={WORD_INK}>
           {label}
         </text>
       )}

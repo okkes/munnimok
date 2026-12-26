@@ -1,4 +1,4 @@
-import { chartHeight, fittingWords, inwardAnchor, useChartWidth } from '@/ui/charts/frame';
+import { WORD_INK, chartHeight, fittingWords, inwardAnchor, useChartWidth } from '@/ui/charts/frame';
 import { AXIS_W, scaleTicks } from '@/ui/charts/MultiLine';
 import { monotonePath } from '@/ui/charts/monotone';
 import { useUserInk } from '@/ui/userInk';
@@ -76,7 +76,7 @@ export function PayoffChart({
             {scaleTicks(0, top).map((value) => (
               <g key={value}>
                 {value > 0 && <line x1={left} x2={width} y1={y(value)} y2={y(value)} stroke="var(--m-line-2)" strokeWidth={1} />}
-                <text x={left - 5} y={y(value) + 3} textAnchor="end" fontSize={8} fill="var(--m-ink-4)" className="m-num">
+                <text x={left - 5} y={y(value) + 3} textAnchor="end" fontSize={8} fill={WORD_INK} className="m-num">
                   {scale(value)}
                 </text>
               </g>
@@ -113,7 +113,7 @@ export function PayoffChart({
         })}
         <g data-testid={suffixed('marks')}>
           {labels.map((label) => (
-            <text key={`t${label.month}`} x={label.at} y={height + LABEL_ZONE - 3} textAnchor={label.anchor} fontSize={LABEL_FONT} fill="var(--m-ink-4)">
+            <text key={`t${label.month}`} x={label.at} y={height + LABEL_ZONE - 3} textAnchor={label.anchor} fontSize={LABEL_FONT} fill={WORD_INK}>
               {label.text}
             </text>
           ))}

@@ -1,4 +1,4 @@
-import { chartHeight, pointWords, useChartWidth } from './frame';
+import { WORD_INK, chartHeight, pointWords, useChartWidth } from './frame';
 import { useUserInk } from '@/ui/userInk';
 
 const WORD_SIZE = 8.5;
@@ -42,7 +42,7 @@ export function Line({
         <path d={path} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
         <circle cx={x(n - 1)} cy={y(values[n - 1])} r={DOT_R} fill={color} />
         {pointWords(labels ?? [], n, x, WORD_SIZE).map((word) => (
-          <text key={word.index} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill="var(--m-ink-4)">
+          <text key={word.index} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill={WORD_INK}>
             {word.text}
           </text>
         ))}

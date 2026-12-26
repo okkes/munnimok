@@ -1,7 +1,7 @@
 /** Balance line: record solid, expectation dashed after Today; below zero it turns red (#501) and the wash fills to zero. */
 import { useId, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { chartHeight, fittingWords, inwardAnchor, useChartWidth } from './frame';
+import { WORD_INK, chartHeight, fittingWords, inwardAnchor, useChartWidth } from './frame';
 import type { PlacedWord } from './frame';
 import { markWords } from './markWords';
 import type { MarkWord } from './markWords';
@@ -288,13 +288,13 @@ export function AreaLine({
           />
         )}
         <line x1={todayX} x2={todayX} y1={TOP - 4} y2={height} stroke="var(--m-line)" strokeWidth={1} strokeDasharray="2 3" data-testid={suffixed(testId, 'today')} />
-        <text x={todayX} y={todayWord.y} textAnchor={todayWord.anchor} fontSize={WORD_SIZE} fill="var(--m-ink-4)">
+        <text x={todayX} y={todayWord.y} textAnchor={todayWord.anchor} fontSize={WORD_SIZE} fill={WORD_INK}>
           {todayLabel}
         </text>
         <circle cx={todayX} cy={y(lastActual.cents)} r={3.5} fill={colorOf(lastActual.cents)} data-testid={suffixed(testId, 'now')} />
         <Markers markers={markers} points={points} x={x} y={y} colorOf={colorOf} curves={[recordPts, projPts]} today={todayWord} width={width} floor={height} testId={testId} />
         {axisWords.map((word) => (
-          <text key={word.date} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill="var(--m-ink-4)">
+          <text key={word.date} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill={WORD_INK}>
             {word.text}
           </text>
         ))}

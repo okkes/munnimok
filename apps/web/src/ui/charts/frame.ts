@@ -5,6 +5,9 @@ import { useCallback, useState } from 'react';
 /** the frame the charts were drawn in on a phone; a chart draws at it until its box is measured */
 export const FRAME_W = 320;
 
+/** the ink of the axis, scale and Today words: at 8 to 9 px the lighter ink of the drawn lines is too faint on a card in either theme */
+export const WORD_INK = 'var(--m-ink-3)';
+
 /** a wide chart grows this share as fast as its width, up to this much of its phone height */
 const GROW_RATE = 0.25;
 const GROW_MAX = 1.5;
