@@ -27,6 +27,7 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Flag } from '@/ui/Flag';
@@ -81,36 +82,23 @@ async function fetchUserProfile(
   };
 }
 
-interface LoadedProfileState {
+interface StoredProfile {
   name: string;
   picture: string | null;
-  userId: string | null;
   country: string | null;
   displayCurrency: string | null;
 }
 
-async function loadProfileState(
-  identity: { kind: string; profileId?: string } | null,
-  store: ReturnType<typeof useData>['store'],
-): Promise<LoadedProfileState> {
-  if (identity?.kind === 'user') {
-    const loaded = await fetchUserProfile(store);
-    // the refresh already synced the meta copy — country rides on it
-    const localCopy = (await store.metaGet(PROFILE_META_KEY))?.value as LocalProfile | undefined;
-    return {
-      name: loaded?.name ?? '',
-      picture: loaded?.picture ?? null,
-      userId: loaded?.userId ?? null,
-      country: loaded?.country ?? localCopy?.country ?? null,
-      displayCurrency: loaded?.displayCurrency ?? null,
-    };
-  }
+const NOTHING_READ: StoredProfile = { name: '', picture: null, country: null, displayCurrency: null };
+
+/** what this device keeps of the profile: all there is of a demo or offline one, a copy of an account's */
+async function readDeviceProfile(identity: { kind: string; profileId?: string } | null, store: ReturnType<typeof useData>['store']): Promise<StoredProfile> {
   const localCopy = (await store.metaGet(PROFILE_META_KEY))?.value as LocalProfile | undefined;
   const offline = identity?.kind === 'offline' && identity.profileId ? getOfflineProfile(identity.profileId) : undefined;
+  const unnamed = identity?.kind === 'demo' ? 'Demo' : '';
   return {
-    name: offline ? (offline.name ?? '') : (localCopy?.name ?? 'Demo'),
+    name: (offline ? offline.name : localCopy?.name) ?? unnamed,
     picture: offline?.picture ?? localCopy?.picture ?? null,
-    userId: null,
     country: localCopy?.country ?? null,
     displayCurrency: localCopy?.displayCurrency ?? null,
   };
@@ -123,14 +111,18 @@ export function ProfileScreen() {
   const { t, lang } = useLang();
   const { store } = useData();
   const identity = useSession((s) => s.identity);
-  const [name, setName] = useState('');
-  const [picture, setPicture] = useState(AVATARS[0]);
+  const [stored, setStored] = useState(NOTHING_READ);
+  // the account said what it holds, or this profile has none to ask
+  const [answered, setAnswered] = useState(false);
+  const fill = useFormFill('profile');
+  const [name, setName] = useFormField(fill, stored.name);
+  const [picture, setPicture, pictureChanged] = useFormField(fill, stored.picture ?? AVATARS[0]);
   const [userId, setUserId] = useState<string | null>(null);
   const [email, setEmail] = useState<string | null>(null);
-  const [country, setCountry] = useState('NL');
+  const [country, setCountry, countryChanged] = useFormField(fill, stored.country ?? 'NL');
   const [countryOpen, setCountryOpen] = useState(false);
   // null = "as recorded" (the default: no conversion anywhere)
-  const [displayCurrency, setDisplayCurrency] = useState<string | null>(null);
+  const [displayCurrency, setDisplayCurrency, currencyChanged] = useFormField(fill, stored.displayCurrency);
   const [displayCurrencyOpen, setDisplayCurrencyOpen] = useState(false);
   const [saveState, setSaveState] = useState<ProfileSaveState | null>(null);
   const [justSaved, setJustSaved] = useState(false);
@@ -194,47 +186,60 @@ export function ProfileScreen() {
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onPhotoPicked(file), () => fileRef.current?.click());
 
+  // what a save here wrote: an answer asked for before that save does not take it back
+  const savedHere = useRef<Partial<StoredProfile>>({});
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const loaded = await loadProfileState(identity, store);
+      const kept = await readDeviceProfile(identity, store);
       if (cancelled) return;
-      setName(loaded.name);
-      if (loaded.picture) setPicture(loaded.picture);
-      if (loaded.userId) setUserId(loaded.userId);
-      if (loaded.country) setCountry(loaded.country);
-      setDisplayCurrency(loaded.displayCurrency);
-      baselineRef.current = JSON.stringify([
-        loaded.name,
-        loaded.picture ?? null,
-        loaded.country ?? null,
-        loaded.displayCurrency ?? null,
-      ]);
+      setStored({ ...kept, ...savedHere.current });
+      const me = identity?.kind === 'user' ? await fetchUserProfile(store) : null;
+      if (cancelled) return;
+      if (me) {
+        const { userId: id, ...account } = me;
+        setStored({ ...account, country: account.country ?? kept.country, ...savedHere.current });
+        setUserId(id);
+      }
+      setAnswered(!!me || identity?.kind !== 'user');
     })();
     return () => {
       cancelled = true;
     };
   }, [identity, store]);
-  const baselineRef = useRef<string | null>(null);
-  const draftPrint = JSON.stringify([name, picture ?? null, country ?? null, displayCurrency ?? null]);
-  const profileDirty = baselineRef.current !== null && draftPrint !== baselineRef.current;
+  const profileDirty =
+    name !== stored.name || picture !== (stored.picture ?? AVATARS[0]) || country !== (stored.country ?? 'NL') || displayCurrency !== stored.displayCurrency;
   const { guardedBack, sheet: discardSheet } = useDiscardGuard(profileDirty);
 
   const save = async () => {
     if (!name.trim()) return;
     setSaveState(null);
-    if (identity?.kind === 'offline') updateOfflineProfile(identity.profileId, { name: name.trim(), picture });
-    // displayCurrency '' = the server's explicit "clear back to as recorded"
+    // until the account answered, a field nobody changed is left out: what the form shows for it may be older, or a default
+    const written: Partial<StoredProfile> & { name: string } = {
+      name: name.trim(),
+      ...(answered || pictureChanged ? { picture } : {}),
+      ...(answered || countryChanged ? { country } : {}),
+      ...(answered || currencyChanged ? { displayCurrency } : {}),
+    };
+    if (identity?.kind === 'offline') updateOfflineProfile(identity.profileId, { name: written.name, ...(written.picture ? { picture: written.picture } : {}) });
     const state = await saveProfile(
       store,
-      { displayName: name.trim(), picture, country, displayCurrency: displayCurrency ?? '' },
+      {
+        displayName: written.name,
+        ...(written.picture ? { picture: written.picture } : {}),
+        ...(written.country ? { country: written.country } : {}),
+        // '' = the server's explicit "clear back to as recorded"
+        ...(written.displayCurrency === undefined ? {} : { displayCurrency: written.displayCurrency ?? '' }),
+      },
       { send: identity?.kind === 'user' },
     );
     setSaveState(state);
     // refused or not kept: the form stays a draft
     if (state === 'refused' || state === 'failed') return;
-    setPredictionCountry(country);
-    baselineRef.current = JSON.stringify([name, picture ?? null, country ?? null, displayCurrency ?? null]);
+    if (written.country) setPredictionCountry(written.country);
+    savedHere.current = { ...savedHere.current, ...written };
+    setStored((before) => ({ ...before, ...written }));
+    fill.saved();
     setAttempted(false);
     setJustSaved(true);
     setTimeout(() => setJustSaved(false), 1500);

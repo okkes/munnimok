@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSessionIdentity } from '@/app/session';
 import { MunniDB } from '@/db/schema';
@@ -162,7 +162,8 @@ describe('ProfileScreen (user identity, scripted server)', () => {
 
     const name = await screen.findByTestId('profile-name');
     await waitFor(() => expect((name as HTMLInputElement).value).toBe('Server Name'));
-    expect(screen.getByTestId('profile-copy-id').textContent).toContain('uid-123');
+    // the name may stand there from this device's copy already; the id comes with the account's answer alone
+    await waitFor(() => expect(screen.getByTestId('profile-copy-id').textContent).toContain('uid-123'));
 
     fireEvent.change(name, { target: { value: 'New Name' } });
     fireEvent.click(screen.getByTestId('profile-save'));
@@ -326,6 +327,65 @@ describe('ProfileScreen (user identity, scripted server)', () => {
       kept.close();
       expect(value).toEqual({ 'ARS>EUR': 0.001 });
     });
+  }, 15_000);
+});
+
+describe('a profile typed into before the account answers', () => {
+  const value = (): string => (screen.getByTestId('profile-name') as HTMLInputElement).value;
+  const account = { userId: 'uid-123', displayName: 'Server Name', picture: 'cat|#E67E22', country: 'BE', displayCurrency: 'USD' };
+
+  /** the account's answer to GET /me, given only when the test says so */
+  const heldAnswer = () => {
+    let answer: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    return { answer: () => act(async () => answer()), get: () => held.then(() => account) };
+  };
+
+  beforeEach(async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    const seed = new MunniDB(USER_TEST_DB);
+    await seed.meta.put({ key: 'profile', value: { name: 'Device Name', country: 'DE' } });
+    seed.close();
+  });
+
+  it('shows this device’s copy at once, keeps the name typed meanwhile, and takes the rest from the answer', async () => {
+    const me = heldAnswer();
+    renderAppAsUser('/profile', { api: { 'GET /me': me.get } });
+    await waitFor(() => expect(screen.getByTestId('profile-country').textContent).toContain('Germany'));
+    expect(value()).toBe('Device Name');
+    fireEvent.change(screen.getByTestId('profile-name'), { target: { value: 'New Name' } });
+    await me.answer();
+    await waitFor(() => expect(screen.getByTestId('profile-country').textContent).toContain('Belgium'));
+    expect(screen.getByTestId('profile-display-currency').textContent).toContain('USD');
+    expect(value()).toBe('New Name');
+  }, 15_000);
+
+  it('a save made before the answer sends only what was changed, and the answer does not take it back', async () => {
+    const me = heldAnswer();
+    const puts: unknown[] = [];
+    renderAppAsUser('/profile', {
+      api: {
+        'GET /me': me.get,
+        'PUT /me': (body) => {
+          puts.push(body);
+          return { ...account, displayName: 'New Name' };
+        },
+      },
+    });
+    await waitFor(() => expect(value()).toBe('Device Name'));
+    fireEvent.change(screen.getByTestId('profile-name'), { target: { value: 'New Name' } });
+    fireEvent.click(screen.getByTestId('profile-save'));
+    await screen.findByText('Saved');
+    expect(puts).toEqual([{ displayName: 'New Name' }]);
+    await me.answer();
+    await waitFor(() => expect(screen.getByTestId('profile-country').textContent).toContain('Belgium'));
+    expect(value()).toBe('New Name');
+    fireEvent.click(screen.getByTestId('profile-back'));
+    expect(screen.queryByTestId('screen-discard')).toBeNull();
   }, 15_000);
 });
 
