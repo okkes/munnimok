@@ -18,10 +18,13 @@ interface Typed<T> {
   over: T;
 }
 
-/** `key` names what the form is open on: a record's id, 'new', or null while it is closed. Another key starts it afresh. */
+/**
+ * `key` names what the form is open on: a record's id, 'new', or null while it is closed. Another key, or the same one
+ * after a close, starts it afresh; a closing form keeps what it shows, or a sheet would jump while it slides away.
+ */
 export function useFormFill(key: string | null): FormFill {
   const [at, setAt] = useState({ key, opening: 0 });
-  const opening = at.key === key ? at.opening : at.opening + 1;
+  const opening = key === null || at.key === key ? at.opening : at.opening + 1;
   if (at.key !== key) setAt({ key, opening });
   const [saves, setSaves] = useState(0);
   const saved = useCallback(() => setSaves((n) => n + 1), []);

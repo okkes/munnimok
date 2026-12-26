@@ -68,6 +68,8 @@ describe('how a form fills', () => {
 
     act(() => result.current.setName('City days'));
     rerender({ key: null, row: undefined });
+    // still sliding away
+    expect(result.current.name).toBe('City days');
     rerender({ key: 'b', row: { name: 'City trip', note: '' } });
     expect(result.current.name).toBe('City trip');
   });
