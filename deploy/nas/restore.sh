@@ -2,7 +2,7 @@
 # Reads one night of a stack's backup back (as root on the NAS), run by deploy/nas/apply.sh for a request the
 # Restore workflow sent, or by hand:
 #   sh /volume1/docker/munni-nas-prod/restore.sh docker-compose.munni-nas-prod.yml <request folder>
-# The request folder holds request.conf (ID, NIGHT, DATABASE, MODE) and key.pem, the key that opens the night.
+# The request folder holds request.conf (ID, NIGHT, DATABASE, MODE, DEVICES) and key.pem, the key that opens the night.
 #
 # MODE=check  opens every file of the night, restores each dump into a THROWAWAY postgres without a network and
 #             counts its rows against the counts kept with the dump. The live services are not touched.
@@ -10,6 +10,9 @@
 #             stops the stack's other services, renames the live database to <name>__before_<id> and the restored
 #             one into its place, and starts the services again. The database from before is kept: removing it
 #             is somebody's own later decision. The vault's data is swapped the same way (before-<id> inside it).
+# DEVICES (swap only) says what the apps do once they meet the night:
+#   recover   (when the request names none) they send back every change they still hold and the night lacks
+#   rollback  the newer state was put away on purpose: they take the night as it is and send nothing back
 # a root task can start with a short PATH: the usual folders go BEHIND what the caller gave, never in front of it
 PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 set -u
@@ -34,6 +37,8 @@ ID="$(req_val ID | tr -cd '0-9a-z')"
 NIGHT="$(req_val NIGHT)"
 WANTED="$(req_val DATABASE)"
 MODE="$(req_val MODE)"
+DEVICES="$(req_val DEVICES)"
+[ -n "$DEVICES" ] || DEVICES=recover
 [ -n "$ID" ] || ID="$(date +%s)"
 [ -n "$WANTED" ] || WANTED=all
 KEY="$REQUEST/key.pem"
@@ -102,7 +107,9 @@ trap 'rm -rf "$WORK"; docker rm -f -v "$DRILL" >/dev/null 2>&1' EXIT
 rm -rf "$WORK"
 mkdir -p "$WORK" || { say "the work folder could not be made"; finish failed; exit 1; }
 case "$MODE" in check|swap) ;; *) say "the request names no mode (check or swap): nothing done"; finish failed; exit 1 ;; esac
+case "$DEVICES" in recover|rollback) ;; *) say "the request names no known word for the apps (recover or rollback): nothing done"; finish failed; exit 1 ;; esac
 say "restore request $ID for $STACK: mode $MODE, night ${NIGHT:-latest}, what: $WANTED"
+[ "$MODE" = swap ] && say "the apps: $DEVICES"
 [ -s "$KEY" ] || { say "the request holds no key: nothing done"; finish failed; exit 1; }
 command -v openssl >/dev/null 2>&1 || { say "no openssl on this NAS: nothing can be opened"; finish failed; exit 1; }
 
@@ -209,6 +216,19 @@ prepare_database() { # prepare_database SERVICE DATABASE
     say "$1/$2: RESTORED BUT ITS COUNTS ARE NOT THOSE KEPT WITH THE NIGHT; the live database is untouched"
     return 1
   fi
+  if ! mark_restored "$1" "$side"; then
+    say "$1/$2: THE NIGHT COULD NOT BE MARKED AS PUT BACK; the live database is untouched"
+    return 1
+  fi
+}
+# an app keeps its place in the database that answered it, and a night is another database: the row written here is how
+# the apps learn it (the API names the newest such row on every sync answer). Written into the night BEFORE anything is
+# swapped, after the counting: a night that cannot carry it never goes live, so no app meets one unannounced
+mark_restored() { # mark_restored SERVICE DATABASE: only the app's own database has the table
+  held="$(psql_live "$1" "$2" "select to_regclass('public.\"AppSettings\"') is not null")" || return 1
+  [ "$held" = t ] || return 0
+  psql_live "$1" "$2" "insert into \"AppSettings\" (\"Key\", \"Value\") values ('restore:' || to_char(now() at time zone 'utc', 'YYYYMMDD\"T\"HH24MISS\"Z\"') || '-$ID', '$DEVICES')" >/dev/null || return 1
+  say "$1/${2%%__restored_*}: marked as put back, the apps will $DEVICES"
 }
 drop_sides() {
   for entry in $SIDE; do

@@ -47,6 +47,8 @@ case "$*" in
   *"config --services") cat "$D/services" ;;
   *"alter database"*) if [ -n "$FAKE_RENAME_FAILS" ]; then case "$*" in *"$FAKE_RENAME_FAILS"*) exit 1 ;; esac; fi ;;
   *"select 1") echo 1 ;;
+  *to_regclass*) case "$db" in munni*) echo t ;; *) echo f ;; esac ;;
+  *'insert into "AppSettings"'*) if [ -n "$FAKE_MARK_FAILS" ]; then exit 1; fi ;;
   run*--volumes-from*) cat > "$D/vault-swapped.tar.gz" ;;
 esac
 exit 0
@@ -80,7 +82,7 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
   }
   const log = join(root, 'docker.log');
   writeFileSync(log, '');
-  const env = (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_DIR: posix(fake), FAKE_DUMP_FAILS: '', FAKE_RESTORE_FAILS: '', FAKE_RENAME_FAILS: '', MUNNI_BACKUP_DIR: posix(target), MUNNI_LIVE_DIR: posix(live), TAR_OPTIONS: '--force-local', ...extra });
+  const env = (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_DIR: posix(fake), FAKE_DUMP_FAILS: '', FAKE_RESTORE_FAILS: '', FAKE_RENAME_FAILS: '', FAKE_MARK_FAILS: '', MUNNI_BACKUP_DIR: posix(target), MUNNI_LIVE_DIR: posix(live), TAR_OPTIONS: '--force-local', ...extra });
   const run = (script, args, extra) => {
     try { execFileSync('sh', [script, ...args], { cwd: dir, env: env(extra), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); return 0; } catch (e) { return e.status; }
   };
@@ -91,10 +93,10 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
     status: () => parseBackupStatus(readFileSync(join(live, `backup-status_${STACK}.txt`), 'utf8')),
     nights,
     night: (name) => join(target, STACK, name),
-    restore: ({ id = 'r1', night = 'latest', database = 'all', mode = 'check', key = PAIR.key } = {}, extra) => {
+    restore: ({ id = 'r1', night = 'latest', database = 'all', mode = 'check', key = PAIR.key, devices, conf } = {}, extra) => {
       const request = join(root, `request-${id}`);
       mkdirSync(request, { recursive: true });
-      writeFileSync(join(request, 'request.conf'), restoreRequest({ id: `${id}00000`.slice(0, 6), night, database, mode }));
+      writeFileSync(join(request, 'request.conf'), conf ?? restoreRequest({ id: `${id}00000`.slice(0, 6), night, database, mode, ...(devices ? { devices } : {}) }));
       writeFileSync(join(request, 'key.pem'), key);
       return run('./restore.sh', [COMPOSE, posix(request)], extra);
     },
@@ -260,6 +262,7 @@ test('restore.sh swap: each dump is restored and counted BESIDE the live databas
   const order = [
     at(/create database "munni__restored_swp001"/),
     at(/pg_restore -U munni -d munni__restored_swp001/),
+    at(/-d munni__restored_swp001 .*insert into "AppSettings" .*'restore:' .*'-swp001', 'recover'\)/),
     at(/ stop api-prod vaultwarden$/),
     at(/alter database "munni" rename to "munni__before_swp001"/),
     at(/alter database "munni__restored_swp001" rename to "munni"/),
@@ -271,7 +274,36 @@ test('restore.sh swap: each dump is restored and counted BESIDE the live databas
   assert.ok(!calls.some((c) => / stop .*postgres-prod/.test(c)), 'the database server keeps running');
   assert.ok(!calls.some((c) => /drop database/.test(c)), 'nothing is dropped');
   assert.ok(readFileSync(join(n.fake, 'vault-swapped.tar.gz')).length > 0, 'the night\'s archive went into the vault\'s data');
+  assert.ok(said(r, /munni: marked as put back, the apps will recover/));
+  assert.ok(!calls.some((c) => /-d logto\S* .*insert into "AppSettings"/.test(c)), 'only the app\'s own database carries the mark');
   n.cleanup();
+});
+
+test('restore.sh swap: the night is marked as put back before it goes live, with what the apps are to do — recover unless the request says rollback; a check marks nothing, an unknown word does nothing, and a night that cannot be marked never goes live', () => {
+  const undo = nas();
+  assert.equal(undo.backup(), 0);
+  undo.clear();
+  assert.equal(undo.restore({ id: 'rbk001', mode: 'swap', devices: 'rollback' }), 0);
+  assert.ok(said(undo.restored(), /^.{19} the apps: rollback$/));
+  assert.ok(said(undo.restored(), /munni: marked as put back, the apps will rollback/));
+  assert.ok(undo.calls().some((c) => /-d munni__restored_rbk001 .*insert into "AppSettings" .*'-rbk001', 'rollback'\)/.test(c)));
+  undo.clear();
+  assert.equal(undo.restore({ id: 'chk001' }), 0);
+  assert.ok(!undo.calls().some((c) => /AppSettings/.test(c)), 'a check writes nowhere');
+  undo.clear();
+  assert.equal(undo.restore({ id: 'odd001', conf: 'ID=odd001\nNIGHT=latest\nDATABASE=all\nMODE=swap\nDEVICES=everything\n' }), 1);
+  assert.ok(said(undo.restored(), /no known word for the apps \(recover or rollback\): nothing done/));
+  assert.ok(undo.calls().every((c) => /^rm -f -v munni-restore-drill-/.test(c)), 'nothing ran but the removal of its own throwaway server');
+  undo.cleanup();
+
+  const dumb = nas();
+  assert.equal(dumb.backup(), 0);
+  dumb.clear();
+  assert.equal(dumb.restore({ id: 'nmk001', mode: 'swap' }, { FAKE_MARK_FAILS: '1' }), 1);
+  assert.ok(said(dumb.restored(), /munni: THE NIGHT COULD NOT BE MARKED AS PUT BACK; the live database is untouched/));
+  assert.ok(said(dumb.restored(), /nothing was swapped: every live database is as it was/));
+  assert.ok(!dumb.calls().some((c) => /alter database| stop /.test(c)), 'no app meets a night that does not say it is one');
+  dumb.cleanup();
 });
 
 test('restore.sh swap: a dump that does not restore or count leaves every live database as it was and removes only what this request made; a database that cannot be set aside puts the ones before it back, so the stack never runs on a mix of nights', () => {

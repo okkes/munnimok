@@ -2,6 +2,8 @@
 #   check: the night is opened, restored into a throwaway database server and counted. Nothing live is touched.
 #   swap:  the same, beside the live databases; then the stack runs on the night and what it held before is KEPT
 #          beside it (<database>__before_<id>, before-<id> in the vault). Nothing is ever deleted.
+#          The apps learn that the database was put back and, by default, send back what they still hold and the
+#          night lacks (recover). A night chosen to undo something says rollback: the apps then take it as it is.
 # The key that opens the nights travels with the request and leaves the shared folder before anything runs.
 name: Restore a backup
 run-name: Restore ${{ inputs.stack }} (${{ inputs.mode }}, ${{ inputs.night }})
@@ -30,6 +32,11 @@ on:
         description: 'For a swap: the stack''s name once more'
         type: string
         default: ''
+      devices:
+        description: 'For a swap: recover = the apps send back what they still hold · rollback = the apps take the night as it is'
+        type: choice
+        options: [recover, rollback]
+        default: recover
 
 permissions:
   contents: read
@@ -80,13 +87,14 @@ jobs:
           MUNNI_PLATFORM_NAS: ${{ vars.MUNNI_PLATFORM_NAS }}
           MUNNI_PLATFORM_LCL: ${{ vars.MUNNI_PLATFORM_LCL }}
       - name: Send the request and read what the NAS did
-        run: node infra/ci/backup.mjs restore --stack "$STACK" --mode "$MODE" --night "$NIGHT" --database "$DATABASE" --confirm "$CONFIRM"
+        run: node infra/ci/backup.mjs restore --stack "$STACK" --mode "$MODE" --night "$NIGHT" --database "$DATABASE" --confirm "$CONFIRM" --devices "$DEVICES"
         env:
           STACK: ${{ matrix.stack }}
           MODE: ${{ inputs.mode }}
           NIGHT: ${{ inputs.night }}
           DATABASE: ${{ inputs.database }}
           CONFIRM: ${{ inputs.confirm }}
+          DEVICES: ${{ inputs.devices }}
           SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
           SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
           SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}

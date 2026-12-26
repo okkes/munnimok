@@ -129,9 +129,12 @@ test('the status a backup leaves: its lines, its verdict and the file CI opens; 
   assert.equal(parseRestoreStatus('RESULT failed 1798286400 munni-nas-prod 20261226120000 -\n').result.mode, null);
 });
 
-test('a restore request holds four plain values and nothing else: what a root script reads is never free text', () => {
+test('a restore request holds a few plain values and nothing else: what a root script reads is never free text', () => {
   assert.equal(restoreRequest({ id: '20261226120000' }), 'ID=20261226120000\nNIGHT=latest\nDATABASE=all\nMODE=check\n');
-  assert.equal(restoreRequest({ id: '20261226120000', night: '2026-12-25_031500', database: 'postgres-prod/munni', mode: 'swap' }), 'ID=20261226120000\nNIGHT=2026-12-25_031500\nDATABASE=postgres-prod/munni\nMODE=swap\n');
+  assert.equal(restoreRequest({ id: '20261226120000', night: '2026-12-25_031500', database: 'postgres-prod/munni', mode: 'swap' }), 'ID=20261226120000\nNIGHT=2026-12-25_031500\nDATABASE=postgres-prod/munni\nMODE=swap\nDEVICES=recover\n');
+  assert.match(restoreRequest({ id: 'abc123', mode: 'swap' }), /^DEVICES=recover$/m, 'a swap says what the apps do: send back what they hold, unless told otherwise');
+  assert.match(restoreRequest({ id: 'abc123', mode: 'swap', devices: 'rollback' }), /^DEVICES=rollback$/m);
+  assert.throws(() => restoreRequest({ id: 'abc123', mode: 'swap', devices: 'recover\nMODE=check' }), /no word for the apps/);
   for (const database of ['vault', 'munni', 'logto']) assert.match(restoreRequest({ id: 'abc123', database }), new RegExp(`^DATABASE=${database}$`, 'm'));
   for (const bad of [{ id: '' }, { id: 'a b' }, { id: 'abc123', night: '../etc' }, { id: 'abc123', night: '2026-12-25\nMODE=swap' }, { id: 'abc123', database: 'munni; drop' }, { id: 'abc123', database: 'Munni' }, { id: 'abc123', mode: 'wipe' }]) {
     assert.throws(() => restoreRequest(bad), /restore request|is not a night|names nothing|is not a mode/, JSON.stringify(bad));

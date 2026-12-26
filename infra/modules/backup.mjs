@@ -84,13 +84,15 @@ const NIGHT = /^(latest|\d{4}-\d{2}-\d{2}(_\d{6})?)$/;
 // all, vault, a database, or service/database: these land in a file a root script reads
 const WHAT = /^(all|vault|[a-z_][a-z0-9_]*|[a-z][a-z0-9-]*\/[a-z_][a-z0-9_]*)$/;
 
-/** the request the poller hands to restore.sh; throws on anything but the four plain values */
-export function restoreRequest({ id, night = 'latest', database = 'all', mode = 'check' } = {}) {
+/** the request the poller hands to restore.sh; throws on anything but the plain values. `devices`: what the apps do
+ *  once the stack runs on the night, so it is only part of a swap */
+export function restoreRequest({ id, night = 'latest', database = 'all', mode = 'check', devices = 'recover' } = {}) {
   if (!/^[0-9a-z]{6,20}$/.test(String(id ?? ''))) throw new Error('a restore request needs an id of digits and small letters');
   if (!NIGHT.test(night)) throw new Error(`"${night}" is not a night: latest, or a folder name like 2026-12-26`);
   if (!WHAT.test(database)) throw new Error(`"${database}" names nothing to restore: all, vault, a database, or service/database`);
   if (mode !== 'check' && mode !== 'swap') throw new Error(`"${mode}" is not a mode: check or swap`);
-  return `ID=${id}\nNIGHT=${night}\nDATABASE=${database}\nMODE=${mode}\n`;
+  if (devices !== 'recover' && devices !== 'rollback') throw new Error(`"${devices}" is no word for the apps: recover or rollback`);
+  return `ID=${id}\nNIGHT=${night}\nDATABASE=${database}\nMODE=${mode}\n${mode === 'swap' ? `DEVICES=${devices}\n` : ''}`;
 }
 
 /** 20261226031500: readable in the names a swap leaves behind (<database>__before_<id>) */

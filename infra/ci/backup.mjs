@@ -2,7 +2,7 @@
 // run: node infra/ci/backup.mjs check   --stack munni-nas-prod [--max-age-hours 30]
 //      node infra/ci/backup.mjs request --stack munni-nas-prod [--wait-minutes 60]
 //      node infra/ci/backup.mjs pair    --stack munni-nas-prod
-//      node infra/ci/backup.mjs restore --stack munni-nas-prod --mode check|swap [--night latest] [--database all] [--confirm munni-nas-prod]
+//      node infra/ci/backup.mjs restore --stack munni-nas-prod --mode check|swap [--night latest] [--database all] [--confirm munni-nas-prod] [--devices recover|rollback]
 // The NAS makes and reads the backups (deploy/nas/backup.sh, restore.sh); this only asks through the published
 // folder and reads the verdict the scripts leave in the live dir. Red when the verdict is not a good one.
 import { appendFileSync } from 'node:fs';
@@ -83,12 +83,14 @@ async function restore() {
     return;
   }
   const id = requestId();
-  const conf = restoreRequest({ id, night: arg('night', 'latest') || 'latest', database: arg('database', 'all') || 'all', mode });
+  const devices = arg('devices', 'recover') || 'recover';
+  const conf = restoreRequest({ id, night: arg('night', 'latest') || 'latest', database: arg('database', 'all') || 'all', mode, devices });
   // the key first, the stamp last: the poller never sees a request before its key
   await publishFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [
     { name: `restore-${stack}.key`, content: BACKUP_KEY.endsWith('\n') ? BACKUP_KEY : `${BACKUP_KEY}\n` },
     { name: `RESTORE_${stampKey(stack)}`, content: conf },
   ] });
+  if (mode === 'swap') console.log(`the apps will ${devices} once the stack runs on the night`);
   console.log(`sent restore request ${id} (${mode}) for ${stack}; the poller takes it within five minutes and removes the key from the shared folder first`);
   if (!(await answered(`.restore-done_${stack}`, id, Number(arg('wait-minutes', '90'))))) {
     fail(`Restore of ${stack}`, 'the poller did not answer the request in time — it may still be running; read restore-status and the poller log before sending another');
