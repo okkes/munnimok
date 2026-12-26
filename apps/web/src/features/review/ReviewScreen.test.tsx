@@ -1374,7 +1374,7 @@ describe('ReviewScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('part-cat-mode-pct'));
     await waitFor(() => expect((screen.getByTestId('part-cat-amount-0') as HTMLInputElement).value).toBe('100'));
     fireEvent.click(screen.getByTestId('part-cat-mode-amount'));
-    await waitFor(() => expect((screen.getByTestId('part-cat-amount-0') as HTMLInputElement).value).toBe('6,00'));
+    await waitFor(() => expect((screen.getByTestId('part-cat-amount-0') as HTMLInputElement).value).toBe('6.00'));
 
     fireEvent.click(screen.getByTestId('part-cat-add'));
     fireEvent.click(await screen.findByTestId('part-cat-1'));
@@ -1631,13 +1631,13 @@ describe('ReviewScreen (demo identity)', () => {
     await screen.findByTestId('part-cat-amount-1');
     expect((screen.getByTestId('part-cat-add') as HTMLButtonElement).disabled).toBe(true);
     const amount0 = (await screen.findByTestId('part-cat-amount-0')) as HTMLInputElement;
-    expect(amount0.value).toBe('10,00');
+    expect(amount0.value).toBe('10.00');
 
     // focus empties the field one frame later (#134 iOS fix); a blank blur restores
     fireEvent.focus(amount0);
     await waitFor(() => expect(amount0.value).toBe(''));
     fireEvent.blur(amount0);
-    expect(amount0.value).toBe('10,00');
+    expect(amount0.value).toBe('10.00');
 
     fireEvent.focus(amount0);
     fireEvent.change(amount0, { target: { value: '6,00' } });

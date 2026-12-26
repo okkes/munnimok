@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { centsToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
@@ -159,7 +160,7 @@ export interface CatsSubject {
   transferPeerId?: string;
 }
 
-const seedEntries = (subject: CatsSubject, pctMode: boolean, currency: string): CatEntry[] => {
+const seedEntries = (subject: CatsSubject, pctMode: boolean, currency: string, lang: Lang): CatEntry[] => {
   const real = (subject.cats ?? []).filter((c) => c.catId !== REIMBURSED_ID);
   const base: TxSplitCat[] = real.length
     ? real
@@ -168,7 +169,7 @@ const seedEntries = (subject: CatsSubject, pctMode: boolean, currency: string): 
   return base.map((entry) => ({
     key: newKey(),
     catId: entry.catId,
-    amount: pctMode && entry.pct !== undefined ? toPctText(entry.pct) : centsToInput(entry.amountCents, ',', currency),
+    amount: pctMode && entry.pct !== undefined ? toPctText(entry.pct) : centsToInput(entry.amountCents, currency, lang),
     ...(single ? { linkedAccountId: subject.linkedAccountId, transferPeerId: subject.transferPeerId } : {}),
   }));
 };
@@ -255,7 +256,7 @@ export function CatsSheet({
     if (!open || !subject) return;
     const pctMode = includePct && seedsAsPct(subject);
     setMode(pctMode ? 'pct' : 'amount');
-    setEntries(seedEntries(subject, pctMode, currency));
+    setEntries(seedEntries(subject, pctMode, currency, lang));
     setCounterFor(null);
     setAttempted(false);
     rollbackRef.current = null;
@@ -340,7 +341,7 @@ export function CatsSheet({
       return;
     }
     const resolved = resolveSplitsFor(refCents, entries.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount) })));
-    setEntries(entries.map((row, i) => ({ ...row, amount: centsToInput(Math.abs(resolved[i]?.amountCents ?? 0), ',', currency) })));
+    setEntries(entries.map((row, i) => ({ ...row, amount: centsToInput(Math.abs(resolved[i]?.amountCents ?? 0), currency, lang) })));
   };
 
   const onAmount = (index: number, raw: string) => {
@@ -349,7 +350,7 @@ export function CatsSheet({
       patchEntry(index, { amount: raw });
       return;
     }
-    const next = nextAmountEntry(entryMode, entries[index]?.amount ?? '', raw, currency);
+    const next = nextAmountEntry(entryMode, entries[index]?.amount ?? '', raw, currency, lang);
     setEntryMode(next.mode);
     patchEntry(index, { amount: next.text });
   };
@@ -384,7 +385,7 @@ export function CatsSheet({
       const others = values.reduce((sum, v, i) => (i === target ? sum : sum + v), 0);
       const open = Math.max(0, (mode === 'pct' ? 100 : refCents) - others);
       return rows.map((row, i) =>
-        i === target ? { ...row, amount: mode === 'pct' ? toPctText(open) : centsToInput(open, ',', currency) } : row,
+        i === target ? { ...row, amount: mode === 'pct' ? toPctText(open) : centsToInput(open, currency, lang) } : row,
       );
     });
   };
@@ -395,7 +396,7 @@ export function CatsSheet({
       {
         key: newKey(),
         catId: UNCATEGORIZED_ID,
-        amount: mode === 'pct' ? toPctText(Math.max(remainder, 0)) : centsToInput(Math.max(remainder, 0), ',', currency),
+        amount: mode === 'pct' ? toPctText(Math.max(remainder, 0)) : centsToInput(Math.max(remainder, 0), currency, lang),
       },
     ]);
   const removeEntry = (index: number) => setEntries((rows) => rows.filter((_, i) => i !== index));
@@ -483,7 +484,7 @@ export function CatsSheet({
                 <Icon name="lock-outline" size={13} color="var(--m-ink-4)" />
               </div>
               <div className="m-num flex h-11 w-24 items-center justify-end rounded-input border border-line bg-bg-2 px-3 text-right text-[14px] text-ink-3">
-                {centsToInput(entry.amountCents, ',', currency)}
+                {centsToInput(entry.amountCents, currency, lang)}
               </div>
             </div>
           ))}

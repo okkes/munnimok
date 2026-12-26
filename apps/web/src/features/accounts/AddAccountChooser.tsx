@@ -5,6 +5,7 @@ import { minaSuggestedAccountName } from '@/features/mina/steps';
 import { setCatalogueIntent } from '@/features/connectors/catalogueIntent';
 import { StatementImportFlow } from './StatementImportFlow';
 import { useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { useQuery } from '@/db/useQuery';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
@@ -45,7 +46,7 @@ export const setChooserLoanPrefill = (next: ChooserLoanPrefill | null): void => 
   stagedLoanPrefill = next;
 };
 
-const prefillPaymentText = (cents: number | undefined, currency: string): string => (cents ? centsToInput(cents, '.', currency) : '');
+const prefillPaymentText = (cents: number | undefined, currency: string, lang: Lang): string => (cents ? centsToInput(cents, currency, lang) : '');
 const prefillPayDayText = (day: number | undefined): string => (day ? String(day) : '');
 // a currency handed in from outside the short list still shows as the one chosen
 const currenciesOffered = (chosen: string): readonly string[] => (CURRENCIES.includes(chosen) ? CURRENCIES : [chosen, ...CURRENCIES]);
@@ -86,7 +87,7 @@ export function AddAccountChooser({
   loanFlavor?: boolean;
   prefill?: ChooserLoanPrefill & { merchantKey?: string };
 }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { store, repo, spaceId } = useData();
   const canEdit = useCanEdit(); // #505
   const navigate = useNavigate();
@@ -100,7 +101,7 @@ export function AddAccountChooser({
     if (!staged) return;
     if (staged.name) setName(staged.name);
     if (staged.currency) setCurrency(staged.currency);
-    if (staged.paymentCents) setPayment(prefillPaymentText(staged.paymentCents, staged.currency ?? space?.currency ?? 'EUR'));
+    if (staged.paymentCents) setPayment(prefillPaymentText(staged.paymentCents, staged.currency ?? space?.currency ?? 'EUR', lang));
     if (staged.paymentDay) setPayDay(prefillPayDayText(staged.paymentDay));
     if (staged.paymentEvery) {
       setPayEvery(staged.paymentEvery);
@@ -121,7 +122,7 @@ export function AddAccountChooser({
   const [original, setOriginal] = useState('');
   const [apr, setApr] = useState('');
   // the account starts in the currency of the payment handed to it, else in the space's
-  const [payment, setPayment] = useState(prefillPaymentText(prefill?.paymentCents, prefill?.currency ?? space?.currency ?? 'EUR'));
+  const [payment, setPayment] = useState(prefillPaymentText(prefill?.paymentCents, prefill?.currency ?? space?.currency ?? 'EUR', lang));
   // #190: the due day says which period a payment belongs to
   const [payDay, setPayDay] = useState(prefillPayDayText(prefill?.paymentDay));
   const [payEvery, setPayEvery] = useState<RecurringEvery>(prefill?.paymentEvery ?? 'month');
@@ -171,7 +172,7 @@ export function AddAccountChooser({
     // a number finer than the currency stays as typed and shows as invalid: a sum would round it away
     if (finerThanCurrency(raw, effectiveCurrency)) return;
     const cents = evalAmountCents(raw, effectiveCurrency);
-    if (cents !== null) set(centsToInput(cents, '.', effectiveCurrency));
+    if (cents !== null) set(centsToInput(cents, effectiveCurrency, lang));
   };
 
   // a loan/mortgage tracks what is owed: its current value is required, no zero default
@@ -408,7 +409,7 @@ export function AddAccountChooser({
                         value={original}
                         onValue={setOriginal}
                         onBlur={() => evalField(original, setOriginal)}
-                        placeholder={amountPlaceholder(effectiveCurrency, '.')}
+                        placeholder={amountPlaceholder(effectiveCurrency, lang)}
                         wrapClassName="mt-1"
                         className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                       />
@@ -447,7 +448,7 @@ export function AddAccountChooser({
                           value={payment}
                           onValue={setPayment}
                           onBlur={() => evalField(payment, setPayment)}
-                          placeholder={amountPlaceholder(effectiveCurrency, '.')}
+                          placeholder={amountPlaceholder(effectiveCurrency, lang)}
                           wrapClassName="mt-1"
                           className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                         />

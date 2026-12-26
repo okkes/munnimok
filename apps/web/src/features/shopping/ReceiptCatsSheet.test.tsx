@@ -511,7 +511,7 @@ describe('categorise by receipt', () => {
   it('#797: a typed amount stored before is there again when the sheet reopens', async () => {
     const items: ReceiptItem[] = [{ name: 'Made-up spice', totalCents: null }];
     open({ items, netCents: 1000, initial: [{ line: 0, catId: 'groceries', amountCents: 250 }] });
-    expect(((await screen.findByTestId('receiptcats-typed-0')) as HTMLInputElement).value).toBe('2,50');
+    expect(((await screen.findByTestId('receiptcats-typed-0')) as HTMLInputElement).value).toBe('2.50');
     expect(screen.getByTestId('receiptcats-line-0').getAttribute('data-filed')).toBe('true');
   });
 

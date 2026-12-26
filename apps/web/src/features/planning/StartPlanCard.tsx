@@ -66,7 +66,7 @@ export function StartPlanCard({ model, ops, currency }: Readonly<{ model: Planni
           inputMode="decimal"
           value={income}
           onChange={(e) => setIncome(e.target.value)}
-          placeholder={amountPlaceholder(currency, '.')}
+          placeholder={amountPlaceholder(currency, lang)}
           className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
         />
         <p className="mt-1 px-1 text-[11px] text-ink-4">{t('plan.start.incomeHint')}</p>

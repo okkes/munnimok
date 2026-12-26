@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import type { PushState } from '@/application/pushState';
+import { settingsArrived } from '@/lib/settingsBus';
 
 const device = vi.hoisted(() => ({ push: 'on' as PushState | null }));
 vi.mock('@/application/pushState', () => ({ usePushState: () => device.push }));
@@ -45,6 +46,27 @@ describe('the budget form (#534)', () => {
     fireEvent.click(await screen.findByTestId('budgetdetail-edit'));
     await waitFor(() => expect((screen.getByTestId('budgetform-name') as HTMLInputElement).value).toBe('Fun'));
     expect(chip(90).getAttribute('aria-pressed')).toBe('true');
+  }, 15_000);
+
+  it('in Dutch, the amount hint and a saved amount opened again have a decimal comma', async () => {
+    renderApp('/budgets/new');
+    await screen.findByTestId('screen-budget-form');
+    localStorage.setItem('munni_lang', 'nl');
+    act(() => settingsArrived());
+    await waitFor(() => expect((screen.getByTestId('budgetform-amount') as HTMLInputElement).placeholder).toBe('0,00'));
+    fireEvent.change(screen.getByTestId('budgetform-name'), { target: { value: 'Fun' } });
+    fireEvent.change(screen.getByTestId('budgetform-amount'), { target: { value: '50.5' } });
+    fireEvent.click(await screen.findByTestId('budget-cat-entertainment'));
+    fireEvent.click(screen.getByTestId('budgetform-save'));
+    await screen.findByTestId('screen-budgets');
+    const card = await waitFor(() => {
+      const el = document.querySelector('[data-testid^="budget-card-"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    fireEvent.click(card);
+    fireEvent.click(await screen.findByTestId('budgetdetail-edit'));
+    await waitFor(() => expect((screen.getByTestId('budgetform-amount') as HTMLInputElement).value).toBe('50,50'));
   }, 15_000);
 
   it('with notifications off the choice rests, and the info says why and where to switch them on', async () => {

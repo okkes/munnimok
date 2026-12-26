@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAMT_FIXTURE } from '@/test/camt-fixture';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { etaSecondsLeft, newEtaState } from './StatementImportFlow';
 import { statedBalance } from './accountTypes';
 import { shownBalance } from '@/test/balances';
+import { settingsArrived } from '@/lib/settingsBus';
 
 // a minimal real-shape PayPal export: columns are looked up by header name, so the short header parses
 const PAYPAL_CSV = [
@@ -1232,6 +1233,27 @@ describe('AccountsScreen (demo identity)', () => {
     expect((await screen.findByTestId('acctedit-bank-terms')).textContent).toContain('What you change yourself stays');
     const shown = (id: string) => (screen.getByTestId(id) as HTMLInputElement).value;
     expect([shown('acctedit-apr'), shown('acctedit-original'), shown('acctedit-payment'), shown('acctedit-payday')]).toEqual(['7.4', '5000.00', '123.45', '24']);
+  }, 15_000);
+
+  it('in Dutch, the balance and the terms of an account opened for a change have a decimal comma', async () => {
+    renderApp('/accounts');
+    await openDemoCluster();
+    const { MunniDB } = await import('@/db/schema');
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('nl-loan'), { trackOutbox: false });
+    const terms = { interestPctYear: 7.4, originalCents: 500_000, paymentCents: 12_345, paymentDay: 24 };
+    await repo.upsert('account', 'demo_space', 'nl-loan', { name: 'Made-up loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -812_500, openingCents: -812_500, ...terms, paymentEvery: 'month' });
+    db.close();
+    localStorage.setItem('munni_lang', 'nl');
+    act(() => settingsArrived());
+
+    fireEvent.click(await screen.findByTestId('account-row-nl-loan'));
+    const shown = (id: string) => (screen.getByTestId(id) as HTMLInputElement).value;
+    await waitFor(() => expect(shown('acctedit-balance')).toBe('8125,00'));
+    expect([shown('acctedit-original'), shown('acctedit-payment')]).toEqual(['5000,00', '123,45']);
   }, 15_000);
 
   it('a typed amount that reads as no number stops the save: nothing stored is cleared by a slip of the finger', async () => {

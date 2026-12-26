@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useNavigate } from '@tanstack/react-router';
-import { LOCALES, useLang, type TFunc } from '@/i18n';
+import { LOCALES, useLang, type Lang, type TFunc } from '@/i18n';
 import { reportError } from '@/lib/report';
 import { txTitle } from '@/lib/text';
 import { setDebtHandoff } from '@/features/debts/handoff';
@@ -79,10 +79,10 @@ export const emptyForm = (): FormState => ({
   active: true,
 });
 
-export const formFromTx = (tx: { merchant: string; titleOverride?: string; amountCents: number; currency: string; date: string }): FormState => ({
+export const formFromTx = (tx: { merchant: string; titleOverride?: string; amountCents: number; currency: string; date: string }, lang: Lang): FormState => ({
   ...emptyForm(),
   name: txTitle(tx),
-  amount: centsToInput(Math.abs(tx.amountCents), '.', tx.currency),
+  amount: centsToInput(Math.abs(tx.amountCents), tx.currency, lang),
   currency: tx.currency,
   firstDue: tx.date,
   dueDay: Math.min(28, Number(tx.date.slice(8, 10)) || 1),
@@ -90,11 +90,11 @@ export const formFromTx = (tx: { merchant: string; titleOverride?: string; amoun
 });
 
 /** a cost is shown in its own currency; one that names none in the space's, and the form keeps naming none */
-export const formFromRec = (rec: RecurringRow, spaceCurrency: string): FormState => ({
+export const formFromRec = (rec: RecurringRow, spaceCurrency: string, lang: Lang): FormState => ({
   id: rec.id,
   name: rec.name,
   kind: rec.kind,
-  amount: centsToInput(rec.amountCents, '.', recurringCurrency(rec, spaceCurrency)),
+  amount: centsToInput(rec.amountCents, recurringCurrency(rec, spaceCurrency), lang),
   currency: rec.currency,
   logo: rec.logo || undefined,
   icon: ownIcon(rec),
@@ -112,11 +112,11 @@ export const formFromRec = (rec: RecurringRow, spaceCurrency: string): FormState
   linkedAccountId: rec.linkedAccountId,
 });
 
-export const formFromSuggestion = (s: RecurringSuggestion): FormState => ({
+export const formFromSuggestion = (s: RecurringSuggestion, lang: Lang): FormState => ({
   ...emptyForm(),
   name: s.name,
   kind: s.every === 'year' ? 'fixed' : 'subscription',
-  amount: centsToInput(s.amountCents, '.', s.currency),
+  amount: centsToInput(s.amountCents, s.currency, lang),
   currency: s.currency,
   every: s.every,
   dueDay: s.dueDay,
@@ -407,7 +407,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               currency={currency}
               value={form.amount}
               onValue={(typed) => setForm({ ...form, amount: typed })}
-              placeholder={amountPlaceholder(currency, '.')}
+              placeholder={amountPlaceholder(currency, lang)}
               invalid={amountBad}
               className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(amountBad)}`}
             />

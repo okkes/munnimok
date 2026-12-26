@@ -6,12 +6,12 @@ import { LangProvider } from '@/i18n';
 import { AmountInput } from '@/ui/AmountInput';
 import type { AmountInputEntry } from '@/ui/AmountInput';
 
-function Harness({ entry, start = 'EUR', initial = '' }: Readonly<{ entry: AmountInputEntry; start?: string; initial?: string }>) {
+function Harness({ entry, start = 'EUR', initial = '', placeholder }: Readonly<{ entry: AmountInputEntry; start?: string; initial?: string; placeholder?: string }>) {
   const [currency, setCurrency] = useState(start);
   const [text, setText] = useState(initial);
   return (
     <LangProvider>
-      <AmountInput testId="amount" label="Amount" entry={entry} currency={currency} value={text} onValue={setText} />
+      <AmountInput testId="amount" label="Amount" entry={entry} currency={currency} value={text} onValue={setText} placeholder={placeholder} />
       <button type="button" data-testid="to-jpy" onClick={() => setCurrency('JPY')} />
       <button type="button" data-testid="to-eur" onClick={() => setCurrency('EUR')} />
       <button type="button" data-testid="to-kwd" onClick={() => setCurrency('KWD')} />
@@ -27,7 +27,10 @@ const typeKeys = (keys: string) => {
 };
 
 describe('AmountInput', () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    localStorage.removeItem('munni_lang');
+  });
 
   it('names the currency with the field, beside it at all times, and asks for the decimal keypad', () => {
     render(<Harness entry="decimal" start="JPY" initial="1200" />);
@@ -51,7 +54,29 @@ describe('AmountInput', () => {
     cleanup();
     render(<Harness entry="register" start="KWD" />);
     typeKeys('5500');
-    expect(field().value).toBe('5,500');
+    expect(field().value).toBe('5.500');
+  });
+
+  it('writes the decimal mark of the language in the register and in its hint: a comma in Dutch', () => {
+    localStorage.setItem('munni_lang', 'nl');
+    render(<Harness entry="register" start="EUR" />);
+    expect(field().placeholder).toBe('0,00');
+    typeKeys('550');
+    expect(field().value).toBe('5,50');
+  });
+
+  it('hints an empty field with the currency decimals in the mark of the language, unless the screen names its own hint', () => {
+    render(<Harness entry="register" start="EUR" />);
+    expect(field().placeholder).toBe('0.00');
+    cleanup();
+    render(<Harness entry="register" start="KWD" />);
+    expect(field().placeholder).toBe('0.000');
+    cleanup();
+    render(<Harness entry="register" start="JPY" />);
+    expect(field().placeholder).toBe('0');
+    cleanup();
+    render(<Harness entry="register" start="EUR" placeholder="Price" />);
+    expect(field().placeholder).toBe('Price');
   });
 
   it('shows a fraction the currency cannot hold as invalid and keeps it as typed', () => {
@@ -71,7 +96,7 @@ describe('AmountInput', () => {
     render(<Harness entry="register" start="EUR" />);
     typeKeys('550');
     fireEvent.click(screen.getByTestId('to-jpy'));
-    expect(field().value).toBe('5,50');
+    expect(field().value).toBe('5.50');
     expect(screen.getByRole('textbox', { name: 'Amount (JPY)' })).toBe(field());
     expect(screen.getByTestId('switched-amount').textContent).toBe('The amount is now in JPY.');
     expect(screen.getByTestId('decimals-amount').textContent).toBe('JPY has no decimals.');
@@ -88,7 +113,7 @@ describe('AmountInput', () => {
     expect(screen.getByTestId('held').textContent).toBe('550');
     expect(screen.getByTestId('switched-amount').textContent).toBe('The amount is now in EUR.');
     typeKey('1');
-    expect(field().value).toBe('0,01');
+    expect(field().value).toBe('0.01');
   });
 
   it('the register starts over even when the field was focused again after the change', () => {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useData } from '@/app/data';
 import type { SpaceTx } from '@/application/transactions';
 import { useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { centsToInput, evalAmountCents, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
@@ -71,11 +72,11 @@ const newRow = (catId: string, amount: string, part?: Partial<Omit<Row, 'key'>>)
 const defaultLabel = (title: string, index: number, t: ReturnType<typeof useLang>['t']): string =>
   `${title} – ${t('split.partN', { n: index + 1 })}`;
 
-function blurredAmount(raw: string, stashed: string | undefined, amountMode: boolean, currency: string): string | null {
+function blurredAmount(raw: string, stashed: string | undefined, amountMode: boolean, currency: string, lang: Lang): string | null {
   if (stashed !== undefined && raw.trim() === '') return stashed;
   if (!amountMode) return null;
   const evaluated = evalAmountCents(raw, currency);
-  return evaluated !== null && evaluated >= 0 ? centsToInput(evaluated, ',', currency) : null;
+  return evaluated !== null && evaluated >= 0 ? centsToInput(evaluated, currency, lang) : null;
 }
 
 const partFields = (r: Row): Partial<TxSplit> => ({
@@ -187,15 +188,15 @@ const toPctText = (pct: number) => String(pct).replace('.', ',');
 
 /** pct to euros must land exactly on the total: rounding each row alone left a ±1 cent remainder, so this is the
  *  partition save stores; a row's own spread of categories comes back shared out over what the row comes to */
-function pctRowsAsAmounts(rows: readonly Row[], abs: number, currency: string): Row[] {
+function pctRowsAsAmounts(rows: readonly Row[], abs: number, currency: string, lang: Lang): Row[] {
   const pctSplits = rows.map((row) => ({ catId: row.catId, amountCents: 0, pct: parsePct(row.amount), ...(row.pctSpread ? { cats: row.pctSpread } : {}) }));
   const resolved = resolvePctParts(abs, pctSplits);
   return rows.map((row, i) => {
     const [main, ...rest] = resolved[i]?.cats ?? [{ catId: row.catId, amountCents: Math.abs(resolved[i]?.amountCents ?? 0) }];
     return {
       ...row,
-      amount: centsToInput(main.amountCents, ',', currency),
-      extraCats: rest.map((c) => ({ key: newKey(), catId: c.catId, amount: centsToInput(c.amountCents, ',', currency) })),
+      amount: centsToInput(main.amountCents, currency, lang),
+      extraCats: rest.map((c) => ({ key: newKey(), catId: c.catId, amount: centsToInput(c.amountCents, currency, lang) })),
       pctSpread: undefined,
     };
   });
@@ -226,7 +227,7 @@ export function SplitEditorSheet({
   /** seedSingle mode: saving with one row reports the plain category */
   onApplySingle?: (catId: string) => void;
 }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { repo } = useData();
   const { currency } = tx;
   const [rows, setRows] = useState<Row[]>([]);
@@ -253,24 +254,24 @@ export function SplitEditorSheet({
         source.map((s) => {
           const spread = s.cats?.length ? s.cats : undefined;
           const main = spread?.[0];
-          return newRow(main?.catId ?? s.catId, pctMode ? toPctText(s.pct!) : centsToInput(main?.amountCents ?? s.amountCents, ',', currency), {
+          return newRow(main?.catId ?? s.catId, pctMode ? toPctText(s.pct!) : centsToInput(main?.amountCents ?? s.amountCents, currency, lang), {
             id: s.id,
             label: s.label ?? '',
             txType: s.txType,
             linkedAccountId: s.linkedAccountId,
             transferPeerId: s.transferPeerId,
             eventId: s.eventId,
-            extraCats: pctMode ? [] : (spread?.slice(1) ?? []).map((c) => ({ key: newKey(), catId: c.catId, amount: centsToInput(c.amountCents, ',', currency) })),
+            extraCats: pctMode ? [] : (spread?.slice(1) ?? []).map((c) => ({ key: newKey(), catId: c.catId, amount: centsToInput(c.amountCents, currency, lang) })),
             pctSpread: pctMode && spread && spread.length > 1 ? spread : undefined,
           });
         }),
       );
     } else if (seedSingle) {
       setMode('amount');
-      setRows([newRow(seedCatId ?? tx.catId ?? UNCATEGORIZED_ID, centsToInput(Math.abs(referenceCents), ',', currency))]);
+      setRows([newRow(seedCatId ?? tx.catId ?? UNCATEGORIZED_ID, centsToInput(Math.abs(referenceCents), currency, lang))]);
     } else {
       setMode('amount');
-      setRows([newRow(tx.catId ?? UNCATEGORIZED_ID, centsToInput(Math.abs(referenceCents), ',', currency)), newRow(UNCATEGORIZED_ID, centsToInput(0, ',', currency))]);
+      setRows([newRow(tx.catId ?? UNCATEGORIZED_ID, centsToInput(Math.abs(referenceCents), currency, lang)), newRow(UNCATEGORIZED_ID, centsToInput(0, currency, lang))]);
     }
     // only on open or a card swap; keyed by tx.id, not the object: background writes re-emit the same row as a
     // new object and must not wipe rows mid-edit
@@ -312,7 +313,7 @@ export function SplitEditorSheet({
     } else {
       const kept = asAmounts.current;
       asAmounts.current = null;
-      setRows(kept?.shown === rows ? kept.rows : pctRowsAsAmounts(rows, abs, currency));
+      setRows(kept?.shown === rows ? kept.rows : pctRowsAsAmounts(rows, abs, currency, lang));
     }
   };
 
@@ -347,7 +348,7 @@ export function SplitEditorSheet({
       const target = forced ?? balanceTargetIndex(values);
       const total = mode === 'pct' ? 100 : Math.abs(referenceCents);
       const open = total - values.reduce((sum, v, i) => (i === target ? sum : sum + v), 0);
-      const next = mode === 'pct' ? toPctText(Math.max(0, open)) : centsToInput(Math.max(0, open), ',', currency);
+      const next = mode === 'pct' ? toPctText(Math.max(0, open)) : centsToInput(Math.max(0, open), currency, lang);
       // the balanced row's stored spread no longer matches: it collapses to the shadow category
       return r.map((row, i) => (i === target ? { ...row, amount: next, extraCats: [] } : row));
     });
@@ -360,11 +361,11 @@ export function SplitEditorSheet({
     setRows((r) => r.map((x, j) => (j === index ? { ...x, label } : x)));
   const removeEntry = (index: number) => setRows((r) => r.filter((_, j) => j !== index));
   const addRow = () =>
-    setRows((r) => [...r, newRow(UNCATEGORIZED_ID, mode === 'amount' ? centsToInput(Math.max(remainder, 0), ',', currency) : toPctText(Math.max(remainder, 0)))]);
+    setRows((r) => [...r, newRow(UNCATEGORIZED_ID, mode === 'amount' ? centsToInput(Math.max(remainder, 0), currency, lang) : toPctText(Math.max(remainder, 0)))]);
 
   const blurEntry = (index: number) => {
     const stashed = focusStash?.index === index ? focusStash?.amount : undefined;
-    const next = blurredAmount(entryAmount(index), stashed, mode === 'amount', currency);
+    const next = blurredAmount(entryAmount(index), stashed, mode === 'amount', currency, lang);
     if (next !== null) patchAmount(index, next);
     setFocusStash(null);
   };
@@ -375,7 +376,7 @@ export function SplitEditorSheet({
         patchAmount(index, raw);
         return;
       }
-      const next = nextAmountEntry(entryMode, entryAmount(index), raw, currency);
+      const next = nextAmountEntry(entryMode, entryAmount(index), raw, currency, lang);
       setEntryMode(next.mode);
       patchAmount(index, next.text);
     },

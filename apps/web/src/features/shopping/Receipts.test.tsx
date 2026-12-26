@@ -2154,8 +2154,8 @@ describe('A kept receipt’s typed total', () => {
   it('is shown and read in the receipt currency own decimals: yen, euro and dinar', async () => {
     const cases = [
       { currency: 'JPY', shown: '1234', typed: '2.500' },
-      { currency: 'EUR', shown: '12,34', typed: '25,00' },
-      { currency: 'KWD', shown: '1,234', typed: '2,5' },
+      { currency: 'EUR', shown: '12.34', typed: '25,00' },
+      { currency: 'KWD', shown: '1.234', typed: '2,5' },
     ];
     for (const { currency, shown, typed } of cases) {
       cleanup();

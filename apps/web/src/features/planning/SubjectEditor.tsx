@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import type { PlanRow, PlanSubjectRow } from '@/db/types';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { reservationConflicts, subjectFamily } from '@/domain/planning';
@@ -43,7 +44,7 @@ export interface EditorPreset {
   targetCents: number;
 }
 
-const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null, currency: string): Draft => {
+const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null, currency: string, lang: Lang): Draft => {
   const seed = subject ?? preset;
   return {
     name: seed?.name ?? '',
@@ -51,7 +52,7 @@ const draftOf = (subject: PlanSubjectRow | null, preset: EditorPreset | null, cu
     color: seed?.color ?? SUBJECT_COLORS[0],
     catIds: new Set(seed?.catIds ?? []),
     excludeIds: new Set(subject?.excludeCatIds ?? []),
-    target: seed?.targetCents == null ? '' : centsToInput(seed.targetCents, '.', currency),
+    target: seed?.targetCents == null ? '' : centsToInput(seed.targetCents, currency, lang),
   };
 };
 
@@ -224,8 +225,8 @@ export function SubjectEditor({
   fmt: MoneyFmt;
   currency: string;
 }>) {
-  const { t } = useLang();
-  const [draft, setDraft] = useState<Draft>(() => draftOf(subject, preset, currency));
+  const { t, lang } = useLang();
+  const [draft, setDraft] = useState<Draft>(() => draftOf(subject, preset, currency, lang));
   const [iconQuery, setIconQuery] = useState('');
   const [attempted, setAttempted] = useState(false);
   const patch = (fields: Partial<Draft>) => setDraft((prev) => ({ ...prev, ...fields }));
@@ -328,7 +329,7 @@ export function SubjectEditor({
           inputMode="decimal"
           value={draft.target}
           onChange={(e) => patch({ target: e.target.value })}
-          placeholder={amountPlaceholder(currency, '.')}
+          placeholder={amountPlaceholder(currency, lang)}
           className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && blocker === 'target')}`}
         />
         {/* the note keeps its room: when it went away the field jumped under the caret */}
@@ -344,7 +345,7 @@ export function SubjectEditor({
           currency={currency}
           testIdPrefix="plan-editor-chip"
           selectedCents={target}
-          onPick={(cents) => patch({ target: centsToInput(cents, '.', currency) })}
+          onPick={(cents) => patch({ target: centsToInput(cents, currency, lang) })}
         />
         <p className="px-1 text-[11px] text-ink-4">{t('plan.targetHint')}</p>
       </div>

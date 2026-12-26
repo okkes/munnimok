@@ -58,7 +58,7 @@ export function HoldingFormSheet({
   currency,
   onClose,
 }: Readonly<{ initial: HoldingRow | 'new' | null; currency: string; onClose: () => void }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const ops = usePortfolioOps();
   const editing = initial !== 'new' && initial !== null ? initial : null;
   const [name, setName] = useState('');
@@ -81,12 +81,12 @@ export function HoldingFormSheet({
       liveKey = { source: editing.priceSource, key: editing.priceKey };
     }
     setPriceKey(liveKey);
-    setManualPrice(editing?.manualPriceCents === undefined ? '' : centsToInput(editing.manualPriceCents, '.', editing.currency));
+    setManualPrice(editing?.manualPriceCents === undefined ? '' : centsToInput(editing.manualPriceCents, editing.currency, lang));
     setQuery('');
     setHits(null);
     setConfirmDelete(false);
     setAttempted(false);
-  }, [initial, editing]);
+  }, [initial, editing, lang]);
 
   useEffect(() => {
     if (!quotesAvailable() || query.trim().length < 2) {
@@ -223,7 +223,7 @@ export function HoldingFormSheet({
               label={t('pf.manualPrice')}
               value={manualPrice}
               onValue={setManualPrice}
-              placeholder={amountPlaceholder(editing?.currency ?? currency, '.')}
+              placeholder={amountPlaceholder(editing?.currency ?? currency, lang)}
               wrapClassName="mt-1"
               className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
             />

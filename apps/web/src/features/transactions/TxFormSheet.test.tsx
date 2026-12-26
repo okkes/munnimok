@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { saveEvent } from '@/application/eventStore';
 import { setShownBalance, shownBalance } from '@/test/balances';
+import { settingsArrived } from '@/lib/settingsBus';
 
 /** the ask is answered with `pot`, or walked away from with null (#348) */
 const pickMovement = async (catId: string, pot: string | null) => {
@@ -65,15 +66,15 @@ describe('TxFormSheet (demo identity)', () => {
     const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
     fireEvent.focus(amount);
     fireEvent.change(amount, { target: { value: '5' } });
-    expect(amount.value).toBe('0,05');
-    fireEvent.change(amount, { target: { value: '0,055' } });
-    expect(amount.value).toBe('0,55');
-    fireEvent.change(amount, { target: { value: '0,550' } });
-    expect(amount.value).toBe('5,50');
-    fireEvent.change(amount, { target: { value: '5,50,' } });
-    expect(amount.value).toBe('550,');
-    fireEvent.change(amount, { target: { value: '550,7' } });
-    expect(amount.value).toBe('550,7');
+    expect(amount.value).toBe('0.05');
+    fireEvent.change(amount, { target: { value: '0.055' } });
+    expect(amount.value).toBe('0.55');
+    fireEvent.change(amount, { target: { value: '0.550' } });
+    expect(amount.value).toBe('5.50');
+    fireEvent.change(amount, { target: { value: '5.50,' } });
+    expect(amount.value).toBe('550.');
+    fireEvent.change(amount, { target: { value: '550.7' } });
+    expect(amount.value).toBe('550.7');
   });
 
   it('#348: adding is a screen of its own — the saved expense opens as its own page', async () => {
@@ -311,8 +312,8 @@ describe('TxFormSheet (demo identity)', () => {
     const repo = new Repo(new DexieBackend(db), new HlcClock('cur'), { trackOutbox: false });
     const cases = [
       { currency: 'JPY', shown: '1234', typed: '2.500' },
-      { currency: 'EUR', shown: '12,34', typed: '25,00' },
-      { currency: 'KWD', shown: '1,234', typed: '2,5' },
+      { currency: 'EUR', shown: '12.34', typed: '25,00' },
+      { currency: 'KWD', shown: '1.234', typed: '2,5' },
     ];
     for (const { currency } of cases) {
       await repo.upsert('account', 'demo_space', `acc-${currency}`, { name: `Pot ${currency}`, type: 'checking', source: 'manual', balanceCents: 0, currency });
@@ -333,6 +334,15 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 40_000);
 
+  it('in Dutch, the amount of a payment opened for a change has a decimal comma', async () => {
+    renderApp('/transactions/dm6');
+    localStorage.setItem('munni_lang', 'nl');
+    act(() => settingsArrived());
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    expect((screen.getByTestId('txform-amount') as HTMLInputElement).value).toBe('52,40');
+  });
+
   it('register-style entry fills the account currency own decimals: yen, euro and dinar', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
@@ -347,8 +357,8 @@ describe('TxFormSheet (demo identity)', () => {
     const repo = new Repo(new DexieBackend(db), new HlcClock('reg'), { trackOutbox: false });
     const cases = [
       { currency: 'JPY', shown: '1234', next: '12345', fresh: '5' },
-      { currency: 'EUR', shown: '12,34', next: '123,45', fresh: '0,05' },
-      { currency: 'KWD', shown: '1,234', next: '12,345', fresh: '0,005' },
+      { currency: 'EUR', shown: '12.34', next: '123.45', fresh: '0.05' },
+      { currency: 'KWD', shown: '1.234', next: '12.345', fresh: '0.005' },
     ];
     for (const { currency } of cases) {
       await repo.upsert('account', 'demo_space', `acc-${currency}`, { name: `Pot ${currency}`, type: 'checking', source: 'manual', balanceCents: 0, currency });
@@ -412,7 +422,7 @@ describe('TxFormSheet (demo identity)', () => {
     await pickAccount('acc-yen');
     const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
     await waitFor(() => expect(amount.getAttribute('aria-label')).toBe('Amount (JPY)'));
-    expect(amount.value).toBe('5,50');
+    expect(amount.value).toBe('5.50');
     expect(amount.getAttribute('aria-invalid')).toBe('true');
     expect(screen.getByTestId('switched-txform-amount').textContent).toBe('The amount is now in JPY.');
     typeAmountKeys('1200');

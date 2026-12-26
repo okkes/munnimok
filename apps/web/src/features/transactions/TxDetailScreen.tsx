@@ -1617,7 +1617,7 @@ function PartDetailBody({
       {/* create-and-link: prefilled from the PART, the created id files onto this part alone (#251) */}
       {recCreating && (
         <RecurringFormSheet
-          initial={partRecurringPrefill(tx, part)}
+          initial={partRecurringPrefill(tx, part, lang)}
           onSaved={(id) => patchPart({ recurringId: id })}
           onClose={() => setRecCreating(false)}
         />
@@ -1874,12 +1874,12 @@ function LegAmountOffer({
   rates,
   onCreate,
 }: Readonly<{ tx: SpaceTx; account: SpaceAccount; rates: RateBook; onCreate: (typed: number | undefined) => void }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const [text, setText] = useState<string | null>(null);
   const suggestion = suggestCounter({ cents: Math.abs(tx.amountCents), currency: tx.currency }, account.currency, tx.date, rates);
   const typed = text === null ? null : fieldCents(text, account.currency);
   const typedOk = typed !== null && typed > 0;
-  const shown = text ?? (suggestion ? centsToInput(suggestion.cents, ',', account.currency) : '');
+  const shown = text ?? (suggestion ? centsToInput(suggestion.cents, account.currency, lang) : '');
   return (
     <div className="flex flex-col gap-2" data-testid="tx-detail-leg-amount">
       {!suggestion && !typedOk && (
@@ -2903,7 +2903,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
       </Sheet>
       {recCreating && (
         <RecurringFormSheet
-          initial={formFromTx(tx)}
+          initial={formFromTx(tx, lang)}
           onSaved={(id) => void recurringOps.linkTx(tx, id)}
           onClose={() => setRecCreating(false)}
         />

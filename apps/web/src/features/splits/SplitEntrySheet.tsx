@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { v7 as uuidv7 } from 'uuid';
 import { LOCALES, useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { refreshRates, useRateBook } from '@/application/fxBook';
 import { localToday } from '@/application/recurring';
@@ -49,28 +50,28 @@ interface Draft {
 
 const paidElsewhere = (currency: string, cents: number, date: string) => `${currency} ${cents} ${date}`;
 
-function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, members: readonly SplitMember[], currency: string): Draft {
+function startDraft(entry: SplitEntry | undefined, seed: EntrySeed | undefined, members: readonly SplitMember[], currency: string, lang: Lang): Draft {
   const me = members.find((member) => member.isMe)?.userId ?? members[0]?.userId ?? '';
   const everyone = new Set(members.map((member) => member.userId));
   if (entry) {
     const exact = entry.shareMode === 'exact';
     return {
       description: entry.description,
-      amount: centsToInput(entry.amountCents, ',', currency),
+      amount: centsToInput(entry.amountCents, currency, lang),
       date: entry.date,
       paidBy: entry.paidByUserId,
       mode: entry.shareMode,
       included: new Set(entry.shares.map((share) => share.userId)),
-      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? centsToInput(share.cents, ',', currency) : String(share.pct ?? '').replace('.', ',')])),
-      foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: centsToInput(entry.originalCents, ',', entry.originalCurrency) } : null,
+      values: Object.fromEntries(entry.shares.map((share) => [share.userId, exact ? centsToInput(share.cents, currency, lang) : String(share.pct ?? '').replace('.', ',')])),
+      foreign: entry.originalCurrency && entry.originalCents ? { currency: entry.originalCurrency, amount: centsToInput(entry.originalCents, entry.originalCurrency, lang) } : null,
       countedFor: entry.originalCurrency && entry.originalCents ? paidElsewhere(entry.originalCurrency, entry.originalCents, entry.date) : null,
       receipt: undefined,
     };
   }
-  const foreign = seed && seed.currency !== currency ? { currency: seed.currency, amount: centsToInput(seed.amountCents, ',', seed.currency) } : null;
+  const foreign = seed && seed.currency !== currency ? { currency: seed.currency, amount: centsToInput(seed.amountCents, seed.currency, lang) } : null;
   return {
     description: seed?.description ?? '',
-    amount: seed && !foreign ? centsToInput(seed.amountCents, ',', currency) : '',
+    amount: seed && !foreign ? centsToInput(seed.amountCents, currency, lang) : '',
     date: seed?.date ?? localToday(),
     paidBy: me,
     mode: 'equal',
@@ -156,7 +157,7 @@ function SharesEditor({
               <input
                 data-testid={`splitentry-value-${member.userId}`}
                 inputMode="decimal"
-                placeholder={draft.mode === 'percent' ? '%' : amountPlaceholder(currency, ',')}
+                placeholder={draft.mode === 'percent' ? '%' : amountPlaceholder(currency, lang)}
                 value={draft.values[member.userId] ?? ''}
                 onChange={(e) => onChange({ values: { ...draft.values, [member.userId]: e.target.value } })}
                 className={SMALL_INPUT}
@@ -175,7 +176,7 @@ function ForeignAmount({
   currency,
   onChange,
 }: Readonly<{ draft: Draft; currency: string; onChange: (patch: Partial<Draft>) => void }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { store } = useData();
   const book = useRateBook();
   const foreign = draft.foreign;
@@ -192,7 +193,7 @@ function ForeignAmount({
   useEffect(() => {
     if (!wantsRate || !foreignCurrency || !original) return;
     const counted = convert({ cents: original, currency: foreignCurrency }, currency, draft.date, book);
-    if (counted.kind === 'estimated') onChange({ amount: centsToInput(counted.cents, ',', currency), countedFor: paid });
+    if (counted.kind === 'estimated') onChange({ amount: centsToInput(counted.cents, currency, lang), countedFor: paid });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantsRate, foreignCurrency, original, draft.date, currency, book]);
 
@@ -304,7 +305,7 @@ export function SplitEntrySheet({
   onSaved: (draft: SplitEntryDraft, removed: boolean) => void;
 }>) {
   const { t, lang } = useLang();
-  const [draft, setDraft] = useState<Draft>(() => startDraft(entry, seed, members, currency));
+  const [draft, setDraft] = useState<Draft>(() => startDraft(entry, seed, members, currency, lang));
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -315,7 +316,7 @@ export function SplitEntrySheet({
   useEffect(() => {
     if (!open) return;
     newId.current = uuidv7();
-    setDraft(startDraft(entry, seed, members, currency));
+    setDraft(startDraft(entry, seed, members, currency, lang));
     setAttempted(false);
     setFailed(false);
     setConfirmDelete(false);
@@ -409,7 +410,7 @@ export function SplitEntrySheet({
         <div className="flex items-end gap-2">
           <label className="min-w-0 flex-1 text-[12px] text-ink-3">
             {draft.foreign ? t('splits.entry.counts', { currency }) : `${t('splits.entry.amount')} (${currency})`}
-            <input data-testid="split-entry-amount" inputMode="decimal" placeholder={amountPlaceholder(currency, ',')} value={draft.amount} onChange={(e) => patch({ amount: e.target.value })} className={`${INPUT} m-num mt-1`} />
+            <input data-testid="split-entry-amount" inputMode="decimal" placeholder={amountPlaceholder(currency, lang)} value={draft.amount} onChange={(e) => patch({ amount: e.target.value })} className={`${INPUT} m-num mt-1`} />
           </label>
           <label className="min-w-0 flex-1 text-[12px] text-ink-3">
             {t('splits.entry.date')}

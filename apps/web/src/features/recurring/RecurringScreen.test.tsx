@@ -1279,18 +1279,19 @@ describe('the recurring form fills its amount in its currency', () => {
     for (const { currency, shown } of cases) {
       const rec = { id: 'r1', spaceId: 's1', name: 'Gym', kind: 'subscription', amountCents: 1234, every: 'month', dueDay: 5, active: 1 } as RecurringRow;
       const suggestion = { merchantKey: 'gym', key: 'gym:1234', name: 'Gym', amountCents: 1234, currency, every: 'month', dueDay: 5 } as RecurringSuggestion;
-      expect(formFromRec(rec, currency).amount, currency).toBe(shown);
-      expect(formFromRec(rec, currency).currency, currency).toBeUndefined();
-      expect(formFromSuggestion(suggestion).amount, currency).toBe(shown);
-      expect(formFromSuggestion(suggestion).currency, currency).toBe(currency);
-      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }).amount, currency).toBe(shown);
-      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }).currency, currency).toBe(currency);
+      expect(formFromRec(rec, currency, 'en').amount, currency).toBe(shown);
+      expect(formFromRec(rec, currency, 'en').currency, currency).toBeUndefined();
+      expect(formFromSuggestion(suggestion, 'en').amount, currency).toBe(shown);
+      expect(formFromSuggestion(suggestion, 'en').currency, currency).toBe(currency);
+      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }, 'en').amount, currency).toBe(shown);
+      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }, 'en').currency, currency).toBe(currency);
     }
   });
 
   it('from a cost in its own currency, whatever the space keeps', () => {
     const rec = { id: 'r1', spaceId: 's1', name: 'Gym', kind: 'subscription', amountCents: 1234, currency: 'JPY', every: 'month', dueDay: 5, active: 1 } as RecurringRow;
-    expect(formFromRec(rec, 'EUR')).toMatchObject({ amount: '1234', currency: 'JPY' });
+    expect(formFromRec(rec, 'EUR', 'en')).toMatchObject({ amount: '1234', currency: 'JPY' });
+    expect(formFromRec({ ...rec, currency: 'EUR', amountCents: 123_456 }, 'EUR', 'nl').amount).toBe('1234,56');
   });
 
   it('a cost in the space’s currency writes no currency, one in another names it, and an edit back names the space’s', () => {

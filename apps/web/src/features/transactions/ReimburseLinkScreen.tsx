@@ -376,7 +376,7 @@ export function ReimburseLinkPicker({
     const suggestion = anchorCents > 0 ? suggestCounter({ cents: anchorCents, currency }, row.currency, creditDayOf(row), book) : null;
     if (!suggestion) return { text: '', fx: null, maxCents: rowMax, noRate: anchorCents > 0, typed: false };
     const fx: ReimbursementFx = { derived: anchorIsExpense ? 'creditCents' : 'amountCents', rate: suggestion.rate, on: suggestion.on, source: suggestion.source };
-    return { text: centsToInput(Math.min(suggestion.cents, rowMax), ',', row.currency), fx, maxCents: rowMax, noRate: false, typed: false };
+    return { text: centsToInput(Math.min(suggestion.cents, rowMax), row.currency, lang), fx, maxCents: rowMax, noRate: false, typed: false };
   };
 
   const toggle = (row: SpaceTx, part?: TxSplit) => {
@@ -392,14 +392,14 @@ export function ReimburseLinkPicker({
     const base = { key, row, partId: partPick, creditPartId: creditPartPick, maxCents: max };
     if (sameCurrency(row.currency, currency)) {
       const prefill = Math.max(0, Math.min(own, budget()));
-      setPicks([...picks, { ...base, text: centsToInput(prefill, ',', currency), counter: null }]);
+      setPicks([...picks, { ...base, text: centsToInput(prefill, currency, lang), counter: null }]);
       return;
     }
     void refreshRates(store, { from: creditDayOf(row), currencies: [currency, row.currency] }).catch(() => undefined);
     // what the row can give, in the anchor's currency, caps the prefill only where a rate tells it
     const ownHere = suggestCounter({ cents: own, currency: row.currency }, currency, creditDayOf(row), book);
     const prefill = Math.max(0, Math.min(ownHere?.cents ?? budget(), budget()));
-    setPicks([...picks, { ...base, text: centsToInput(prefill, ',', currency), counter: counterFor(prefill, row, rowMax) }]);
+    setPicks([...picks, { ...base, text: centsToInput(prefill, currency, lang), counter: counterFor(prefill, row, rowMax) }]);
   };
 
   // an estimate follows the anchor's amount; a figure the person typed stays as typed
@@ -440,8 +440,8 @@ export function ReimburseLinkPicker({
         const { max, rowMax } = pairOf(row, part);
         const counter: Counter | null = sameCurrency(row.currency, currency)
           ? null
-          : { text: centsToInput(held.rowCents, ',', row.currency), fx: held.fx, maxCents: rowMax, noRate: false, typed: held.fx === null };
-        return [{ key: held.key, row, partId: held.partId, creditPartId: held.creditPartId, maxCents: max, text: centsToInput(held.cents, ',', currency), counter }];
+          : { text: centsToInput(held.rowCents, row.currency, lang), fx: held.fx, maxCents: rowMax, noRate: false, typed: held.fx === null };
+        return [{ key: held.key, row, partId: held.partId, creditPartId: held.creditPartId, maxCents: max, text: centsToInput(held.cents, currency, lang), counter }];
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -532,7 +532,7 @@ export function ReimburseLinkPicker({
               value={pick.text}
               onValue={(text) => setText(key, text)}
               invalid={error?.key === key}
-              placeholder={amountPlaceholder(currency, ',')}
+              placeholder={amountPlaceholder(currency, lang)}
               wrapClassName="w-32"
               className={`h-9 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none${blockerRing(error?.key === key)}`}
             />

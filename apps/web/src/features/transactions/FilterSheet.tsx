@@ -8,6 +8,7 @@ import { institutionLogoUrl } from '@/features/accounts/useInstitutionLogos';
 import { typeDef } from '@/features/accounts/accountTypes';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -92,14 +93,14 @@ function AccountChips({
   );
 }
 
-const centsText = (cents: number | undefined, currency: string): string => (cents === undefined ? '' : centsToInput(cents, '.', currency));
+const centsText = (cents: number | undefined, currency: string, lang: Lang): string => (cents === undefined ? '' : centsToInput(cents, currency, lang));
 
 // applies to the amount's SIZE so a €50 purchase and a €50 refund both match;
 // boxes keep half-typed text, a reset from outside empties them
 function AmountRange({ value, currency, onChange }: Readonly<{ value: SheetFilters; currency: string; onChange: (next: SheetFilters) => void }>) {
-  const { t } = useLang();
-  const [minText, setMinText] = useState(() => centsText(value.minCents, currency));
-  const [maxText, setMaxText] = useState(() => centsText(value.maxCents, currency));
+  const { t, lang } = useLang();
+  const [minText, setMinText] = useState(() => centsText(value.minCents, currency, lang));
+  const [maxText, setMaxText] = useState(() => centsText(value.maxCents, currency, lang));
   useEffect(() => {
     if (value.minCents === undefined && parseCents(minText, currency) !== null) setMinText('');
     if (value.maxCents === undefined && parseCents(maxText, currency) !== null) setMaxText('');

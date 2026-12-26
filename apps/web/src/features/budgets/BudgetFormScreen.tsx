@@ -46,7 +46,7 @@ const tickStateOf = (checked: boolean, half: boolean): TickState => {
 };
 
 export function BudgetFormScreen() {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const navigate = useNavigate();
   const { store, spaceId } = useData();
   const { budgetId } = useParams({ strict: false }) as { budgetId?: string };
@@ -85,7 +85,7 @@ export function BudgetFormScreen() {
     if (!editing || loaded || !space) return;
     setName(editing.name);
     setIcon(editing.icon ?? BUDGET_ICONS[0]);
-    setAmount(centsToInput(editing.amountCents, '.', currency));
+    setAmount(centsToInput(editing.amountCents, currency, lang));
     setEvery(editing.every);
     setAnchor(editing.anchor);
     setResetDayText(editing.resetDay ? String(editing.resetDay) : '');
@@ -95,10 +95,10 @@ export function BudgetFormScreen() {
     setCarryPeriods(editing.carryPeriods ?? 1);
     setCarryPeriodsText(String(editing.carryPeriods ?? 1));
     const periodMax = periodMaxOf(editing);
-    setCarryCap(periodMax === null ? '' : centsToInput(periodMax, '.', currency));
+    setCarryCap(periodMax === null ? '' : centsToInput(periodMax, currency, lang));
     setNotifyAtPct(editing.notifyAtPct ?? 0);
     setLoaded(true);
-  }, [editing, loaded, space, currency]);
+  }, [editing, loaded, space, currency, lang]);
 
   const otherBudgets = useMemo(
     () => (budgets ?? []).filter((b): b is BudgetRow => b.id !== budgetId),
@@ -270,7 +270,7 @@ export function BudgetFormScreen() {
             data-testid="budgetform-amount"
             value={amount}
             onValue={setAmount}
-            placeholder={amountPlaceholder(currency, '.')}
+            placeholder={amountPlaceholder(currency, lang)}
             className="h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4"
           />
           <FormBlockerNote show={blockerField === 'amount'} text={blockerText} testId="budgetform-blocker" />
@@ -417,7 +417,7 @@ export function BudgetFormScreen() {
                   data-testid="budgetform-carrycap"
                   value={carryCap}
                   onValue={setCarryCap}
-                  placeholder={amountPlaceholder(currency, '.')}
+                  placeholder={amountPlaceholder(currency, lang)}
                   className="h-10 w-28 rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
                 />
               )}

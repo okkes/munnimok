@@ -50,7 +50,7 @@ export const GOAL_PICTURES = [
 ] as const;
 
 export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow | 'new' | null; onClose: () => void }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const ops = useGoalOps();
   const { store, spaceId } = useData();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
@@ -73,11 +73,11 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
     setIcon(editing?.icon ?? GOAL_ICONS[0]);
     setIconQuery('');
     setPicture(editing?.picture ?? null);
-    setTarget(editing?.targetCents ? centsToInput(editing.targetCents, '.', currency) : '');
+    setTarget(editing?.targetCents ? centsToInput(editing.targetCents, currency, lang) : '');
     setTargetDate(editing?.targetDate ?? '');
     setConfirmDelete(false);
     setAttempted(false);
-  }, [initial, editing, currency]);
+  }, [initial, editing, currency, lang]);
 
   const uploadRef = useRef<HTMLInputElement>(null);
   const webcamDoor = useWebcamDoor();
@@ -123,7 +123,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const dirty =
     initial !== null &&
     (name !== (editing?.name ?? '') ||
-      target !== (editing?.targetCents ? centsToInput(editing.targetCents, '.', currency) : '') ||
+      target !== (editing?.targetCents ? centsToInput(editing.targetCents, currency, lang) : '') ||
       targetDate !== (editing?.targetDate ?? ''));
 
   return (
@@ -195,7 +195,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
           data-testid="goalform-target"
           value={target}
           onValue={setTarget}
-          placeholder={amountPlaceholder(currency, '.')}
+          placeholder={amountPlaceholder(currency, lang)}
           aria-invalid={attempted && amountMissing}
           className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && amountMissing)}`}
         />

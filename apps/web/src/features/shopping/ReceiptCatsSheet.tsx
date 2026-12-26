@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LOCALES, useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import type { FigureSure, LineCat, ReceiptItem, ReceiptPick } from '@/db/types';
 import { localDate } from '@/domain/periods';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
@@ -129,11 +130,11 @@ const picksOf = (rows: readonly Row[], cats: FiledCats): ReceiptPick[] =>
   });
 
 // a typed amount is what a stored pick says it was: nothing else knows it
-const seedTyped = (lines: readonly UnpricedLine[], initial: readonly ReceiptPick[], currency: string): Typed =>
+const seedTyped = (lines: readonly UnpricedLine[], initial: readonly ReceiptPick[], currency: string, lang: Lang): Typed =>
   new Map(
     lines.flatMap((line) => {
       const pick = initial.find((p) => p.line === line.index);
-      return pick ? [[line.index, centsToInput(pick.amountCents, ',', currency)] as const] : [];
+      return pick ? [[line.index, centsToInput(pick.amountCents, currency, lang)] as const] : [];
     }),
   );
 
@@ -679,7 +680,7 @@ export function ReceiptCatsSheet({
     if (!open) return;
     // #768: what munni suggests stands on the lines already: the person checks it and applies, or changes a line first
     const seed = initial.length > 0 ? seedCats([...lines, ...unpriced], initial) : filedUnder(new Map(), suggestions.keys(), (index) => suggestions.get(index));
-    const seedText = seedTyped(unpriced, initial, currency);
+    const seedText = seedTyped(unpriced, initial, currency, lang);
     const seedTypedCents = typedRows(unpriced, seedText, currency, netCents).reduce((sum, row) => sum + row.cents, 0);
     // #808: reopened on what was applied, the amounts on show are the ones applied
     const seedOut = initial.length > 0 ? reopenedOut(lines, initial, lineAmounts(lines, netCents - seedTypedCents, settledCents, null)) : null;

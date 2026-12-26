@@ -152,7 +152,7 @@ function CounterAdjustRows({
   );
 }
 
-function initialFormState(tx: TransactionRow | undefined, prefill?: TxFormSheetProps['prefill']) {
+function initialFormState(tx: TransactionRow | undefined, prefill: TxFormSheetProps['prefill'] | undefined, lang: Lang) {
   if (!tx) {
     // Mina's demo suggestion pre-fills, category included; the act accepts any values
     const suggested = minaSuggestedTx();
@@ -169,7 +169,7 @@ function initialFormState(tx: TransactionRow | undefined, prefill?: TxFormSheetP
     };
   }
   return {
-    amount: centsToInput(Math.abs(tx.amountCents), ',', tx.currency),
+    amount: centsToInput(Math.abs(tx.amountCents), tx.currency, lang),
     isExpense: tx.amountCents < 0,
     merchant: tx.merchant,
     date: tx.date,
@@ -840,9 +840,9 @@ function loanOverNoteFor(
 }
 
 /** what the other side's field shows until the person types: the figure typed before, else the estimate */
-function legShownText(typedBefore: number | undefined, suggestion: CounterSuggestion | null, currency: string): string {
-  if (typedBefore !== undefined) return centsToInput(typedBefore, ',', currency);
-  return suggestion ? centsToInput(suggestion.cents, ',', currency) : '';
+function legShownText(typedBefore: number | undefined, suggestion: CounterSuggestion | null, currency: string, lang: Lang): string {
+  if (typedBefore !== undefined) return centsToInput(typedBefore, currency, lang);
+  return suggestion ? centsToInput(suggestion.cents, currency, lang) : '';
 }
 
 /** a hand-kept account on the other side kept in another currency: its leg is sized in that currency, by the estimate
@@ -856,7 +856,7 @@ function useLegCounter(args: {
   currency: string;
   date: string;
 }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const { store } = useData();
   const rates = useRateBook();
   const [text, setText] = useState<string | null>(null);
@@ -884,7 +884,7 @@ function useLegCounter(args: {
       <CounterAmountField
         testId="txform-counter-cents"
         currency={legAccount.currency}
-        value={text ?? legShownText(typedBefore, suggestion, legAccount.currency)}
+        value={text ?? legShownText(typedBefore, suggestion, legAccount.currency, lang)}
         onValue={setText}
         estimate={estimate}
         noRate={!suggestion && counterCents === undefined}
@@ -958,7 +958,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   // fresh object, and an identity-keyed reseed overwrote what the user was typing
   useEffect(() => {
     if (!open) return;
-    const initial = initialFormState(tx, prefill);
+    const initial = initialFormState(tx, prefill, lang);
     setAmount(initial.amount);
     setIsExpense(initial.isExpense);
     setMerchant(initial.merchant);

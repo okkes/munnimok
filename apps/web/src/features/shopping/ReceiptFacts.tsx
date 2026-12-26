@@ -19,9 +19,9 @@ export function ReceiptFacts({
   currency: string;
   onSave: (facts: { date: string; totalCents: number; merchant: string }) => Promise<void>;
 }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const [shop, setShop] = useState(receipt.merchant ?? '');
-  const [amount, setAmount] = useState(receipt.totalCents !== null && receipt.totalCents > 0 ? centsToInput(receipt.totalCents, ',', currency) : '');
+  const [amount, setAmount] = useState(receipt.totalCents !== null && receipt.totalCents > 0 ? centsToInput(receipt.totalCents, currency, lang) : '');
   const [date, setDate] = useState(receipt.date);
   const [busy, setBusy] = useState(false);
 
@@ -50,7 +50,7 @@ export function ReceiptFacts({
             id="receipt-facts-amount"
             data-testid="receipt-facts-amount"
             inputMode="decimal"
-            placeholder={amountPlaceholder(currency, ',')}
+            placeholder={amountPlaceholder(currency, lang)}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             className={`${INPUT} m-num`}

@@ -309,7 +309,7 @@ describe('Splits', () => {
     expect(form.getAttribute('data-readonly')).toBe('true');
     expect(screen.getByTestId('splitentry-readonly')).toBeTruthy();
     expect(screen.queryByTestId('split-entry-save')).toBeNull();
-    expect((screen.getByTestId(`splitentry-value-${ANNA}`) as HTMLInputElement).value).toBe('100,00');
+    expect((screen.getByTestId(`splitentry-value-${ANNA}`) as HTMLInputElement).value).toBe('100.00');
     fireEvent.click(screen.getByTestId('splitentry-receipt-view'));
     expect((await screen.findByTestId('splitentry-receipt-image')).getAttribute('src')).toContain('cGhvdG8=');
     expect(screen.queryByTestId('splitentry-receipt-remove')).toBeNull();
@@ -373,7 +373,7 @@ describe('Splits', () => {
 
     await screen.findByTestId('splitentry-from-tx');
     expect((screen.getByTestId('split-entry-desc') as HTMLInputElement).value).toBe('Ski rental Val Thorens');
-    expect((screen.getByTestId('split-entry-amount') as HTMLInputElement).value).toBe('184,50');
+    expect((screen.getByTestId('split-entry-amount') as HTMLInputElement).value).toBe('184.50');
     expect((screen.getByTestId('split-entry-date') as HTMLInputElement).value).toBe('2026-11-08');
     fireEvent.click(screen.getByTestId('split-entry-save'));
     await waitFor(() => expect(sent('entry')).toHaveLength(1));
@@ -449,7 +449,7 @@ describe('Splits', () => {
     renderAppAsUser(`/splits/${ID}`, { api });
     fireEvent.click(await screen.findByTestId('split-settle'));
     await screen.findByTestId('split-payment-sheet');
-    expect((screen.getByTestId('split-payment-amount') as HTMLInputElement).value).toBe('15,00');
+    expect((screen.getByTestId('split-payment-amount') as HTMLInputElement).value).toBe('15.00');
     type('split-payment-amount', '10,00');
     fireEvent.click(screen.getByTestId('split-payment-save'));
     await waitFor(() => expect(sent('entry')).toHaveLength(1));
@@ -757,7 +757,7 @@ describe('Splits', () => {
     fireEvent.click(screen.getByTestId('split-suggest-add-tx-pasta'));
     await screen.findByTestId('splitentry-from-tx');
     expect((screen.getByTestId('split-entry-desc') as HTMLInputElement).value).toBe('Trattoria');
-    expect((screen.getByTestId('split-entry-amount') as HTMLInputElement).value).toBe('64,00');
+    expect((screen.getByTestId('split-entry-amount') as HTMLInputElement).value).toBe('64.00');
     check.close();
 
     cleanup();
@@ -1223,7 +1223,7 @@ describe('Splits: entering an expense', () => {
     fireEvent.click(screen.getByTestId('split-entry-save'));
     expect(screen.getByTestId('splitentry-foreign-blocker')).toBeTruthy();
     type('splitentry-foreign-amount', '50,00');
-    await waitFor(() => expect((screen.getByTestId('split-entry-amount') as HTMLInputElement).value).toBe('100,00'));
+    await waitFor(() => expect((screen.getByTestId('split-entry-amount') as HTMLInputElement).value).toBe('100.00'));
     type('split-entry-amount', '101,35');
     fireEvent.change(screen.getByTestId('splitentry-receipt-file'), { target: { files: [new File(['x'], 'bon.jpg', { type: 'image/jpeg' })] } });
     await screen.findByTestId('splitentry-receipt-view');
@@ -1245,7 +1245,7 @@ describe('Splits: entering an expense', () => {
     // nothing happens is the point: a rate asked for would be the conversion on its way
     await waitFor(() => expect(rates).toHaveBeenCalled(), { timeout: 500 }).catch(() => undefined);
     expect(rates).not.toHaveBeenCalled();
-    expect(counts()).toBe('51,20');
+    expect(counts()).toBe('51.20');
     type('split-entry-desc', 'Souvenirs, Bern');
     fireEvent.click(screen.getByTestId('split-entry-save'));
     await waitFor(() => expect(changed).toHaveLength(1));
@@ -1254,6 +1254,6 @@ describe('Splits: entering an expense', () => {
     fireEvent.click(await screen.findByTestId('split-entry-open-e-souvenirs'));
     await screen.findByTestId('splitentry-form');
     type('splitentry-foreign-amount', '50,00');
-    await waitFor(() => expect(counts()).toBe('100,00'));
+    await waitFor(() => expect(counts()).toBe('100.00'));
   }, 15_000);
 });

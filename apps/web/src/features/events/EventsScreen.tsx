@@ -101,7 +101,7 @@ export function EventFormSheet({
   /** create-and-return hosts get the saved row's id here: sniffing the live-query list after close is a lost race */
   onSaved?: (id: string) => void;
 }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const ops = useEventOps();
   const { store, spaceId } = useData();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
@@ -142,7 +142,7 @@ export function EventFormSheet({
     setFocus(editing?.pictureFocus ?? null);
     setFrom(editing?.from ?? '');
     setTo(editing?.to ?? '');
-    setEstimate(editing?.budgetCents ? centsToInput(editing.budgetCents, '.', budgetCurrency) : '');
+    setEstimate(editing?.budgetCents ? centsToInput(editing.budgetCents, budgetCurrency, lang) : '');
     setNote(editing?.note ?? '');
     setConfirmDelete(false);
     setAttempted(false);
@@ -200,7 +200,7 @@ export function EventFormSheet({
     (name !== (editing?.name ?? '') ||
       from !== (editing?.from ?? '') ||
       to !== (editing?.to ?? '') ||
-      estimate !== (editing?.budgetCents ? centsToInput(editing.budgetCents, '.', budgetCurrency) : '') ||
+      estimate !== (editing?.budgetCents ? centsToInput(editing.budgetCents, budgetCurrency, lang) : '') ||
       note !== (editing?.note ?? ''));
 
   return (
@@ -287,7 +287,7 @@ export function EventFormSheet({
             data-testid="eventform-budget"
             value={estimate}
             onValue={setEstimate}
-            placeholder={amountPlaceholder(budgetCurrency, '.')}
+            placeholder={amountPlaceholder(budgetCurrency, lang)}
             className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
           />
         </label>

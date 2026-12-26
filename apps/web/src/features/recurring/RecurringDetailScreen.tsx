@@ -110,7 +110,7 @@ export function RecurringDetailScreen() {
         }
         trailing={
           canEdit && (
-            <IconButton label={t('recurring.edit')} testId="recdetail-edit" onClick={() => setFormInitial(formFromRec(rec, spaceCurrency))}>
+            <IconButton label={t('recurring.edit')} testId="recdetail-edit" onClick={() => setFormInitial(formFromRec(rec, spaceCurrency, lang))}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )

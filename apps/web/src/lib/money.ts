@@ -89,12 +89,16 @@ export function parsePct(input: string): number {
   return value === null ? 0 : Math.round(value * 100) / 100;
 }
 
-/** minor units as the text of an amount field: the currency's decimals, no grouping, so parseCents reads it back whatever the mark */
-export const centsToInput = (cents: number, mark: ',' | '.', currency: string): string =>
-  Number.isFinite(cents) ? fromMinor(cents, currency).replace('.', mark) : String(cents);
+/** the decimal mark of every editable amount and share: the app's language decides it, never a screen */
+export const decimalMark = (lang: Lang): '.' | ',' => (lang === 'en' ? '.' : ',');
 
-/** the hint of an empty amount field, so it shows the decimals the currency takes: "0" yen, "0,00" euro, "0,000" dinar */
-export const amountPlaceholder = (currency: string, mark: ',' | '.'): string => centsToInput(0, mark, currency);
+/** minor units as the text of an amount field: the currency's decimals, no grouping (an editable "1.234,56" is a trap),
+ *  so parseCents reads it back in any language */
+export const centsToInput = (cents: number, currency: string, lang: Lang): string =>
+  Number.isFinite(cents) ? fromMinor(cents, currency).replace('.', decimalMark(lang)) : String(cents);
+
+/** the hint of an empty amount field, so it shows the decimals the currency takes: "0" yen, "0.00" euro, "0.000" dinar */
+export const amountPlaceholder = (currency: string, lang: Lang): string => centsToInput(0, currency, lang);
 
 /** n / d with d above zero: the sum is worked on whole digits, so 0,1 + 0,2 is 0,3 and no float rounds a half */
 interface Ratio {

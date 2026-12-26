@@ -208,8 +208,8 @@ function counterTxFaceFor(
   return t(bankFed ? 'review.counterAwaitFeed' : 'review.counterWillCreate');
 }
 
-export const partRecurringPrefill = (tx: SpaceTx, part: TxSplit | undefined): RecurringFormState => {
-  const base = formFromTx({ ...tx, amountCents: part?.amountCents ?? tx.amountCents });
+export const partRecurringPrefill = (tx: SpaceTx, part: TxSplit | undefined, lang: Lang): RecurringFormState => {
+  const base = formFromTx({ ...tx, amountCents: part?.amountCents ?? tx.amountCents }, lang);
   const withCat = { ...base, catId: stagedRealCatId(part?.catId) };
   return part?.label ? { ...withCat, name: part.label } : withCat;
 };
@@ -731,7 +731,7 @@ function useReviewLegAmount(args: {
   filedWhole: boolean;
   otherPeer: boolean;
 }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const rates = useRateBook();
   const [text, setText] = useState<string | null>(null);
   const { tx, account } = args;
@@ -753,7 +753,7 @@ function useReviewLegAmount(args: {
       <CounterAmountField
         testId="review-leg-cents"
         currency={account.currency}
-        value={text ?? (suggestion ? centsToInput(suggestion.cents, ',', account.currency) : '')}
+        value={text ?? (suggestion ? centsToInput(suggestion.cents, account.currency, lang) : '')}
         onValue={setText}
         estimate={text === null && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null}
         noRate={!suggestion && typed === undefined}
@@ -1380,7 +1380,7 @@ export function ReviewPartDeck({
       </Sheet>
       {recCreateFor !== null && (
         <RecurringFormSheet
-          initial={partRecurringPrefill(tx, parts[recCreateFor])}
+          initial={partRecurringPrefill(tx, parts[recCreateFor], lang)}
           onSaved={(id) => patchPart(recCreateFor, { recurringId: id })}
           onClose={() => setRecCreateFor(null)}
         />
@@ -2977,7 +2977,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       {/* onSaved carries the new id: sniffing the live-query list after close was a lost race, so "create" never attached */}
       {recCreating && (
         <RecurringFormSheet
-          initial={{ ...formFromTx(tx), catId: stagedRealCatId(draft.catId) }}
+          initial={{ ...formFromTx(tx, lang), catId: stagedRealCatId(draft.catId) }}
           onSaved={(id) => {
             if (recMatch) setLinkRecurring(false);
             setManualRecId(id);

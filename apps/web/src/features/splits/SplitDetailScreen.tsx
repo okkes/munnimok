@@ -231,7 +231,7 @@ function PaymentSheet({
   onOpenChange,
   onSaved,
 }: Readonly<{ api: SplitsApi; detail: SplitDetail; start: SplitTransfer | null; onOpenChange: (open: boolean) => void; onSaved: () => void }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const active = detail.members.filter((member) => member.state === 'active');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -244,7 +244,7 @@ function PaymentSheet({
     newId.current = uuidv7();
     setFrom(start.fromUserId);
     setTo(start.toUserId);
-    setAmount(start.amountCents > 0 ? centsToInput(start.amountCents, ',', detail.split.currency) : '');
+    setAmount(start.amountCents > 0 ? centsToInput(start.amountCents, detail.split.currency, lang) : '');
   }, [start]);
   const cents = parseCents(amount, detail.split.currency) ?? 0;
   const save = async () => {
@@ -287,7 +287,7 @@ function PaymentSheet({
         <input
           data-testid="split-payment-amount"
           inputMode="decimal"
-          placeholder={amountPlaceholder(detail.split.currency, ',')}
+          placeholder={amountPlaceholder(detail.split.currency, lang)}
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           className="m-num h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none"

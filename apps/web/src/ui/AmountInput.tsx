@@ -5,7 +5,7 @@ import type { TFunc } from '@/i18n';
 import { minorUnits, statesNoCurrency } from '@/domain/currency';
 import { focusEntryMode, modeAfterSwitch, nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
-import { finerThanCurrency } from '@/lib/money';
+import { amountPlaceholder, finerThanCurrency } from '@/lib/money';
 import { decimalText } from '@/ui/DecimalInput';
 import { blockerRing } from '@/ui/FormBlockerNote';
 
@@ -59,10 +59,11 @@ export function AmountInput({
   masked = false,
   wrapClassName = '',
   className = '',
+  placeholder,
   onFocus,
   ...rest
 }: Readonly<Props>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const code = currency.trim().toUpperCase();
   // the bank's word for "no currency" is nothing a person reads: such an amount stands without a code
   const named = !statesNoCurrency(code);
@@ -81,7 +82,7 @@ export function AmountInput({
   const change = (raw: string) => {
     setSwitchedTo(null);
     if (entry === 'register') {
-      const next = nextAmountEntry(mode, value, raw, code);
+      const next = nextAmountEntry(mode, value, raw, code, lang);
       setMode(next.mode);
       onValue(next.text);
       return;
@@ -99,6 +100,7 @@ export function AmountInput({
           type={masked ? 'password' : 'text'}
           inputMode="decimal"
           value={value}
+          placeholder={placeholder ?? amountPlaceholder(code, lang)}
           aria-label={named ? `${label} (${code})` : label}
           aria-invalid={invalid || tooFine}
           aria-describedby={notes || undefined}

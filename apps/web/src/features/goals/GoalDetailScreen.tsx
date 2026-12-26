@@ -328,7 +328,7 @@ export function GoalDetailScreen() {
             data-testid="goalfund-amount"
             value={amount}
             onValue={setAmount}
-            placeholder={amountPlaceholder(currency, '.')}
+            placeholder={amountPlaceholder(currency, lang)}
             aria-invalid={attempted && fundBad}
             className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && fundBad)}`}
           />

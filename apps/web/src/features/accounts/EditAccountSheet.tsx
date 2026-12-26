@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
@@ -84,18 +85,18 @@ const balanceDelta = (account: AccountRow, balance: string, negative: boolean): 
   return signed === account.balanceCents ? null : signed - account.balanceCents;
 };
 
-const seedFrom = (account: AccountRow) => ({
+const seedFrom = (account: AccountRow, lang: Lang) => ({
   name: account.name,
-  balance: centsToInput(Math.abs(account.balanceCents), '.', account.currency),
+  balance: centsToInput(Math.abs(account.balanceCents), account.currency, lang),
   negative: account.balanceCents < 0 || (account.balanceCents === 0 && isLiability(account.type)),
   logo: account.logo || undefined,
   iban: account.iban ?? '',
-  original: account.originalCents ? centsToInput(account.originalCents, '.', account.currency) : '',
+  original: account.originalCents ? centsToInput(account.originalCents, account.currency, lang) : '',
   // a cleared rate is stored as null
   apr: account.interestPctYear == null ? '' : String(account.interestPctYear),
   // #413: weight the payoff planner's tsunami order reads (0 = unranked)
   stress: account.debtStress ?? 0,
-  payment: account.paymentCents ? centsToInput(account.paymentCents, '.', account.currency) : '',
+  payment: account.paymentCents ? centsToInput(account.paymentCents, account.currency, lang) : '',
   noPlan: offersNoPlan(account.type) && hasNoFixedPayment(account),
   payDay: account.paymentDay ? String(account.paymentDay) : '',
   payEvery: account.paymentEvery ?? ('month' as RecurringEvery),
@@ -197,7 +198,7 @@ function CurrencyChoices({ accountId, value, onPick, disabled }: Readonly<{ acco
 }
 
 export function EditAccountSheet({ account, onClose }: Readonly<{ account: AccountRow | null; onClose: () => void }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   // #530: sensitive fields read as dots while the device hides them
   const { fmtSensitive, hideSensitive } = useDisplayMoney();
   const { store, repo } = useData();
@@ -230,7 +231,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   // seed during render keyed on the account id, no effect: a late flush could clobber typing right after open
   if (account && account.id !== seedId) {
     setSeedId(account.id);
-    const seed = seedFrom(account);
+    const seed = seedFrom(account, lang);
     setName(seed.name);
     setBalance(seed.balance);
     setNegative(seed.negative);
@@ -263,7 +264,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   const newest = useQuery(store, async () => (account ? newestTxDate(store, account.id) : undefined), [account?.id]);
 
   // an untouched sheet closes freely, an edited one asks; the logo saves on pick and stays out of the comparison
-  const seedNow = account ? seedFrom(account) : null;
+  const seedNow = account ? seedFrom(account, lang) : null;
   const dirty =
     !!seedNow &&
     editedVsSeed(
@@ -461,7 +462,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                     autoComplete="off"
                     value={original}
                     onValue={setOriginal}
-                    placeholder={amountPlaceholder(account?.currency ?? 'EUR', '.')}
+                    placeholder={amountPlaceholder(account?.currency ?? 'EUR', lang)}
                     wrapClassName="mt-1"
                     className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.original)}`}
                   />
@@ -501,7 +502,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                       invalid={unread.marked.payment}
                       value={payment}
                       onValue={setPayment}
-                      placeholder={amountPlaceholder(account?.currency ?? 'EUR', '.')}
+                      placeholder={amountPlaceholder(account?.currency ?? 'EUR', lang)}
                       wrapClassName="mt-1"
                       className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4${blockerRing(unread.marked.payment)}`}
                     />

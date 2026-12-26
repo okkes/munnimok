@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
@@ -11,6 +11,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { normalizeReimbursements } from '@/application/catalogMaintenance';
 import { shownBalance } from '@/test/balances';
+import { settingsArrived } from '@/lib/settingsBus';
 
 /** #348: the add screen asks the category first; Set aside names its pot (the demo savings) */
 async function pickSetAsideOnForm() {
@@ -1308,7 +1309,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     await waitFor(() => expect(picker.querySelector('[data-testid^="reimb-pick-"] [data-testid^="tx-row-"]')).toBeTruthy());
     fireEvent.click(picker.querySelector('[data-testid^="reimb-pick-"] [data-testid^="tx-row-"]')!);
     const amountInput = (await screen.findByTestId(/^reimb-amount-/)) as HTMLInputElement;
-    expect(amountInput.value).toBe('52,40');
+    expect(amountInput.value).toBe('52.40');
     expect(amountInput.getAttribute('aria-label')).toBe('Amount to link (EUR)');
 
     fireEvent.change(amountInput, { target: { value: '20,00' } });
@@ -1382,9 +1383,9 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     await waitFor(() => expect(picker.querySelector('[data-testid="reimb-pick-mc1"] [data-testid^="tx-row-"]')).toBeTruthy());
     expect((screen.getByTestId('reimb-save') as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(picker.querySelector('[data-testid="reimb-pick-mc1"] [data-testid^="tx-row-"]')!);
-    expect((screen.getByTestId('reimb-amount-mc1') as HTMLInputElement).value).toBe('40,00');
+    expect((screen.getByTestId('reimb-amount-mc1') as HTMLInputElement).value).toBe('40.00');
     fireEvent.click(picker.querySelector('[data-testid="reimb-pick-mc2"] [data-testid^="tx-row-"]')!);
-    expect((screen.getByTestId('reimb-amount-mc2') as HTMLInputElement).value).toBe('30,00');
+    expect((screen.getByTestId('reimb-amount-mc2') as HTMLInputElement).value).toBe('30.00');
     expect(screen.getByTestId('reimb-footer-line').textContent).toContain('€70.00');
     expect(screen.getByTestId('reimb-footer-line').textContent).toContain('€20.00');
     expect(screen.getByTestId('reimb-save').textContent).toContain('2');
@@ -1439,7 +1440,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     const picker = await screen.findByTestId('reimb-link-list');
     await waitFor(() => expect(picker.querySelector('[data-testid="reimb-pick-sc2"] [data-testid^="tx-row-"]')).toBeTruthy());
     fireEvent.click(picker.querySelector('[data-testid="reimb-pick-sc2"] [data-testid^="tx-row-"]')!);
-    expect((screen.getByTestId('reimb-amount-sc2') as HTMLInputElement).value).toBe('30,00');
+    expect((screen.getByTestId('reimb-amount-sc2') as HTMLInputElement).value).toBe('30.00');
     expect(screen.getByTestId('reimb-footer-line').textContent).toContain('€20.00');
     fireEvent.click(screen.getByTestId('reimb-save'));
     const db = new MunniDB('munni_demo');
@@ -1579,7 +1580,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     expect(picker.querySelector('[data-testid="reimb-pick-rsplit"]')).toBeNull();
     fireEvent.click(screen.getAllByTestId('reimb-pick-rsplit-part-1').at(-1)!.querySelector('button')!);
     const amountInput = (await screen.findByTestId(/^reimb-amount-/)) as HTMLInputElement;
-    expect(amountInput.value).toBe('15,00');
+    expect(amountInput.value).toBe('15.00');
     fireEvent.click(screen.getByTestId('reimb-save'));
     await waitFor(async () => {
       const row = await db.transactions.get('rsplit');
@@ -1651,7 +1652,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
   it('a euro expense links a dollar refund of another account: each side in its own currency, the dollar side an estimate at the refund’s day until typed over', async () => {
     await seedDollarRefund('1.1');
     await pickDollarRefund();
-    expect(((await screen.findByTestId('reimb-amount-usd-refund')) as HTMLInputElement).value).toBe('52,40');
+    expect(((await screen.findByTestId('reimb-amount-usd-refund')) as HTMLInputElement).value).toBe('52.40');
     const balances = async () => {
       const db = new MunniDB('munni_demo');
       const both = [await shownBalance(db, 'demo_main'), await shownBalance(db, 'demo_save')];
@@ -1661,11 +1662,11 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     const before = await balances();
     const counter = (await screen.findByTestId('reimb-counter-usd-refund')) as HTMLInputElement;
     expect(counter.getAttribute('aria-label')).toBe('In its own currency (USD)');
-    expect(counter.value).toBe('57,64');
+    expect(counter.value).toBe('57.64');
     expect(screen.getByTestId('reimb-counter-usd-refund-estimate').textContent).toContain('1.1');
     // a new amount on the euro side moves the estimate with it
     fireEvent.change(screen.getByTestId('reimb-amount-usd-refund'), { target: { value: '20,00' } });
-    await waitFor(() => expect((screen.getByTestId('reimb-counter-usd-refund') as HTMLInputElement).value).toBe('22,00'));
+    await waitFor(() => expect((screen.getByTestId('reimb-counter-usd-refund') as HTMLInputElement).value).toBe('22.00'));
     fireEvent.click(screen.getByTestId('reimb-save'));
 
     await waitFor(async () => expect((await storedLink()).link).toBeTruthy());
@@ -1704,8 +1705,8 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     const counter = (await screen.findByTestId('reimb-counter-usd-refund')) as HTMLInputElement;
     expect(counter.value).toBe('');
     // an empty field shows a figure, not its name: the name is longer than the field and ran under the currency
-    expect(counter.placeholder).toBe('0,00');
-    expect((screen.getByTestId('reimb-amount-usd-refund') as HTMLInputElement).placeholder).toBe('0,00');
+    expect(counter.placeholder).toBe('0.00');
+    expect((screen.getByTestId('reimb-amount-usd-refund') as HTMLInputElement).placeholder).toBe('0.00');
     expect(screen.getByTestId('reimb-counter-usd-refund-norate').textContent).toContain('USD');
     fireEvent.click(screen.getByTestId('reimb-save'));
     expect(screen.getByTestId('reimb-amount-error').textContent).toBeTruthy();
@@ -1736,7 +1737,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
       failing.mockRestore();
     }
     expect((await storedLink()).link).toBeUndefined();
-    expect((screen.getByTestId('reimb-counter-usd-refund') as HTMLInputElement).value).toBe('57,64');
+    expect((screen.getByTestId('reimb-counter-usd-refund') as HTMLInputElement).value).toBe('57.64');
   });
 
   // a link written on the expense the way an earlier build or another device left it
@@ -1810,7 +1811,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     expect(picker.querySelector('[data-testid="reimb-pick-csplit"]')).toBeNull();
     fireEvent.click(screen.getAllByTestId('reimb-pick-csplit-part-0').at(-1)!.querySelector('button')!);
     const amountInput = (await screen.findByTestId(/^reimb-amount-/)) as HTMLInputElement;
-    expect(amountInput.value).toBe('30,00');
+    expect(amountInput.value).toBe('30.00');
     fireEvent.click(screen.getByTestId('reimb-save'));
     await waitFor(async () => {
       const row = await db.transactions.get('dm6');
@@ -1844,7 +1845,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
     expect(screen.getByTestId('part-cat-settled-0').querySelector('input')).toBeNull();
     expect(screen.getByTestId('part-cat-0').textContent).toContain('Set aside');
     expect(screen.queryByTestId('part-cat-1')).toBeNull();
-    expect((screen.getByTestId('part-cat-amount-0') as HTMLInputElement).value).toBe('32,40');
+    expect((screen.getByTestId('part-cat-amount-0') as HTMLInputElement).value).toBe('32.40');
     // the lone special still claims the whole: no rows can join it around the settled bookkeeping
     expect((screen.getByTestId('part-cat-add') as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByTestId('part-cat-one-special')).toBeTruthy();
@@ -2384,7 +2385,7 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
     await waitFor(() => expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('60'));
     fireEvent.click(screen.getByTestId('split-mode-amount'));
-    expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('40,00');
+    expect((screen.getByTestId('split-amount-0') as HTMLInputElement).value).toBe('40.00');
     // 40,00 with the 20,00 beside it and the other part's 40,00: nothing is left over
     expect(screen.queryByTestId('split-remainder')).toBeNull();
     fireEvent.click(screen.getByTestId('split-mode-pct'));
@@ -2418,7 +2419,7 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
 
     renderApp('/transactions/thirds');
     fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
-    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,34']));
+    await waitFor(() => expect(shown()).toEqual(['33.33', '33.33', '33.34']));
     fireEvent.click(screen.getByTestId('split-mode-pct'));
     expect(shown()).toEqual(['33,33', '33,33', '33,34']);
     expect(screen.queryByTestId('split-remainder')).toBeNull();
@@ -2426,17 +2427,17 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     fireEvent.change(screen.getByTestId('split-amount-0'), { target: { value: '33,34' } });
     fireEvent.change(screen.getByTestId('split-amount-2'), { target: { value: '33,33' } });
     fireEvent.click(screen.getByTestId('split-mode-amount'));
-    expect(shown()).toEqual(['33,34', '33,33', '33,33']);
+    expect(shown()).toEqual(['33.34', '33.33', '33.33']);
     cleanup();
 
     // thirds of an amount that is no round number: no percentages give these cents back, the amounts themselves do
     renderApp('/transactions/odd-thirds');
     fireEvent.click(await screen.findByTestId('tx-detail-manage-splits'));
-    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,33']));
+    await waitFor(() => expect(shown()).toEqual(['33.33', '33.33', '33.33']));
     fireEvent.click(screen.getByTestId('split-mode-pct'));
     expect(screen.queryByTestId('split-remainder')).toBeNull();
     fireEvent.click(screen.getByTestId('split-mode-amount'));
-    expect(shown()).toEqual(['33,33', '33,33', '33,33']);
+    expect(shown()).toEqual(['33.33', '33.33', '33.33']);
     expect(screen.queryByTestId('split-remainder')).toBeNull();
     db.close();
   }, 30_000);
@@ -2457,7 +2458,7 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     renderApp('/transactions/cat-thirds');
     fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
     await screen.findByTestId('part-cats-editor');
-    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,34']));
+    await waitFor(() => expect(shown()).toEqual(['33.33', '33.33', '33.34']));
     fireEvent.click(screen.getByTestId('part-cat-mode-pct'));
     expect(shown()).toEqual(['33,33', '33,33', '33,34']);
     expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
@@ -2466,11 +2467,11 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     renderApp('/transactions/cat-odd-thirds');
     fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
     await screen.findByTestId('part-cats-editor');
-    await waitFor(() => expect(shown()).toEqual(['33,33', '33,33', '33,33']));
+    await waitFor(() => expect(shown()).toEqual(['33.33', '33.33', '33.33']));
     fireEvent.click(screen.getByTestId('part-cat-mode-pct'));
     expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
     fireEvent.click(screen.getByTestId('part-cat-mode-amount'));
-    expect(shown()).toEqual(['33,33', '33,33', '33,33']);
+    expect(shown()).toEqual(['33.33', '33.33', '33.33']);
     expect(screen.queryByTestId('part-cat-remainder')).toBeNull();
   }, 30_000);
 
@@ -2521,11 +2522,30 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     expect((screen.getByTestId('part-cat-amount-1') as HTMLInputElement).value).toBe('40');
   });
 
+  it('in Dutch, the parts of a split and of its categories are filled with a decimal comma', async () => {
+    renderApp('/transactions/dm6');
+    localStorage.setItem('munni_lang', 'nl');
+    act(() => settingsArrived());
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    await screen.findByTestId('part-cats-editor');
+    fireEvent.click(screen.getByTestId('part-cat-add'));
+    await waitFor(() => expect((screen.getByTestId('part-cat-amount-1') as HTMLInputElement).value).toBe('0,00'));
+    expect((screen.getByTestId('part-cat-amount-0') as HTMLInputElement).value).toBe('52,40');
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    fireEvent.click(await screen.findByTestId('tx-detail-split-row'));
+    fireEvent.click(await screen.findByTestId('split-reset-continue'));
+    const first = (await screen.findByTestId('split-amount-0')) as HTMLInputElement;
+    expect(first.value).toBe('52,40');
+    fireEvent.click(screen.getByTestId('split-add-row'));
+    expect(((await screen.findByTestId('split-amount-1')) as HTMLInputElement).value).toBe('0,00');
+  });
+
   it('a new split part starts and fills in the currency of the payment: yen, euro and dinar', async () => {
     const cases = [
       { currency: 'JPY', whole: '1234', zero: '0', typed: '5' },
-      { currency: 'EUR', whole: '12,34', zero: '0,00', typed: '0,05' },
-      { currency: 'KWD', whole: '1,234', zero: '0,000', typed: '0,005' },
+      { currency: 'EUR', whole: '12.34', zero: '0.00', typed: '0.05' },
+      { currency: 'KWD', whole: '1.234', zero: '0.000', typed: '0.005' },
     ];
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
@@ -2591,7 +2611,7 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     fireEvent.change(amount0, { target: { value: '30,00' } });
     fireEvent.blur(amount0);
     fireEvent.click(screen.getByTestId('split-add-row'));
-    await waitFor(() => expect((screen.getByTestId('split-amount-1') as HTMLInputElement).value).toBe('22,40'));
+    await waitFor(() => expect((screen.getByTestId('split-amount-1') as HTMLInputElement).value).toBe('22.40'));
     await waitFor(() => expect((screen.getByTestId('split-save') as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId('split-save'));
 
