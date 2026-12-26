@@ -1,4 +1,5 @@
 using System.Globalization;
+using Munni.Api.Data;
 
 namespace Munni.Api.Sync;
 
@@ -11,8 +12,15 @@ public sealed class ClientProtocolFilter : IEndpointFilter
 
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
-        if (Speaks(context.HttpContext.Request.Headers[ApiProtocol.Header].FirstOrDefault())) return await next(context);
-        return Results.Json(new { error = Error, minClientProtocol = ApiProtocol.MinClient }, statusCode: StatusCodes.Status426UpgradeRequired);
+        var http = context.HttpContext;
+        if (!Speaks(http.Request.Headers[ApiProtocol.Header].FirstOrDefault()))
+        {
+            return Results.Json(new { error = Error, minClientProtocol = ApiProtocol.MinClient }, statusCode: StatusCodes.Status426UpgradeRequired);
+        }
+        // every sync answer names the database it comes from: a device acts on none that names another than it holds
+        var db = http.RequestServices.GetRequiredService<AppDbContext>();
+        http.Response.Headers[RestoreGenerations.Header] = await RestoreGenerations.CurrentAsync(db, http.RequestAborted);
+        return await next(context);
     }
 
     internal static bool Speaks(string? named) =>

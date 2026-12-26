@@ -48,6 +48,14 @@ public static class SyncEndpoints
 
         app.MapGet("/sync/events", StreamEvents).RequireAuthorization().AddEndpointFilter<ClientProtocolFilter>();
 
+        // asked only by a device whose answers name another database than it holds: which restores lie between them
+        // decides whether it sends back what it still has
+        app.MapGet("/sync/generation", async (AppDbContext db, HttpContext http) =>
+        {
+            var restores = await RestoreGenerations.ListAsync(db, http.RequestAborted);
+            return Results.Ok(new RestoreGenerationResponse(restores.Count > 0 ? restores[^1].Id : RestoreGenerations.None, restores));
+        }).RequireAuthorization().AddEndpointFilter<ClientProtocolFilter>();
+
         var group = app.MapGroup("/sync/{spaceId}").RequireAuthorization().WithSafeRouteParams().AddEndpointFilter<ClientProtocolFilter>();
         group.MapPost("/push", Push).WithValidation<PushRequest>().WithMetadata(new PushBodyLimit());
         group.MapGet("/pull", Pull);

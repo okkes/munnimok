@@ -527,6 +527,67 @@ public class SyncEndpointsTests : IClassFixture<SyncApiFactory>
         Assert.EndsWith("-00a7-a1b2c3d4e5f6", kept);
         Assert.Equal(ServerHlc.Encode(now.ToUnixTimeMilliseconds(), 0)[..9], kept[..9]);
     }
+
+    private async Task WriteRestoreAsync(string id, string mode)
+    {
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        db.AppSettings.Add(new AppSetting { Key = RestoreGenerations.KeyPrefix + id, Value = mode });
+        await db.SaveChangesAsync();
+    }
+
+    private static string GenerationOf(HttpResponseMessage answer) => Assert.Single(answer.Headers.GetValues(RestoreGenerations.Header));
+
+    /// <summary>#829: a device keeps its place in the database that answered it. A database put back from a backup is
+    /// another one, and every sync answer says which it is.</summary>
+    [Fact]
+    public async Task Every_sync_answer_names_the_restore_the_database_stands_at()
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var vera = ClientFor($"restore-{Guid.NewGuid():N}");
+        var push = new PushRequest("dev1", [Op(spaceId, "c1", "name", "Food", "000000100-0000-devA")]);
+        var before = GenerationOf(await vera.PostAsJsonAsync($"/sync/{spaceId}/push", push));
+
+        // the procedure names a restore by its moment, so the newest row is the one that sorts last
+        var first = $"29990101T000000Z-{Guid.NewGuid():N}";
+        await WriteRestoreAsync(first, RestoreGenerations.Recover);
+        var second = $"29990102T000000Z-{Guid.NewGuid():N}";
+        await WriteRestoreAsync(second, "ROLLBACK ");
+        var third = $"29990103T000000Z-{Guid.NewGuid():N}";
+        await WriteRestoreAsync(third, "a word from a later build");
+
+        HttpResponseMessage[] answers =
+        [
+            await vera.GetAsync("/me/spaces"),
+            await vera.GetAsync("/sync/heads"),
+            await vera.GetAsync($"/sync/{spaceId}/pull?since=0"),
+            await vera.GetAsync($"/sync/{spaceId}/bootstrap"),
+            await vera.PostAsJsonAsync($"/sync/{spaceId}/push", push),
+            await vera.GetAsync("/sync/generation"),
+        ];
+        Assert.All(answers, answer =>
+        {
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+            Assert.Equal(third, GenerationOf(answer));
+        });
+        Assert.NotEqual(third, before);
+
+        var listed = await answers[^1].Content.ReadFromJsonAsync<RestoreGenerationResponse>();
+        Assert.Equal(third, listed!.Generation);
+        var own = listed.Restores.Where(r => r.Id == first || r.Id == second || r.Id == third).ToList();
+        Assert.Equal([first, second, third], own.Select(r => r.Id));
+        // only the stated word takes anything away from a device: a word nobody knows reads as the one that keeps
+        Assert.Equal([RestoreGenerations.Recover, RestoreGenerations.Rollback, RestoreGenerations.Recover], own.Select(r => r.Mode));
+    }
+
+    [Fact]
+    public async Task The_list_of_restores_is_for_a_signed_in_app_on_a_current_protocol()
+    {
+        var anon = _factory.CreateClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anon.GetAsync("/sync/generation")).StatusCode);
+        var old = ClientNaming("vera", "19");
+        Assert.Equal(HttpStatusCode.UpgradeRequired, (await old.GetAsync("/sync/generation")).StatusCode);
+    }
 }
 
 public class SyncApiFactory : MunniApiFactory

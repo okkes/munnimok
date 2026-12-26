@@ -184,8 +184,10 @@ builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
     // x-jumbo-token: Jumbo's session token comes back in a response header; Retry-After feeds the pause copy
     // X-Live-*: the streamed frame's sequence and size ride in headers; unexposed, the app never advanced its poll
     // (429 storm) and sized the picture by a guess (taps landed above the field)
+    // the generation: unexposed, a device never learns that the database was put back from a backup
     p.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod()
-        .WithExposedHeaders("x-jumbo-token", "X-Live-Sequence", "X-Live-Size", "X-Live-Origin", "Retry-After")));
+        .WithExposedHeaders(
+            "x-jumbo-token", "X-Live-Sequence", "X-Live-Size", "X-Live-Origin", "Retry-After", Munni.Api.Sync.RestoreGenerations.Header)));
 
 // budgets per caller (ApiRateLimits), with a harder social-mutations policy; test hosts run unthrottled unless a test
 // sets RateLimits keys
