@@ -463,7 +463,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Planning: after Start over the start screen offers “Carry over from …”: the last plan’s subjects with what was set aside before, as a new period begins by itself. A new sandbox can begin that way too, or as a copy of your plan.',
-        nl: 'Plannen: na “Opnieuw beginnen” biedt het startscherm “Overnemen uit …”: de onderwerpen van het vorige plan met wat eerder opzij is gezet, zoals een nieuwe periode vanzelf begint. Een nieuwe zandbak kan ook zo beginnen, of als kopie van je plan.',
+        nl: 'Plannen: na “Opnieuw beginnen” biedt het beginscherm van het plan “Overnemen uit …”: de onderwerpen van het vorige plan met wat eerder opzij is gezet, zoals een nieuwe periode vanzelf begint. Een nieuwe zandbak kan ook zo beginnen, of als kopie van je plan.',
         tr: 'Planlama: “Baştan başla”dan sonra başlangıç ekranı “… döneminden devral” seçeneğini sunar: son planın konuları, önceden ayrılanla birlikte; yeni bir dönemin kendiliğinden başladığı gibi. Yeni bir deneme de böyle başlayabilir ya da planının kopyası olarak.',
       },
       {
@@ -640,7 +640,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Home in a desktop window: a block is one card, without a second frame inside it.',
-        nl: 'Start in een desktopvenster: een blok is één kaart, zonder een tweede kader erin.',
+        nl: 'Het scherm Start in een desktopvenster: een blok is één kaart, zonder een tweede kader erin.',
         tr: 'Masaüstü penceresinde Ana sayfa: her blok tek bir karttır, içinde ikinci bir çerçeve yoktur.',
       },
       {
@@ -687,7 +687,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
     items: [
       {
         en: 'Home in a desktop window is tidier: every block is a card with its title and “See all” inside, and the two columns are about the same length.',
-        nl: 'Start is in een desktopvenster overzichtelijker: elk blok is een kaart met zijn titel en “Alles zien” erin, en de twee kolommen zijn ongeveer even lang.',
+        nl: 'Het scherm Start is in een desktopvenster overzichtelijker: elk blok is een kaart met zijn titel en “Alles zien” erin, en de twee kolommen zijn ongeveer even lang.',
         tr: 'Ana sayfa masaüstü penceresinde daha düzenli: her blok, başlığı ve “Tümünü gör” bağlantısı içinde olan bir kart; iki sütun da yaklaşık aynı uzunlukta.',
       },
       {
@@ -1631,7 +1631,7 @@ export const WHATS_NEW: WhatsNewEntry[] = [
       },
       {
         en: 'Home settles down: returning to the tab shows your data instantly instead of a reload flash, safe to spend follows your display currency like everything else, tapping a new transaction lands on the list already filtered to New, and the redundant see-all on the debts block is gone.',
-        nl: 'Start komt tot rust: terugkeren naar het tabblad toont je gegevens direct in plaats van een herlaadflits, vrij te besteden volgt je weergavevaluta zoals al het andere, tikken op een nieuwe transactie landt op de lijst al gefilterd op Nieuw, en de overbodige alles-tonen op het schuldenblok is weg.',
+        nl: 'Het scherm Start komt tot rust: terugkeren naar het tabblad toont je gegevens direct in plaats van een herlaadflits, vrij te besteden volgt je weergavevaluta zoals al het andere, tikken op een nieuwe transactie landt op de lijst al gefilterd op Nieuw, en de overbodige alles-tonen op het schuldenblok is weg.',
         tr: 'Ana ekran duruldu: sekmeye dönünce verilerin yeniden yükleme parlaması yerine anında görünür, harcanabilir tutar diğer her şey gibi görüntü para birimini izler, yeni bir işleme dokununca liste zaten Yeni süzgeciyle açılır ve borç bloğundaki gereksiz tümünü gör kalktı.',
       },
       {
