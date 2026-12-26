@@ -432,8 +432,11 @@ describe('#822: the line chart draws at its box’s width', () => {
     return { svg, onScrub, unmount: view.unmount };
   }
 
-  const distinct = (svg: Element, selector: string, attribute: string) =>
-    [...new Set([...svg.querySelectorAll(selector)].map((el) => el.getAttribute(attribute)))].sort((a, b) => String(a).localeCompare(String(b)));
+  function distinct(svg: Element, selector: string, attribute: string): string[] {
+    const found = [...new Set([...svg.querySelectorAll(selector)].map((el) => el.getAttribute(attribute) ?? ''))];
+    found.sort((a, b) => a.localeCompare(b));
+    return found;
+  }
 
   const sizes = (svg: Element) => ({
     fonts: distinct(svg, '[font-size]', 'font-size'),

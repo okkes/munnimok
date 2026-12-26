@@ -208,6 +208,22 @@ describe('AreaLine (user 2026-10-08: the filled balance line)', () => {
   });
 });
 
+type ResizeCallback = (entries: { contentRect: { width: number } }[]) => void;
+
+/** a ResizeObserver the test drives: the returned function reports the box at a new width */
+function drivenResize(): (width: number) => void {
+  let notify: ResizeCallback | null = null;
+  class Driven {
+    constructor(cb: ResizeCallback) {
+      notify = cb;
+    }
+    observe() {}
+    disconnect() {}
+  }
+  vi.stubGlobal('ResizeObserver', Driven);
+  return (width) => act(() => notify?.([{ contentRect: { width } }]));
+}
+
 describe('#822: the balance chart draws at its box’s width', () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -238,10 +254,16 @@ describe('#822: the balance chart draws at its box’s width', () => {
     return { svg, onScrub, unmount: view.unmount };
   }
 
+  function distinct(svg: Element, selector: string, attribute: string): string[] {
+    const found = [...new Set([...svg.querySelectorAll(selector)].map((el) => el.getAttribute(attribute) ?? ''))];
+    found.sort((a, b) => a.localeCompare(b));
+    return found;
+  }
+
   const sizes = (svg: Element) => ({
-    fonts: [...new Set([...svg.querySelectorAll('[font-size]')].map((el) => el.getAttribute('font-size')))].sort((a, b) => String(a).localeCompare(String(b))),
-    strokes: [...new Set([...svg.querySelectorAll('[stroke-width]')].map((el) => el.getAttribute('stroke-width')))].sort((a, b) => String(a).localeCompare(String(b))),
-    dots: [...new Set([...svg.querySelectorAll('circle')].map((el) => el.getAttribute('r')))].sort((a, b) => String(a).localeCompare(String(b))),
+    fonts: distinct(svg, '[font-size]', 'font-size'),
+    strokes: distinct(svg, '[stroke-width]', 'stroke-width'),
+    dots: distinct(svg, 'circle', 'r'),
   });
 
   const axisWords = (svg: Element) =>
@@ -287,17 +309,7 @@ describe('#822: the balance chart draws at its box’s width', () => {
       expect(onScrub).toHaveBeenLastCalledWith({ ...all[6], projected: true });
       unmount();
     }
-    let resize: (width: number) => void = () => undefined;
-    vi.stubGlobal(
-      'ResizeObserver',
-      class {
-        constructor(cb: (entries: { contentRect: { width: number } }[]) => void) {
-          resize = (width) => act(() => cb([{ contentRect: { width } }]));
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
+    const resize = drivenResize();
     const { svg, onScrub } = renderAt(300);
     resize(900);
     expect(svg.getAttribute('viewBox')).toMatch(/^0 0 900 /);

@@ -102,8 +102,11 @@ describe('#822: the bars draw at their box’s width', () => {
     return { svg: screen.getByTestId('w'), onSelect, unmount: view.unmount };
   }
 
-  const distinct = (svg: Element, selector: string, attribute: string) =>
-    [...new Set([...svg.querySelectorAll(selector)].map((el) => el.getAttribute(attribute)))].sort((a, b) => String(a).localeCompare(String(b)));
+  function distinct(svg: Element, selector: string, attribute: string): string[] {
+    const found = [...new Set([...svg.querySelectorAll(selector)].map((el) => el.getAttribute(attribute) ?? ''))];
+    found.sort((a, b) => a.localeCompare(b));
+    return found;
+  }
 
   const axisWords = (svg: Element) =>
     [...svg.querySelectorAll('text')]
