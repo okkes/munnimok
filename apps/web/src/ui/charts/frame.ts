@@ -115,8 +115,17 @@ function pointAnchor(index: number, count: number): Anchor {
   return index === count - 1 ? 'end' : 'middle';
 }
 
-/** the words under a row of points that fit: the first point's word stands at the left edge, the last's at the right */
-export function pointWords(labels: readonly string[], count: number, x: (index: number) => number, fontSize: number): (PlacedWord & { index: number })[] {
-  const words = labels.map((text, index) => ({ index, text, at: x(index), anchor: pointAnchor(index, count) }));
-  return fittingWords(words, fontSize);
+/** the words under a row of points that fit: the first point's word stands at the left edge, the last's at the right.
+ *  `narrow` is the chart's own choice for a box where `labels` do not all fit (a month's weekly days, not every third day) */
+export function pointWords(
+  labels: readonly string[],
+  count: number,
+  x: (index: number) => number,
+  fontSize: number,
+  narrow?: readonly string[],
+): (PlacedWord & { index: number })[] {
+  const place = (texts: readonly string[]) => texts.map((text, index) => ({ index, text, at: x(index), anchor: pointAnchor(index, count) }));
+  const words = place(labels);
+  const crowded = narrow !== undefined && !wordsClear(words.filter((word) => word.text !== ''), fontSize);
+  return fittingWords(crowded ? place(narrow) : words, fontSize);
 }

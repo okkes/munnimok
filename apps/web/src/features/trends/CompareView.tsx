@@ -10,7 +10,9 @@ import { MultiLine } from '@/ui/charts/MultiLine';
 import type { ChartScrubTip } from '@/ui/charts/MultiLine';
 import { fmtDay } from './format';
 
-const dayLabels = (days: number): string[] => Array.from({ length: days }, (_, i) => (i === 0 || (i + 1) % 7 === 0 ? String(i + 1) : ''));
+const everyDay = (days: number): string[] => Array.from({ length: days }, (_, i) => String(i + 1));
+// a phone has no room for every day: it keeps the first and each week's end
+const weekDays = (days: number): string[] => everyDay(days).map((day, i) => (i === 0 || (i + 1) % 7 === 0 ? day : ''));
 
 type Translate = ReturnType<typeof useLang>['t'];
 
@@ -118,7 +120,8 @@ export function CompareView({
           { values: model.currentValues, color },
           { values: model.previousValues, color: 'var(--m-ink-4)', dashed: true },
         ]}
-        labels={dayLabels(model.days)}
+        labels={everyDay(model.days)}
+        narrowLabels={weekDays(model.days)}
         height={130}
         scrub={{ origin: model.at, tip, onScrub: setScrubDay, ariaLabel: t('trends.viewCompare'), sliderLabel: t('trends.scrubSlider') }}
       />

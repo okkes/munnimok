@@ -272,6 +272,7 @@ function ChartSlider({
 export function MultiLine({
   series: given,
   labels,
+  narrowLabels,
   height: phoneHeight = 140,
   testId,
   markerIndex,
@@ -290,6 +291,8 @@ export function MultiLine({
   }[];
   /** a word per point ('' for none): the chart prints those its width has room for */
   labels?: string[];
+  /** the words a box keeps where `labels` do not all fit; without it they are thinned evenly */
+  narrowLabels?: string[];
   height?: number;
   testId?: string;
   markerIndex?: number;
@@ -462,7 +465,7 @@ export function MultiLine({
       {scrub && scrubbed !== null && scrubAt !== null && (
         <ScrubLayer series={series} at={scrubAt} tip={scrub.tip(scrubbed)} height={height} width={width} x={x} y={y} testId={testId} />
       )}
-      {pointWords(labels ?? [], n, x, WORD_SIZE).map((word) => (
+      {pointWords(labels ?? [], n, x, WORD_SIZE, narrowLabels).map((word) => (
         <text key={word.index} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill="var(--m-ink-4)">
           {word.text}
         </text>

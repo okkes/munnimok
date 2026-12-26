@@ -155,4 +155,14 @@ describe('the measured chart frame (#822)', () => {
     const tight = pointWords(labels, 5, (i) => i * 20, 8.5);
     expect(tight.map((w) => w.text)).toEqual(['Jan', 'Mar', 'May']);
   });
+
+  it('a chart with its own words for a narrow box shows every word where all fit, and its own choice where they do not', () => {
+    const days = Array.from({ length: 31 }, (_, i) => String(i + 1));
+    const weeks = days.map((day, i) => (i === 0 || (i + 1) % 7 === 0 ? day : ''));
+    const wide = pointWords(days, 31, (i) => i * 32, 8.5, weeks);
+    expect(wide.map((w) => w.text)).toEqual(days);
+    const phone = pointWords(days, 31, (i) => i * 10, 8.5, weeks);
+    expect(phone.map((w) => w.text)).toEqual(['1', '7', '14', '21', '28']);
+    expect(phone.map((w) => w.index)).toEqual([0, 6, 13, 20, 27]);
+  });
 });
