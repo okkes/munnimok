@@ -11,7 +11,8 @@
 #      moves the night into <backup folder>/<stack>/<date>;
 #   4. keeps the last nights and removes older ones, only after a night that was verified.
 # It only reads the live services: nothing is changed, stopped or restarted.
-PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH
+# a root task can start with a short PATH: the usual folders go BEHIND what the caller gave, never in front of it
+PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 set -u
 umask 077
 cd "$(dirname "$0")" || exit 1

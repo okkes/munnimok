@@ -10,7 +10,8 @@
 #             stops the stack's other services, renames the live database to <name>__before_<id> and the restored
 #             one into its place, and starts the services again. The database from before is kept: removing it
 #             is somebody's own later decision. The vault's data is swapped the same way (before-<id> inside it).
-PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH
+# a root task can start with a short PATH: the usual folders go BEHIND what the caller gave, never in front of it
+PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 set -u
 umask 077
 cd "$(dirname "$0")" || exit 1
