@@ -56,7 +56,8 @@ const GROUPED = /^[1-9]\d*(?:[.,]\d{3})+$/u;
 function freeText(prevText: string, raw: string, mark: string): string {
   const key = raw.slice(-1);
   const appended = raw.length === prevText.length + 1 && raw.startsWith(prevText);
-  if (!appended || (key !== ',' && key !== '.') || !/^[\d.,]*[.,][\d.,]*$/u.test(prevText)) return raw;
+  const marked = /[.,]/u.test(prevText) && /^[\d.,]+$/u.test(prevText);
+  if (!appended || (key !== ',' && key !== '.') || !marked) return raw;
   return GROUPED.test(prevText) ? `${prevText.replaceAll(/\D/gu, '')}${mark}` : prevText;
 }
 
