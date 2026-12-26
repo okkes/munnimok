@@ -116,3 +116,17 @@ describe('the web picture search', () => {
     expect(await imageSearch.fetchPickedImage(hit('one'))).toBeNull();
   });
 });
+
+  it('words typed stay when the name they started from changes; opened again it starts from the new name', () => {
+    const sheet = (open: boolean, initialQuery: string) => <ImageSearchSheet open={open} onOpenChange={vi.fn()} initialQuery={initialQuery} onPick={vi.fn()} />;
+    const words = () => (screen.getByTestId('imagesearch-query') as HTMLInputElement).value;
+    const { rerender } = renderWithProviders(sheet(true, 'Netflix'));
+    rerender(sheet(true, 'Netflix NL'));
+    expect(words()).toBe('Netflix NL');
+    fireEvent.change(screen.getByTestId('imagesearch-query'), { target: { value: 'red logo' } });
+    rerender(sheet(true, 'Netflix BE'));
+    expect(words()).toBe('red logo');
+    rerender(sheet(false, 'Netflix BE'));
+    rerender(sheet(true, 'Netflix BE'));
+    expect(words()).toBe('Netflix BE');
+  });

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { Button } from '@/ui/Button';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
@@ -47,20 +48,13 @@ export function ImageSearchSheet({
   onPick,
 }: Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; initialQuery?: string; onPick: (file: File) => void }>) {
   const { t } = useLang();
-  const [query, setQuery] = useState(initialQuery);
-  const [searched, setSearched] = useState('');
-  const [reply, setReply] = useState<ImageSearchReply | null>(null);
+  const fill = useFormFill(open ? 'search' : null);
+  const [query, setQuery] = useFormField(fill, initialQuery);
+  const [searched, setSearched] = useFormField(fill, '');
+  const [reply, setReply] = useFormField<ImageSearchReply | null>(fill, null);
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState<string | null>(null);
-  const [pickFailed, setPickFailed] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    setQuery(initialQuery);
-    setSearched('');
-    setReply(null);
-    setPickFailed(false);
-  }, [open, initialQuery]);
+  const [pickFailed, setPickFailed] = useFormField(fill, false);
 
   const words = query.trim();
   const canSearch = words.length >= 2 && !busy;
