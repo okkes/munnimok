@@ -16,6 +16,9 @@ const SYNC_STATE = new Set([
   'replacedRowsPulled',
   'eventFilesStripped',
   'fxRates',
+  'serverGeneration',
+  'syncRecovery',
+  'awaitingServer',
 ]);
 const SYNC_STATE_PREFIXES = ['syncCursor_', 'syncSnapshot_', 'undoPending_', 'evictedSpace_'];
 

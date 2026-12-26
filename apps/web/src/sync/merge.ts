@@ -30,7 +30,7 @@ export interface MergeResult<T> {
   changed: boolean;
 }
 
-function deriveDeleted(fieldVersions: Record<string, string>): 0 | 1 {
+export function deriveDeleted(fieldVersions: Record<string, string>): 0 | 1 {
   const tombstone = fieldVersions[DELETED_FIELD];
   if (!tombstone) return 0;
   for (const [field, version] of Object.entries(fieldVersions)) {

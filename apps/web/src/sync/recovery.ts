@@ -1,0 +1,269 @@
+import { v5 as uuidv5 } from 'uuid';
+import type { StorageBackend } from '@/db/backend';
+import type { Repo } from '@/db/repo';
+import { ENTITY_NAMES } from '@/db/types';
+import type { EntityName, OutboxRow } from '@/db/types';
+import type { SyncBackend } from './backend';
+import { cursorKey, snapshotKey } from './drain';
+import type { RestoreMode } from './generation';
+import { compareHlc, decodeHlc } from './hlc';
+import { DELETED_FIELD, deriveDeleted, snapshotOps } from './merge';
+import type { SnapshotRow, SyncEnvelope } from './merge';
+import { parkedKey } from './purge';
+import type { ParkedRow } from './refused';
+
+// #829: the server was put back from a backup. A device that was in step with the database before it holds what the
+// backup never saw, and what the server took from it since is no longer queued anywhere. Each space is settled once,
+// row by row and field by field against the rows the server holds now, by the merge's own rule:
+// - a field a device wrote, newer than the server's or unknown to it, is queued for the server again — a delete too,
+//   so what was deleted stays deleted;
+// - a field the SERVER wrote (a bank's payment, a shop's receipt) goes back to what the server holds: it writes those
+//   again from where it had them, and a copy sent up from here could stand beside the one it makes;
+// - a change that still waits in the queue is left to the queue.
+// After a rollback nothing is sent again: every field follows the server, and only what still waits in the queue stays.
+
+type Row = Record<string, unknown> & SyncEnvelope & { id: string };
+
+const KNOWN: ReadonlySet<string> = new Set(ENTITY_NAMES);
+const RESENT_NS = 'c2a4f7d1-58b3-4e9a-8d06-71f3b9e4a5c2';
+/** rows of a kind read at once where the server holds none of them: a kind of pictures is the size of its pictures */
+const LACKING_PAGE = 20;
+
+const rowKey = (entity: string, entityId: string): string => `${entity}:${entityId}`;
+
+/** the op a field set of one write is sent again as: the same from every device that still holds exactly that much of
+ *  the write, so the server keeps one; a device that holds more of it sends another op, and the merge joins them */
+export const resentOpId = (spaceId: string, entity: string, entityId: string, hlc: string, fields: readonly string[]): string =>
+  uuidv5(`${spaceId}|${entity}|${entityId}|${hlc}|${[...fields].sort().join(',')}`, RESENT_NS);
+
+/** the server's own writes, and what a device worked out right behind one of them */
+const byServer = (stamp: string): boolean => {
+  const { deviceId } = decodeHlc(stamp);
+  return deviceId === 'server' || deviceId.startsWith('server~');
+};
+
+export interface Verdict {
+  /** the row as it stands on after taking fields back from the server */
+  put?: Row;
+  /** the row leaves the device */
+  remove?: boolean;
+  /** what is queued for the server again */
+  ops: OutboxRow[];
+  /** the changes of this row that still wait go with it: they would arrive as a row of those fields alone */
+  dropQueued?: boolean;
+}
+
+const KEEP: Verdict = { ops: [] };
+
+export interface SettleOptions {
+  spaceId: string;
+  mode: RestoreMode;
+  /** false: this identity only reads the space, so nothing is queued for it */
+  writable: boolean;
+  /** stamps of this row's changes that still wait in the queue or were kept aside */
+  waiting?: ReadonlySet<string>;
+}
+
+function opsFor(entity: EntityName, local: Row, fields: readonly string[], spaceId: string): OutboxRow[] {
+  const byStamp = new Map<string, string[]>();
+  for (const field of fields) {
+    const stamp = local.fieldVersions[field];
+    byStamp.set(stamp, [...(byStamp.get(stamp) ?? []), field]);
+  }
+  return [...byStamp].map(([hlc, names]) => ({
+    opId: resentOpId(spaceId, entity, local.id, hlc, names),
+    spaceId,
+    entity,
+    entityId: local.id,
+    fields: Object.fromEntries(names.filter((name) => name !== DELETED_FIELD).map((name) => [name, local[name] ?? null])),
+    hlc,
+    ...(names.includes(DELETED_FIELD) ? { deleted: true } : {}),
+  }));
+}
+
+function takeBack(local: Row, server: SnapshotRow, fields: readonly string[]): Row {
+  const row: Row = { ...local };
+  const fieldVersions = { ...local.fieldVersions };
+  for (const field of fields) {
+    const kept = server.fieldVersions[field];
+    if (kept === undefined) delete fieldVersions[field];
+    else fieldVersions[field] = kept;
+    if (field === DELETED_FIELD) continue;
+    if (kept === undefined) delete row[field];
+    else row[field] = server.data[field];
+  }
+  return { ...row, fieldVersions, deleted: deriveDeleted(fieldVersions) };
+}
+
+/** what becomes of one row; `server` null: the server holds no such row. The server's fields are already merged in */
+export function settleRow(entity: EntityName, local: Row, server: SnapshotRow | null, options: SettleOptions): Verdict {
+  const stamps = local.fieldVersions ?? {};
+  const ahead = Object.keys(stamps).filter((field) => {
+    const kept = server?.fieldVersions[field];
+    return !!stamps[field] && (kept === undefined || compareHlc(stamps[field], kept) > 0);
+  });
+  const free = ahead.filter((field) => !options.waiting?.has(stamps[field]));
+  if (free.length === 0) return KEEP;
+
+  if (options.mode === 'rollback') {
+    // part of it was in step with the server, and the server no longer has it: the rollback took the row back
+    if (!server) return { remove: true, ops: [], dropQueued: true };
+    return { put: takeBack(local, server, free), ops: [] };
+  }
+  if (!server) {
+    // only the server ever wrote it: it is the server's to make again
+    if (ahead.every((field) => byServer(stamps[field]))) return { remove: true, ops: [] };
+    // sent whole, the server's fields with it: a row of this device's fields alone would be no row
+    return options.writable ? { ops: opsFor(entity, local, free, options.spaceId) } : KEEP;
+  }
+  const servers = free.filter((field) => byServer(stamps[field]));
+  const own = free.filter((field) => !byServer(stamps[field]));
+  return {
+    ...(servers.length > 0 ? { put: takeBack(local, server, servers) } : {}),
+    ops: options.writable ? opsFor(entity, local, own, options.spaceId) : [],
+  };
+}
+
+export interface Reconciled {
+  /** rows of which something was queued for the server again */
+  sent: number;
+  /** rows that went back to what the server holds, or left with it */
+  taken: number;
+}
+
+interface Walk {
+  store: StorageBackend;
+  spaceId: string;
+  mode: RestoreMode;
+  writable: boolean;
+  /** row → stamps of its changes that wait */
+  waiting: Map<string, Set<string>>;
+  /** row → ids of its queued ops */
+  queuedOf: Map<string, string[]>;
+  /** ids of every op that waits or was kept aside: one is never queued twice */
+  held: Set<string>;
+  done: Reconciled;
+}
+
+async function applyVerdicts(walk: Walk, entity: EntityName, verdicts: readonly { id: string; verdict: Verdict }[]): Promise<void> {
+  const acting = verdicts.filter(({ verdict }) => verdict.put || verdict.remove || verdict.ops.length > 0);
+  if (acting.length === 0) return;
+  const dropped = acting.filter(({ verdict }) => verdict.dropQueued).map(({ id }) => rowKey(entity, id));
+  await walk.store.transact([entity, 'outbox', 'meta'], async (tx) => {
+    const puts = acting.flatMap(({ verdict }) => (verdict.put ? [verdict.put] : []));
+    if (puts.length > 0) await tx.putMany(entity, puts);
+    for (const { id, verdict } of acting) if (verdict.remove) await tx.deleteRow(entity, id);
+    for (const { verdict } of acting) {
+      for (const op of verdict.ops) {
+        if (walk.held.has(op.opId)) continue;
+        await tx.outboxAdd(op);
+        walk.held.add(op.opId);
+      }
+    }
+    if (dropped.length === 0) return;
+    await tx.outboxDelete(dropped.flatMap((key) => walk.queuedOf.get(key) ?? []));
+    const gone = new Set(dropped);
+    const parked = ((await tx.metaGet(parkedKey(walk.spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+    const kept = parked.filter((op) => !gone.has(rowKey(op.entity, op.entityId)));
+    if (kept.length === parked.length) return;
+    if (kept.length === 0) await tx.metaDelete(parkedKey(walk.spaceId));
+    else await tx.metaPut(parkedKey(walk.spaceId), kept);
+  });
+  walk.done.sent += acting.filter(({ verdict }) => verdict.ops.length > 0).length;
+  walk.done.taken += acting.filter(({ verdict }) => verdict.put || verdict.remove).length;
+}
+
+async function settleAgainst(walk: Walk, entity: EntityName, ids: readonly string[], serverRows: ReadonlyMap<string, SnapshotRow>): Promise<void> {
+  const locals = (await walk.store.getMany(entity, [...ids])) as unknown as Row[];
+  const verdicts = locals.map((local) => ({
+    id: local.id,
+    verdict: settleRow(entity, local, serverRows.get(local.id) ?? null, {
+      spaceId: walk.spaceId,
+      mode: walk.mode,
+      writable: walk.writable,
+      waiting: walk.waiting.get(rowKey(entity, local.id)),
+    }),
+  }));
+  await applyVerdicts(walk, entity, verdicts);
+}
+
+/** every row of the space the server did not name: all of it is ahead of a server that has none of it */
+async function settleLacking(walk: Walk, onServer: ReadonlySet<string>): Promise<void> {
+  for (const entity of ENTITY_NAMES) {
+    const ids = entity === 'space' ? ((await walk.store.get('space', walk.spaceId)) ? [walk.spaceId] : []) : await walk.store.idsBySpace(entity, walk.spaceId);
+    const lacking = ids.filter((id) => !onServer.has(rowKey(entity, id)));
+    for (let at = 0; at < lacking.length; at += LACKING_PAGE) await settleAgainst(walk, entity, lacking.slice(at, at + LACKING_PAGE), new Map());
+  }
+}
+
+/**
+ * One space against the server that was put back. `listed` false: the server does not know the space at all, and every
+ * row is settled against nothing (a space this identity owned: its first push makes it again).
+ * Safe to run again after a cut: what was queued has ids of its own, what the server took meanwhile is no longer ahead.
+ * Leaves the space's place at the head the rows were read at, so the pull that follows brings only what came after.
+ */
+export async function reconcileSpace(
+  ctx: { store: StorageBackend; repo: Repo; backend: SyncBackend },
+  spaceId: string,
+  options: { mode: RestoreMode; listed: boolean; writable: boolean },
+): Promise<Reconciled> {
+  const { store, repo, backend } = ctx;
+  const queued = await store.outboxBySpace(spaceId);
+  const parked = ((await store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+  const walk: Walk = { store, spaceId, mode: options.mode, writable: options.writable, waiting: new Map(), queuedOf: new Map(), held: new Set(), done: { sent: 0, taken: 0 } };
+  for (const op of [...queued, ...parked]) {
+    const key = rowKey(op.entity, op.entityId);
+    walk.waiting.set(key, (walk.waiting.get(key) ?? new Set()).add(op.hlc));
+    walk.held.add(op.opId);
+  }
+  for (const op of queued) walk.queuedOf.set(rowKey(op.entity, op.entityId), [...(walk.queuedOf.get(rowKey(op.entity, op.entityId)) ?? []), op.opId]);
+
+  const onServer = new Set<string>();
+  let whole = true;
+  let head: number | undefined;
+  if (options.listed) {
+    // no rows to hold this device's against: the pull from the start lays the server's history down, as for a new device
+    if (!backend.snapshot) return walk.done;
+    let after: string | undefined;
+    for (;;) {
+      const page = await backend.snapshot(spaceId, after);
+      if (page === null) return walk.done;
+      head ??= page.latestSeq;
+      // rows before a date are held back from this reader: their absence says nothing
+      if (page.readableFrom) whole = false;
+      await repo.applyRemoteOps(page.rows.flatMap((row) => snapshotOps(spaceId, row)));
+      for (const entity of new Set(page.rows.map((row) => row.entity))) {
+        if (!KNOWN.has(entity)) continue;
+        const ofKind = new Map(page.rows.filter((row) => row.entity === entity).map((row) => [row.entityId, row]));
+        await settleAgainst(walk, entity as EntityName, [...ofKind.keys()], ofKind);
+      }
+      for (const row of page.rows) onServer.add(rowKey(row.entity, row.entityId));
+      if (!page.next) break;
+      after = page.next;
+    }
+  }
+  if (whole) await settleLacking(walk, onServer);
+  if (head !== undefined) {
+    await store.transact(['meta'], async (tx) => {
+      await tx.metaPut(cursorKey(spaceId), head);
+      await tx.metaDelete(snapshotKey(spaceId));
+    });
+  }
+  return walk.done;
+}
+
+/** how a space is named to the person: its own name, or — a feed has none — the account kept in it */
+export async function nameOf(store: StorageBackend, spaceId: string): Promise<string> {
+  const space = await store.get('space', spaceId);
+  if (space?.name) return space.name;
+  return (await store.bySpace('account', spaceId)).find((account) => account.deleted === 0)?.name ?? '';
+}
+
+/** whether anything of a space is on this device */
+export async function holdsRows(store: StorageBackend, spaceId: string): Promise<boolean> {
+  if (await store.get('space', spaceId)) return true;
+  for (const entity of ENTITY_NAMES) {
+    if (entity !== 'space' && (await store.countBySpace(entity, spaceId)) > 0) return true;
+  }
+  return false;
+}

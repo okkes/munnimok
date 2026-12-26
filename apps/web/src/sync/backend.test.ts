@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { getProtocolIssue, refreshApiCapabilities, resetApiCapabilitiesCache } from '@/lib/api';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
-import { ApiSyncBackend, SPACE_UNBORN, SyncHttpError, retryAfterMs } from './backend';
+import { ApiSyncBackend, GENERATION_HEADER, GenerationMovedError, SPACE_UNBORN, SyncHttpError, retryAfterMs } from './backend';
 
 const jsonResponse = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -121,6 +121,61 @@ describe('ApiSyncBackend', () => {
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}, 403));
     await expect(api.snapshot('s1')).rejects.toMatchObject(new SyncHttpError(403));
+  });
+
+  const named = (body: unknown, generation: string, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', [GENERATION_HEADER]: generation } });
+
+  it('#829: every request names the database the device is in step with, once it is in step with one', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => named([], 'night-2'));
+    const api = backend({ bearer: 'tok' });
+
+    await api.heads();
+    expect(new Headers(fetchMock.mock.calls[0][1]!.headers).has(GENERATION_HEADER)).toBe(false);
+    expect(api.generation()).toBe('night-2');
+
+    api.expect('night-2');
+    await api.heads();
+    await api.pull('s1', 0);
+    expect(fetchMock.mock.calls.slice(1).map(([, init]) => new Headers(init!.headers).get(GENERATION_HEADER))).toEqual(['night-2', 'night-2']);
+  });
+
+  it('#829: an answer from another database is read by nobody — a refusal in it is not this device’s to act on', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => named({ error: 'generation-moved' }, 'night-3', 409));
+    const api = backend({ bearer: 'tok' });
+    api.expect('night-2');
+
+    for (const ask of [() => api.heads(), () => api.listSpaces(), () => api.pull('s1', 4), () => api.snapshot('s1'), () => api.push('s1', 'dev1', [])]) {
+      const failure = await ask().catch((err: unknown) => err);
+      expect(failure).toBeInstanceOf(GenerationMovedError);
+      expect((failure as GenerationMovedError).generation).toBe('night-3');
+    }
+    expect(api.generation()).toBe('night-3');
+
+    // a space the other database no longer lists answers 403 there: that is no eviction here
+    fetchMock.mockImplementation(async () => named({}, 'night-3', 403));
+    await expect(api.pull('s1', 4)).rejects.toBeInstanceOf(GenerationMovedError);
+    // an answer that names no database (a proxy's own, a 401 before the server's code) is judged as before
+    fetchMock.mockImplementation(async () => jsonResponse({}, 502));
+    await expect(api.pull('s1', 4)).rejects.toMatchObject(new SyncHttpError(502));
+  });
+
+  it('#829: the list of restores is asked without naming a database, so a device out of step gets it', async () => {
+    const restores = [{ id: 'night-2', mode: 'recover' }, { id: 'night-3', mode: 'rollback' }];
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => named({ generation: 'night-3', restores }, 'night-3'));
+    const api = backend({ bearer: 'tok' });
+    api.expect('night-2');
+
+    expect(await api.restores()).toEqual(restores);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://api/sync/generation');
+    expect(new Headers(init!.headers).has(GENERATION_HEADER)).toBe(false);
+    expect(new Headers(init!.headers).get('Authorization')).toBe('Bearer tok');
+
+    fetchMock.mockImplementation(async () => named({}, 'night-3'));
+    expect(await api.restores()).toEqual([]);
+    fetchMock.mockImplementation(async () => jsonResponse({}, 503));
+    await expect(api.restores()).rejects.toMatchObject(new SyncHttpError(503));
   });
 
   it('listSpaces returns the id array', async () => {
