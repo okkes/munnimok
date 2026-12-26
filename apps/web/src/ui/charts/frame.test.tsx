@@ -66,6 +66,14 @@ describe('the measured chart frame (#822)', () => {
     expect(observer.disconnect).toHaveBeenCalled();
   });
 
+  it('a sheet scaling in reports its final layout width, not the shrunk box it shows mid-animation', () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(600);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 30, width: 540, top: 0, height: 100, right: 570, bottom: 100, x: 30, y: 0, toJSON: () => ({}) });
+    vi.stubGlobal('ResizeObserver', undefined);
+    render(<Probe />);
+    expect(screen.getByTestId('probe').textContent).toBe('600');
+  });
+
   it('a box that measures nothing yet waits for the observer', () => {
     const observer = drivenObserver();
     render(<Probe />);

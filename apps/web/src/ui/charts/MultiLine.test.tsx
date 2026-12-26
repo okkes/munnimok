@@ -478,6 +478,15 @@ describe('#822: the line chart draws at its box’s width', () => {
     expect(many.map((word) => word.text)).toEqual(MONTHS);
   });
 
+  it('in a sheet still scaling in, the pointer lands on the month it is over in the shrunk picture', () => {
+    const { svg, onScrub } = renderAt(1000);
+    // nine tenths of its size, shifted right by the animation: the pointer is read across what is shown
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 50, width: 900, top: 0, height: 180, right: 950, bottom: 180, x: 50, y: 0, toJSON: () => ({}) });
+    const april = AXIS_W + (3 / 11) * (1000 - AXIS_W);
+    fireEvent.pointerDown(svg, { pointerId: 1, pointerType: 'mouse', clientX: 50 + april * 0.9 });
+    expect(onScrub).toHaveBeenLastCalledWith(3);
+  });
+
   it('the pointer lands on the same month at both widths: it maps through the measured width, right of the scale’s gutter', () => {
     for (const width of [300, 1100]) {
       const { svg, onScrub, unmount } = renderAt(width);
