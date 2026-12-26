@@ -2,6 +2,7 @@
  *  aria-hidden, one end dot per series; `markerIndex` pins the tracking start (#168) */
 import { useMemo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
+import { chartHeight, pointWords, useChartWidth } from './frame';
 import { monotonePath, monotonePointAt } from './monotone';
 import type { ChartPt } from './monotone';
 import { scrubKeyTarget, useScrubPointer } from './scrub';
@@ -11,7 +12,7 @@ import { useUserInk } from '@/ui/userInk';
 
 /** room for the selected dot (r=4.5 + 2px stroke): the peak's dot clipped the viewBox edge (#168) */
 const PAD = 8;
-const WIDTH = 320;
+const WORD_SIZE = 8.5;
 const TIP_W = 118;
 const TIP_LINE = 11;
 /** the gutter a value scale stands in: wide enough for "€12.5K" at the scale's size */
@@ -131,6 +132,7 @@ function ScrubLayer({
   at,
   tip,
   height,
+  width,
   x,
   y,
   testId,
@@ -139,6 +141,7 @@ function ScrubLayer({
   at: number;
   tip: ChartScrubTip;
   height: number;
+  width: number;
   x: (i: number) => number;
   y: (value: number) => number;
   testId?: string;
@@ -150,7 +153,7 @@ function ScrubLayer({
   });
   const tipH = 8 + TIP_LINE * (tip.rows.length + 1);
   const topY = Math.min(height, ...dots.map((dot) => dot.point.y));
-  const tipX = Math.min(Math.max(0, gx - TIP_W / 2), WIDTH - TIP_W);
+  const tipX = Math.min(Math.max(0, gx - TIP_W / 2), width - TIP_W);
   const above = topY - tipH - 8;
   const tipY = above < 0 ? Math.min(height - tipH, topY + 10) : above;
   return (
@@ -269,7 +272,7 @@ function ChartSlider({
 export function MultiLine({
   series: given,
   labels,
-  height = 140,
+  height: phoneHeight = 140,
   testId,
   markerIndex,
   onPointClick,
@@ -285,6 +288,7 @@ export function MultiLine({
     /** the shared now-point renders ONE dot (the paid line owns it); the path still passes (#168) */
     skipDotAt?: number;
   }[];
+  /** a word per point ('' for none): the chart prints those its width has room for */
   labels?: string[];
   height?: number;
   testId?: string;
@@ -298,13 +302,14 @@ export function MultiLine({
 }>) {
   const ink = useUserInk();
   const series = useMemo(() => given.map((s) => ({ ...s, color: ink(s.color) })), [given, ink]);
+  const [boxRef, width] = useChartWidth();
+  const height = chartHeight(phoneHeight, width);
   const [scrubbed, setScrubbed] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
   const scrubAt = useGlide(scrubbed, scrub?.origin, dragging);
   // #500: the selection is a marker that travels along the line to the tapped point
   const markerAt = useGlide(selected ? selected.pointIndex : null);
   const n = Math.max(0, ...series.map((s) => s.values.length));
-  const width = WIDTH;
   const axisZone = scale ? AXIS_W : 0;
   const plotWidth = width - axisZone;
   const pickScrub = (index: number | null, follow: boolean) => {
@@ -378,6 +383,7 @@ export function MultiLine({
   const picture = (
     <svg
       viewBox={`0 0 ${width} ${height + labelZone}`}
+      height={height + labelZone}
       // a dot on the first or the last point stands on the picture's edge: it must not be cut there, least of all grown
       className="w-full overflow-visible outline-none"
       aria-hidden={onPointClick || scrub ? undefined : true}
@@ -454,26 +460,21 @@ export function MultiLine({
         />
       )}
       {scrub && scrubbed !== null && scrubAt !== null && (
-        <ScrubLayer series={series} at={scrubAt} tip={scrub.tip(scrubbed)} height={height} x={x} y={y} testId={testId} />
+        <ScrubLayer series={series} at={scrubAt} tip={scrub.tip(scrubbed)} height={height} width={width} x={x} y={y} testId={testId} />
       )}
-      {labels?.map((label, i) => {
-        if (!label) return null;
-        let anchor: 'start' | 'middle' | 'end' = 'middle';
-        if (i === 0) anchor = 'start';
-        else if (i === n - 1) anchor = 'end';
-        return (
-          <text key={x(i)} x={x(i)} y={height + labelZone - 4} textAnchor={anchor} fontSize={8.5} fill="var(--m-ink-4)">
-            {label}
-          </text>
-        );
-      })}
+      {pointWords(labels ?? [], n, x, WORD_SIZE).map((word) => (
+        <text key={word.index} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill="var(--m-ink-4)">
+          {word.text}
+        </text>
+      ))}
     </svg>
   );
-  if (!scrub) return picture;
   return (
-    <div>
+    <div ref={boxRef}>
       {picture}
-      <ChartSlider scrub={scrub} count={n} scrubbed={scrubbed} onPick={pickScrub} color={series[0]?.color ?? 'var(--m-accent)'} plotFrom={axisZone / width} testId={testId} />
+      {scrub && (
+        <ChartSlider scrub={scrub} count={n} scrubbed={scrubbed} onPick={pickScrub} color={series[0]?.color ?? 'var(--m-accent)'} plotFrom={axisZone / width} testId={testId} />
+      )}
     </div>
   );
 }

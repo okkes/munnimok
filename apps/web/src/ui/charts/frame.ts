@@ -109,3 +109,14 @@ export function fittingWords<T extends PlacedWord>(words: readonly T[], fontSize
   }
   return [shown[0]];
 }
+
+function pointAnchor(index: number, count: number): Anchor {
+  if (index === 0) return 'start';
+  return index === count - 1 ? 'end' : 'middle';
+}
+
+/** the words under a row of points that fit: the first point's word stands at the left edge, the last's at the right */
+export function pointWords(labels: readonly string[], count: number, x: (index: number) => number, fontSize: number): (PlacedWord & { index: number })[] {
+  const words = labels.map((text, index) => ({ index, text, at: x(index), anchor: pointAnchor(index, count) }));
+  return fittingWords(words, fontSize);
+}

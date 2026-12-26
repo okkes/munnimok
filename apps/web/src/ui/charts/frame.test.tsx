@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FRAME_W, chartHeight, fittingWords, inwardAnchor, useChartWidth, wordSpan, wordWidth, wordsClear } from './frame';
+import { FRAME_W, chartHeight, fittingWords, inwardAnchor, pointWords, useChartWidth, wordSpan, wordWidth, wordsClear } from './frame';
 import type { PlacedWord } from './frame';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
@@ -132,5 +132,19 @@ describe('the measured chart frame (#822)', () => {
     expect(fittingWords([word(0, 'Monday', 'start'), word(10, 'Tuesday', 'end')], 8.5).map((w) => w.text)).toEqual(['Monday']);
     // a word that is empty is never shown and takes no room
     expect(fittingWords([word(0, 'Jan', 'start'), word(10, ''), word(300, 'Dec', 'end')], 8.5).map((w) => w.text)).toEqual(['Jan', 'Dec']);
+  });
+
+  it('the words under a row of points: the first at the left edge, the last at the right, the rest centred, thinned by the room', () => {
+    const labels = ['Jan', 'Feb', 'Mar', 'Apr', 'May'];
+    const wide = pointWords(labels, 5, (i) => i * 100, 8.5);
+    expect(wide.map((w) => [w.index, w.at, w.anchor])).toEqual([
+      [0, 0, 'start'],
+      [1, 100, 'middle'],
+      [2, 200, 'middle'],
+      [3, 300, 'middle'],
+      [4, 400, 'end'],
+    ]);
+    const tight = pointWords(labels, 5, (i) => i * 20, 8.5);
+    expect(tight.map((w) => w.text)).toEqual(['Jan', 'Mar', 'May']);
   });
 });
