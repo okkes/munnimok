@@ -60,6 +60,13 @@ async function createEvent(name: string, from?: string, to?: string, budget?: st
   return document.querySelector('[data-testid^="event-card-"]')!;
 }
 
+// the edit form fills in once its space is read: a name typed before that is replaced by the stored one
+async function filledNameField(stored: string) {
+  const field = (await screen.findByTestId('eventform-name')) as HTMLInputElement;
+  await waitFor(() => expect(field.value).toBe(stored));
+  return field;
+}
+
 describe('Events (demo identity)', () => {
   beforeEach(() => {
     spaceNameRead.hold = undefined;
@@ -550,7 +557,7 @@ describe('Events (demo identity)', () => {
 
     fireEvent.click(card);
     fireEvent.click(await screen.findByTestId('eventdetail-edit'));
-    fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Lake week' } });
+    fireEvent.change(await filledNameField('Lake weekend'), { target: { value: 'Lake week' } });
     fireEvent.click(screen.getByTestId('eventform-save'));
     await waitFor(() => expect(screen.queryByTestId('eventform-archive')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('screen-event-detail').textContent).toContain('Lake week'));
@@ -1119,7 +1126,7 @@ describe('Events (demo identity)', () => {
     const id = card.getAttribute('data-testid')!.replace('event-card-', '');
     fireEvent.click(card);
     fireEvent.click(await screen.findByTestId('eventdetail-edit'));
-    fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Lake week' } });
+    fireEvent.change(await filledNameField('Lake weekend'), { target: { value: 'Lake week' } });
     fireEvent.click(screen.getByTestId('eventform-save'));
     fireEvent.click(screen.getByTestId('eventdetail-edit'));
 
