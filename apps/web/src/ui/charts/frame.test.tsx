@@ -102,6 +102,23 @@ describe('the measured chart frame (#822)', () => {
     expect(wordWidth('Şub', 8.5)).toBeGreaterThan(0);
   });
 
+  it('a word is never read narrower than the app’s typefaces draw it, nor much wider', () => {
+    // the ems each word takes in the wider of the two shipped typefaces, from the fonts' own letter widths
+    const drawn: [string, number][] = [
+      ['Demo Corp', 5.38],
+      ['Demo Corp…', 6.24],
+      ['Northwind…', 6.05],
+      ['Side job', 3.81],
+      ['Vandaag', 4.19],
+      ['Bugün', 3.11],
+      ['22 Dec', 3.38],
+    ];
+    for (const [text, ems] of drawn) {
+      expect(wordWidth(text, 1)).toBeGreaterThan(ems * 0.98);
+      expect(wordWidth(text, 1)).toBeLessThan(ems * 1.12);
+    }
+  });
+
   it('a word stands where its anchor puts it, and turns inward only at the picture’s edges', () => {
     const width = wordWidth('2026', 9);
     expect(wordSpan(word(10, '2026', 'start'), 9)).toEqual([10, 10 + width]);

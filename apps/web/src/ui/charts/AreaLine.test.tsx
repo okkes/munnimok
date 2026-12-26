@@ -2,7 +2,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AreaLine } from './AreaLine';
-import { wordsClear } from './frame';
+import { wordSpan, wordsClear } from './frame';
+import type { PlacedWord } from './frame';
 import { SCRUB_HOLD_MS } from './scrub';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
@@ -205,6 +206,120 @@ describe('AreaLine (user 2026-10-08: the filled balance line)', () => {
     const words = [...screen.getByTestId('thin').querySelectorAll('text')].map((node) => node.textContent);
     expect(words).toContain('2026-06-01 closing balance');
     expect(words.filter((word) => word?.endsWith('closing balance')).length).toBeLessThan(days.length);
+  });
+});
+
+type Box = readonly [left: number, right: number, top: number, bottom: number];
+type Written = PlacedWord & { y: number };
+
+const written = (el: Element): Written => ({
+  at: Number(el.getAttribute('x')),
+  y: Number(el.getAttribute('y')),
+  text: el.textContent ?? '',
+  anchor: (el.getAttribute('text-anchor') ?? 'middle') as PlacedWord['anchor'],
+});
+const boxOf = (word: Written): Box => {
+  const [left, right] = wordSpan(word, 8.5);
+  return [left, right, word.y - 8.5 * 0.73, word.y + 8.5 * 0.2];
+};
+
+/** the drawn path itself, walked in small steps */
+function walked(path: Element | null): [number, number][] {
+  const d = path?.getAttribute('d') ?? '';
+  const pairs = [...d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)].map((found) => [Number(found[1]), Number(found[2])] as const);
+  const spots: [number, number][] = [];
+  for (let i = 0; i + 3 < pairs.length; i += 3) {
+    const [a, b, c, e] = pairs.slice(i, i + 4);
+    for (let u = 0; u <= 1; u += 1 / 16) {
+      const mix = (k: 0 | 1) => (1 - u) ** 3 * a[k] + 3 * (1 - u) ** 2 * u * b[k] + 3 * (1 - u) * u ** 2 * c[k] + u ** 3 * e[k];
+      spots.push([mix(0), mix(1)]);
+    }
+  }
+  return spots;
+}
+
+describe('the payday words on the balance line', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const START = Date.UTC(2026, 2, 1);
+  const dayAt = (i: number) => new Date(START + i * 86_400_000).toISOString().slice(0, 10);
+
+  /** a balance that is spent down day by day and jumps up on every payday */
+  function balance(days: number, paydays: Readonly<Record<number, number>>, from = 40_000) {
+    let cents = from;
+    return Array.from({ length: days }, (_, i) => {
+      cents += (paydays[i] ?? 0) - 6_000 - (i % 5) * 1_500;
+      return { date: dayAt(i), cents };
+    });
+  }
+
+  function drawn(width: number, days: number, paydays: Readonly<Record<number, number>>, text = 'Demo Corp…') {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const record = balance(days, paydays);
+    const last = record.at(-1)!;
+    const view = render(
+      <AreaLine
+        testId="pay"
+        points={record}
+        projection={[last, { date: dayAt(days + 3), cents: last.cents - 30_000 }, { date: dayAt(days + 5), cents: last.cents + 150_000 }]}
+        markers={Object.keys(paydays).map((day) => ({ date: dayAt(Number(day)), text }))}
+        todayLabel="Today"
+        projectedLabel="expected"
+        formatValue={String}
+        formatDate={String}
+      />,
+    );
+    const svg = screen.getByTestId('pay');
+    const words = [...svg.querySelectorAll('[data-testid^="pay-marker-"] text')].map(written);
+    const today = written([...svg.querySelectorAll('text')].find((el) => el.textContent === 'Today')!);
+    const line = [...walked(svg.querySelector('[data-testid="pay-line"]')), ...walked(svg.querySelector('[data-testid="pay-projection"]'))];
+    const dots = svg.querySelectorAll('[data-testid^="pay-marker-"] circle').length;
+    const height = Number(svg.getAttribute('height'));
+    view.unmount();
+    return { words, today, line, dots, height };
+  }
+
+  const MONTHLY = { 23: 220_000, 54: 220_000, 84: 220_000 };
+  // a second income a day or a few after the first: the line climbs on beside the first dot
+  const TWO_IN_A_ROW = { 23: 120_000, 25: 160_000, 54: 120_000, 57: 160_000, 84: 90_000, 85: 200_000 };
+  const LAST_DAYS = { 40: 200_000, 97: 260_000 };
+
+  it.each([
+    ['one a month', MONTHLY],
+    ['two close together', TWO_IN_A_ROW],
+    ['one right before today', LAST_DAYS],
+  ])('stand clear of the line, of each other and of the Today word at every width: %s', (_, paydays) => {
+    for (const width of [270, 326, 700, 1100]) {
+      const { words, today, line, dots, height } = drawn(width, 100, paydays);
+      expect(dots).toBe(Object.keys(paydays).length);
+      expect(words.length).toBeGreaterThan(0);
+      expect(wordsClear(words, 8.5)).toBe(true);
+      for (const word of words) {
+        const [left, right, top, bottom] = boxOf(word);
+        expect(left).toBeGreaterThanOrEqual(0);
+        expect(right).toBeLessThanOrEqual(width);
+        expect(top).toBeGreaterThanOrEqual(0);
+        expect(bottom).toBeLessThanOrEqual(height);
+        // half the stroke belongs to the line
+        expect(line.filter(([x, y]) => x >= left && x <= right && y >= top - 1 && y <= bottom + 1)).toEqual([]);
+        const [tLeft, tRight, tTop, tBottom] = boxOf(today);
+        expect(left < tRight && tLeft < right && top < tBottom && tTop < bottom).toBe(false);
+      }
+    }
+  });
+
+  it('a word with nothing in its way stands centred right over its dot, and every monthly payday keeps its word on a phone', () => {
+    const { words } = drawn(326, 100, MONTHLY);
+    expect(words.map((word) => word.text)).toEqual(['Demo Corp…', 'Demo Corp…', 'Demo Corp…']);
+    expect(words[1].anchor).toBe('middle');
+  });
+
+  it('a payday with no free place near it keeps its dot without a word', () => {
+    const { words, dots } = drawn(120, 100, { 20: 200_000, 24: 200_000, 28: 200_000 });
+    expect(dots).toBe(3);
+    expect(words.length).toBeLessThan(3);
   });
 });
 

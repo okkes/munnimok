@@ -1,8 +1,10 @@
 /** Balance line: record solid, expectation dashed after Today; below zero it turns red (#501) and the wash fills to zero. */
 import { useId, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { chartHeight, fittingWords, inwardAnchor, useChartWidth, wordsClear } from './frame';
+import { chartHeight, fittingWords, inwardAnchor, useChartWidth } from './frame';
 import type { PlacedWord } from './frame';
+import { markWords } from './markWords';
+import type { MarkWord } from './markWords';
 import { monotonePath, monotonePointAt } from './monotone';
 import type { ChartPt } from './monotone';
 import { scrubKeyTarget, useScrubPointer } from './scrub';
@@ -33,6 +35,8 @@ const TIP_W = 108;
 const TIP_H = 30;
 const NEGATIVE = 'var(--m-negative)';
 const WORD_SIZE = 8.5;
+/** the base line of the Today word, over the plot */
+const TODAY_Y = 10;
 
 /** ISO dates parse as UTC midnights — day diffs come out exact */
 const dayDiff = (from: string, to: string): number => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
@@ -91,27 +95,16 @@ function ScrubLayer({
   );
 }
 
-/** paydays a week apart printed their words on top of each other: first come first kept, by the words' own widths */
-function labelledMarkers(markers: readonly AreaLabel[], points: readonly AreaPoint[], x: (date: string) => number, width: number): Set<string> {
-  const shown = new Set<string>();
-  let last: PlacedWord | null = null;
-  for (const marker of markers) {
-    if (!points.some((candidate) => candidate.date === marker.date)) continue;
-    const word = placed(x(marker.date), marker.text, width);
-    if (last && !wordsClear([last, word], WORD_SIZE)) continue;
-    shown.add(marker.date);
-    last = word;
-  }
-  return shown;
-}
-
 function Markers({
   markers,
   points,
   x,
   y,
   colorOf,
+  curves,
+  today,
   width,
+  floor,
   testId,
 }: Readonly<{
   markers: readonly AreaLabel[];
@@ -119,22 +112,28 @@ function Markers({
   x: (date: string) => number;
   y: (cents: number) => number;
   colorOf: (cents: number) => string;
+  /** the drawn lines: a word never stands on one */
+  curves: readonly (readonly ChartPt[])[];
+  today: MarkWord;
   width: number;
+  floor: number;
   testId?: string;
 }>) {
-  const labelled = labelledMarkers(markers, points, x, width);
+  const marks = markers.flatMap((marker, index) => {
+    const point = points.find((candidate) => candidate.date === marker.date);
+    return point ? [{ index, x: x(point.date), y: y(point.cents), text: marker.text, color: colorOf(point.cents) }] : [];
+  });
+  const words = markWords(marks, { curves, width, floor, fontSize: WORD_SIZE, taken: [today] });
   return (
     <>
-      {markers.map((marker, i) => {
-        const point = points.find((candidate) => candidate.date === marker.date);
-        if (!point) return null;
-        const mx = x(point.date);
+      {marks.map((mark, i) => {
+        const word = words[i];
         return (
-          <g key={marker.date} data-testid={suffixed(testId, `marker-${i}`)}>
-            <circle cx={mx} cy={y(point.cents)} r={2.5} fill={colorOf(point.cents)} />
-            {labelled.has(marker.date) && (
-              <text x={mx} y={Math.max(y(point.cents) - 7, 10)} textAnchor={placed(mx, marker.text, width).anchor} fontSize={WORD_SIZE} fill="var(--m-ink-3)">
-                {marker.text}
+          <g key={mark.index} data-testid={suffixed(testId, `marker-${mark.index}`)}>
+            <circle cx={mark.x} cy={mark.y} r={2.5} fill={mark.color} />
+            {word && (
+              <text x={word.at} y={word.y} textAnchor={word.anchor} fontSize={WORD_SIZE} fill="var(--m-ink-3)">
+                {word.text}
               </text>
             )}
           </g>
@@ -232,6 +231,7 @@ export function AreaLine({
   const colorOf = (cents: number) => (cents < 0 ? NEGATIVE : color);
   const crossesZero = min < 0 && max > 0;
   const todayX = x(lastActual.date);
+  const todayWord: MarkWord = { ...placed(todayX, todayLabel, width), y: TODAY_Y };
   const curveAt = (t: number): ChartPt => (t <= n - 1 ? monotonePointAt(recordPts, t) : monotonePointAt(projPts, t - (n - 1)));
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
@@ -251,7 +251,8 @@ export function AreaLine({
         ref={gesture.ref}
         viewBox={`0 0 ${width} ${height + labelZone}`}
         height={height + labelZone}
-        className="w-full outline-none"
+        // on a period's last day the dot of today stands on the picture's edge: it must not be cut there
+        className="w-full overflow-visible outline-none"
         tabIndex={0}
         aria-label={ariaLabel}
         data-testid={testId}
@@ -287,11 +288,11 @@ export function AreaLine({
           />
         )}
         <line x1={todayX} x2={todayX} y1={TOP - 4} y2={height} stroke="var(--m-line)" strokeWidth={1} strokeDasharray="2 3" data-testid={suffixed(testId, 'today')} />
-        <text x={todayX} y={10} textAnchor={placed(todayX, todayLabel, width).anchor} fontSize={WORD_SIZE} fill="var(--m-ink-4)">
+        <text x={todayX} y={todayWord.y} textAnchor={todayWord.anchor} fontSize={WORD_SIZE} fill="var(--m-ink-4)">
           {todayLabel}
         </text>
         <circle cx={todayX} cy={y(lastActual.cents)} r={3.5} fill={colorOf(lastActual.cents)} data-testid={suffixed(testId, 'now')} />
-        <Markers markers={markers} points={points} x={x} y={y} colorOf={colorOf} width={width} testId={testId} />
+        <Markers markers={markers} points={points} x={x} y={y} colorOf={colorOf} curves={[recordPts, projPts]} today={todayWord} width={width} floor={height} testId={testId} />
         {axisWords.map((word) => (
           <text key={word.date} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill="var(--m-ink-4)">
             {word.text}

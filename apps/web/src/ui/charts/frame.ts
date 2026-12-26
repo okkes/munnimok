@@ -48,15 +48,17 @@ export function chartHeight(base: number, width: number): number {
   return Math.round(base * grow);
 }
 
-const NARROW = new Set('iljtfrI.,:;\'’!|ı -');
-const WIDE = new Set('mwMW%@');
+const THIN = new Set('iljI.,:;\'’!|ı ');
+const NARROW = new Set('tfr-');
+const WIDE = new Set('mwMW%@…');
 
-/** a letter's width in ems, near enough in the app's typeface to tell whether two words would touch */
+/** a letter's width in ems, from the app's own typefaces: a word read narrower than it is drawn lets two words touch */
 function letterEm(letter: string): number {
-  if (NARROW.has(letter)) return 0.32;
-  if (WIDE.has(letter)) return 0.84;
-  if (letter >= '0' && letter <= '9') return 0.56;
-  return letter === letter.toLowerCase() ? 0.53 : 0.68;
+  if (THIN.has(letter)) return 0.29;
+  if (NARROW.has(letter)) return 0.4;
+  if (WIDE.has(letter)) return 0.92;
+  if (letter >= '0' && letter <= '9') return 0.61;
+  return letter === letter.toLowerCase() ? 0.59 : 0.71;
 }
 
 /** estimated from the word's own letters: month and weekday words differ in length between the app's languages */
