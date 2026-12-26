@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react';
-import { chartHeight, fittingWords, useChartWidth } from './frame';
+import { baseAbove, chartHeight, fittingWords, useChartWidth, wordReach } from './frame';
 import { HaloText } from './HaloText';
 
 const WORD_SIZE = 8.5;
@@ -38,6 +38,18 @@ const barPaint = (hollow: boolean, color: string) =>
 
 const suffixed = (testId: string | undefined, suffix: string | undefined): string | undefined => (testId && suffix ? `${testId}-${suffix}` : undefined);
 
+/** from the reference line to the nearest letter of a value word */
+const LINE_AIR = 1.5;
+
+/** a value stands right over its bar; one the reference line would run through is written just above that line */
+function valueWordY(barTop: number, lineY: number | null): number {
+  const y = barTop - 4;
+  if (lineY === null) return y;
+  const [top, bottom] = wordReach(y, WORD_SIZE);
+  const struck = top - LINE_AIR < lineY && bottom + LINE_AIR > lineY;
+  return struck ? baseAbove(lineY - LINE_AIR, WORD_SIZE) : y;
+}
+
 /** text wears ink, never the series colour; the selected bar's number reads stronger */
 function ValueLabel({ x, y, text, selected }: Readonly<{ x: number; y: number; text: string; selected: boolean }>) {
   return (
@@ -45,7 +57,7 @@ function ValueLabel({ x, y, text, selected }: Readonly<{ x: number; y: number; t
       x={x}
       y={y}
       textAnchor="middle"
-      fontSize={8.5}
+      fontSize={WORD_SIZE}
       fontWeight={selected ? 600 : 400}
       fill={selected ? 'var(--m-ink)' : 'var(--m-ink-3)'}
       className="m-num"
@@ -69,12 +81,13 @@ interface BarProps {
   color: string;
   negativeColor: string;
   valueLabel?: string;
+  valueY: number;
   label?: string;
   labelY: number;
   testId?: string;
 }
 
-function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeColor, valueLabel, label, labelY, testId }: Readonly<BarProps>) {
+function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeColor, valueLabel, valueY, label, labelY, testId }: Readonly<BarProps>) {
   const flat = h === 0 && !down;
   // a sparkline's narrow bar keeps the phone chart's roundness, not a pill
   const corner = Math.min(3, barW / 6);
@@ -100,7 +113,7 @@ function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeC
         <rect x={x} y={zeroY - h} width={barW} height={h} rx={corner} {...barPaint(hollow, color)} />
       )}
       {down !== undefined && <rect x={x} y={zeroY + 1} width={barW} height={down} rx={corner} fill={negativeColor} opacity={0.85} />}
-      {valueLabel && <ValueLabel x={x + barW / 2} y={zeroY - h - 4} text={valueLabel} selected={selected} />}
+      {valueLabel && <ValueLabel x={x + barW / 2} y={valueY} text={valueLabel} selected={selected} />}
       {label && (
         <text x={x + barW / 2} y={labelY} textAnchor="middle" fontSize={WORD_SIZE} fill="var(--m-ink-4)">
           {label}
@@ -169,6 +182,7 @@ export function Bars({
   const upScale = (maxUp > 0 ? zeroY / maxUp : 0) * headroom;
   const downScale = maxDown > 0 ? (height - zeroY) / maxDown : 0;
   const barHeight = (value: number, scale: number) => Math.max(value > 0 ? 2 : 0, value * scale);
+  const averageY = average !== undefined && average > 0 ? zeroY - average * upScale : null;
   const empty = values.every((value) => value <= 0) && (negativeValues ?? []).every((value) => value <= 0);
 
   return (
@@ -183,6 +197,7 @@ export function Bars({
       >
         {values.map((value, i) => {
           const { x, width: barW } = slots[i];
+          const h = barHeight(value, upScale);
           return (
             <g
               key={x}
@@ -195,7 +210,7 @@ export function Bars({
                 x={x}
                 barW={barW}
                 zeroY={zeroY}
-                h={barHeight(value, upScale)}
+                h={h}
                 down={negativeValues ? barHeight(negativeValues[i], downScale) : undefined}
                 hollow={hollowLast && i === n - 1}
                 mark={empty}
@@ -203,6 +218,7 @@ export function Bars({
                 color={color}
                 negativeColor={negativeColor}
                 valueLabel={valueLabels?.[i]}
+                valueY={valueWordY(zeroY - h, averageY)}
                 label={shownLabels.has(i) ? labels?.[i] : undefined}
                 labelY={height + labelZone - 4}
                 testId={testId}
@@ -210,23 +226,23 @@ export function Bars({
             </g>
           );
         })}
-        {average !== undefined && average > 0 && (
+        {averageY !== null && (
           <line
             x1={0}
             x2={width}
-            y1={zeroY - average * upScale}
-            y2={zeroY - average * upScale}
+            y1={averageY}
+            y2={averageY}
             stroke="var(--m-ink-4)"
             strokeWidth={1}
             strokeDasharray="4 3"
             data-testid={suffixed(testId, 'average')}
           />
         )}
-        {average !== undefined && average > 0 && averageLabel && (
+        {averageY !== null && averageLabel && (
           // #375: the line names itself at its right end — above it, or under it when it runs along the top
           <HaloText
             x={width - 2}
-            y={zeroY - average * upScale > 12 ? zeroY - average * upScale - 3 : zeroY - average * upScale + 10}
+            y={averageY > 12 ? averageY - 3 : averageY + 10}
             anchor="end"
             size={9}
             fill="var(--m-ink-2)"

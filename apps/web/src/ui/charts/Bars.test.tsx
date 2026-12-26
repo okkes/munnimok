@@ -68,6 +68,28 @@ describe('Bars (user 2026-10-08: numbers on top, a pick with a ring)', () => {
     expect([halo?.getAttribute('x'), halo?.getAttribute('y')]).toEqual([label.getAttribute('x'), label.getAttribute('y')]);
   });
 
+  it('no value word stands on the dashed average line, at a phone and a desktop width; each stays right over its own bar', () => {
+    // from far under the average to far over it, close steps around it
+    const spent = [100, 700, 800, 850, 900, 950, 1000, 1050, 1100, 2400];
+    for (const width of [300, 1100]) {
+      vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+      const { unmount } = render(<Bars testId="avg" values={spent} valueLabels={spent.map((cents) => `€${cents / 100}`)} average={985} selectedIndex={4} />);
+      const lineY = Number(screen.getByTestId('avg-average').getAttribute('y1'));
+      spent.forEach((_, i) => {
+        const bar = screen.getByTestId(`avg-bar-${i}`);
+        const y = Number(bar.querySelector('text')?.getAttribute('y'));
+        const [top, bottom] = [y - 8.5 * 0.73, y + 8.5 * 0.2];
+        expect(top > lineY || bottom < lineY).toBe(true);
+        const barTop = Number(bar.querySelector('rect:not([fill="none"])')?.getAttribute('y'));
+        expect(barTop - y).toBeGreaterThanOrEqual(3.9);
+        expect(barTop - y).toBeLessThan(17);
+        expect(top).toBeGreaterThanOrEqual(0);
+      });
+      unmount();
+    }
+    vi.restoreAllMocks();
+  });
+
   it('without value labels the chart keeps its old shape', () => {
     render(<Bars testId="plain" values={[5, 10]} />);
     expect(screen.getByTestId('plain').querySelectorAll('text')).toHaveLength(0);

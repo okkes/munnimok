@@ -1,12 +1,9 @@
 /** Where the words over marks on a line stand: clear of the line, of each other and of what is already written there. */
-import { inwardAnchor, wordSpan, wordsClear } from './frame';
+import { baseAbove, baseUnder, inwardAnchor, wordReach, wordSpan, wordsClear } from './frame';
 import type { Anchor, PlacedWord } from './frame';
 import { monotonePointAt } from './monotone';
 import type { ChartPt } from './monotone';
 
-/** what a letter takes above and below the line it is written on, in its font size */
-const ASCENT_EM = 0.75;
-const DESCENT_EM = 0.22;
 /** from the middle of the stroke to the nearest letter: half the stroke and a little air */
 const LINE_AIR = 2.5;
 /** from the middle of a mark's dot to the word's base line, as far as the word stands when nothing is in its way */
@@ -59,13 +56,11 @@ function lineRange(curves: Room['curves'], from: number, to: number): readonly [
   return ys.length === 0 ? null : [Math.min(...ys), Math.max(...ys)];
 }
 
-const reach = (word: MarkWord, fontSize: number): readonly [number, number] => [word.y - ASCENT_EM * fontSize, word.y + DESCENT_EM * fontSize];
-
 function overlaps(a: MarkWord, b: MarkWord, fontSize: number): boolean {
   const [aLeft, aRight] = wordSpan(a, fontSize);
   const [bLeft, bRight] = wordSpan(b, fontSize);
-  const [aTop, aBottom] = reach(a, fontSize);
-  const [bTop, bBottom] = reach(b, fontSize);
+  const [aTop, aBottom] = wordReach(a.y, fontSize);
+  const [bTop, bBottom] = wordReach(b.y, fontSize);
   return aLeft < bRight && bLeft < aRight && aTop < bBottom && bTop < aBottom;
 }
 
@@ -76,10 +71,10 @@ function wordAt(mark: LineMark, anchor: Anchor, above: boolean, room: Room): Mar
   if (from < 0 || to > width) return null;
   const [high, low] = lineRange(room.curves, from, to) ?? [mark.y, mark.y];
   const y = above
-    ? Math.min(mark.y - DOT_AIR, high - LINE_AIR - DESCENT_EM * fontSize)
-    : Math.max(mark.y + DOT_AIR, low + LINE_AIR) + ASCENT_EM * fontSize;
+    ? Math.min(mark.y - DOT_AIR, baseAbove(high - LINE_AIR, fontSize))
+    : baseUnder(Math.max(mark.y + DOT_AIR, low + LINE_AIR), fontSize);
   const word = { ...flat, y };
-  const [top, bottom] = reach(word, fontSize);
+  const [top, bottom] = wordReach(word.y, fontSize);
   const outside = top < 0 || bottom > floor;
   return outside || taken.some((other) => overlaps(word, other, fontSize)) ? null : word;
 }
@@ -93,7 +88,8 @@ function places(mark: LineMark, room: Room): MarkWord[] {
     anchors.forEach((anchor, turn) => {
       const word = wordAt(mark, anchor, above, room);
       if (!word) return;
-      const shift = Math.abs(word.y - mark.y) - DOT_AIR - (above ? 0 : ASCENT_EM * room.fontSize);
+      const usualY = above ? mark.y - DOT_AIR : baseUnder(mark.y + DOT_AIR, room.fontSize);
+      const shift = Math.abs(word.y - usualY);
       if (shift <= MAX_SHIFT) found.push({ word, cost: shift + TURN_COST * (turn + side * anchors.length) });
     });
   });

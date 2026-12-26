@@ -68,6 +68,17 @@ export function wordWidth(text: string, fontSize: number): number {
   return ems * fontSize;
 }
 
+/** what a letter takes above and below the base line it is written on, in its font size */
+const ASCENT_EM = 0.75;
+const DESCENT_EM = 0.22;
+
+/** how high and how low a word written on the base line `y` reaches */
+export const wordReach = (y: number, fontSize: number): readonly [number, number] => [y - ASCENT_EM * fontSize, y + DESCENT_EM * fontSize];
+
+/** the base lines whose words end right above, or begin right under, `edge` */
+export const baseAbove = (edge: number, fontSize: number): number => edge - DESCENT_EM * fontSize;
+export const baseUnder = (edge: number, fontSize: number): number => edge + ASCENT_EM * fontSize;
+
 export function wordSpan(word: PlacedWord, fontSize: number): readonly [number, number] {
   const width = wordWidth(word.text, fontSize);
   if (word.anchor === 'start') return [word.at, word.at + width];
