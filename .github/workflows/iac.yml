@@ -27,7 +27,8 @@ on:
         default: false
   push:
     branches: [dev, master]
-    paths: ['infra/**', '.github/workflows/iac.yml']
+    # the infra tests run the NAS scripts and the web container's start script: a change there runs them too
+    paths: ['infra/**', 'deploy/nas/**', 'deploy/nginx/**', '.github/workflows/iac.yml']
 
 permissions:
   contents: read
