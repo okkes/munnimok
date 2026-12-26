@@ -62,6 +62,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'form.amountNowIn': 'Tutar artık {currency} cinsinden.',
   'form.amountNoDecimals': '{currency} ondalık basamak almaz.',
   'form.amountMaxDecimals': '{currency} en fazla {n} ondalık basamak alır.',
+  'form.amountUnreadable': 'Bu, tutar olarak okunamıyor.',
   'form.needId': 'Önce bir kullanıcı kimliği gir',
   'form.needDate': 'Önce bir tarih seç',
   'form.needAccount': 'Önce bir hesap seç',

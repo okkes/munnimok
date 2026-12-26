@@ -62,6 +62,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'form.amountNowIn': 'Het bedrag is nu in {currency}.',
   'form.amountNoDecimals': '{currency} heeft geen decimalen.',
   'form.amountMaxDecimals': '{currency} heeft hoogstens {n} decimalen.',
+  'form.amountUnreadable': 'Dit is niet als bedrag te lezen.',
   'form.needId': 'Vul eerst een gebruikers-ID in',
   'form.needDate': 'Kies eerst een datum',
   'form.needAccount': 'Kies eerst een rekening',

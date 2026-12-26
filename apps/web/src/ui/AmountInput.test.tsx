@@ -92,6 +92,33 @@ describe('AmountInput', () => {
     expect(screen.queryByTestId('decimals-amount')).toBeNull();
   });
 
+  it('says so itself when the digits make no number, and never for a text without a digit or a sum', () => {
+    render(<Harness entry="decimal" start="EUR" />);
+    fireEvent.change(field(), { target: { value: '1.2.3' } });
+    expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(field().className).toContain('ring-negative');
+    expect(screen.getByTestId('unreadable-amount').textContent).toBe("This can't be read as an amount.");
+    expect(field().getAttribute('aria-describedby')).toBe(screen.getByTestId('unreadable-amount').id);
+    expect(screen.queryByTestId('decimals-amount')).toBeNull();
+    fireEvent.change(field(), { target: { value: '1.23' } });
+    expect(screen.queryByTestId('unreadable-amount')).toBeNull();
+    expect(field().getAttribute('aria-invalid')).toBe('false');
+    fireEvent.change(field(), { target: { value: ',' } });
+    expect(screen.queryByTestId('unreadable-amount')).toBeNull();
+    cleanup();
+    render(<Harness entry="sum" />);
+    fireEvent.change(field(), { target: { value: '10+' } });
+    expect(screen.queryByTestId('unreadable-amount')).toBeNull();
+  });
+
+  it('an amount typed key by key with its thousands mark ends as the number meant, in the mark of the language', () => {
+    render(<Harness entry="register" start="EUR" />);
+    typeKeys('1,234.56');
+    expect(field().value).toBe('1234.56');
+    expect(field().getAttribute('aria-invalid')).toBe('false');
+    expect(screen.queryByTestId('unreadable-amount')).toBeNull();
+  });
+
   it('a text that reads two ways follows the language: refused as too fine in English, a thousand in Dutch', () => {
     render(<Harness entry="decimal" start="EUR" />);
     fireEvent.change(field(), { target: { value: '1.234' } });
