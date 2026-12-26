@@ -1142,9 +1142,9 @@ describe('Events (demo identity)', () => {
       const lines = await db.activities.where('spaceId').equals(eventScopeId(id)).toArray();
       expect(lines.some((line) => line.kind === 'eventEdit' && line.detail === 'Lake week')).toBe(true);
     });
-    await waitFor(() => expect(screen.getByTestId('screen-event-detail').textContent).toContain('Lake week'));
+    // the form opened again follows the event until something is typed: the saved name shows once it is read back
+    await waitFor(() => expect((screen.getByTestId('eventform-name') as HTMLInputElement).value).toBe('Lake week'));
     expect(screen.getByTestId('eventform-archive')).toBeTruthy();
-    expect((screen.getByTestId('eventform-name') as HTMLInputElement).value).toBe('Lake week');
     db.close();
   }, 20_000);
 
