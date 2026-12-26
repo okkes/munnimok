@@ -88,10 +88,8 @@ export function RecurringYearChart({
   const nowIndex = year === thisYear ? Number(today.slice(5, 7)) - 1 : undefined;
   // #168: the vertical marker means the SPACE'S START (months left of it are untracked); no marker outside the charted year
   const markerIndex = floor && Number(floor.slice(0, 4)) === year ? Number(floor.slice(5, 7)) - 1 : undefined;
-  const labels = useMemo(
-    () => Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? new Date(year, i, 1).toLocaleDateString(LOCALES[lang], { month: 'short' }) : '')),
-    [year, lang],
-  );
+  // every month: the chart prints those its width has room for (#822)
+  const labels = useMemo(() => Array.from({ length: 12 }, (_, i) => new Date(year, i, 1).toLocaleDateString(LOCALES[lang], { month: 'short' })), [year, lang]);
   // estimate runs from now on, paid up to now; at now the estimate BORROWS paid's value so it rises out of the paid
   // endpoint instead of shelving, and paid owns that shared point's dot (#168)
   const series = useMemo(

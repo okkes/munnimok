@@ -44,13 +44,11 @@ export function periodDelta(values: readonly number[], index: number): PeriodDel
   return { cents, pct: previous === 0 ? null : Math.round((cents / Math.abs(previous)) * 100) };
 }
 
-// the newest period is always labelled, then every k-th; #511: 21 Jul – 20 Aug reads "Jul–Aug", from the 1st just "Jul"
+// every period is named and the chart prints those its width has room for (#822);
+// #511: 21 Jul – 20 Aug reads "Jul–Aug", from the 1st just "Jul"
 export function periodLabels(periods: readonly Period[], periodType: SpacePeriodType, lang: Lang): string[] {
-  const n = periods.length;
-  const every = Math.max(1, Math.ceil(n / 6));
   const weekly = periodType === 'week' || periodType === 'biweekly';
-  return periods.map((p, i) => {
-    if ((n - 1 - i) % every !== 0) return '';
+  return periods.map((p) => {
     if (!weekly) return periodMonthsLabel(p, LOCALES[lang]);
     return localDate(p.start).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
   });

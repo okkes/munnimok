@@ -56,7 +56,7 @@ describe('Periods (demo identity)', () => {
     await screen.findByTestId('screen-overview');
   });
 
-  it('the helpers: the delta against the period before and the sparse labels', () => {
+  it('the helpers: the delta against the period before and the period labels', () => {
     expect(periodDelta([100, 150, 150], 0)).toBeNull();
     expect(periodDelta([100, 150, 150], 1)).toEqual({ cents: 50, pct: 50 });
     expect(periodDelta([0, 150], 1)).toEqual({ cents: 150, pct: null });
@@ -67,11 +67,12 @@ describe('Periods (demo identity)', () => {
       const m = String(i + 1).padStart(2, '0');
       return { start: `2026-${m}-01`, end: `2026-${m}-28` };
     });
+    // #822: every period is named; the chart prints those its width has room for
     const labels = periodLabels(monthly, 'month', 'en');
     expect(labels[11]).toBe('Dec');
-    expect(labels[10]).toBe('');
+    expect(labels[10]).toBe('Nov');
     expect(labels[9]).toBe('Oct');
-    expect(labels.filter(Boolean)).toHaveLength(6);
+    expect(labels.filter(Boolean)).toHaveLength(12);
     expect(periodLabels(monthly.slice(0, 3), 'week', 'en')).toEqual(['1 Jan', '1 Feb', '1 Mar']);
     // #511: a period from the 21st spans two months and says so
     const fromThe21st = [
