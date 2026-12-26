@@ -872,6 +872,19 @@ describe('Receipts (demo identity)', () => {
     expect(receiptsToVerify([sibling('fresh', 1)], undefined, proposals)).toEqual([]);
   });
 
+  it('S6-01: a cancelled order is no suggestion of a picker, alone or in a set; it stays on the list to be picked by hand', async () => {
+    const { candidatesFor } = await import('./receiptPick');
+    const { receiptsToVerify } = await import('./receiptWalk');
+    const r = (id: string, orderState?: ReceiptRow['orderState']) => ({ id, spaceId: 'feed', source: 'ah', date: '2026-03-01', totalCents: 1000, deleted: 0, orderState }) as ReceiptRow;
+    const inventory = (rows: ReceiptRow[]) => ({ rows, attachedTo: new Map(), rejectedFor: new Map(), heldTxIds: new Set<string>() });
+    const tx = { id: 'tx', date: '2026-03-01', amountCents: -1000, merchant: 'Albert Heijn 1842', needsReview: 1 } as SpaceTx;
+    const all = inventory([r('off', 'cancelled'), r('waits', 'pending'), r('back', 'refunded'), r('odd', 'unknown'), r('done'), r('cleared', null)]);
+    expect(candidatesFor(tx, all).map((x) => x.id).sort()).toEqual(['back', 'cleared', 'done', 'odd', 'waits']);
+    expect(all.rows).toHaveLength(6);
+    expect(receiptsToVerify([tx], inventory([r('off', 'cancelled')]), [])).toEqual([]);
+    expect(receiptsToVerify([tx], inventory([r('waits', 'pending')]), []).map((x) => x.id)).toEqual(['tx']);
+  });
+
   it('a photographed receipt goes by its shop, or by the word for a photo in the language shown; the photos’ filter chip always says that word', async () => {
     const { receiptName, receiptParties } = await import('./receiptPick');
     const r = (id: string, source: string, merchant?: string) => ({ id, spaceId: 'feed', source, merchant, date: '2026-03-01', totalCents: 100, deleted: 0 }) as ReceiptRow;

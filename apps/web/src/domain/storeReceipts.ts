@@ -2,7 +2,7 @@ import { titleLikeness } from './entryMatch';
 import { daysApart } from './rowMatch';
 import { parseCents } from '@/lib/money';
 import { minorOfMajor } from '@/domain/currency';
-import type { FigureSure, ReceiptItem, ReceiptPayment, TxView } from '@/db/types';
+import type { FigureSure, ReceiptItem, ReceiptPayment, ReceiptRow, TxView } from '@/db/types';
 
 /** merchant fingerprints keyed by connector provider id */
 const STORE_MERCHANT: Partial<Record<string, RegExp>> = {
@@ -55,6 +55,10 @@ export function knownTotal(receipt: { source: string; totalCents: number | null 
   if (typeof cents !== 'number') return null;
   return receipt.source === 'photo' && cents <= 0 ? null : cents;
 }
+
+/** the one rule for which receipts munni puts forward by itself: a cancelled order is no purchase, so it is listed and
+ *  linked by hand alone. An order under way, refunded or in an unknown state is offered, and says so */
+export const offeredByItself = (receipt: { orderState?: ReceiptRow['orderState'] }): boolean => receipt.orderState !== 'cancelled';
 
 export type AccountTailOf = (tx: TxView) => string | undefined;
 

@@ -9,7 +9,8 @@ import { receiptLinkId, storeConnLinkId } from '@/domain/feedIds';
 import { MANUAL_RATES_META_KEY, RATES_META_KEY } from '@/lib/rates';
 import { reportError } from '@/lib/report';
 import { writeReceiptPhoto } from './receiptFiles';
-import { acceptProposal, rejectProposal } from './receiptLinks';
+import type { ReceiptRow } from '@/db/types';
+import { acceptProposal, proposedFor, rejectProposal, spaceReceipts, txReceiptEntries } from './receiptLinks';
 import {
   createMatchScheduler,
   includedSpaces,
@@ -144,6 +145,54 @@ describe('matchReceiptsIntoSpace (#367 §5.7)', () => {
     const proposed = (await backend.bySpace('receiptLink', SPACE)).filter((l) => l.proposedTxId);
     expect(proposed.map((l) => l.feedSpaceId)).toEqual([feedOf('conn-other')]);
     expect(await includedSpaces(backend, CONN)).toEqual([SPACE]);
+  });
+});
+
+describe('S6-01: an order that is no completed purchase', () => {
+  const setState = (externalId: string, orderState: ReceiptRow['orderState']) => repo.upsert('receipt', FEED, receiptIdOf(externalId), { orderState });
+  const match = async () => matchReceiptsIntoSpace(backend, repo, SPACE, await feedReceipts());
+
+  it('a cancelled order is proposed to no payment; confirmed after all it is', async () => {
+    await seedTx('tx-ah', 'Albert Heijn', 0);
+    await seedReceipt('c-1');
+    await setState('c-1', 'cancelled');
+    expect(await match()).toEqual({ linked: 0, proposed: 0 });
+    await setState('c-1', null);
+    expect(await match()).toEqual({ linked: 0, proposed: 1 });
+  });
+
+  it.each(['pending', 'refunded', 'unknown'] as const)('an order that is %s is proposed like any receipt', async (state) => {
+    await seedTx('tx-ah', 'Albert Heijn', 0);
+    await seedReceipt('c-2');
+    await setState('c-2', state);
+    expect(await match()).toEqual({ linked: 0, proposed: 1 });
+  });
+
+  it('a match that was asked is dropped once the order is cancelled, and the payment is free for the order made instead', async () => {
+    await seedTx('tx-ah', 'Albert Heijn', 0);
+    await seedReceipt('c-3');
+    await match();
+    const asks = async () => (await spaceReceipts(backend, SPACE)).map(proposedFor);
+    expect(await asks()).toEqual(['tx-ah']);
+
+    await setState('c-3', 'cancelled');
+    expect(await asks()).toEqual([undefined]);
+
+    await seedReceipt('c-4');
+    expect(await match()).toEqual({ linked: 0, proposed: 1 });
+    expect((await backend.get('receiptLink', receiptLinkId(SPACE, receiptIdOf('c-4'))))?.proposedTxId).toBe('tx-ah');
+  });
+
+  it('a receipt already on a payment stays there when its order is cancelled', async () => {
+    await seedTx('tx-ah', 'Albert Heijn', 0);
+    await seedReceipt('c-5');
+    await match();
+    const id = receiptLinkId(SPACE, receiptIdOf('c-5'));
+    await acceptProposal(repo, SPACE, (await backend.get('receiptLink', id))!);
+    await setState('c-5', 'cancelled');
+    await match();
+    const [held] = await txReceiptEntries(backend, SPACE, 'tx-ah');
+    expect(held.data).toMatchObject({ id: receiptIdOf('c-5'), orderState: 'cancelled' });
   });
 });
 
