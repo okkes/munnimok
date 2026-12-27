@@ -468,6 +468,26 @@ describe('a holding’s form while another device changes the same holding', () 
     db.close();
   }, 20_000);
 
+  it('asks before it drops what was typed, and closes without a question when only another device changed the holding', async () => {
+    const { db, row, elsewhere } = await openForm();
+    await elsewhere({ name: 'Their fund' });
+    await waitFor(() => expect(value('name')).toBe('Their fund'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('pf-delete')).toBeNull(), { timeout: 5000 });
+    expect(screen.queryByTestId('sheet-discard')).toBeNull();
+    fireEvent.click(await screen.findByTestId('pfdetail-edit'));
+    type('name', 'My fund');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await screen.findByTestId('sheet-discard');
+    fireEvent.click(screen.getByTestId('sheet-keep-editing'));
+    expect(value('name')).toBe('My fund');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(await screen.findByTestId('sheet-discard'));
+    await waitFor(() => expect(screen.queryByTestId('sheet-discard')).toBeNull());
+    expect((await row()).name).toBe('Their fund');
+    db.close();
+  }, 20_000);
+
   it('a save without a change writes nothing and leaves no line in the activity history', async () => {
     const { db, elsewhere, save } = await openForm();
     const lines = await db.activities.count();

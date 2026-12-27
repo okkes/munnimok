@@ -169,7 +169,14 @@ export function HoldingFormSheet({
   };
 
   return (
-    <Sheet open={initial !== null} onOpenChange={(open) => !open && onClose()} title={editing ? t('pf.edit') : t('pf.new')} size="tall">
+    <Sheet
+      open={initial !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title={editing ? t('pf.edit') : t('pf.new')}
+      size="tall"
+      // a closing form keeps what was typed while it slides away: only an open one has something to lose
+      dirty={initial !== null && (nameTyped || classTyped || priceTyped)}
+    >
       <div className="flex flex-col gap-3 pt-1">
         {quotesAvailable() && (
           <>
