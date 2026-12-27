@@ -184,6 +184,34 @@ function LockedCategories() {
   );
 }
 
+/** #455: buying what a goal saved for is real spending, and a graph may still leave it out. Never the built-in card,
+ *  whose promise is every expense */
+function SkipGoalsTick({ checked, locked, onChange }: Readonly<{ checked: boolean; locked: boolean; onChange: (checked: boolean) => void }>) {
+  const { t } = useLang();
+  return (
+    <label
+      className={`relative flex w-full items-start gap-3 rounded-card border border-line px-3 py-2.5 text-left ${
+        locked ? 'bg-bg-2' : 'm-tap cursor-pointer bg-surface'
+      }`}
+    >
+      <input
+        type="checkbox"
+        data-testid="trends-graph-skip-goals"
+        checked={checked}
+        disabled={locked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="sr-only"
+      />
+      <TickBox tick={checked ? 'checked' : 'off'} />
+      <span className="min-w-0 flex-1">
+        <span className={`block text-[14px] ${locked ? 'text-ink-2' : 'text-ink'}`}>{t('trends.graphSkipGoals')}</span>
+        <span className="block text-[11px] leading-snug text-ink-3">{t('trends.graphSkipGoalsHint')}</span>
+      </span>
+      {locked && <Icon name="lock-outline" size={16} color="var(--m-ink-4)" />}
+    </label>
+  );
+}
+
 /** the graph as the space row holds it now; the built-in card's accounts stand beside the graphs, and one that is
  *  gone is no choice of its */
 function graphIn(
@@ -246,7 +274,8 @@ export function GraphEditorSheet({
   });
   const blank: TrendGraphDraft = { name: '', catIds: [], accountIds: startAccounts, skipGoalSpending: false };
   const isChanged = (graph: TrendGraphDraft) => JSON.stringify(changed(graph)) !== JSON.stringify(graph);
-  const dirty = isChanged(initial ? draftOf(initial) : blank);
+  const shown = initial ? draftOf(initial) : blank;
+  const dirty = isChanged(shown);
   const complete = (draft: TrendGraphDraft) => draft.accountIds?.length !== 0 && (builtIn || !spending || draft.catIds.length > 0);
 
   const save = () => once(async () => {
@@ -262,7 +291,7 @@ export function GraphEditorSheet({
     else onOpenChange(false);
   });
 
-  const canSave = complete(changed(initial ? draftOf(initial) : blank)) && (builtIn || name.trim().length > 0);
+  const canSave = complete(changed(shown)) && (builtIn || name.trim().length > 0);
 
   return (
     <>
@@ -324,29 +353,7 @@ export function GraphEditorSheet({
             <p className="px-1 text-[11px] text-ink-3">{t(spending ? 'trends.graphAccountsHint' : 'trends.flowAccountsHint')}</p>
             <AccountTicks accounts={accounts} picked={accountPick.picked} onChange={accountPick.change} allowAll={spending} testId="trends-graph-accounts" />
           </div>
-          {/* #455: buying what a goal saved for is real spending, and a graph may still leave it out — never the built-in card, whose promise is every expense */}
-          {spending && (
-            <label
-              className={`relative flex w-full items-start gap-3 rounded-card border border-line px-3 py-2.5 text-left ${
-                builtIn ? 'bg-bg-2' : 'm-tap cursor-pointer bg-surface'
-              }`}
-            >
-              <input
-                type="checkbox"
-                data-testid="trends-graph-skip-goals"
-                checked={skipGoals}
-                disabled={builtIn}
-                onChange={(e) => setSkipGoals(e.target.checked)}
-                className="sr-only"
-              />
-              <TickBox tick={skipGoals ? 'checked' : 'off'} />
-              <span className="min-w-0 flex-1">
-                <span className={`block text-[14px] ${builtIn ? 'text-ink-2' : 'text-ink'}`}>{t('trends.graphSkipGoals')}</span>
-                <span className="block text-[11px] leading-snug text-ink-3">{t('trends.graphSkipGoalsHint')}</span>
-              </span>
-              {builtIn && <Icon name="lock-outline" size={16} color="var(--m-ink-4)" />}
-            </label>
-          )}
+          {spending && <SkipGoalsTick checked={skipGoals} locked={builtIn} onChange={setSkipGoals} />}
         </div>
       </Sheet>
       {deletable && (
