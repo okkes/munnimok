@@ -203,10 +203,13 @@ public class AdminInvitationTests : IClassFixture<AdminInvitationFactory>
     [InlineData("Ann Example <ann@example.com>")]
     public async Task An_address_that_is_not_one_is_refused_before_Logto_is_asked(string email)
     {
-        var before = _factory.Logto.Requests.Count(r => r.Method == HttpMethod.Post);
+        // only an invitation counts: the closer mints a token of its own behind a person's first request, which may be this one
+        int Invitations() => _factory.Logto.Requests.Count(r => r.Method == HttpMethod.Post && r.Path == TokensPath);
+
+        var before = Invitations();
         var response = await ClientFor(_factory, "the-admin").PostAsJsonAsync(Route, new { email });
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(before, _factory.Logto.Requests.Count(r => r.Method == HttpMethod.Post));
+        Assert.Equal(before, Invitations());
     }
 
     [Fact]
