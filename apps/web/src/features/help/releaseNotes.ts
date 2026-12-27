@@ -12,6 +12,62 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.46.0',
+    date: '2026-12-27',
+    items: [
+      {
+        en: 'A form now saves only what you changed. If another device changes the same transaction, account, recurring cost, investment or graph while you have it open, the fields you have not touched follow that change, and your save leaves it standing. Amounts that belong together, like a transaction and the categories it is spread over, are still written together.',
+        nl: 'Een formulier slaat nu alleen op wat je zelf hebt gewijzigd. Wijzigt een ander apparaat dezelfde transactie, rekening, terugkerende kosten, belegging of grafiek terwijl jij het formulier open hebt, dan volgen de velden die je niet hebt aangeraakt die wijziging, en jouw opslag laat haar staan. Bedragen die bij elkaar horen, zoals een transactie en de categorieën waarover ze is verdeeld, worden nog steeds samen opgeslagen.',
+        tr: 'Bir form artık yalnızca senin değiştirdiğini kaydediyor. Sen formu açıkken başka bir cihaz aynı işlemi, hesabı, düzenli ödemeyi, yatırımı ya da grafiği değiştirirse, dokunmadığın alanlar o değişikliği izler ve senin kaydın onu yerinde bırakır. Birbirine ait tutarlar, örneğin bir işlem ve dağıtıldığı kategoriler, yine birlikte yazılır.',
+      },
+      {
+        en: 'A receipt from a shop now says where its order stands: pending, cancelled or refunded. A cancelled order is never suggested for a payment. In the receipts list the marks beside a name are small icons, so the name keeps its room on a phone.',
+        nl: 'Een bon van een winkel zegt nu hoe het met de bestelling staat: in behandeling, geannuleerd of terugbetaald. Een geannuleerde bestelling wordt nooit bij een betaling voorgesteld. In de lijst met bonnetjes zijn de markeringen naast een naam kleine pictogrammen, zodat de naam op een telefoon zijn ruimte houdt.',
+        tr: 'Bir mağazadan gelen fiş artık siparişinin durumunu söylüyor: beklemede, iptal edildi ya da iade edildi. İptal edilen bir sipariş hiçbir ödeme için önerilmez. Fiş listesinde adın yanındaki işaretler küçük simgeler oldu; böylece ad telefonda yerini korur.',
+      },
+      {
+        en: 'Charts read better at every width. In a wide window the words are a little larger, also in a narrow chart, instead of the whole chart being stretched. On the balance line each payday has a dot with its name right beside it; where the name has no room there the dot is a ring, and a tap or the pointer shows which income it was.',
+        nl: 'Grafieken lezen beter op elke breedte. In een breed venster zijn de woorden iets groter, ook in een smalle grafiek, in plaats van dat de hele grafiek wordt uitgerekt. Op de saldolijn heeft elke betaaldag een punt met de naam er vlak naast; waar de naam daar geen plaats heeft is de punt een ring, en een tik of de aanwijzer laat zien welk inkomen het was.',
+        tr: 'Grafikler her genişlikte daha iyi okunuyor. Geniş bir pencerede grafiğin tamamı gerilmek yerine yazılar biraz daha büyük, dar bir grafikte de. Bakiye çizgisinde her maaş gününün bir noktası ve hemen yanında adı var; ada orada yer olmayan yerde nokta bir halka olur ve bir dokunuş ya da imleç hangi gelir olduğunu gösterir.',
+      },
+      {
+        en: 'Small text is easier to read, in light and in dark mode: hints, empty lists, placeholders and second lines use a stronger grey, and the ochre and red status words are a little darker. A switch that stands at off is easier to see as well.',
+        nl: 'Kleine tekst is beter leesbaar, in de lichte en de donkere weergave: hints, lege lijsten, voorbeeldtekst en tweede regels gebruiken een sterker grijs, en de okergele en rode statuswoorden zijn iets donkerder. Een schakelaar die uit staat is ook beter te zien.',
+        tr: 'Küçük yazılar açık ve koyu modda daha kolay okunuyor: ipuçları, boş listeler, yer tutucular ve ikinci satırlar daha güçlü bir gri kullanır; hardal sarısı ve kırmızı durum sözcükleri biraz daha koyudur. Kapalı duran bir anahtar da daha kolay görülür.',
+      },
+      {
+        en: 'An amount you type is read the way your language writes it: a thousands mark stays a thousands mark, and a field says so when its digits make no number. Prefilled amounts, percentages and rates follow the language as well.',
+        nl: 'Een bedrag dat je typt, wordt gelezen zoals jouw taal het schrijft: een duizendtalteken blijft een duizendtalteken, en een veld zegt het wanneer de cijfers geen getal vormen. Vooraf ingevulde bedragen, percentages en rentes volgen de taal ook.',
+        tr: 'Yazdığın tutar, dilinin yazdığı biçimde okunur: binlik ayırıcı binlik ayırıcı olarak kalır ve rakamlar bir sayı oluşturmuyorsa alan bunu söyler. Önceden doldurulan tutarlar, yüzdeler ve oranlar da dili izler.',
+      },
+      {
+        en: 'Sheets behave better. A sheet under another one stays solid and dims; the back button also closes a running tour, an enlarged picture and the language picker; with a keyboard, Tab stays inside the open sheet.',
+        nl: 'Vensters gedragen zich beter. Een venster onder een ander blijft dekkend en wordt gedimd; de terugknop sluit ook een lopende rondleiding, een vergrote foto en de taalkeuze; met een toetsenbord blijft Tab binnen het open venster.',
+        tr: 'Pencereler daha iyi davranıyor. Başka bir pencerenin altındaki pencere opak kalır ve kararır; geri düğmesi süren bir turu, büyütülmüş bir resmi ve dil seçiciyi de kapatır; klavyede Tab açık pencerenin içinde kalır.',
+      },
+      {
+        en: 'While you sign in to a shop on a streamed page, a tap shows where it landed, and a line says that your input was sent and the page has not answered yet.',
+        nl: 'Terwijl je op een gestreamde pagina bij een winkel inlogt, laat een tik zien waar hij terechtkwam, en een regel zegt dat je invoer is verstuurd en de pagina nog niet heeft gereageerd.',
+        tr: 'Bir mağazaya canlı aktarılan sayfada giriş yaparken, bir dokunuş nereye geldiğini gösterir ve bir satır girdinin gönderildiğini, sayfanın henüz yanıt vermediğini söyler.',
+      },
+      {
+        en: 'The server’s data is now backed up every night, encrypted. If a backup ever has to be put back, the app says so once and brings this device in line with it; Sync under Settings lists what the device keeps.',
+        nl: 'De gegevens op de server worden nu elke nacht versleuteld geback-upt. Moet er ooit een back-up worden teruggezet, dan zegt de app dat één keer en brengt dit apparaat ermee in lijn; Synchronisatie onder Instellingen toont wat het apparaat bewaart.',
+        tr: 'Sunucudaki veriler artık her gece şifreli olarak yedekleniyor. Bir yedeğin geri yüklenmesi gerekirse uygulama bunu bir kez söyler ve bu cihazı onunla uyumlu hale getirir; Ayarlar altındaki Senkronizasyon cihazın neyi sakladığını listeler.',
+      },
+      {
+        en: 'In Dutch the first screen is called “Start” and a space is called “space” everywhere.',
+        nl: 'In het Nederlands heet het eerste scherm overal “Start” en een space overal “space”.',
+        tr: 'Felemenkçede ilk ekran her yerde “Start”, bir alan her yerde “space” olarak geçiyor.',
+      },
+      {
+        en: 'This update is needed on every device: an app from before asks you to update once before it syncs again. On a phone, install the new version from the store.',
+        nl: 'Deze update is op elk apparaat nodig: een app van daarvoor vraagt je één keer bij te werken voordat hij weer synchroniseert. Installeer op een telefoon de nieuwe versie uit de winkel.',
+        tr: 'Bu güncelleme her cihazda gerekli: önceki bir uygulama yeniden senkronize olmadan önce senden bir kez güncelleme ister. Telefonda yeni sürümü mağazadan yükle.',
+      },
+    ],
+  },
+  {
     version: '5.45.0',
     date: '2026-12-25',
     items: [
