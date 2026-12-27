@@ -114,6 +114,7 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
   };
 }
 const said = (status, pattern) => status.lines.some((l) => pattern.test(l));
+const DRILL_WAITS_FOR_NO_DISK = /^run -d --name munni-(backup|restore)-drill-.* postgres:18\.6-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off$/;
 
 test('backup.sh: every database is dumped, restored into a throwaway server without a network and counted against the live counts; the night holds encrypted files only, a manifest and nothing readable; the status carries the verdict and a file the key opens', () => {
   const n = nas({ vault: true });
@@ -137,6 +138,7 @@ test('backup.sh: every database is dumped, restored into a throwaway server with
   assert.equal(canaryOpens(s.canary, OTHER.key), false, 'another key does not');
   const calls = n.calls();
   assert.ok(calls.some((c) => /^run -d --name munni-backup-drill-.* --network none /.test(c)), 'the throwaway server has no network');
+  assert.ok(calls.some((c) => DRILL_WAITS_FOR_NO_DISK.test(c)), 'and waits for no disk, so very many tables fit the limit');
   assert.ok(calls.some((c) => /^rm -f -v munni-backup-drill-/.test(c)), 'and is removed with its volume');
   assert.ok(!calls.some((c) => / (stop|restart|down|up) /.test(` ${c} `)), 'the live services are only read');
   assert.ok(!existsSync(join(n.dir, '.backup-work')), 'nothing readable stays behind');
@@ -229,6 +231,7 @@ test('restore.sh check: the night is opened with the key, restored into a throwa
   assert.ok(said(r, new RegExp(`RESTORE DONE \\(check\\): night ${night}`)));
   const calls = n.calls();
   assert.ok(calls.some((c) => /^run -d --name munni-restore-drill-.* --network none /.test(c)));
+  assert.ok(calls.some((c) => DRILL_WAITS_FOR_NO_DISK.test(c)));
   assert.ok(!calls.some((c) => /alter database|drop database|create database "?munni__| stop | up -d/.test(c)), 'the live server is not written to');
   assert.ok(!existsSync(join(n.dir, '.restore-work')), 'what was opened does not stay behind');
 
