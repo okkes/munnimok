@@ -1742,6 +1742,16 @@ describe('a hand-entered payment edited here while another device writes it', ()
     expect(await db.activities.count()).toBe(logged);
   }, 30_000);
 
+  it.each([
+    ['a name typed', () => type('txform-merchant', 'Garden centre West'), ['merchant', 'needsReview']],
+    ['nothing changed', () => undefined, ['needsReview']],
+  ])('a save confirms a payment that waited for its review, with %s', async (_what, change, written) => {
+    await openEditor({ needsReview: 1 });
+    change();
+    expect(await savedFields()).toEqual(written);
+    expect(await stored()).toMatchObject({ needsReview: 0, catId: 'groceries', amountCents: -10_000 });
+  }, 30_000);
+
   it('another device’s change alone leaves nothing to discard; a change made here asks', async () => {
     await openEditor();
     await elsewhere({ merchant: 'Renamed elsewhere' });

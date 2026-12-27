@@ -887,7 +887,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const row = tx ? await set.store.get('transaction', rowId) : undefined;
     const edit = tx ? await editOf(set.store, row) : newTxFields(values, { ...reading, accountId: effectiveAccount });
     if (!edit) return false;
-    const fields = { ...edit, ...(bank?.apart ? { noBankTxIds: [bank.apart] } : {}) };
+    // saving the editor confirms the payment: one that waits for its review is marked seen whatever was changed
+    const seen = row?.needsReview === 1 ? { needsReview: 0 as const } : {};
+    const fields = { ...edit, ...seen, ...(bank?.apart ? { noBankTxIds: [bank.apart] } : {}) };
     const written = Object.keys(fields).length > 0;
     // saved as it was opened: nothing of the payment is written, and the history has nothing to tell
     if (!written && !legCounter.typed) return true;
