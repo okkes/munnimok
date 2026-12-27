@@ -1590,7 +1590,12 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
       timeout: 5000,
     });
     expect(picker.querySelector('[data-testid="reimb-pick-rsplit"]')).toBeNull();
-    fireEvent.click(screen.getAllByTestId('reimb-pick-rsplit-part-1').at(-1)!.querySelector('button')!);
+    const partMark = screen.getAllByTestId('reimb-pick-rsplit-part-1').at(-1)!.querySelector('button')!;
+    // a mark alone says nothing to a screen reader, and two parts of one payment would read the same without their category
+    const otherMark = screen.getAllByTestId('reimb-pick-rsplit-part-0').at(-1)!.querySelector('button')!;
+    expect(partMark.getAttribute('aria-label')).toMatch(/^Split Lunch · \S/);
+    expect(otherMark.getAttribute('aria-label')).not.toBe(partMark.getAttribute('aria-label'));
+    fireEvent.click(partMark);
     const amountInput = (await screen.findByTestId(/^reimb-amount-/)) as HTMLInputElement;
     expect(amountInput.value).toBe('15.00');
     fireEvent.click(screen.getByTestId('reimb-save'));
@@ -2033,6 +2038,8 @@ describe('#814: a received reimbursement, in bulk and one by one', () => {
     const taxi = await screen.findByTestId('reimb-pick-paid-taxi-check');
     // several rows can be linked at once, so each wears a square
     expect(taxi.querySelector<HTMLElement>('[data-mark]')?.dataset).toMatchObject({ mark: 'several', tick: 'off' });
+    // a mark alone says nothing to a screen reader: the button is named after its payment
+    expect(taxi.getAttribute('aria-label')).toBe('Taxi Example');
     fireEvent.click(taxi);
     await waitFor(() => expect(screen.getByTestId('reimb-pick-paid-taxi-check').querySelector<HTMLElement>('[data-mark]')?.dataset.tick).toBe('checked'));
     fireEvent.click(screen.getByTestId('reimb-save'));

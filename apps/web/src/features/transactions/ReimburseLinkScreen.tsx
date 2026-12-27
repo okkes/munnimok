@@ -510,12 +510,14 @@ export function ReimburseLinkPicker({
     const key = keyOf(row.id, part && !anchorIsExpense ? part.id : undefined, part && anchorIsExpense ? part.id : undefined);
     const pick = picks.find((p) => p.key === key);
     const picked = !!pick;
+    const name = cleanBankText(row.merchant);
     return (
       <div key={testId} data-testid={testId} data-picked={picked ? '' : undefined} className={picked ? 'bg-accent/5' : ''}>
         <div className="flex items-stretch">
           <button
             type="button"
             aria-pressed={picked}
+            aria-label={part ? `${name} · ${catName(cats.byId(part.catId), t)}` : name}
             data-testid={`${testId}-check`}
             onClick={() => toggle(row, part)}
             className="m-tap flex w-9 shrink-0 items-center justify-center border-none bg-transparent"
