@@ -111,6 +111,20 @@ describe('how a form fills', () => {
   });
 });
 
+describe('a field after a save that leaves the form open', () => {
+  afterEach(cleanup);
+
+  it('lets go of what was typed once the stored value moved, also when that comes back to the one typed over', () => {
+    const { result, rerender } = form('a', stored);
+    act(() => result.current.setName('Lake week'));
+    act(() => result.current.fill.saved());
+    rerender({ key: 'a', row: { ...stored, name: 'Lake week' } });
+    rerender({ key: 'a', row: stored });
+    expect(result.current.name).toBe(stored.name);
+    expect(result.current.nameTouched).toBe(false);
+  });
+});
+
 describe('a list of ticks in a form', () => {
   afterEach(cleanup);
 

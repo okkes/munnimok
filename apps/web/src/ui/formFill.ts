@@ -56,7 +56,11 @@ export function useFormField<T>(form: FormFill, stored: T): [T, (next: SetStateA
       }),
     [form],
   );
+  const ofThisOpening = typed?.opening === form.opening;
   const theirs = isTheirs(typed, form, stored);
+  // after a save the typed value only bridges the wait for the stored one: kept, it would show again the day the stored
+  // value comes back to the one typed over
+  if (ofThisOpening && !theirs) setTyped(null);
   return [theirs ? typed.value : stored, set, theirs];
 }
 
