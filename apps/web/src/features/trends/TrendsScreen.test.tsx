@@ -445,6 +445,15 @@ describe('TrendsScreen (demo identity)', () => {
     expect(screen.getByTestId('trends-flow-scrub').textContent).toMatch(/€/);
     fireEvent.keyDown(chart, { key: 'Escape' });
     expect(screen.getByTestId('trends-flow-scrub').textContent).toMatch(/^Now €/);
+    // a payday's dot is named whether or not its word had room, and its day's tip gives the name in full
+    const payday = screen.getAllByTestId(/^trends-flow-chart-marker-/)[0];
+    expect(payday.getAttribute('aria-label')).toMatch(/^Demo Corp BV, \d+ \w+$/);
+    const box = vi.spyOn(chart, 'getBoundingClientRect').mockReturnValue({ left: 0, width: 320, top: 0, height: 186, right: 320, bottom: 186, x: 0, y: 0, toJSON: () => ({}) });
+    const dot = payday.querySelector('circle');
+    fireEvent.click(chart, { clientX: Number(dot?.getAttribute('cx')), clientY: Number(dot?.getAttribute('cy')) });
+    expect(screen.getByTestId('trends-flow-chart-tip').textContent).toContain('Demo Corp BV');
+    fireEvent.keyDown(chart, { key: 'Escape' });
+    box.mockRestore();
     // #510: the slider under the balance line reads a day the same way; back on today it lets go
     const slider = screen.getByTestId('trends-flow-chart-slider') as HTMLInputElement;
     const restsOn = slider.value;

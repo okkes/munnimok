@@ -1,10 +1,10 @@
 /** Balance line: record solid, expectation dashed after Today; below zero it turns red (#501) and the wash fills to zero. */
 import { useId, useState } from 'react';
-import type { KeyboardEvent } from 'react';
-import { AXIS_WORD, WORD_INK, chartHeight, fittingWords, inwardAnchor, labelZone, tipWidth, useChartWidth, wordSize } from './frame';
+import type { KeyboardEvent, MouseEvent } from 'react';
+import { AXIS_WORD, WORD_INK, chartHeight, cutToFit, fittingWords, inwardAnchor, labelZone, tipWidth, useChartWidth, wordSize } from './frame';
 import type { PlacedWord } from './frame';
 import { markWords } from './markWords';
-import type { MarkWord } from './markWords';
+import type { LineMark, MarkWord } from './markWords';
 import { monotonePath, monotonePointAt } from './monotone';
 import type { ChartPt } from './monotone';
 import { scrubKeyTarget, useScrubPointer } from './scrub';
@@ -28,7 +28,22 @@ export interface AreaLabel {
   text: string;
 }
 
+export interface AreaMarker extends AreaLabel {
+  /** the whole name behind the short `text`: the tip and a screen reader give it */
+  name: string;
+}
+
+/** a marker where it stands in the picture */
+interface Mark extends LineMark {
+  index: number;
+  date: string;
+  name: string;
+  color: string;
+}
+
 const PAD = 8;
+/** a day is a few pixels wide: a tap this near a payday's dot means that day */
+const MARK_REACH = 14;
 /** the plot's ceiling on a phone: room for the Today word and the income labels; it grows with those words */
 const CEILING = 20;
 /** the scrub's tip on a phone; it grows with its words */
@@ -36,6 +51,9 @@ const TIP_W = 108;
 const TIP_H = 30;
 const TIP_DAY_Y = 12;
 const TIP_VALUE_Y = 24;
+/** the line a payday's name takes between the day and the balance */
+const TIP_NAME_LINE = 12;
+const TIP_NAME_MAX = 190;
 const TIP_PAD = 8;
 const TIP_VALUE_WORD = 10.5;
 /** how thick the record and the expectation are drawn */
@@ -71,6 +89,38 @@ function nearestIndex(offsets: readonly number[], day: number): number {
   return best;
 }
 
+function marksOn(
+  markers: readonly AreaMarker[],
+  points: readonly AreaPoint[],
+  place: Readonly<{ x: (date: string) => number; y: (cents: number) => number; colorOf: (cents: number) => string }>,
+): Mark[] {
+  return markers.flatMap((marker, index) => {
+    const point = points.find((candidate) => candidate.date === marker.date);
+    return point ? [{ ...marker, index, x: place.x(point.date), y: place.y(point.cents), color: place.colorOf(point.cents) }] : [];
+  });
+}
+
+/** the mark nearest a point of the picture, if one is in reach */
+function markNear(marks: readonly Mark[], spot: ChartPt): Mark | undefined {
+  let nearest: Mark | undefined;
+  let reach = MARK_REACH;
+  for (const mark of marks) {
+    const away = Math.hypot(mark.x - spot.x, mark.y - spot.y);
+    if (away > reach) continue;
+    nearest = mark;
+    reach = away;
+  }
+  return nearest;
+}
+
+/** the mark a click on the picture means, read in the picture's own units; none while nothing is laid out */
+function markClicked(e: MouseEvent<SVGSVGElement>, marks: readonly Mark[], width: number): Mark | undefined {
+  const rect = e.currentTarget.getBoundingClientRect();
+  if (rect.width === 0) return undefined;
+  const unit = width / rect.width;
+  return markNear(marks, { x: (e.clientX - rect.left) * unit, y: (e.clientY - rect.top) * unit });
+}
+
 function ScrubLayer({
   sx,
   sy,
@@ -79,17 +129,33 @@ function ScrubLayer({
   width,
   color,
   dateText,
+  name,
   valueText,
   testId,
-}: Readonly<{ sx: number; sy: number; ceiling: number; height: number; width: number; color: string; dateText: string; valueText: string; testId?: string }>) {
+}: Readonly<{
+  sx: number;
+  sy: number;
+  ceiling: number;
+  height: number;
+  width: number;
+  color: string;
+  dateText: string;
+  /** whose income the day holds, if any */
+  name?: string;
+  valueText: string;
+  testId?: string;
+}>) {
   const daySize = wordSize(AXIS_WORD, width);
   const valueSize = wordSize(TIP_VALUE_WORD, width);
   const grown = daySize / AXIS_WORD;
-  const tipH = TIP_H * grown;
+  const shownName = name && cutToFit(name, daySize, Math.min(width, TIP_NAME_MAX * grown) - 2 * TIP_PAD);
+  const nameLine = shownName ? TIP_NAME_LINE : 0;
+  const tipH = (TIP_H + nameLine) * grown;
   const tipW = tipWidth(
     TIP_W * grown,
     [
       { text: dateText, size: daySize, at: TIP_PAD },
+      { text: shownName ?? '', size: daySize, at: TIP_PAD },
       { text: valueText, size: valueSize, at: TIP_PAD },
     ],
     width,
@@ -106,7 +172,12 @@ function ScrubLayer({
         <text x={TIP_PAD} y={TIP_DAY_Y * grown} fontSize={daySize} fill="var(--m-ink-3)">
           {dateText}
         </text>
-        <text x={TIP_PAD} y={TIP_VALUE_Y * grown} fontSize={valueSize} fontWeight={600} fill="var(--m-ink)" className="m-num">
+        {shownName && (
+          <text x={TIP_PAD} y={(TIP_DAY_Y + TIP_NAME_LINE) * grown} fontSize={daySize} fill="var(--m-ink)">
+            {shownName}
+          </text>
+        )}
+        <text x={TIP_PAD} y={(TIP_VALUE_Y + nameLine) * grown} fontSize={valueSize} fontWeight={600} fill="var(--m-ink)" className="m-num">
           {valueText}
         </text>
       </g>
@@ -115,11 +186,8 @@ function ScrubLayer({
 }
 
 function Markers({
-  markers,
-  points,
-  x,
-  y,
-  colorOf,
+  marks,
+  formatDate,
   curves,
   today,
   width,
@@ -127,11 +195,8 @@ function Markers({
   fontSize,
   testId,
 }: Readonly<{
-  markers: readonly AreaLabel[];
-  points: readonly AreaPoint[];
-  x: (date: string) => number;
-  y: (cents: number) => number;
-  colorOf: (cents: number) => string;
+  marks: readonly Mark[];
+  formatDate: (date: string) => string;
   /** the drawn lines: a word never stands on one */
   curves: readonly (readonly ChartPt[])[];
   today: MarkWord;
@@ -140,18 +205,16 @@ function Markers({
   fontSize: number;
   testId?: string;
 }>) {
-  const marks = markers.flatMap((marker, index) => {
-    const point = points.find((candidate) => candidate.date === marker.date);
-    return point ? [{ index, x: x(point.date), y: y(point.cents), text: marker.text, color: colorOf(point.cents) }] : [];
-  });
   const words = markWords(marks, { curves, stroke: STROKE, width, floor, fontSize, taken: [today] });
   return (
     <>
       {marks.map((mark, i) => {
         const word = words[i];
+        // an open ring says there is more to read here than what is written
+        const paint = word ? { fill: mark.color } : { fill: 'var(--m-surface)', stroke: mark.color, strokeWidth: 1.5 };
         return (
-          <g key={mark.index} data-testid={suffixed(testId, `marker-${mark.index}`)}>
-            <circle cx={mark.x} cy={mark.y} r={2.5} fill={mark.color} />
+          <g key={mark.index} role="img" aria-label={`${mark.name}, ${formatDate(mark.date)}`} data-testid={suffixed(testId, `marker-${mark.index}`)}>
+            <circle cx={mark.x} cy={mark.y} r={2.5} {...paint} />
             {word && (
               <text x={word.at} y={word.y} textAnchor={word.anchor} fontSize={fontSize} fill="var(--m-ink-3)">
                 {word.text}
@@ -187,7 +250,7 @@ export function AreaLine({
   color?: string;
   height?: number;
   labels?: readonly AreaLabel[];
-  markers?: readonly AreaLabel[];
+  markers?: readonly AreaMarker[];
   todayLabel: string;
   projectedLabel: string;
   formatValue: (cents: number) => string;
@@ -254,6 +317,8 @@ export function AreaLine({
   const paint = zeroPaint(split, color, gradientId);
   const colorOf = (cents: number) => (cents < 0 ? NEGATIVE : color);
   const crossesZero = min < 0 && max > 0;
+  const marks = marksOn(markers, points, { x, y, colorOf });
+  const nameOn = (date: string): string | undefined => marks.find((mark) => mark.date === date)?.name;
   const todayX = x(lastActual.date);
   const todayWord: MarkWord = { ...placed(todayX, todayLabel, fontSize, width), y: TODAY_Y * grown };
   const curveAt = (t: number): ChartPt => (t <= n - 1 ? monotonePointAt(recordPts, t) : monotonePointAt(projPts, t - (n - 1)));
@@ -264,10 +329,15 @@ export function AreaLine({
     e.preventDefault();
     pick(target);
   };
+  const onClick = (e: MouseEvent<SVGSVGElement>) => {
+    const mark = markClicked(e, marks, width);
+    if (mark) pick(all.findIndex((point) => point.date === mark.date));
+  };
   const dayText = (point: AreaScrub) => (point.projected ? `${formatDate(point.date)} · ${projectedLabel}` : formatDate(point.date));
   const scrubbed = scrub === null ? null : all[scrub];
   const bead = scrubbed && scrubAt !== null ? curveAt(scrubAt) : null;
   const sliderPoint = all[scrub ?? n - 1];
+  const sliderText = [`${dayText(sliderPoint)}: ${formatValue(sliderPoint.cents)}`, nameOn(sliderPoint.date)].filter(Boolean).join(', ');
 
   return (
     <div ref={boxRef}>
@@ -281,6 +351,7 @@ export function AreaLine({
         aria-label={ariaLabel}
         data-testid={testId}
         {...gesture.handlers}
+        onClick={onClick}
         onKeyDown={onKeyDown}
         onBlur={() => pick(null)}
       >
@@ -316,7 +387,7 @@ export function AreaLine({
           {todayLabel}
         </text>
         <circle cx={todayX} cy={y(lastActual.cents)} r={3.5} fill={colorOf(lastActual.cents)} data-testid={suffixed(testId, 'now')} />
-        <Markers markers={markers} points={points} x={x} y={y} colorOf={colorOf} curves={[recordPts, projPts]} today={todayWord} width={width} floor={height} fontSize={fontSize} testId={testId} />
+        <Markers marks={marks} formatDate={formatDate} curves={[recordPts, projPts]} today={todayWord} width={width} floor={height} fontSize={fontSize} testId={testId} />
         {axisWords.map((word) => (
           <text key={word.date} x={word.at} y={height + zone - 4} textAnchor={word.anchor} fontSize={fontSize} fill={WORD_INK}>
             {word.text}
@@ -331,6 +402,7 @@ export function AreaLine({
             width={width}
             color={bead.y > zeroY ? NEGATIVE : color}
             dateText={dayText(scrubbed)}
+            name={nameOn(scrubbed.date)}
             valueText={formatValue(scrubbed.cents)}
             testId={testId}
           />
@@ -343,7 +415,7 @@ export function AreaLine({
         rest={dayDiff(first, all[n - 1].date)}
         onPick={(day) => pick(day === null ? null : nearestTo(day), day !== null)}
         label={sliderLabel ?? ariaLabel}
-        valueText={`${dayText(sliderPoint)}: ${formatValue(sliderPoint.cents)}`}
+        valueText={sliderText}
         color={color}
         testId={suffixed(testId, 'slider')}
       />

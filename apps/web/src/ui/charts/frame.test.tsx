@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FRAME_W, chartHeight, fittingWords, inwardAnchor, labelZone, pointWords, tipWidth, useChartWidth, wordReach, wordSize, wordSpan, wordWidth, wordsClear } from './frame';
+import { FRAME_W, chartHeight, cutToFit, fittingWords, inwardAnchor, labelZone, pointWords, tipWidth, useChartWidth, wordReach, wordSize, wordSpan, wordWidth, wordsClear } from './frame';
 import type { PlacedWord } from './frame';
 import { AreaLine } from './AreaLine';
 import { Bars } from './Bars';
@@ -153,6 +153,13 @@ describe('the measured chart frame (#822)', () => {
     expect(tipWidth(108, [{ text: long, size: 8.5, at: 8 }], 120)).toBe(120);
   });
 
+  it('a name too long for its room is cut at a letter and says so; one that fits stays whole', () => {
+    expect(cutToFit('Demo Corp', 8.5, 200)).toBe('Demo Corp');
+    const cut = cutToFit('A rather long name for an employer', 8.5, 90);
+    expect(cut).toMatch(/^A rather.*[^ ]…$/);
+    expect(wordWidth(cut, 8.5)).toBeLessThanOrEqual(90);
+  });
+
   it('every word a chart writes on its card reads at 4.5 to 1 or better, in the light and in the dark theme', () => {
     const { container } = render(
       <>
@@ -162,7 +169,7 @@ describe('the measured chart frame (#822)', () => {
         <AreaLine
           points={[{ date: '2026-06-01', cents: 100 }, { date: '2026-06-20', cents: 300 }]}
           projection={[{ date: '2026-06-30', cents: 200 }]}
-          markers={[{ date: '2026-06-20', text: 'Demo' }]}
+          markers={[{ date: '2026-06-20', text: 'Demo', name: 'Demo Corp' }]}
           labels={[{ date: '2026-06-01', text: '1 Jun' }]}
           todayLabel="Today"
           projectedLabel="expected"

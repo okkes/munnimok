@@ -122,6 +122,14 @@ export function inwardAnchor(at: number, text: string, fontSize: number, right: 
   return at + half > right ? 'end' : 'middle';
 }
 
+/** a text cut at a letter where its room ends */
+export function cutToFit(text: string, fontSize: number, room: number): string {
+  if (wordWidth(text, fontSize) <= room) return text;
+  const letters = [...text];
+  while (letters.length > 1 && wordWidth(`${letters.join('')}…`, fontSize) > room) letters.pop();
+  return `${letters.join('').trimEnd()}…`;
+}
+
 /** a line of a scrub's tip: its words, their size and how far from the tip's left edge they begin */
 export interface TipLine {
   text: string;

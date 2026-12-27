@@ -161,7 +161,7 @@ function CashflowCard({
             color="var(--m-accent)"
             height={170}
             labels={window.map((period) => ({ date: period.start, text: labelOf(period) }))}
-            markers={spikes.map((spike) => ({ date: spike.date, text: truncateLabel(spike.merchant) }))}
+            markers={spikes.map((spike) => ({ date: spike.date, text: truncateLabel(spike.merchant), name: spike.merchant }))}
             todayLabel={t('trends.today')}
             projectedLabel={t('trends.expected')}
             formatValue={(cents) => fmt(cents)}

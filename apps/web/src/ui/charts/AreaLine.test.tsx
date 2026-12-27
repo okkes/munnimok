@@ -27,7 +27,7 @@ function renderChart(onScrub = vi.fn()) {
       testId="al"
       points={points}
       projection={projection}
-      markers={[{ date: '2026-06-04', text: 'Demo Corp' }]}
+      markers={[{ date: '2026-06-04', text: 'Demo Corp', name: 'Demo Corp BV' }]}
       labels={[{ date: '2026-06-01', text: '1 Jun' }]}
       todayLabel="Today"
       projectedLabel="expected"
@@ -64,9 +64,9 @@ describe('AreaLine (user 2026-10-08: the filled balance line)', () => {
         testId="al2"
         points={dense}
         markers={[
-          { date: '2026-06-01', text: 'Demo Corp' },
-          { date: '2026-06-02', text: 'Demo Corp' },
-          { date: '2026-06-04', text: 'Side job' },
+          { date: '2026-06-01', text: 'Demo Corp', name: 'Demo Corp BV' },
+          { date: '2026-06-02', text: 'Demo Corp', name: 'Demo Corp BV' },
+          { date: '2026-06-04', text: 'Side job', name: 'Side job' },
         ]}
         todayLabel="Today"
         projectedLabel="expected"
@@ -78,6 +78,64 @@ describe('AreaLine (user 2026-10-08: the filled balance line)', () => {
     expect(screen.getByTestId('al2-marker-0').textContent).toBe('');
     expect(screen.getByTestId('al2-marker-1').textContent).toBe('Demo Corp');
     expect(screen.getByTestId('al2-marker-2').textContent).toBe('Side job');
+  });
+
+  it('every payday’s dot has its name and day for a screen reader, with or without its word; one without a word is drawn as a ring', () => {
+    render(
+      <AreaLine
+        testId="named"
+        points={points}
+        markers={[
+          { date: '2026-06-03', text: 'A word far too long for a chart this small, so none of it is written', name: 'Side job' },
+          { date: '2026-06-04', text: 'Demo Corp…', name: 'Demo Corp BV' },
+        ]}
+        todayLabel="Today"
+        projectedLabel="expected"
+        formatValue={String}
+        formatDate={(date) => `day ${date}`}
+      />,
+    );
+    const [silent, spoken] = [screen.getByTestId('named-marker-0'), screen.getByTestId('named-marker-1')];
+    expect(silent.textContent).toBe('');
+    expect(silent.getAttribute('aria-label')).toBe('Side job, day 2026-06-03');
+    expect(silent.querySelector('circle')?.getAttribute('fill')).toBe('var(--m-surface)');
+    expect(silent.querySelector('circle')?.getAttribute('stroke')).toBe('var(--m-accent)');
+    expect(spoken.textContent).toBe('Demo Corp…');
+    expect(spoken.getAttribute('aria-label')).toBe('Demo Corp BV, day 2026-06-04');
+    expect(spoken.querySelector('circle')?.getAttribute('fill')).toBe('var(--m-accent)');
+  });
+
+  it('the tip of a payday says whose income it was, by pointer, by the arrow keys and on the slider; the days beside it do not', () => {
+    const { svg } = renderChart();
+    fireEvent.pointerMove(svg, { pointerId: 1, pointerType: 'mouse', clientX: (3 / 9) * 320 });
+    expect(screen.getByTestId('al-tip').textContent).toBe('2026-06-04Demo Corp BV€3000');
+    fireEvent.pointerMove(svg, { pointerId: 1, pointerType: 'mouse', clientX: (2 / 9) * 320 });
+    expect(screen.getByTestId('al-tip').textContent).toBe('2026-06-03€800');
+    fireEvent.keyDown(svg, { key: 'ArrowRight' });
+    expect(screen.getByTestId('al-tip').textContent).toContain('Demo Corp BV');
+    expect(screen.getByTestId('al-slider').getAttribute('aria-valuetext')).toBe('2026-06-04: €3000, Demo Corp BV');
+    // the words stand in their box
+    const box = screen.getByTestId('al-tip').querySelector('rect');
+    const texts = [...screen.getByTestId('al-tip').querySelectorAll('text')].map((el) => Number(el.getAttribute('y')));
+    expect(new Set(texts).size).toBe(3);
+    expect(Math.max(...texts)).toBeLessThan(Number(box?.getAttribute('height')) - 2);
+  });
+
+  it('a tap on or near a payday’s dot opens its tip, though a day is too narrow for a finger; a tap elsewhere closes it', () => {
+    const { svg, onScrub } = renderChart();
+    const dot = screen.getByTestId('al-marker-0').querySelector('circle');
+    const [x, y] = ['cx', 'cy'].map((name) => Number(dot?.getAttribute(name)));
+    const tap = (clientX: number, clientY: number) => {
+      fireEvent.pointerDown(svg, { pointerId: 1, pointerType: 'touch', clientX, clientY });
+      fireEvent.pointerUp(svg, { pointerId: 1, pointerType: 'touch', clientX, clientY });
+      fireEvent.click(svg, { clientX, clientY });
+    };
+    tap(x - 9, y + 6);
+    expect(screen.getByTestId('al-tip').textContent).toContain('Demo Corp BV');
+    expect(onScrub).toHaveBeenLastCalledWith({ date: '2026-06-04', cents: 300_000, projected: false });
+    tap(x, y + 80);
+    expect(screen.queryByTestId('al-tip')).toBeNull();
+    expect(onScrub).toHaveBeenLastCalledWith(null);
   });
 
   it('a pointer over the chart scrubs the nearest day, into the expectation too, and lifts clean', () => {
@@ -267,7 +325,7 @@ describe('the payday words on the balance line', () => {
         testId="pay"
         points={record}
         projection={[last, { date: dayAt(days + 3), cents: last.cents - 30_000 }, { date: dayAt(days + 5), cents: last.cents + 150_000 }]}
-        markers={Object.keys(paydays).map((day) => ({ date: dayAt(Number(day)), text }))}
+        markers={Object.keys(paydays).map((day) => ({ date: dayAt(Number(day)), text, name: text }))}
         todayLabel="Today"
         projectedLabel="expected"
         formatValue={String}
@@ -399,7 +457,7 @@ describe('#822: the balance chart draws at its box’s width', () => {
         testId="wide"
         points={points}
         projection={projection}
-        markers={[{ date: '2026-06-04', text: 'Demo Corp' }]}
+        markers={[{ date: '2026-06-04', text: 'Demo Corp', name: 'Demo Corp BV' }]}
         labels={days.map((date) => ({ date, text: `Day ${date.slice(8)}` }))}
         todayLabel="Today"
         projectedLabel="expected"
