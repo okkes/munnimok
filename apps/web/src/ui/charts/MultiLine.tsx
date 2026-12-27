@@ -45,6 +45,13 @@ export function scaleZone(figures: readonly string[], fontSize: number): number 
   return Math.max(Math.round((AXIS_W * fontSize) / SCALE_WORD), Math.ceil(widest) + SCALE_GAP);
 }
 
+/** a value scale as it is written: a figure per line and the gutter they need; a chart without one has neither */
+export function writtenScale(ticks: readonly number[], say: ((value: number) => string) | undefined, fontSize: number) {
+  if (!say) return { figures: [], zone: 0 };
+  const figures = ticks.map((value) => ({ value, text: say(value) }));
+  return { figures, zone: scaleZone(figures.map((figure) => figure.text), fontSize) };
+}
+
 /** a scale's figure beside its line, the middle of its digits on it */
 export function ScaleFigure({ zone, y, fontSize, text }: Readonly<{ zone: number; y: number; fontSize: number; text: string }>) {
   return (
@@ -350,8 +357,7 @@ export function MultiLine({
   const max = Math.max(...all, 0);
   const fontSize = wordSize(AXIS_WORD, width);
   const scaleSize = wordSize(SCALE_WORD, width);
-  const figures = scale ? scaleTicks(min, max).map((tick) => ({ tick, text: scale(tick) })) : [];
-  const axisZone = scale ? scaleZone(figures.map((figure) => figure.text), scaleSize) : 0;
+  const { figures, zone: axisZone } = writtenScale(scaleTicks(min, max), scale, scaleSize);
   const plotWidth = width - axisZone;
   const pickScrub = (index: number | null, follow: boolean) => {
     setDragging(follow);
@@ -430,7 +436,7 @@ export function MultiLine({
     >
       {scale && (
         <g pointerEvents="none" data-testid={testId ? `${testId}-scale` : undefined}>
-          {figures.map(({ tick, text }) => (
+          {figures.map(({ value: tick, text }) => (
             <g key={tick}>
               <line x1={axisZone} x2={width} y1={y(tick)} y2={y(tick)} stroke="var(--m-line-2)" strokeWidth={1} />
               <ScaleFigure zone={axisZone} y={y(tick)} fontSize={scaleSize} text={text} />

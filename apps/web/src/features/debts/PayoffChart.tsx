@@ -1,5 +1,5 @@
 import { SCALE_WORD, WORD_INK, chartHeight, fittingWords, inwardAnchor, labelZone, useChartWidth, wordSize } from '@/ui/charts/frame';
-import { ScaleFigure, scaleTicks, scaleZone } from '@/ui/charts/MultiLine';
+import { ScaleFigure, scaleTicks, writtenScale } from '@/ui/charts/MultiLine';
 import { monotonePath } from '@/ui/charts/monotone';
 import { useUserInk } from '@/ui/userInk';
 import { axisFraction, hasTail } from '@/domain/debtPlan';
@@ -60,8 +60,7 @@ export function PayoffChart({
   const yearSize = wordSize(YEAR_WORD, width);
   const zone = labelZone(yearSize);
   const scaleSize = wordSize(SCALE_WORD, width);
-  const figures = scale ? scaleTicks(0, top).map((value) => ({ value, text: scale(value) })) : [];
-  const left = scale ? scaleZone(figures.map((figure) => figure.text), scaleSize) : 0;
+  const { figures, zone: left } = writtenScale(scaleTicks(0, top), scale, scaleSize);
   const plot = width - left - 2 * PAD_X;
   const x = (month: number) => left + PAD_X + axisFraction(axis, month) * plot;
   const y = (value: number) => height - PAD - (Math.max(0, value) / top) * (height - 2 * PAD);
