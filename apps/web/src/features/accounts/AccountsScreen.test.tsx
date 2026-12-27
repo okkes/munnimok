@@ -2405,3 +2405,68 @@ describe('the account editor while another device changes the same account', () 
     db.close();
   }, 20_000);
 });
+
+describe('the sheet of an attached account while another device changes the same account', () => {
+  const BANK = { name: 'Main bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 5_000, logo: '/brands/netflix.svg' } as const;
+  const field = () => screen.getByTestId('attach-name') as HTMLInputElement;
+  const type = (text: string) => fireEvent.change(field(), { target: { value: text } });
+
+  /** the sheet open on an account fed by a bank, in an offline profile of its own */
+  const openSheet = async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('account', 'feed-1', 'bank', BANK);
+    });
+    const dbName = identityDbName(`offline_${(identity as { profileId: string }).profileId}`);
+    renderApp('/accounts', { identity });
+    fireEvent.click(await screen.findByTestId('account-row-bank', {}, { timeout: 5000 }));
+    await screen.findByTestId('attach-name');
+    const db = new MunniDB(dbName);
+    const row = async () => (await db.accounts.get('bank'))!;
+    const elsewhere = (changes: Partial<AccountRow>) =>
+      fromAnotherDevice(dbName, async (repo) => void (await repo.upsert('account', 'feed-1', 'bank', changes)));
+    return { db, row, elsewhere };
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('the name follows the stored one until it is typed into; what is typed stands, and is the only thing written', async () => {
+    const { db, row, elsewhere } = await openSheet();
+    await elsewhere({ name: 'Their bank' });
+    await waitFor(() => expect(field().value).toBe('Their bank'));
+    type('My bank');
+    await elsewhere({ name: 'Another bank', dataThroughDate: '2026-07-05' });
+    await waitFor(() => expect(screen.getByTestId('attach-datathrough').textContent).toContain('2026-07-05'));
+    expect(field().value).toBe('My bank');
+    const before = (await row()).fieldVersions;
+    fireEvent.blur(field());
+    await waitFor(async () => expect((await row()).name).toBe('My bank'));
+    const after = await row();
+    expect(Object.keys(after.fieldVersions).filter((key) => after.fieldVersions[key] !== before[key])).toEqual(['name']);
+    expect(after).toMatchObject({ ...BANK, name: 'My bank', dataThroughDate: '2026-07-05' });
+    // saved, the sheet is still open: a later change elsewhere shows again
+    await elsewhere({ name: 'Shared bank' });
+    await waitFor(() => expect(field().value).toBe('Shared bank'));
+    db.close();
+  }, 20_000);
+
+  it('a name typed while the account arrives late is kept, and leaving a field nobody typed into writes nothing', async () => {
+    const { db, row } = await openSheet();
+    const release = holdReads('account');
+    // put straight into the store: a Repo's own write reads the row first, and that read is held too
+    await act(async () => void (await db.accounts.update('bank', { name: 'Their bank', dataThroughDate: '2026-07-05' })));
+    const before = (await row()).fieldVersions;
+    fireEvent.blur(field());
+    type('My bank');
+    await release();
+    await waitFor(() => expect(screen.getByTestId('attach-datathrough').textContent).toContain('2026-07-05'));
+    expect(field().value).toBe('My bank');
+    expect((await row()).fieldVersions).toEqual(before);
+    expect(await db.activities.count()).toBe(0);
+    fireEvent.blur(field());
+    await waitFor(async () => expect(await row()).toMatchObject({ name: 'My bank', dataThroughDate: '2026-07-05' }));
+    db.close();
+  }, 20_000);
+});

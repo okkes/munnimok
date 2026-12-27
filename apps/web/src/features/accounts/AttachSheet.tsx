@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import type { GlobalAccount } from '@/application/accounts';
@@ -23,6 +23,7 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
 import { AccountConnections } from './AccountConnections';
 import { rollbackImportBatch } from './importCamt';
@@ -145,7 +146,6 @@ export function AttachSheet({
   const [busy, setBusy] = useState<string | null>(null);
   const [detachSpaceId, setDetachSpaceId] = useState<string | null>(null);
   const [detachFailed, setDetachFailed] = useState(false);
-  const [name, setName] = useState('');
   const [logoOpen, setLogoOpen] = useState(false);
   const [renameAsk, setRenameAsk] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -167,10 +167,12 @@ export function AttachSheet({
       accountId ? (await store.allRows('accountLink')).filter((l) => l.deleted === 0 && l.accountId === accountId) : [],
     [accountId],
   );
-  // live account row: an icon pick must show while the sheet stays open
-  const liveAccount = useQuery(store, async () => (accountId ? await store.get('account', accountId) : undefined), [
-    accountId,
-  ]);
+  // live account row: an icon pick and a name from another device must show while the sheet stays open. The query still
+  // holds the account opened before this one for a moment
+  const lastRead = useQuery(store, async () => (accountId ? await store.get('account', accountId) : undefined), [accountId]);
+  const liveAccount = lastRead?.id === accountId ? lastRead : undefined;
+  const form = useFormFill(open && accountId ? accountId : null);
+  const [name, setName, nameTyped] = useFormField(form, (liveAccount ?? entry?.account)?.name ?? '');
   const newestTx = useQuery(store, async () => (accountId ? newestTxDate(store, accountId) : undefined), [accountId]);
 
   const batches =
@@ -206,10 +208,6 @@ export function AttachSheet({
     setRollbackBatch(null);
   };
 
-  useEffect(() => {
-    if (open) setName(entry?.account.name ?? '');
-  }, [open, entry?.account.name]);
-
   if (!entry?.feedSpaceId) return null;
   const { feedSpaceId } = entry;
   const account = liveAccount ?? entry.account;
@@ -218,7 +216,10 @@ export function AttachSheet({
   // name and icon live on the feed's account row: the owner's edit reaches every space it is shared with
   const saveName = () => {
     const trimmed = name.trim();
-    if (trimmed && trimmed !== account.name) {
+    if (!nameTyped || !trimmed) return;
+    // the sheet stays open: from here on the field follows the stored name again
+    form.saved();
+    if (trimmed !== account.name) {
       void repo.upsert('account', account.spaceId, account.id, { name: trimmed });
       void logActivity(store, repo, spaceId, 'accountEdit', trimmed);
       // #239: spaces may hold their own name for the account: a global rename asks whether those follow or stay
