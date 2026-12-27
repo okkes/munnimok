@@ -47,7 +47,7 @@ export function MoneyMovement({
       <SideFace side={own} own />
       <span className="line-clamp-2 w-full text-[13px] leading-tight font-semibold break-words text-ink">{own.name}</span>
       <span className="w-full truncate text-[11px] text-ink-3">{t(typeDef(own.type).labelKey)}</span>
-      <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-white" data-testid="tx-detail-this-side">
+      <span className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-semibold text-on-brand" data-testid="tx-detail-this-side">
         {t('tx.moveThis')}
       </span>
     </div>

@@ -61,4 +61,27 @@ describe('text colours', () => {
     });
     expect(words).toEqual([]);
   });
+
+  it('a status word reads at 4.5:1 on a card, on the page and on the soft fill of its own tone, in light and dark', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      for (const tone of ['accent', 'negative', 'warning', 'info', 'special']) {
+        for (const ground of ['surface', 'bg', 'bg-2', `${tone}-soft`]) {
+          expect(contrast(token(theme, tone), token(theme, ground)), `${theme} ${tone} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
+  it('words on a filled badge or box take the colour made for a fill: white fails on the light fills of dark mode', () => {
+    for (const theme of ['light', 'dark'] as const) {
+      for (const fill of ['brand', 'accent', 'accent-deep', 'warning']) {
+        expect(contrast(token(theme, 'on-brand'), token(theme, fill)), `${theme} on ${fill}`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(contrast(token(theme, 'on-negative'), token(theme, 'negative')), `${theme} on negative`).toBeGreaterThanOrEqual(4.5);
+    }
+    const fill = '(?:brand|accent|accent-deep|warning|negative|info|special)(?![\\w/-])';
+    const whiteOnFill = new RegExp(`bg-${fill}[^'"\`\\n]*text-white|text-white[^'"\`\\n]*bg-${fill}`, 'g');
+    const white = sources(SRC).flatMap((path) => (readFileSync(path, 'utf8').match(whiteOnFill) ?? []).map((hit) => `${relative(SRC, path).replaceAll('\\', '/')}: ${hit}`));
+    expect(white).toEqual([]);
+  });
 });

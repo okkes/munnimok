@@ -22,6 +22,8 @@ export function AheadCircle({
   const circumference = 2 * Math.PI * radius;
   const fraction = suggested > 0 ? Math.min(1, count / suggested) : 0;
   const color = AHEAD_COLOR[aheadColor(count)];
+  // the ring may be faint, its figures are words
+  const ink = aheadColor(count) === 'grey' ? 'var(--m-ink-3)' : color;
   const shown = Number.isInteger(count) ? String(count) : count.toFixed(1);
   const body = (
     <span className="relative inline-flex shrink-0 items-center justify-center" style={{ width: size, height: size }}>
@@ -41,7 +43,7 @@ export function AheadCircle({
         />
       </svg>
       <span className="absolute inset-0 flex flex-col items-center justify-center leading-none">
-        <span className="m-num font-semibold" style={{ color, fontSize: size >= 56 ? 15 : 11 }} data-testid={testId ? `${testId}-count` : undefined}>
+        <span className="m-num font-semibold" style={{ color: ink, fontSize: size >= 56 ? 15 : 11 }} data-testid={testId ? `${testId}-count` : undefined}>
           {shown}/{suggested}
         </span>
         {label && size >= 56 && <span className="mt-0.5 text-[9px] font-medium uppercase tracking-wide text-ink-3">{label}</span>}

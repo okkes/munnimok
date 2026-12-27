@@ -245,7 +245,7 @@ function PickList({ rows, eventId, mode, picked, held, events, money, spaceNameO
                 disabled={!!heldBy}
                 onClick={() => onToggle(tx, key)}
                 className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-                  checked ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
+                  checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
                 } ${heldBy ? 'opacity-40' : ''}`}
               >
                 {checked && <Icon name="check" size={12} />}

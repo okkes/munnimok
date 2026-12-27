@@ -42,7 +42,7 @@ export function SelectAllRow({
     >
       <span
         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-          state === 'none' ? 'border-line bg-surface' : 'border-accent bg-accent text-white'
+          state === 'none' ? 'border-line bg-surface' : 'border-accent bg-accent text-on-brand'
         }`}
       >
         {state === 'all' && <Icon name="check" size={12} />}

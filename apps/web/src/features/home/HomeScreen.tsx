@@ -525,7 +525,7 @@ export function HomeScreen() {
                   className="m-tap w-full border-none bg-transparent p-0 text-left text-on-brand"
                 >
                   <div className="flex items-baseline justify-between gap-3">
-                    <span className="text-xs font-medium tracking-wider uppercase opacity-70" data-testid="band-mode-label">
+                    <span className="text-xs font-medium tracking-wider uppercase opacity-85" data-testid="band-mode-label">
                       {t(`home.band.${bandMode}`)}
                     </span>
                     <Icon name={accountsOpen ? 'chevron-up' : 'chevron-down'} size={16} color="currentColor" />
@@ -789,7 +789,7 @@ export function HomeScreen() {
           <span className="block text-[14px] font-semibold text-ink">{t('receipts.toCheckTitle')}</span>
           <span className="block text-[12px] text-ink-3">{t(receiptsToCheck === 1 ? 'home.receiptsSubOne' : 'home.receiptsSub', { n: receiptsToCheck })}</span>
         </span>
-        <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-accent px-2 text-[12px] font-bold text-white">
+        <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-accent px-2 text-[12px] font-bold text-on-brand">
           {receiptsToCheck}
         </span>
         <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
@@ -810,7 +810,7 @@ export function HomeScreen() {
           <span className="block text-[14px] font-semibold text-ink">{t('review.title')}</span>
           <span className="block text-[12px] text-ink-3">{t(reviewCount === 1 ? 'home.reviewSubOne' : 'home.reviewSub', { n: reviewCount ?? 0 })}</span>
         </span>
-        <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-warning px-2 text-[12px] font-bold text-white">
+        <span className="flex h-7 min-w-7 items-center justify-center rounded-full bg-warning px-2 text-[12px] font-bold text-on-brand">
           {reviewCount}
         </span>
         <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />

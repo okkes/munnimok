@@ -531,7 +531,7 @@ function DetailBulkBar({
                   aria-label={cleanBankText(item.merchant)}
                   onClick={() => toggleOne(item.id)}
                   className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-                    checked ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
+                    checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
                   }`}
                 >
                   {checked && <Icon name="check" size={12} />}
@@ -550,7 +550,7 @@ function DetailBulkBar({
             onApply();
           }}
           disabled={selected.size === 0}
-          className="m-tap mt-3 w-full rounded-card border-none bg-accent py-3 text-[14px] font-semibold text-white disabled:opacity-40"
+          className="m-tap mt-3 w-full rounded-card border-none bg-accent py-3 text-[14px] font-semibold text-on-brand disabled:opacity-40"
         >
           {applyText}
         </button>

@@ -184,7 +184,7 @@ export function RecurringDetailScreen() {
               <button
                 data-testid="recdetail-price-apply"
                 onClick={() => void ops.save(rec.id, { amountCents: priceChange.toCents })}
-                className="m-tap shrink-0 rounded-full border-none bg-warning px-3 py-1.5 text-[12px] font-semibold text-white"
+                className="m-tap shrink-0 rounded-full border-none bg-warning px-3 py-1.5 text-[12px] font-semibold text-on-brand"
               >
                 {t('recurring.priceApply', { amount: money(priceChange.toCents) })}
               </button>

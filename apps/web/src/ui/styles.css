@@ -34,10 +34,10 @@
   --m-accent-deep: #2f4a33;
   --m-accent-soft: #dde6da;
 
-  --m-negative: #b5503a; /* clay */
+  --m-negative: #a34834; /* clay */
   --m-on-negative: #ffffff;
   --m-negative-soft: #f2ddd3;
-  --m-warning: #a8782b; /* ochre */
+  --m-warning: #835e22; /* ochre */
   --m-warning-soft: #f0e2c2;
   --m-info: #3f4e63; /* slate */
   --m-info-soft: #dde2ea;
@@ -71,7 +71,7 @@
   --m-accent-deep: #a3c4a8;
   --m-accent-soft: #27352a;
 
-  --m-negative: #d4715a;
+  --m-negative: #d67862;
   /* the lighter clay of the dark theme leaves white at 3.3:1 */
   --m-on-negative: #2b1610;
   --m-negative-soft: #3c2620;

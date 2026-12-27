@@ -1086,7 +1086,7 @@ export function ReviewPartDeck({
           className="relative rounded-card border-2 border-accent-deep bg-surface shadow-[0_8px_20px_rgba(0,0,0,0.10)]"
         >
           <div className="flex items-center gap-2 px-3 pt-3 pb-1">
-            <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-deep text-[12px] font-semibold text-white">
+            <span className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-accent-deep text-[12px] font-semibold text-on-brand">
               {openIdx + 1}
               {needsAttention(active) && (
                 <span
@@ -1491,7 +1491,7 @@ function BulkConfirmSection({
           aria-pressed={all}
           onClick={() => onChange(all ? new Set() : new Set(similar.map((s) => s.id)))}
           className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-            all ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
+            all ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
           }`}
         >
           {all && <Icon name="check" size={12} />}
@@ -1529,7 +1529,7 @@ function BulkConfirmSection({
                   aria-pressed={checked}
                   onClick={() => toggleOne(item.id)}
                   className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-                    checked ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
+                    checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
                   }`}
                 >
                   {checked && <Icon name="check" size={12} />}

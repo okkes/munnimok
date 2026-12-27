@@ -156,7 +156,7 @@ export function AddSourceSheet({
                 className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left last:border-0"
               >
                 <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${on ? 'border-accent bg-accent text-white' : 'border-line bg-surface'}`}
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${on ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'}`}
                 >
                   {on && <Icon name="check" size={12} />}
                 </span>

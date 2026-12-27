@@ -41,7 +41,7 @@ function PickRow({ tx, checked, testId, onToggle }: Readonly<{ tx: SpaceTx; chec
         aria-pressed={checked}
         onClick={onToggle}
         className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-          checked ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
+          checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
         }`}
       >
         {checked && <Icon name="check" size={12} />}

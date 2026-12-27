@@ -170,7 +170,7 @@ export function RecurringScreen() {
       <span className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${c.paid && view === 'period' ? 'bg-accent-soft' : 'bg-bg-2'}`}>
         <RecurringVisual rec={c.rec} active={c.paid && view === 'period'} fill />
         {c.paid && view === 'period' && (
-          <span className="absolute -right-1 -bottom-1 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-white ring-2 ring-surface">
+          <span className="absolute -right-1 -bottom-1 flex h-4 w-4 items-center justify-center rounded-full bg-accent text-on-brand ring-2 ring-surface">
             <Icon name="check" size={9} />
           </span>
         )}
@@ -278,7 +278,7 @@ export function RecurringScreen() {
           >
             <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface">
               <Icon name="creation" size={17} color="var(--m-accent-deep)" />
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-white">
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[9px] font-bold text-on-brand">
                 {suggestionCount}
               </span>
             </span>
