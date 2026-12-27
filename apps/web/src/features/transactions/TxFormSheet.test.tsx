@@ -1,7 +1,15 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { localToday } from '@/application/recurring';
+import { DexieBackend } from '@/db/backend';
+import type { Repo } from '@/db/repo';
+import { MunniDB } from '@/db/schema';
+import type { TransactionRow, TxSplitCat } from '@/db/types';
+import { mintId } from '@/domain/feedIds';
+import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { hasOpenSheet } from '@/ui/Sheet';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { saveEvent } from '@/application/eventStore';
 import { setShownBalance, shownBalance } from '@/test/balances';
@@ -1404,6 +1412,350 @@ describe('TxFormSheet (demo identity)', () => {
     expect(category()).not.toContain('Borrowed');
     db.close();
   }, 20_000);
+});
+
+describe('a hand-entered payment edited here while another device writes it', () => {
+  const ID = 'shared-pay';
+  const FIELDS = { accountId: 'demo_main', date: localToday(), currency: 'EUR', needsReview: 0 as const, amountCents: -10_000, merchant: 'Garden centre', catId: 'groceries' };
+  let db: MunniDB;
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    db.close();
+  });
+
+  const elsewhere = (fields: Partial<TransactionRow>, id = ID) =>
+    fromAnotherDevice('munni_demo', (repo) => repo.upsert('transaction', 'demo_space', id, fields));
+
+  /** the demo with this payment in it, its page open and the editor over it */
+  const openEditor = async (fields: Partial<TransactionRow> = {}, more: (repo: Repo) => Promise<void> = async () => undefined) => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    db = new MunniDB('munni_demo');
+    await fromAnotherDevice('munni_demo', async (repo) => {
+      await more(repo);
+      await repo.upsert('transaction', 'demo_space', ID, { ...FIELDS, ...fields });
+    });
+    cleanup();
+    renderApp(`/transactions/${ID}`);
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    await waitFor(() => expect(screen.getByTestId('txform-account').textContent).not.toContain('Pick an account'));
+  };
+
+  const stored = async (id = ID) => (await db.transactions.get(id))!;
+  const shown = (testId: string) => (screen.getByTestId(testId) as HTMLInputElement).value;
+  const type = (testId: string, value: string) => fireEvent.change(screen.getByTestId(testId), { target: { value } });
+  const closed = () => waitFor(() => expect(hasOpenSheet()).toBe(false), { timeout: 5000 });
+  const pickCategory = async (catId: string) => {
+    fireEvent.click(screen.getByTestId('txform-category'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId(`catpicker-${catId}`));
+    fireEvent.click(await screen.findByTestId('part-cat-save'));
+  };
+  /** saves, and tells which of the payment's fields the save wrote, by their stamps */
+  const savedFields = async (): Promise<string[]> => {
+    const before = (await stored()).fieldVersions;
+    const logged = await db.activities.count();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => expect(await db.activities.count()).toBe(logged + 1), { timeout: 8000 });
+    const after = (await stored()).fieldVersions;
+    return Object.keys(after).filter((field) => after[field] !== before[field]).sort();
+  };
+
+  it.each([
+    ['name', { merchant: 'Garden centre East' }, () => shown('txform-merchant'), 'Garden centre East'],
+    ['date', { date: '2026-01-05' }, () => shown('txform-date'), '2026-01-05'],
+    ['category', { catId: 'transport' }, () => screen.getByTestId('txform-category').textContent, 'Transport'],
+  ])('a %s changed elsewhere shows in the open form and stands beside the amount typed here', async (_field, theirs, face, expected) => {
+    await openEditor();
+    await elsewhere(theirs);
+    await waitFor(() => expect(face()).toContain(expected));
+    type('txform-amount', '120,00');
+    expect(await savedFields()).toEqual(['amountCents', 'currency']);
+    expect(await stored()).toMatchObject({ ...FIELDS, ...theirs, amountCents: -12_000 });
+  }, 30_000);
+
+  it('the field typed in here keeps what was typed when another device changes it too', async () => {
+    await openEditor();
+    type('txform-merchant', 'My own name');
+    await elsewhere({ merchant: 'Their name', date: '2026-01-05' });
+    await waitFor(() => expect(shown('txform-date')).toBe('2026-01-05'));
+    expect(shown('txform-merchant')).toBe('My own name');
+    expect(await savedFields()).toEqual(['merchant']);
+    expect(await stored()).toMatchObject({ ...FIELDS, merchant: 'My own name', date: '2026-01-05' });
+  }, 30_000);
+
+  it('a change that arrives late fills the untouched fields and leaves the typed one alone', async () => {
+    await openEditor();
+    const release = holdReads('transaction');
+    // straight into the table: a write through the app's store reads first, and reads are held
+    await db.transactions.update(ID, { date: '2026-01-05', amountCents: -7_500 });
+    type('txform-merchant', 'Typed while waiting');
+    expect(shown('txform-amount')).toBe('100.00');
+    await release();
+    await waitFor(() => expect(shown('txform-amount')).toBe('75.00'));
+    expect(shown('txform-date')).toBe('2026-01-05');
+    expect(shown('txform-merchant')).toBe('Typed while waiting');
+    expect(await savedFields()).toEqual(['merchant']);
+    expect(await stored()).toMatchObject({ ...FIELDS, merchant: 'Typed while waiting', date: '2026-01-05', amountCents: -7_500 });
+  }, 30_000);
+
+  it('a save pressed before the other device’s change is on screen is judged on the payment as it is stored', async () => {
+    await openEditor();
+    type('txform-amount', '60,00');
+    // the screen's own reads wait, the save's do not: the form has not heard of the money that came back
+    const { bySpace } = DexieBackend.prototype;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = vi.spyOn(DexieBackend.prototype, 'bySpace').mockImplementation(async function (this: DexieBackend, of, spaceId) {
+      if (of === 'transaction') await held;
+      return bySpace.call(this, of, spaceId) as never;
+    });
+    await db.transactions.update(ID, {
+      reimbursements: [{ txId: 'dm102', amountCents: 10_000 }],
+      cats: [{ catId: 'reimbursed', amountCents: 10_000 }],
+    });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    // a write of its own takes its turn after the save's
+    await db.transaction('rw', db.transactions, db.activities, async () => undefined);
+    spy.mockRestore();
+    await act(async () => release());
+    expect((await screen.findByTestId('txform-save-blocker', {}, { timeout: 5000 })).textContent).toContain('100.00 — more than the amount');
+    expect(await stored()).toMatchObject({ amountCents: -10_000, reimbursements: [{ txId: 'dm102', amountCents: 10_000 }] });
+  }, 30_000);
+
+  it('accounts read late leave what was typed on a new payment alone, and the save takes all of it', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    db = new MunniDB('munni_demo');
+    fireEvent.click(screen.getByTestId('tx-add'));
+    await screen.findByTestId('txform-save');
+    const release = holdReads('account');
+    const main = (await db.accounts.get('demo_main'))!;
+    await db.accounts.put({ ...main, id: 'late-purse', name: 'Late purse' });
+    type('txform-amount', '4,50');
+    type('txform-merchant', 'Typed before the purse');
+    await release();
+    fireEvent.click(screen.getByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId('txform-account-late-purse', {}, { timeout: 5000 }));
+    expect([shown('txform-amount'), shown('txform-merchant')]).toEqual(['4,50', 'Typed before the purse']);
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => {
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Typed before the purse');
+      expect(row).toMatchObject({ amountCents: -450, accountId: 'late-purse', date: localToday(), catId: 'uncategorized' });
+    }, { timeout: 8000 });
+  }, 30_000);
+
+  it('a note and an event taken off a new payment again are not saved with it', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    db = new MunniDB('munni_demo');
+    await fromAnotherDevice('munni_demo', async (repo) => {
+      await saveEvent(repo, 'demo_space', 'ev-off', { name: 'Garden party' });
+    });
+    fireEvent.click(screen.getByTestId('tx-add'));
+    await screen.findByTestId('txform-save');
+    fireEvent.click(await screen.findByTestId('txform-account'));
+    fireEvent.click(await screen.findByTestId('txform-account-demo_main'));
+    type('txform-amount', '4,50');
+    type('txform-merchant', 'Plain after all');
+    type('txform-notes', 'for the party');
+    fireEvent.click(screen.getByTestId('txform-event'));
+    fireEvent.click(await screen.findByTestId('txform-event-ev-off'));
+    await waitFor(() => expect(screen.getByTestId('txform-event').textContent).toContain('Garden party'));
+    type('txform-notes', '');
+    fireEvent.click(screen.getByTestId('txform-event'));
+    fireEvent.click(await screen.findByTestId('txform-event-none'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    const row = await waitFor(async () => {
+      const found = (await db.transactions.toArray()).find((r) => r.merchant === 'Plain after all');
+      expect(found).toBeTruthy();
+      return found!;
+    }, { timeout: 8000 });
+    expect([row.notes ?? null, row.eventId ?? null]).toEqual([null, null]);
+  }, 30_000);
+
+  const recurring = (repo: Repo, id: string, name: string) =>
+    repo.upsert('recurring', 'demo_space', id, { name, kind: 'subscription', amountCents: 1_000, every: 'month', dueDay: 1, active: 1 });
+
+  it('a recurring cost taken off stays off, also when another device puts another one on meanwhile', async () => {
+    await openEditor({ recurringId: 'rec-a' }, async (repo) => {
+      await recurring(repo, 'rec-a', 'Plants monthly');
+      await recurring(repo, 'rec-b', 'Seeds monthly');
+    });
+    await waitFor(() => expect(screen.getByTestId('txform-recurring').textContent).toContain('Plants monthly'));
+    fireEvent.click(screen.getByTestId('txform-recurring'));
+    fireEvent.click(await screen.findByTestId('txform-recurring-none'));
+    await elsewhere({ recurringId: 'rec-b', date: '2026-01-05' });
+    await waitFor(() => expect(shown('txform-date')).toBe('2026-01-05'));
+    expect(screen.getByTestId('txform-recurring').textContent).not.toContain('monthly');
+    expect(await savedFields()).toEqual(['recurringId']);
+    expect(await stored()).toMatchObject({ recurringId: null, date: '2026-01-05' });
+  }, 30_000);
+
+  const LEG = mintId(ID, 'demo_save');
+  const MOVED = { catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: LEG };
+  const withLeg = (repo: Repo) =>
+    repo.upsert('transaction', 'demo_space', LEG, {
+      ...FIELDS, accountId: 'demo_save', amountCents: 10_000, catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: ID,
+    });
+
+  it('a counterparty taken off takes its entry along, also when another device renamed the payment meanwhile', async () => {
+    await openEditor(MOVED, withLeg);
+    const pot = (await shownBalance(db, 'demo_save'))!;
+    await waitFor(() => expect(screen.getByTestId('txform-counter').textContent).toContain('Demo Savings'));
+    fireEvent.click(screen.getByTestId('txform-counter'));
+    fireEvent.click(await screen.findByTestId('counter-detach'));
+    await elsewhere({ merchant: 'Renamed elsewhere', linkedAccountId: 'demo_save' });
+    await waitFor(() => expect(shown('txform-merchant')).toBe('Renamed elsewhere'));
+    expect(await savedFields()).toEqual(['adjustment', 'catId', 'linkedAccountId', 'needsReview', 'transferPeerId']);
+    expect(await stored()).toMatchObject({ merchant: 'Renamed elsewhere', catId: 'uncategorized', linkedAccountId: null, transferPeerId: null });
+    expect((await stored(LEG)).deleted).toBe(1);
+    expect(await shownBalance(db, 'demo_save')).toBe(pot - 10_000);
+  }, 30_000);
+
+  const SPREAD: TxSplitCat[] = [{ catId: 'groceries', amountCents: 6_000 }, { catId: 'transport', amountCents: 4_000 }];
+
+  it('a spread removed stays removed when another device changes that spread meanwhile', async () => {
+    await openEditor({ cats: SPREAD });
+    fireEvent.click(screen.getByTestId('txform-category'));
+    fireEvent.click(await screen.findByTestId('part-cat-remove-1'));
+    fireEvent.click(await screen.findByTestId('part-cat-save'));
+    await elsewhere({ cats: [{ catId: 'groceries', amountCents: 1_000 }, { catId: 'transport', amountCents: 9_000 }], date: '2026-01-05' });
+    await waitFor(() => expect(shown('txform-date')).toBe('2026-01-05'));
+    expect(await savedFields()).toEqual(['adjustment', 'catId', 'cats', 'needsReview']);
+    expect(await stored()).toMatchObject({ catId: 'groceries', cats: null, date: '2026-01-05', amountCents: -10_000 });
+  }, 30_000);
+
+  it('a new amount shares out the spread as another device left it', async () => {
+    await openEditor({ cats: SPREAD });
+    await elsewhere({ cats: [{ catId: 'groceries', amountCents: 2_500 }, { catId: 'transport', amountCents: 7_500 }], catId: 'transport' });
+    await waitFor(() => expect(screen.getByTestId('txform-category').textContent).toContain('Transport'));
+    type('txform-amount', '200,00');
+    expect(await savedFields()).toEqual(['adjustment', 'amountCents', 'catId', 'cats', 'currency']);
+    expect(await stored()).toMatchObject({
+      amountCents: -20_000, catId: 'transport', cats: [{ catId: 'groceries', amountCents: 5_000 }, { catId: 'transport', amountCents: 15_000 }],
+    });
+  }, 30_000);
+
+  it('a new amount shares out the parts as another device left them', async () => {
+    const parts = (first: number) => [{ id: 'p1', catId: 'groceries', amountCents: first }, { id: 'p2', catId: 'transport', amountCents: 10_000 - first }];
+    await openEditor({ splits: parts(6_000) });
+    await elsewhere({ splits: parts(2_500), date: '2026-01-05' });
+    await waitFor(() => expect(shown('txform-date')).toBe('2026-01-05'));
+    type('txform-amount', '200,00');
+    expect(await savedFields()).toEqual(['amountCents', 'currency', 'splits']);
+    expect((await stored()).splits?.map((part) => [part.id, part.amountCents])).toEqual([['p1', 5_000], ['p2', 15_000]]);
+  }, 30_000);
+
+  it('a new amount goes to the counterparty’s entry with the date another device gave the payment', async () => {
+    await openEditor(MOVED, withLeg);
+    const pot = (await shownBalance(db, 'demo_save'))!;
+    await elsewhere({ date: '2026-01-05' });
+    await waitFor(() => expect(shown('txform-date')).toBe('2026-01-05'));
+    type('txform-amount', '150,00');
+    expect(await savedFields()).toEqual(['amountCents', 'currency']);
+    expect(await stored(LEG)).toMatchObject({ amountCents: 15_000, date: '2026-01-05', deleted: 0 });
+    expect(await shownBalance(db, 'demo_save')).toBe(pot + 5_000);
+  }, 30_000);
+
+  it('money paid back elsewhere meanwhile holds the amount up: a lower one is refused', async () => {
+    await openEditor({}, (repo) => repo.upsert('transaction', 'demo_space', 'came-back', { ...FIELDS, amountCents: 8_000, merchant: 'Came back', catId: 'receivedReimbursement' }));
+    type('txform-amount', '60,00');
+    await elsewhere({
+      reimbursements: [{ txId: 'came-back', amountCents: 8_000 }], cats: [{ catId: 'groceries', amountCents: 2_000 }, { catId: 'reimbursed', amountCents: 8_000 }], date: '2026-01-05',
+    });
+    await waitFor(() => expect(shown('txform-date')).toBe('2026-01-05'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('80.00 — more than the amount');
+    expect(await stored()).toMatchObject({ amountCents: -10_000, reimbursements: [{ txId: 'came-back', amountCents: 8_000 }] });
+    type('txform-amount', '90,00');
+    await savedFields();
+    expect(await stored()).toMatchObject({ amountCents: -9_000, cats: [{ catId: 'groceries', amountCents: 1_000 }, { catId: 'reimbursed', amountCents: 8_000 }] });
+  }, 30_000);
+
+  it('an amount typed while another device moves the payment to a yen account is read in yen, and a fraction is refused', async () => {
+    await openEditor({}, (repo) => repo.upsert('account', 'demo_space', 'acc-yen', { name: 'Yen pot', type: 'checking', source: 'manual', balanceCents: 0, currency: 'JPY' }));
+    type('txform-amount', '25,50');
+    await elsewhere({ accountId: 'acc-yen', currency: 'JPY', amountCents: -9_000 });
+    await waitFor(() => expect(screen.getByTestId('switched-txform-amount').textContent).toBe('The amount is now in JPY.'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect(await screen.findByTestId('txform-save-blocker')).toBeTruthy();
+    expect(await stored()).toMatchObject({ accountId: 'acc-yen', currency: 'JPY', amountCents: -9_000 });
+    type('txform-amount', '2500');
+    expect(await savedFields()).toEqual(['amountCents', 'currency', 'minorUnits']);
+    expect(await stored()).toMatchObject({ accountId: 'acc-yen', currency: 'JPY', amountCents: -2_500 });
+  }, 30_000);
+
+  it('a category picked here wins whole from a balance correction made elsewhere', async () => {
+    await openEditor();
+    await pickCategory('restaurants');
+    await elsewhere({ adjustment: 1, catId: 'balanceAdjustment', date: '2026-01-05' });
+    await waitFor(() => expect(shown('txform-date')).toBe('2026-01-05'));
+    expect(screen.queryByTestId('txform-adjust-panel')).toBeNull();
+    await savedFields();
+    expect(await stored()).toMatchObject({ adjustment: 0, catId: 'restaurants', date: '2026-01-05', amountCents: -10_000 });
+  }, 30_000);
+
+  it('a balance to land on stays a correction when another device makes the payment an ordinary one', async () => {
+    await openEditor({ adjustment: 1, catId: 'balanceAdjustment' });
+    const without = (await shownBalance(db, 'demo_main'))! + 10_000;
+    fireEvent.click(await screen.findByTestId('txform-adjust-mode-target'));
+    type('txform-amount', '150,00');
+    await elsewhere({ adjustment: 0, catId: 'groceries', date: '2026-01-05' });
+    await waitFor(() => expect(shown('txform-date')).toBe('2026-01-05'));
+    expect(screen.getByTestId('txform-adjust-panel')).toBeTruthy();
+    await savedFields();
+    expect(await stored()).toMatchObject({ adjustment: 1, catId: 'balanceAdjustment', amountCents: 15_000 - without, date: '2026-01-05' });
+    expect(await shownBalance(db, 'demo_main')).toBe(15_000);
+  }, 30_000);
+
+  it('a figure typed for a counterparty in another currency goes to its entry and leaves the payment as it is', async () => {
+    const leg = mintId(ID, 'usd-pot');
+    await openEditor({ catId: 'savingDeposit', linkedAccountId: 'usd-pot', transferPeerId: leg }, async (repo) => {
+      await repo.upsert('account', 'demo_space', 'usd-pot', { name: 'Dollar pot', type: 'savings', source: 'manual', currency: 'USD', balanceCents: 0, openingCents: 0 });
+      await repo.upsert('transaction', 'demo_space', leg, {
+        ...FIELDS, accountId: 'usd-pot', currency: 'USD', amountCents: 11_000, catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: ID,
+      });
+    });
+    await waitFor(() => expect(shown('txform-counter-cents')).toBe('110.00'));
+    type('txform-counter-cents', '112,50');
+    expect(await savedFields()).toEqual([]);
+    expect(await stored(leg)).toMatchObject({ amountCents: 11_250, currency: 'USD' });
+  }, 30_000);
+
+  it('a save without a change writes nothing of the payment and no history line', async () => {
+    await openEditor({ cats: SPREAD, notes: 'as it was' });
+    const before = await stored();
+    const logged = await db.activities.count();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await closed();
+    expect(await stored()).toEqual(before);
+    expect(await db.activities.count()).toBe(logged);
+  }, 30_000);
+
+  it('another device’s change alone leaves nothing to discard; a change made here asks', async () => {
+    await openEditor();
+    await elsewhere({ merchant: 'Renamed elsewhere' });
+    await waitFor(() => expect(shown('txform-merchant')).toBe('Renamed elsewhere'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await closed();
+    expect(screen.queryByTestId('sheet-discard')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('tx-detail-edit'));
+    await waitFor(() => expect(hasOpenSheet()).toBe(true));
+    type('txform-merchant', 'My own name');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await screen.findByTestId('sheet-discard')).toBeTruthy();
+  }, 30_000);
 });
 
 describe('the create screen in a space this member only reads (#505)', () => {
