@@ -100,6 +100,7 @@ public class ValidationTests
         var subjectId = $"psub:plan:{Guid.NewGuid()}:actual:2026-07-01:recurring:{Guid.NewGuid()}";
         Assert.True(subjectId.Length > 64);
         Assert.True(new SyncOpDtoValidator().Validate(Op(entity: "planSubject") with { EntityId = subjectId }).IsValid);
+        Assert.True(new SyncOpDtoValidator().Validate(Op(entity: "graph")).IsValid);
         Assert.False(new SyncOpDtoValidator().Validate(Op(entity: "allocation")).IsValid);
         Assert.False(new SyncOpDtoValidator().Validate(Op() with { EntityId = new string('x', 129) }).IsValid);
     }

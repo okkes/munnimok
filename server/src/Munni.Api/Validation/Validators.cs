@@ -128,7 +128,7 @@ public sealed class SyncOpDtoValidator : AbstractValidator<SyncOpDto>
     /// </summary>
     public const int MaxFieldBytes = 16 * 1024 * 1024;
 
-    private static readonly string[] Entities = ["space", "account", "category", "transaction", "txMeta", "accountLink", "recurring", "recurringDismiss", "budget", "event", "goal", "goalContribution", "debt", "receipt", "receiptLink", "receiptFile", "storeMarker", "storeConn", "storeConnLink", "holding", "lot", "insightDismiss", "plan", "planSubject", "activity", "txSeen", .. Events.EventScopes.ScopeEntities];
+    private static readonly string[] Entities = ["space", "account", "category", "transaction", "txMeta", "accountLink", "recurring", "recurringDismiss", "budget", "event", "goal", "goalContribution", "debt", "receipt", "receiptLink", "receiptFile", "storeMarker", "storeConn", "storeConnLink", "holding", "lot", "insightDismiss", "plan", "planSubject", "activity", "txSeen", "graph", .. Events.EventScopes.ScopeEntities];
 
     public SyncOpDtoValidator()
     {

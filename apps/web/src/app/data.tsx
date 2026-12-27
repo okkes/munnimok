@@ -181,6 +181,11 @@ async function foldMinor(store: StorageBackend, repo: Repo): Promise<number> {
   return foldMinorUnits(store, repo);
 }
 
+async function foldGraphs(store: StorageBackend, repo: Repo, confirmed: boolean): Promise<number> {
+  const { foldGraphRows } = await loadCode(() => import('@/application/graphRowsFold'), 'graphRowsFold');
+  return foldGraphRows(store, repo, { confirmed });
+}
+
 async function moveOpenings(store: StorageBackend, repo: Repo, unseen: 'wait' | 'write'): Promise<number> {
   const { moveManualOpenings } = await loadCode(() => import('@/application/manualOpenings'), 'manualOpenings');
   return moveManualOpenings(store, repo, { unseen });
@@ -195,6 +200,8 @@ async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number>
 async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean): Promise<void> {
   // an account the boot held back gets its opening from the copy the server confirmed, where the server wrote none
   if (confirmed) await moveOpenings(store, upkeep, 'write').catch((err: unknown) => reportError('manualOpenings', err));
+  // #841: before the passes that rename what a graph ticks: a graph or a tick only an older list still had goes again
+  if (confirmed) await foldGraphs(store, upkeep, true).catch((err: unknown) => reportError('graphRowsFold', err));
   // #820: a counter entry its payment no longer names ends, and an old one that lives on beside the entry that took
   // its place; a half-pulled copy would judge an entry by a word that is still on its way
   const { settleCounterEntries } = await import('@/application/mintUpkeep');
@@ -466,6 +473,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       // before the first round and every pass that reads an amount: a change an older build queued in hundredths must
       // leave with the one that outranks it
       await measure('app.boot.minorUnits', () => foldMinor(store, upkeep), undefined, { parent: boot }).catch((err: unknown) => reportError('minorUnitFold', err));
+      // #841: before the first screen, which reads graphs as rows, and the first round: a list an older build queued
+      // leaves with the rows it stands for
+      await measure('app.boot.graphs', () => foldGraphs(store, upkeep, false), undefined, { parent: boot }).catch((err: unknown) => reportError('graphRowsFold', err));
       // before the first round, the first screen and every heal, on any copy: a row added to a hand-kept account before
       // its opening is written would vanish into the old total
       // where a server writes the openings too, an account with an entry this copy does not hold waits for the server's

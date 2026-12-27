@@ -248,6 +248,9 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await Munni.Api.Events.EventScopeFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // the reader's answers leave a receipt's lines and its line names for one answer per line, once per database
     await ReceiptLineCatsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #841: the graphs of Trends leave the space row for rows of their own, once per database; after the category moves
+    // above, which read them on the space row
+    await GraphRowsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #734: invoices that came after their receipt were filed, but the receipt never named them, once per database
     await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // a reader model chosen by name moves to its successor, once per database

@@ -25,6 +25,7 @@ import type {
   StoreConnRow,
   GoalContributionRow,
   GoalRow,
+  GraphRow,
   MetaRow,
   OutboxRow,
   PlanRow,
@@ -57,6 +58,7 @@ export class MunniDB extends Dexie {
   eventTxs!: Table<EventTxRow, string>;
   eventFiles!: Table<EventFileRow, string>;
   eventSplits!: Table<EventSplitRow, string>;
+  graphs!: Table<GraphRow, string>;
   goals!: Table<GoalRow, string>;
   goalContributions!: Table<GoalContributionRow, string>;
   receipts!: Table<ReceiptRow, string>;
@@ -133,6 +135,10 @@ export class MunniDB extends Dexie {
       eventFiles: 'id, spaceId',
       eventSplits: 'id, spaceId',
     });
+    // the graphs leave the space row by ops too (application/graphRowsFold.ts)
+    this.version(6).stores({
+      graphs: 'id, spaceId',
+    });
   }
 
   tableFor<E extends EntityName>(entity: E) {
@@ -195,6 +201,8 @@ export class MunniDB extends Dexie {
         return this.eventFiles;
       case 'eventSplit':
         return this.eventSplits;
+      case 'graph':
+        return this.graphs;
       default:
         throw new Error(`unknown entity: ${entity}`);
     }

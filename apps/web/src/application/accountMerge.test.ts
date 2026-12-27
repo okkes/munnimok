@@ -6,6 +6,7 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { cursorKey } from '@/sync/drain';
 import { HlcClock } from '@/sync/hlc';
+import { graphsOf, putGraphs } from '@/test/graphs';
 import { historyTransactions, visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
 import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
@@ -94,7 +95,8 @@ async function sameFeed({ known = true }: { known?: boolean } = {}) {
   const { store, repo, seeder } = device('same');
   // the server has answered for the space before: what it refuses there is its last word
   if (known) await store.metaPut(cursorKey(SPACE), 1);
-  await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', balanceBandAccounts: ['IA', 'SAV'], trendGraphs: [{ id: 'g', name: 'G', catIds: [], accountIds: ['IA', 'BA'] }] } as never);
+  await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', balanceBandAccounts: ['IA', 'SAV'] } as never);
+  await putGraphs(seeder, SPACE, { spending: [{ id: 'g', name: 'G', catIds: [], accountIds: ['IA', 'BA'] }], cashflow: [{ id: 'f', name: 'F', accountIds: ['IA', 'SAV'] }], allExpenses: ['IA'] });
   await seeder.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
   await seeder.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
   await seeder.upsert('account', SPACE, 'SAV', { name: 'Savings', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 100_000, openingCents: 100_000 });
@@ -189,7 +191,10 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect((await store.get('holding', 'H1'))?.accountId).toBe('BA');
     const space = await store.get('space', SPACE);
     expect(space?.balanceBandAccounts).toEqual(['BA', 'SAV']);
-    expect(space?.trendGraphs?.[0].accountIds).toEqual(['BA']);
+    const graphs = await graphsOf(store, SPACE);
+    expect(graphs.spending[0].accountIds).toEqual(['BA']);
+    expect(graphs.cashflow[0].accountIds).toEqual(['BA', 'SAV']);
+    expect(graphs.allExpenses).toEqual(['BA']);
 
     // and nothing goes back to the review at the next start
     await repairDanglingCounterparties(store, repo);

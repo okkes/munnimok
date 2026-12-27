@@ -2,8 +2,10 @@ import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import type { SpaceAccount, SpaceTx } from '@/application/transactions';
-import type { RecurringRow, SpacePeriodType, SpaceRow } from '@/db/types';
+import type { RecurringRow, SpacePeriodType } from '@/db/types';
 import { nextPayday } from '@/domain/cashflow';
+import { cashflowGraphs } from '@/domain/graphs';
+import type { CashflowGraph } from '@/domain/graphs';
 import type { Period } from '@/domain/periods';
 import {
   balanceProjection,
@@ -33,8 +35,7 @@ import { accountsText } from './AccountTicks';
 import { fmtDay, truncateLabel } from './format';
 import { GraphEditorSheet } from './GraphEditorSheet';
 import { useCanEdit } from '@/app/useCanEdit';
-import { useCashflowGraphOps } from './useTrendGraphs';
-import type { CashflowGraph } from './useTrendGraphs';
+import { useCashflowGraphOps, useGraphRows } from './useTrendGraphs';
 
 type Mode = 'balance' | 'range';
 /** the window: the last four periods, the current one included */
@@ -220,11 +221,13 @@ function CashflowCard({
   );
 }
 
-export function CashflowTab({ space, ...shared }: Readonly<CardShared & { space: SpaceRow | undefined }>) {
+export function CashflowTab(shared: Readonly<CardShared>) {
   const { t } = useLang();
   const [editor, setEditor] = useState<{ open: boolean; graph: CashflowGraph | null }>({ open: false, graph: null });
   const canEdit = useCanEdit(); // #505: the graphs are the space's
   const ops = useCashflowGraphOps();
+  const graphRows = useGraphRows();
+  const graphs = useMemo(() => cashflowGraphs(graphRows), [graphRows]);
   return (
     <>
       <CashflowCard
@@ -241,7 +244,7 @@ export function CashflowTab({ space, ...shared }: Readonly<CardShared & { space:
           </div>
         }
       />
-      {(space?.cashflowGraphs ?? []).map((graph) => (
+      {graphs.map((graph) => (
         <CashflowCard
           key={graph.id}
           graphId={graph.id}
@@ -285,9 +288,9 @@ export function CashflowTab({ space, ...shared }: Readonly<CardShared & { space:
         open={editor.open}
         onOpenChange={(open) => setEditor((prev) => ({ ...prev, open }))}
         initial={editor.graph}
-        onSave={(draft) => {
+        onSave={(edit) => {
           setEditor({ open: false, graph: null });
-          void ops.save({ id: draft.id, name: draft.name, accountIds: draft.accountIds ?? [] });
+          void ops.save(edit);
         }}
         onDelete={(id) => {
           setEditor({ open: false, graph: null });

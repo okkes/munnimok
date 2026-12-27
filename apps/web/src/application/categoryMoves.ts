@@ -15,6 +15,8 @@ import {
 } from '@/domain/categoryMoves';
 import type { CatMoves } from '@/domain/categoryMoves';
 import { importOpId } from '@/domain/feedIds';
+import { CATS_SET } from '@/domain/graphs';
+import { moveGraphTicks } from './graphs';
 import { myReceiptFeeds } from './storeFeed';
 
 /** the spaces this identity may write, and the feeds its own receipts live in (#648; a feed has no space row) */
@@ -110,12 +112,8 @@ async function moveSpaceRow(store: StorageBackend, repo: Repo, spaceId: string, 
   const space = await store.get('space', spaceId);
   if (space?.deleted !== 0) return 0;
   const hiddenMains = movedIds(space.hiddenMains, moves);
-  const graphs = space.trendGraphs ?? [];
-  const trendGraphs = graphs.some((graph) => movedIds(graph.catIds, moves))
-    ? graphs.map((graph) => ({ ...graph, catIds: movedIds(graph.catIds, moves) ?? graph.catIds }))
-    : null;
-  if (!hiddenMains && !trendGraphs) return 0;
-  await repo.upsert('space', spaceId, spaceId, { ...(hiddenMains ? { hiddenMains } : {}), ...(trendGraphs ? { trendGraphs } : {}) });
+  if (!hiddenMains) return 0;
+  await repo.upsert('space', spaceId, spaceId, { hiddenMains });
   return 1;
 }
 
@@ -128,7 +126,8 @@ export async function moveCategoriesInSpace(store: StorageBackend, repo: Repo, s
     (await moveBudgets(store, repo, spaceId, moves)) +
     (await moveSubjects(store, repo, spaceId, moves)) +
     (await moveReceipts(store, repo, spaceId, moves)) +
-    (await moveSpaceRow(store, repo, spaceId, moves))
+    (await moveSpaceRow(store, repo, spaceId, moves)) +
+    (await moveGraphTicks(store, repo, spaceId, CATS_SET, moves))
   );
 }
 

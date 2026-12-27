@@ -4,6 +4,8 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pinMidMonth } from '@/test/pinDay';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { graphsOf, putGraphs } from '@/test/graphs';
+import type { SpaceGraphs } from '@/test/graphs';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
 import type { SpaceRow } from '@/db/types';
 import { DexieBackend } from '@/db/backend';
@@ -24,10 +26,10 @@ vi.mock('@/ui/SlideSwitch', async (importOriginal) => {
   };
 });
 
-async function readSpace() {
+async function readGraphs() {
   const db = new MunniDB('munni_demo');
   try {
-    return await db.spaces.get(DEMO_SPACE_ID);
+    return await graphsOf(new DexieBackend(db), DEMO_SPACE_ID);
   } finally {
     db.close();
   }
@@ -116,8 +118,8 @@ describe('TrendsScreen (demo identity)', () => {
     expect(recallGraphView(DEMO_SPACE_ID, 'all')).toBe('compare');
 
     fireEvent.click(screen.getByTestId('trends-graph-view-breakdown-all'));
-    const breakdown = await screen.findByTestId('trends-breakdown-all');
-    const first = within(breakdown).getAllByRole('button')[0];
+    // the view draws its empty line until the rows are read, and the rows are another element
+    const [first] = await waitFor(() => within(screen.getByTestId('trends-breakdown-all')).getAllByRole('button'));
     expect(first.textContent).toMatch(/€[1-9]/);
     expect(first.textContent).toMatch(/%/);
     fireEvent.click(first);
@@ -172,7 +174,7 @@ describe('TrendsScreen (demo identity)', () => {
     await screen.findByTestId('screen-tx-detail');
   }, 15_000);
 
-  it('a custom graph is created, edited and deleted — and lives on the space row', async () => {
+  it('a custom graph is created, edited and deleted — and lives as a row of the space', async () => {
     renderApp('/trends');
     await screen.findByTestId('trends-cat-chart');
     fireEvent.click(screen.getByTestId('trends-graph-new'));
@@ -189,7 +191,7 @@ describe('TrendsScreen (demo identity)', () => {
     const card = title.closest('section')!;
     const id = card.dataset.testid!.replace('trends-graph-', '');
     await waitFor(() => expect(within(card).getByTestId(`trends-graph-txs-${id}`).textContent).toMatch(/Transactions · [1-9]/));
-    await waitFor(async () => expect((await readSpace())?.trendGraphs).toEqual([{ id, name: 'Food', catIds: ['consumption'] }]));
+    await waitFor(async () => expect((await readGraphs()).spending).toEqual([{ id, name: 'Food', catIds: ['consumption'] }]));
 
     fireEvent.click(screen.getByTestId(`trends-graph-edit-${id}`));
     const name = await screen.findByTestId('trends-graph-name');
@@ -199,7 +201,7 @@ describe('TrendsScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('trends-graph-save'));
     await screen.findByText('Food out', {}, { timeout: 5000 });
     await waitFor(async () => {
-      const graph = (await readSpace())?.trendGraphs?.[0];
+      const graph = (await readGraphs()).spending.at(0);
       expect(graph?.name).toBe('Food out');
       expect(graph?.catIds).not.toContain('consumption');
       expect(graph?.catIds).not.toContain('restaurants');
@@ -210,18 +212,18 @@ describe('TrendsScreen (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('trends-graph-delete'));
     fireEvent.click(await screen.findByTestId('trends-graph-delete-confirm'));
     await waitFor(() => expect(screen.queryByTestId(`trends-graph-${id}`)).toBeNull(), { timeout: 5000 });
-    await waitFor(async () => expect((await readSpace())?.trendGraphs).toEqual([]));
+    await waitFor(async () => expect((await readGraphs()).spending).toEqual([]));
   }, 20_000);
 
-  it('#531: a graph reads only the accounts ticked for it — the card names them, the door counts their rows, the space row keeps the list', async () => {
+  it('#531: a graph reads only the accounts ticked for it — the card names them, the door counts their rows, the graph keeps the ticks', async () => {
     renderApp('/trends');
     await screen.findByTestId('trends-cat-chart');
     fireEvent.click(screen.getByTestId('trends-graph-new'));
     await screen.findByTestId('trends-graph-save');
     fireEvent.change(screen.getByTestId('trends-graph-name'), { target: { value: 'Savings spend' } });
     fireEvent.click(screen.getByTestId('trends-graph-cat-consumption'));
+    expect((await screen.findByTestId('trends-graph-accounts-demo_main')).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('trends-graph-accounts-all').getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByTestId('trends-graph-accounts-demo_main').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(screen.getByTestId('trends-graph-accounts-all'));
     expect(screen.getByTestId('trends-graph-save').hasAttribute('disabled')).toBe(true);
     fireEvent.click(screen.getByTestId('trends-graph-accounts-demo_save'));
@@ -232,7 +234,7 @@ describe('TrendsScreen (demo identity)', () => {
     expect(within(card).getByTestId(`trends-graph-accounts-${id}`).textContent).toBe('Demo Savings · ING');
     // the demo's groceries are paid from checking: nothing on savings
     await waitFor(() => expect(within(card).getByTestId(`trends-graph-txs-${id}`).textContent).toMatch(/Transactions · 0/));
-    await waitFor(async () => expect((await readSpace())?.trendGraphs).toEqual([{ id, name: 'Savings spend', catIds: ['consumption'], accountIds: ['demo_save'] }]));
+    await waitFor(async () => expect((await readGraphs()).spending).toEqual([{ id, name: 'Savings spend', catIds: ['consumption'], accountIds: ['demo_save'] }]));
   }, 20_000);
 
   it('#531: the built-in card’s pencil picks the accounts it reads — name and categories locked; the card names them, every view and the door follow, and All accounts clears the choice', async () => {
@@ -285,8 +287,8 @@ describe('TrendsScreen (demo identity)', () => {
     expect(screen.getByTestId('trends-cat-current').textContent).toContain('€12.34');
     // no finished period paid anything from the wallet
     expect(screen.getByText('Average €0.00')).toBeTruthy();
-    await waitFor(async () => expect((await readSpace())?.allExpensesAccountIds).toEqual([wallet]));
-    expect((await readSpace())?.trendGraphs ?? []).toEqual([]);
+    await waitFor(async () => expect((await readGraphs()).allExpenses).toEqual([wallet]));
+    expect((await readGraphs()).spending).toEqual([]);
 
     fireEvent.click(screen.getByTestId('trends-graph-view-compare-all'));
     expect((await screen.findByTestId('trends-compare-callout-all')).textContent).toMatch(/^€12\.34 more than last period/);
@@ -311,7 +313,7 @@ describe('TrendsScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('trends-graph-save'));
     await waitFor(() => expect(screen.queryByTestId('trends-cat-accounts')).toBeNull(), { timeout: 5000 });
     await waitFor(() => expect(doorText()).toMatch(/Transactions · ([2-9]|\d{2,})$/));
-    await waitFor(async () => expect((await readSpace())?.allExpensesAccountIds).toBeNull());
+    await waitFor(async () => expect((await readGraphs()).allExpenses).toBeNull());
 
     // both edits sit in the space's history under the card's name
     const history = new MunniDB('munni_demo');
@@ -329,9 +331,7 @@ describe('TrendsScreen (demo identity)', () => {
     await screen.findByTestId('trends-cat-chart');
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const db = new MunniDB('munni_demo');
-    await new Repo(new DexieBackend(db), new HlcClock('seed-gone'), { trackOutbox: false }).upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, {
-      allExpensesAccountIds: ['acc_closed'],
-    });
+    await putGraphs(new Repo(new DexieBackend(db), new HlcClock('seed-gone'), { trackOutbox: false }), DEMO_SPACE_ID, { allExpenses: ['acc_closed'] });
     db.close();
     first.unmount();
 
@@ -383,7 +383,7 @@ describe('TrendsScreen (demo identity)', () => {
     expect(screen.getByTestId(`trends-graph-skipgoals-${lean}`).textContent).toBe('Without goal purchases');
     expect(screen.queryByTestId(`trends-graph-skipgoals-${whole}`)).toBeNull();
     await waitFor(async () =>
-      expect((await readSpace())?.trendGraphs).toEqual([
+      expect((await readGraphs()).spending).toEqual([
         { id: lean, name: 'Day to day', catIds: ['consumption'], skipGoalSpending: true },
         { id: whole, name: 'Everything', catIds: ['consumption'] },
       ]),
@@ -401,10 +401,10 @@ describe('TrendsScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('trends-graph-save'));
     await waitFor(() => expect(rowsCounted(lean)).toBe(rowsCounted(whole)), { timeout: 5000 });
     expect(screen.queryByTestId(`trends-graph-skipgoals-${lean}`)).toBeNull();
-    await waitFor(async () => expect((await readSpace())?.trendGraphs?.[0]).toEqual({ id: lean, name: 'Day to day', catIds: ['consumption'] }));
+    await waitFor(async () => expect((await readGraphs()).spending.at(0)).toEqual({ id: lean, name: 'Day to day', catIds: ['consumption'] }));
   }, 30_000);
 
-  it('#531: the Cash flow tab composes its own balance lines — the money in hand ticked to start with, any accounts picked — edited and deleted on the space row', async () => {
+  it('#531: the Cash flow tab composes its own balance lines — the money in hand ticked to start with, any accounts picked — and deleted', async () => {
     renderApp('/trends');
     await screen.findByTestId('trends-cat-chart');
     fireEvent.click(screen.getByTestId('trends-view-cashflow'));
@@ -426,14 +426,14 @@ describe('TrendsScreen (demo identity)', () => {
     const id = card.dataset.testid!.replace('trends-flow-graph-', '');
     await waitFor(() => expect(within(card).getByTestId(`trends-flow-scrub-${id}`).textContent).toMatch(/Now €8,150\.00/));
     expect(within(card).getByTestId(`trends-flow-accounts-${id}`).textContent).toBe('Demo Savings · ING');
-    await waitFor(async () => expect((await readSpace())?.cashflowGraphs).toEqual([{ id, name: 'Rainy day', accountIds: ['demo_save'] }]));
+    await waitFor(async () => expect((await readGraphs()).cashflow).toEqual([{ id, name: 'Rainy day', accountIds: ['demo_save'] }]));
     expect(screen.getByTestId('trends-flow-card').textContent).toContain('Money in hand');
 
     fireEvent.click(screen.getByTestId(`trends-flow-edit-${id}`));
     fireEvent.click(await screen.findByTestId('trends-graph-delete'));
     fireEvent.click(await screen.findByTestId('trends-graph-delete-confirm'));
     await waitFor(() => expect(screen.queryByTestId(`trends-flow-graph-${id}`)).toBeNull(), { timeout: 5000 });
-    await waitFor(async () => expect((await readSpace())?.cashflowGraphs).toEqual([]));
+    await waitFor(async () => expect((await readGraphs()).cashflow).toEqual([]));
   }, 20_000);
 
   it('#510: vs last period reads any day — the tip names both periods, the callout and the list follow, Escape goes back to today', async () => {
@@ -517,7 +517,7 @@ describe('TrendsScreen (demo identity)', () => {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-usd'), { trackOutbox: false });
     await repo.upsert('account', DEMO_SPACE_ID, 'acc_usd', { name: 'Dollar savings', type: 'savings', source: 'manual', currency: 'USD', balanceCents: 100_000 });
-    await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { cashflowGraphs: [{ id: 'g_usd', name: 'Dollars', accountIds: ['acc_usd'] }] });
+    await putGraphs(repo, DEMO_SPACE_ID, { cashflow: [{ id: 'g_usd', name: 'Dollars', accountIds: ['acc_usd'] }] });
     // the rate Home's sums convert with: a profile without a server pins its own pair
     const profile = ((await db.meta.get('profile'))?.value ?? {}) as Record<string, unknown>;
     await db.meta.put({ key: 'profile', value: { ...profile, displayCurrency: 'EUR' } });
@@ -602,14 +602,14 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
     const id = title.closest('section')!.dataset.testid!.replace('trends-rec-graph-', '');
     expect(screen.getByTestId(`trends-rec-scope-${id}`).textContent).toBe('Subscriptions');
     expect(await januaryOf(id)).toContain('€75.00');
-    await waitFor(async () => expect((await readSpace())?.recurringGraphs).toEqual([{ id, name: 'My subs', kinds: ['subscription'] }]));
+    await waitFor(async () => expect((await readGraphs()).recurring).toEqual([{ id, name: 'My subs', kinds: ['subscription'] }]));
 
     // without luxury the meal box goes; back to both kinds, with only the costs that have no category, rent is left
     fireEvent.click(screen.getByTestId(`trends-rec-edit-${id}`));
     fireEvent.click(await screen.findByTestId('trends-rec-luxury-without'));
     fireEvent.click(screen.getByTestId('trends-rec-save'));
     await waitFor(() => expect(screen.getByTestId(`trends-rec-scope-${id}`).textContent).toBe('Subscriptions · No luxury'));
-    await waitFor(async () => expect((await readSpace())?.recurringGraphs?.[0]).toEqual({ id, name: 'My subs', kinds: ['subscription'], luxury: 'without' }));
+    await waitFor(async () => expect((await readGraphs()).recurring.at(0)).toEqual({ id, name: 'My subs', kinds: ['subscription'], luxury: 'without' }));
 
     fireEvent.click(screen.getByTestId(`trends-rec-edit-${id}`));
     fireEvent.click(await screen.findByTestId('trends-rec-kind-fixed'));
@@ -617,7 +617,7 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
     expect(screen.getByTestId('trends-rec-cat-all').getAttribute('aria-pressed')).toBe('false');
     fireEvent.click(screen.getByTestId('trends-rec-save'));
     await waitFor(() => expect(screen.getByTestId(`trends-rec-scope-${id}`).textContent).toBe('No luxury · No category'));
-    await waitFor(async () => expect((await readSpace())?.recurringGraphs?.[0]).toEqual({ id, name: 'My subs', luxury: 'without', catIds: [''] }));
+    await waitFor(async () => expect((await readGraphs()).recurring.at(0)).toEqual({ id, name: 'My subs', luxury: 'without', catIds: [''] }));
 
     // only luxury among the costs without a category: nothing fits, and the card says so
     fireEvent.click(screen.getByTestId(`trends-rec-edit-${id}`));
@@ -629,7 +629,7 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
     fireEvent.click(await screen.findByTestId('trends-rec-delete'));
     fireEvent.click(await screen.findByTestId('trends-rec-delete-confirm'));
     await waitFor(() => expect(screen.queryByTestId(`trends-rec-graph-${id}`)).toBeNull(), { timeout: 5000 });
-    await waitFor(async () => expect((await readSpace())?.recurringGraphs).toEqual([]));
+    await waitFor(async () => expect((await readGraphs()).recurring).toEqual([]));
   }, 30_000);
 
   it('a graph needs a name, a kind and a category; ticking every category again is “every category”', async () => {
@@ -653,7 +653,7 @@ describe('Trends → Recurring (#690: the recurring chart over the costs a graph
     const id = title.closest('section')!.dataset.testid!.replace('trends-rec-graph-', '');
     // a graph that reads everything says nothing under its name
     expect(screen.queryByTestId(`trends-rec-scope-${id}`)).toBeNull();
-    await waitFor(async () => expect((await readSpace())?.recurringGraphs).toEqual([{ id, name: 'Everything' }]));
+    await waitFor(async () => expect((await readGraphs()).recurring).toEqual([{ id, name: 'Everything' }]));
   }, 20_000);
 });
 
@@ -703,7 +703,8 @@ describe('Trends in a space this member only reads (#505)', () => {
     await db.meta.put({ key: 'activeSpaceId', value: SPACE });
     await db.meta.put({ key: 'spaceRoles', value: { [SPACE]: 'reader' } });
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-reader'), { trackOutbox: false });
-    await repo.upsert('space', SPACE, SPACE, { name: 'Household', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1, allExpensesAccountIds: ['acc-joint'] });
+    await repo.upsert('space', SPACE, SPACE, { name: 'Household', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await putGraphs(repo, SPACE, { allExpenses: ['acc-joint'] });
     await repo.upsert('account', SPACE, 'acc-joint', { name: 'Joint account', type: 'checking', source: 'manual', balanceCents: 0, currency: 'EUR' });
     db.close();
 
@@ -845,7 +846,7 @@ describe('the settings of a graph while another device changes the same graph', 
       for (const id of ['main', 'save', 'third']) await repo.upsert('account', OFFLINE_TEST_SPACE, id, { ...account, name: id });
       const cost = { kind: 'subscription', luxury: 1, amountCents: 1_000, every: 'month', everyN: 1, dueDay: 5, active: 1 } as const;
       for (const catId of ['subs', 'sport']) await repo.upsert('recurring', OFFLINE_TEST_SPACE, `cost-${catId}`, { ...cost, name: catId, catId });
-      await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, { trendGraphs: [FOOD], cashflowGraphs: [LINE], recurringGraphs: [SUBS], allExpensesAccountIds: ['main', 'save'] });
+      await putGraphs(repo, OFFLINE_TEST_SPACE, { spending: [FOOD], cashflow: [LINE], recurring: [SUBS], allExpenses: ['main', 'save'] });
     });
     const dbName = identityDbName(`offline_${(identity as { profileId: string }).profileId}`);
     renderApp('/trends', { identity });
@@ -855,7 +856,9 @@ describe('the settings of a graph while another device changes the same graph', 
     const space = async () => (await db.spaces.get(OFFLINE_TEST_SPACE))!;
     const elsewhere = (changes: Partial<SpaceRow>) =>
       fromAnotherDevice(dbName, async (repo) => void (await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, changes)));
-    return { db, space, elsewhere };
+    const graphs = () => graphsOf(new DexieBackend(db), OFFLINE_TEST_SPACE);
+    const changedElsewhere = (wanted: Partial<SpaceGraphs>) => fromAnotherDevice(dbName, (repo) => putGraphs(repo, OFFLINE_TEST_SPACE, wanted));
+    return { db, space, elsewhere, graphs, changedElsewhere };
   };
 
   beforeEach(() => {
@@ -863,107 +866,136 @@ describe('the settings of a graph while another device changes the same graph', 
     sessionStorage.clear();
   });
 
+  it('graphs an older build kept on the space row are there from the first screen on', async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('account', OFFLINE_TEST_SPACE, 'main', { name: 'main', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 1_000 });
+      const lists = { trendGraphs: [FOOD], cashflowGraphs: [LINE], allExpensesAccountIds: ['main'] };
+      await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, lists as Partial<SpaceRow>);
+    });
+    renderApp('/trends', { identity });
+    expect((await screen.findByTestId('trends-graph-accounts-g1', {}, { timeout: 5000 })).textContent).toBe('main');
+    await waitFor(() => expect(screen.getByTestId('trends-cat-accounts').textContent).toBe('main'));
+    press('view-cashflow');
+    await screen.findByTestId('trends-flow-accounts-f1');
+  }, 20_000);
+
   it('a category ticked here and one ticked elsewhere are both in the graph, and its other settings stand', async () => {
-    const { db, space, elsewhere } = await openSettings('spending', 'graph-edit-g1');
+    const { db, graphs, changedElsewhere } = await openSettings('spending', 'graph-edit-g1');
     await screen.findByTestId('trends-graph-cat-consumption');
     press('graph-cat-consumption');
     press('graph-accounts-third');
-    await elsewhere({ trendGraphs: [{ id: 'g1', name: 'Out', catIds: ['transport', 'health'], accountIds: ['main'] }] });
+    await changedElsewhere({ spending: [{ id: 'g1', name: 'Out', catIds: ['transport', 'health'], accountIds: ['main'] }] });
     await waitFor(() => expect(value('graph-name')).toBe('Out'));
     expect((screen.getByTestId('trends-graph-skip-goals') as HTMLInputElement).checked).toBe(false);
     expect(['main', 'save', 'third'].map((id) => lit(`graph-accounts-${id}`))).toEqual(['true', 'false', 'true']);
     press('graph-save');
     await waitFor(async () =>
-      expect((await space()).trendGraphs).toEqual([{ id: 'g1', name: 'Out', catIds: ['transport', 'health', 'consumption'], accountIds: ['main', 'third'] }]),
+      expect((await graphs()).spending).toEqual([{ id: 'g1', name: 'Out', catIds: ['consumption', 'health', 'transport'], accountIds: ['main', 'third'] }]),
     );
     db.close();
   }, 20_000);
 
   it('a main ticked here takes in the category of it that was ticked elsewhere', async () => {
-    const { db, space, elsewhere } = await openSettings('spending', 'graph-edit-g1');
+    const { db, graphs, changedElsewhere } = await openSettings('spending', 'graph-edit-g1');
     await screen.findByTestId('trends-graph-cat-consumption');
     press('graph-cat-consumption');
-    await elsewhere({ trendGraphs: [{ ...FOOD, name: 'Out', catIds: ['transport', 'coffee'] }] });
+    await changedElsewhere({ spending: [{ ...FOOD, name: 'Out', catIds: ['transport', 'coffee'] }] });
     await waitFor(() => expect(value('graph-name')).toBe('Out'));
     press('graph-save');
-    await waitFor(async () => expect((await space()).trendGraphs).toEqual([{ ...FOOD, name: 'Out', catIds: ['transport', 'consumption'] }]));
+    await waitFor(async () => expect((await graphs()).spending).toEqual([{ ...FOOD, name: 'Out', catIds: ['consumption', 'transport'] }]));
+    db.close();
+  }, 20_000);
+
+  it('a main ticked on one device and a sub of it on another: clearing the main clears both', async () => {
+    const { db, graphs, changedElsewhere } = await openSettings('spending', 'graph-edit-g1');
+    await screen.findByTestId('trends-graph-cat-consumption');
+    await changedElsewhere({ spending: [{ ...FOOD, name: 'Out', catIds: ['coffee', 'consumption', 'transport'] }] });
+    await waitFor(() => expect(value('graph-name')).toBe('Out'));
+    press('graph-cat-consumption');
+    press('graph-save');
+    await waitFor(async () => expect((await graphs()).spending).toEqual([{ ...FOOD, name: 'Out' }]));
     db.close();
   }, 20_000);
 
   it('a name typed and a tick cleared while the space is read late are kept, and only they are written', async () => {
-    const { db, space } = await openSettings('spending', 'graph-edit-g1');
+    const { db, graphs } = await openSettings('spending', 'graph-edit-g1');
     await screen.findByTestId('trends-graph-cat-consumption');
-    const release = holdReads('space');
+    const release = holdReads('graph');
     // put straight into the store: a Repo's own write reads the row first, and that read is held too
-    const later = { ...FOOD, name: 'Out', catIds: ['transport', 'health'] };
-    await act(async () => void (await db.spaces.update(OFFLINE_TEST_SPACE, { trendGraphs: [later] })));
+    const later = { ...FOOD, name: 'Out', catIds: ['health', 'transport'] };
+    await act(async () => void (await db.graphs.update('g1', { name: 'Out', 'cats/health': 1 })));
     type('graph-name', 'Mine');
     press('graph-accounts-save');
     // saved before the space is read: the save waits for the graph as it is stored
     press('graph-save');
     await release();
-    await waitFor(async () => expect((await space()).trendGraphs).toEqual([{ ...later, name: 'Mine', accountIds: ['main'] }]));
+    await waitFor(async () => expect((await graphs()).spending).toEqual([{ ...later, name: 'Mine', accountIds: ['main'] }]));
     db.close();
   }, 20_000);
 
   it('goal purchases counted again here stay counted, whatever else changed elsewhere', async () => {
-    const { db, space, elsewhere } = await openSettings('spending', 'graph-edit-g1');
+    const { db, graphs, changedElsewhere } = await openSettings('spending', 'graph-edit-g1');
     await screen.findByTestId('trends-graph-skip-goals');
     press('graph-skip-goals');
-    await elsewhere({ trendGraphs: [{ ...FOOD, name: 'Out' }] });
+    await changedElsewhere({ spending: [{ ...FOOD, name: 'Out' }] });
     await waitFor(() => expect(value('graph-name')).toBe('Out'));
     press('graph-save');
-    await waitFor(async () => expect((await space()).trendGraphs).toEqual([{ id: 'g1', name: 'Out', catIds: ['transport'], accountIds: ['main', 'save'] }]));
+    await waitFor(async () => expect((await graphs()).spending).toEqual([{ id: 'g1', name: 'Out', catIds: ['transport'], accountIds: ['main', 'save'] }]));
     db.close();
   }, 20_000);
 
   it('every account chosen here stays every account, also when another device clears one and adds one meanwhile', async () => {
-    const { db, space, elsewhere } = await openSettings('spending', 'graph-edit-all');
+    const { db, graphs, changedElsewhere } = await openSettings('spending', 'graph-edit-all');
     await screen.findByTestId('trends-graph-accounts-all');
     press('graph-accounts-all');
-    await elsewhere({ allExpensesAccountIds: ['main'] });
+    await changedElsewhere({ allExpenses: ['main'] });
     await fromAnotherDevice(db.name, async (repo) => {
       await repo.upsert('account', OFFLINE_TEST_SPACE, 'later', { name: 'Later', type: 'checking', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     });
     await screen.findByTestId('trends-graph-accounts-later');
     expect(lit('graph-accounts-all')).toBe('true');
     press('graph-save');
-    await waitFor(async () => expect((await space()).allExpensesAccountIds).toBeNull());
+    await waitFor(async () => expect((await graphs()).allExpenses).toBeNull());
     db.close();
   }, 20_000);
 
   it('a balance line takes the account ticked here beside the one cleared elsewhere', async () => {
-    const { db, space, elsewhere } = await openSettings('cashflow', 'flow-edit-f1');
+    const { db, graphs, changedElsewhere } = await openSettings('cashflow', 'flow-edit-f1');
     await screen.findByTestId('trends-graph-accounts-third');
     press('graph-accounts-third');
-    await elsewhere({ cashflowGraphs: [{ ...LINE, name: 'Pocket', accountIds: ['main'] }] });
+    await changedElsewhere({ cashflow: [{ ...LINE, name: 'Pocket', accountIds: ['main'] }] });
     await waitFor(() => expect(value('graph-name')).toBe('Pocket'));
     press('graph-save');
-    await waitFor(async () => expect((await space()).cashflowGraphs).toEqual([{ id: 'f1', name: 'Pocket', accountIds: ['main', 'third'] }]));
+    await waitFor(async () => expect((await graphs()).cashflow).toEqual([{ id: 'f1', name: 'Pocket', accountIds: ['main', 'third'] }]));
+    // of the graph only the tick set here was written here
+    const stamps = Object.entries((await db.graphs.get('f1'))!.fieldVersions);
+    expect(stamps.filter(([field]) => ['name', 'accounts/save'].includes(field)).every(([, stamp]) => stamp.endsWith('-other-device'))).toBe(true);
+    const newest = stamps.reduce((max, entry) => (entry[1] > max[1] ? entry : max));
+    expect(newest[0]).toBe('accounts/third');
     db.close();
   }, 20_000);
 
   it('a graph over recurring costs keeps the name typed here and the kinds, luxury and categories set elsewhere', async () => {
-    const { db, space, elsewhere } = await openSettings('recurring', 'rec-edit-r1');
+    const { db, graphs, changedElsewhere } = await openSettings('recurring', 'rec-edit-r1');
     await screen.findByTestId('trends-rec-name');
     type('rec-name', 'Mine');
-    await elsewhere({ recurringGraphs: [{ id: 'r1', name: 'Theirs', luxury: 'without', catIds: ['subs', 'health'] }] });
+    await changedElsewhere({ recurring: [{ id: 'r1', name: 'Theirs', luxury: 'without', catIds: ['subs', 'health'] }] });
     await waitFor(() => expect(lit('rec-kind-fixed')).toBe('true'));
     expect(value('rec-name')).toBe('Mine');
     press('rec-save');
-    await waitFor(async () => expect((await space()).recurringGraphs).toEqual([{ id: 'r1', name: 'Mine', luxury: 'without', catIds: ['subs', 'health'] }]));
+    await waitFor(async () => expect((await graphs()).recurring).toEqual([{ id: 'r1', name: 'Mine', luxury: 'without', catIds: ['health', 'subs'] }]));
     db.close();
   }, 20_000);
 
   it('a kind and a category ticked here go into a recurring graph beside what changed elsewhere, and luxury cleared stays cleared', async () => {
-    const { db, space, elsewhere } = await openSettings('recurring', 'rec-edit-r1');
+    const { db, graphs, changedElsewhere } = await openSettings('recurring', 'rec-edit-r1');
     await screen.findByTestId('trends-rec-name');
     press('rec-kind-fixed');
     press('rec-luxury-all');
-    await elsewhere({ recurringGraphs: [{ ...SUBS, name: 'Theirs', luxury: 'without', catIds: ['health'] }] });
+    await changedElsewhere({ recurring: [{ ...SUBS, name: 'Theirs', luxury: 'without', catIds: ['health'] }] });
     await waitFor(() => expect(value('rec-name')).toBe('Theirs'));
     press('rec-save');
-    await waitFor(async () => expect((await space()).recurringGraphs).toEqual([{ id: 'r1', name: 'Theirs', catIds: ['health'] }]));
+    await waitFor(async () => expect((await graphs()).recurring).toEqual([{ id: 'r1', name: 'Theirs', catIds: ['health'] }]));
     db.close();
   }, 20_000);
 

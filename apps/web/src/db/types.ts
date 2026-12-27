@@ -1,3 +1,4 @@
+import type { Tick, TickScope } from '@/domain/tickSet';
 import type { SyncEnvelope } from '@/sync/merge';
 
 /** every synced row carries the SyncEnvelope and belongs to exactly one space; money is integer cents, never floats */
@@ -53,18 +54,33 @@ export interface SpaceRow extends SyncEnvelope {
   spendAccountIds?: string[] | null;
   /** #541: the plan's set-asides safe to spend takes off as well; absent = none */
   spendSetAsides?: SpendSetAside[];
-  // custom trend graphs: a name + the (sub)categories charted (a main covers its subs); one LWW field on the space row;
-  // #531: `accountIds` narrows a graph to those accounts, absent = every account (later ones too)
-  trendGraphs?: { id: string; name: string; catIds: string[]; accountIds?: string[]; /** #455: what goals bought stays out */ skipGoalSpending?: boolean }[];
-  /** #531: the accounts the built-in "All expenses" card reads, beside the list (never a graph in it); absent or null =
-   *  every account (null, not undefined, clears it — JSON drops an undefined field on the way to the server) */
-  allExpensesAccountIds?: string[] | null;
-  /** #531: the Cash flow tab's graphs: a balance line over the named accounts; an LWW list like trendGraphs */
-  cashflowGraphs?: { id: string; name: string; accountIds: string[] }[];
-  /** #690: the Recurring tab's graphs: the year chart over the recurring costs a graph leaves in — an absent `kinds` reads
-   *  fixed costs and subscriptions alike, an absent `luxury` both, an absent `catIds` every main category (later ones too;
-   *  '' is a cost without one); an LWW list like trendGraphs */
-  recurringGraphs?: { id: string; name: string; kinds?: RecurringKind[]; luxury?: 'only' | 'without'; catIds?: string[] }[];
+  /** #531: the accounts the built-in "All expenses" card reads, a set synced member by member (domain/tickSet); absent
+   *  = every account */
+  allExpenses?: TickScope;
+  [account: `allExpenses/${string}`]: Tick | undefined;
+}
+
+/** One of the graphs a person made in Trends. Its sets sync member by member (domain/tickSet); a scope 'all' takes in
+ *  what comes later too. Read through domain/graphs, written through application/graphs */
+export interface GraphRow extends SyncEnvelope {
+  id: string;
+  spaceId: string;
+  /** spending: expenses per period (accounts, cats); #531 cashflow: a balance line (accounts); #690 recurring: the year
+   *  chart (kinds, cats: main categories, '' = a cost without one) */
+  chart: 'spending' | 'cashflow' | 'recurring';
+  name: string;
+  /** its place among the graphs of its tab */
+  place: number;
+  /** #455: what goals bought stays out */
+  skipGoalSpending?: 0 | 1;
+  /** absent or null = luxury and not */
+  luxury?: 'only' | 'without' | null;
+  accounts?: TickScope;
+  [account: `accounts/${string}`]: Tick | undefined;
+  cats?: TickScope;
+  [cat: `cats/${string}`]: Tick | undefined;
+  kinds?: TickScope;
+  [kind: `kinds/${string}`]: Tick | undefined;
 }
 
 export type AccountType = 'checking' | 'savings' | 'cash' | 'brokerage' | 'credit' | 'mortgage' | 'loan' | 'funding';
@@ -1110,7 +1126,8 @@ export type EntityName =
   | 'eventSpace'
   | 'eventTx'
   | 'eventFile'
-  | 'eventSplit';
+  | 'eventSplit'
+  | 'graph';
 
 // every entity this build knows: the sync engine skips ops of any other
 // (an older device may push retired ones, a server log replays them)
@@ -1144,6 +1161,7 @@ export const ENTITY_NAMES: readonly EntityName[] = [
   'eventTx',
   'eventFile',
   'eventSplit',
+  'graph',
 ];
 
 export interface EntityRowMap {
@@ -1175,5 +1193,6 @@ export interface EntityRowMap {
   eventSpace: EventSpaceRow;
   eventTx: EventTxRow;
   eventFile: EventFileRow;
+  graph: GraphRow;
   eventSplit: EventSplitRow;
 }

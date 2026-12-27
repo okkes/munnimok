@@ -3,13 +3,16 @@ import type { Repo } from '@/db/repo';
 import { isShownRow, partyTypeOf } from '@/db/joined';
 import type { AccountLinkRow, AccountRow, SpaceRow, TransactionRow } from '@/db/types';
 import { accountLinkId } from '@/domain/feedIds';
+import { ACCOUNTS_SET, ALL_EXPENSES_SET } from '@/domain/graphs';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import type { RowPair } from '@/domain/rowMatch';
+import { movedTicks } from '@/domain/tickSet';
 import { AttachRefused, attachAccount } from '@/features/accounts/feedGateway';
 import { cursorKey } from '@/sync/drain';
 import { moveServerAttachment, reconcileSpaceLinks } from './accountAttach';
 import { repointAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
+import { moveGraphTicks } from './graphs';
 import { deleteReplacedRows, replacePairs, takeApart } from './rowReplace';
 import type { OldDataRemoved } from './rowReplace';
 
@@ -421,26 +424,17 @@ async function moveMirrors(store: StorageBackend, repo: Repo, moves: readonly Mo
   }
 }
 
-const LIST_KEYS = ['balanceBandAccounts', 'goalPoolAccountIds', 'planPoolAccountIds', 'spendAccountIds', 'allExpensesAccountIds'] as const;
+const LIST_KEYS = ['balanceBandAccounts', 'goalPoolAccountIds', 'planPoolAccountIds', 'spendAccountIds'] as const;
 
 const swapped = (ids: readonly string[], from: string, to: string): string[] => [...new Set(ids.map((id) => (id === from ? to : id)))];
 
-function graphsNaming<G extends { accountIds?: string[] }>(graphs: readonly G[] | undefined, from: string, to: string): G[] | null {
-  if (!graphs?.some((graph) => graph.accountIds?.includes(from))) return null;
-  return graphs.map((graph) => (graph.accountIds?.includes(from) ? { ...graph, accountIds: swapped(graph.accountIds, from, to) } : graph));
-}
-
-/** the space's own picks of accounts (the balance band, the pools, safe to spend, the graphs) name the staying account */
+/** the space's own picks of accounts (the balance band, the pools, safe to spend, "All expenses") name the staying account */
 function settingsNaming(space: SpaceRow, from: string, to: string): Partial<SpaceRow> {
-  const fields: Record<string, unknown> = {};
+  const fields: Record<string, unknown> = movedTicks(space, ALL_EXPENSES_SET, new Map([[from, to]]));
   for (const key of LIST_KEYS) {
     const ids = space[key];
     if (ids?.includes(from)) fields[key] = swapped(ids, from, to);
   }
-  const trend = graphsNaming(space.trendGraphs, from, to);
-  if (trend) fields.trendGraphs = trend;
-  const cashflow = graphsNaming(space.cashflowGraphs, from, to);
-  if (cashflow) fields.cashflowGraphs = cashflow;
   return fields as Partial<SpaceRow>;
 }
 
@@ -449,6 +443,7 @@ async function repointSpace(store: StorageBackend, repo: Repo, space: SpaceRow, 
   await repointAccountReferences(store, repo, space.id, from, to);
   const settings = settingsNaming(space, from, to);
   if (Object.keys(settings).length > 0) await repo.upsert('space', space.id, space.id, settings);
+  await moveGraphTicks(store, repo, space.id, ACCOUNTS_SET, new Map([[from, to]]));
   for (const holding of await store.bySpace('holding', space.id)) {
     if (holding.deleted === 0 && holding.accountId === from) await repo.upsert('holding', space.id, holding.id, { accountId: to });
   }

@@ -23,6 +23,7 @@ import { SYNC_STATUS_KEYS } from './syncStatusKeys';
 // a person knows their data by what it is, not by the store's tables: related tables share one name
 const KIND_KEYS: Readonly<Record<string, TranslationKey>> = {
   space: 'sync.kind.space',
+  graph: 'sync.kind.space',
   account: 'sync.kind.account',
   accountLink: 'sync.kind.account',
   category: 'sync.kind.category',

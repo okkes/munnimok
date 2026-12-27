@@ -2,7 +2,9 @@ import { useState } from 'react';
 import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useData } from '@/app/data';
-import type { RecurringKind, SpaceRow } from '@/db/types';
+import type { GraphRow, RecurringKind } from '@/db/types';
+import { recurringGraphs } from '@/domain/graphs';
+import type { RecurringGraph } from '@/domain/graphs';
 import { useQuery } from '@/db/useQuery';
 import type { LuxuryScope } from '@/domain/recurring';
 import { Button } from '@/ui/Button';
@@ -14,7 +16,7 @@ import { useSingleFlight } from '@/lib/useSingleFlight';
 import { TickBox } from './GraphEditorSheet';
 import { usePick, withTicks } from './graphForm';
 import type { RecurringCatOption } from './RecurringTab';
-import type { RecurringGraph, RecurringGraphDraft } from './useTrendGraphs';
+import type { GraphEdit, RecurringGraphDraft } from './useTrendGraphs';
 
 const KINDS: readonly { kind: RecurringKind; labelKey: TranslationKey; icon: string }[] = [
   { kind: 'fixed', labelKey: 'recurring.fixed', icon: 'home-outline' },
@@ -32,8 +34,8 @@ const ROW = 'm-tap flex w-full items-center gap-3 border-b border-line-2 bg-tran
 
 const BOTH: readonly RecurringKind[] = KINDS.map(({ kind }) => kind);
 
-const graphIn = (space: SpaceRow | undefined, graph: RecurringGraph): RecurringGraph =>
-  space?.recurringGraphs?.find((stored) => stored.id === graph.id) ?? graph;
+const graphIn = (rows: readonly GraphRow[] | undefined, graph: RecurringGraph): RecurringGraph =>
+  recurringGraphs(rows ?? []).find((stored) => stored.id === graph.id) ?? graph;
 
 const draftOf = (graph: RecurringGraph): RecurringGraphDraft => ({
   id: graph.id,
@@ -59,16 +61,16 @@ export function RecurringGraphSheet({
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** the graph as it was opened, null = a new one; the sheet itself follows what the space row says of it */
+  /** the graph as it was opened, null = a new one; the sheet itself follows what is stored of it */
   initial: RecurringGraph | null;
   options: readonly RecurringCatOption[];
-  onSave: (draft: RecurringGraphDraft) => void;
+  onSave: (edit: GraphEdit<RecurringGraphDraft>) => void;
   onDelete: (id: string) => void;
 }>) {
   const { t } = useLang();
   const { store, spaceId } = useData();
-  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
-  const initial = opened && graphIn(space, opened);
+  const rows = useQuery(store, async () => store.bySpace('graph', spaceId), [spaceId]);
+  const initial = opened && graphIn(rows, opened);
   const form = useFormFill(open ? (opened?.id ?? 'new') : null);
   const [name, setName, nameTyped] = useFormField(form, initial?.name ?? '');
   const storedKinds: ReadonlySet<RecurringKind> = new Set(initial?.kinds ?? BOTH);
@@ -104,16 +106,18 @@ export function RecurringGraphSheet({
   const dirty = isChanged(shown);
   const canSave = complete(changed(shown));
 
+  const offered = { kinds: BOTH, cats: options.map((option) => option.id) };
+
   const save = () => once(async () => {
     if (!opened) {
-      onSave(changed(BLANK));
+      onSave({ draft: changed(BLANK), base: null, offered });
       return;
     }
-    // the space row holds a graph whole: the changes go onto the one stored now, not onto the one that was opened
-    const now = draftOf(graphIn(await store.get('space', spaceId), opened));
+    // the changes go onto the graph as it is stored now, not onto the one that was opened: only they are written
+    const now = draftOf(graphIn(await store.bySpace('graph', spaceId), opened));
     const draft = changed(now);
     if (!complete(draft)) return;
-    if (isChanged(now)) onSave(draft);
+    if (isChanged(now)) onSave({ draft, base: now, offered });
     else onOpenChange(false);
   });
 

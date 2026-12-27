@@ -119,6 +119,18 @@ sequenceDiagram
 - **Offline is the normal case**: ops queue in the outbox for days if
   needed; on reconnect the engine flushes and pulls. Order of arrival
   never matters — HLC per field makes every interleaving converge.
+- **A set a person ticks merges tick by tick** (#841): a list in one field
+  would let the later device's whole list win, so each member of such a
+  set is a field of its own (`accounts/<id>`: 1 ticked, 0 cleared, null
+  nobody's word) with its own stamp, on whatever row holds the set; the
+  field named after the set says `all` (what comes later included) or
+  `some`. A member that was in only because "all" (or its main category)
+  held it is written out right *behind* that field's stamp when it lets
+  go, so two devices that each take another one out leave both out. The
+  mechanism is `domain/tickSet.ts`; the graphs of Trends (`graph` rows,
+  read through `domain/graphs.ts`) and the accounts of "All expenses" (on
+  the space row) use it. A multi-select setting that is still one list
+  can take it with a fold like `GraphRowsFold` / `domain/graphFold.ts`.
 - **Pages by size, not only by count** (#630): a pull answers at most
   1,000 ops and about 2 MB of them, a push carries at most 300 ops and
   about 2 MB — a receipt's photo or invoice is one op (a `receiptFile`
