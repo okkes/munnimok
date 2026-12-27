@@ -2,13 +2,14 @@ import type { Span } from '@sentry/react';
 import { getProtocolIssue, refreshApiCapabilities } from '@/lib/api';
 import { measure } from '@/lib/perf';
 import { reportError } from '@/lib/report';
+import { isUnreachable } from '@/lib/unreachable';
 import { reportEviction } from '@/app/evicted';
 import type { StorageBackend } from '@/db/backend';
 import { ENTITY_NAMES } from '@/db/types';
 import type { EntityName, OutboxRow } from '@/db/types';
 import type { Repo } from '@/db/repo';
 import type { SyncBackend } from './backend';
-import { DAILY_PUSH_LIMITS, GenerationMovedError, SPACES_TOTAL, SPACE_DELETED, SPACE_UNBORN, SyncHttpError, isLostConnection } from './backend';
+import { DAILY_PUSH_LIMITS, GenerationMovedError, SPACES_TOTAL, SPACE_DELETED, SPACE_UNBORN, SyncHttpError } from './backend';
 import { cursorKey, drainPull, snapshotKey } from './drain';
 import { evictedKey, pushChunks } from './push';
 import { DELETED_FIELD, dropUnstamped, unstampWrites } from './merge';
@@ -510,7 +511,7 @@ export class SyncEngine {
       this.setStatus('idle');
       return;
     }
-    const offline = isLostConnection(err); // a fetch that failed, or one that ran into its time limit
+    const offline = isUnreachable(err);
     const authState = err instanceof SyncHttpError && HANDLED_ELSEWHERE.has(err.status);
     const transient = isTransient(err);
     // 426: the server refused this build as too old — the update screen says so, and there is nothing to report

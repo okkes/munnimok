@@ -1,6 +1,7 @@
 import { config } from '@/app/config';
 import { apiCapabilitiesKnown, apiFetch, getApiCapabilities } from '@/lib/api';
 import { isNativeApp } from '@/lib/platform';
+import { isUnreachable } from '@/lib/unreachable';
 import type { DeviceClass } from './manifestForm';
 import type {
   AgentView,
@@ -35,13 +36,30 @@ export class ConnectorError extends Error {
   }
 }
 
+const AWAY: ReadonlySet<number> = new Set([502, 503, 504]);
+/** a look at a run that got no answer, or a gateway's: it says nothing about the run, whose own failure comes in its view */
+export const relayAway = (err: unknown): boolean => isUnreachable(err) || (err instanceof ConnectorError && AWAY.has(err.status));
+
+/** what a screen says when the relay could not be reached at all */
+export const UNREACHABLE: ErrorEnvelope = {
+  code: 'provider_unavailable',
+  retriable: true,
+  userAction: 'retry',
+  messageKey: 'connect.error.provider_unavailable',
+};
+
+/** what the person is told about a request that failed; `otherwise` for a fault of ours */
+export const failureOf = (err: unknown, otherwise: ErrorEnvelope): ErrorEnvelope => {
+  if (err instanceof ConnectorError) return err.envelope;
+  return isUnreachable(err) ? UNREACHABLE : otherwise;
+};
+
 export const deviceClass = (): DeviceClass => (isNativeApp() ? 'native' : 'web');
 
 const BASE = '/connectors';
 
 /** a phone that slept mid-request must not hang the job follow for ever (prod 2026-10-06) */
 const POLL_TIMEOUT_MS = 20_000;
-const pollSignal = (): AbortSignal | undefined => (typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(POLL_TIMEOUT_MS) : undefined);
 
 /** a failed answer that is not the envelope (a validation problem, a bare 404) still speaks it */
 function envelopeOf(status: number, body: unknown, retryAfter: string | null): ErrorEnvelope {
@@ -69,13 +87,13 @@ async function refuseWithoutRelay(): Promise<void> {
   if (relayOff) throw new ConnectorError(404, envelopeOf(404, null, null));
 }
 
-async function call<T>(path: string, init: RequestInit = {}): Promise<{ status: number; body: T }> {
+async function call<T>(path: string, init: RequestInit = {}, limitMs?: number): Promise<{ status: number; body: T }> {
   await refuseWithoutRelay();
   const headers = new Headers(init.headers);
   headers.set('X-Device-Class', deviceClass());
   // a party that cannot be reached answers 503 by design — the choke
   // point must not file it as an unexpected server answer
-  const response = await apiFetch(`${BASE}${path}`, { ...init, headers }, { expectStatuses: [503], partyAuth: true });
+  const response = await apiFetch(`${BASE}${path}`, { ...init, headers }, { expectStatuses: [503], partyAuth: true, limitMs });
   const body = (await response.json().catch(() => null)) as T;
   if (!response.ok) throw new ConnectorError(response.status, envelopeOf(response.status, body, response.headers.get('Retry-After')));
   return { status: response.status, body };
@@ -227,7 +245,7 @@ export const connectorApi = {
   },
 
   async job(provider: string, jobId: string): Promise<JobView> {
-    return (await call<JobView>(`/${provider}/jobs/${jobId}`, { signal: pollSignal() })).body;
+    return (await call<JobView>(`/${provider}/jobs/${jobId}`, {}, POLL_TIMEOUT_MS)).body;
   },
 
   async answerJob(provider: string, jobId: string, challengeId: string, value: string): Promise<JobView> {

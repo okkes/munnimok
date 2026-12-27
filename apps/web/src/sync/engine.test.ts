@@ -234,6 +234,51 @@ describe('SyncEngine', () => {
     expect(a.engine.lastRoundOk()).toBe(true);
   });
 
+  it('a tab that slept through a request goes on: the limit fires at the wake, the change stays queued and the poll sends it', async () => {
+    let w = 2_100_000;
+    const a = device('devSlept', () => ++w, server);
+    dbs.push(a.db);
+    await a.repo.upsert('space', 's1', 's1', { name: 'Slept', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    vi.mocked(reportError).mockClear();
+    const page = { addEventListener: () => undefined, removeEventListener: () => undefined, visibilityState: 'visible' };
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('document', page);
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const push = server.push.bind(server);
+      let cutOff!: (err: unknown) => void;
+      const sent = new Promise<void>((arrived) => {
+        server.push = () => {
+          arrived();
+          return new Promise((_, reject) => (cutOff = reject));
+        };
+      });
+      a.engine.start();
+      await sent;
+
+      // the wake ends the request, not the loop
+      server.push = push;
+      const over = new Promise<void>((resolve) => {
+        const off = a.engine.onStatus((status) => {
+          if (status !== 'offline') return;
+          off();
+          resolve();
+        });
+      });
+      const settled = new Promise<void>((resolve) => a.engine.onStatus((status) => status === 'idle' && resolve()));
+      cutOff(new DOMException('signal timed out', 'TimeoutError'));
+      await over;
+      expect(await a.db.outbox.count()).toBeGreaterThan(0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settled;
+      expect(await a.db.outbox.count()).toBe(0);
+      expect(reportError).not.toHaveBeenCalled();
+    } finally {
+      a.engine.stop();
+      vi.useRealTimers();
+    }
+  });
+
   it('#752: a round whose version question got no answer does not sync — it waits like a round without a connection, and the next one goes out', async () => {
     let w = 2_500_000;
     const a = device('devNoAnswer', () => ++w, server);
