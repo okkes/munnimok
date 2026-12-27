@@ -71,6 +71,14 @@ public class ConnectorScheduleNoiseTests
     }
 
     [Fact]
+    public void A_database_out_of_reach_is_told_by_its_own_line_and_counts_as_no_silence_of_the_control_plane()
+    {
+        var (service, log) = Build();
+        for (var i = 0; i < ConnectorScheduleService.UnreachableCyclesBeforeError; i++) service.NoteCycleFailure(TestOutage.Refused);
+        Assert.Empty(log.Lines);
+    }
+
+    [Fact]
     public void Unreachable_cycles_warn_until_the_third_in_a_row_and_a_fault_reports_at_once()
     {
         var (service, log) = Build();

@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Munni.Api.Connectors;
 using Munni.Api.Data;
@@ -145,8 +146,37 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         }
     }
 
+    [Fact]
+    public async Task A_run_cut_short_by_a_database_out_of_reach_leaves_no_error_on_the_connection()
+    {
+        var (sessionId, bundle) = await LoginAsync("scheduler-away", "conn-away");
+        await PatchAsync(sessionId, s => { s.KeptBundle = bundle; s.LastScheduledSyncAt = DateTimeOffset.UtcNow.AddDays(-40); });
+        var feed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-away"), "scheduler-away");
+        var told = new LevelLines<DatabaseOutage>();
+        var lines = new LevelLines<ConnectorScheduleService>();
+        var service = new ConnectorScheduleService(
+            new FailingFeedScopes(factory.Services.GetRequiredService<IServiceScopeFactory>(), feed, TestOutage.Refused),
+            TimeProvider.System, new DatabaseOutage("munni-api", TimeProvider.System, told), lines);
+
+        try
+        {
+            await service.CycleAsync(CancellationToken.None);
+
+            var row = factory.Read(db => db.ConnectorSessions.Single(s => s.Id == sessionId));
+            Assert.Null(row.LastScheduleError);
+            Assert.Equal("active", row.State);
+            Assert.Contains("work=connector-schedule", Assert.Single(told.At(LogLevel.Warning)));
+            Assert.Empty(lines.At(LogLevel.Error));
+        }
+        finally
+        {
+            // the suite's other runs count what is due in the same database
+            await PatchAsync(sessionId, s => s.KeptBundle = null);
+        }
+    }
+
     /// The scheduler's own scopes, whose save of any change to one feed fails as a clash with another writer would.
-    private sealed class FailingFeedScopes(IServiceScopeFactory inner, string feedId) : IServiceScopeFactory
+    private sealed class FailingFeedScopes(IServiceScopeFactory inner, string feedId, Exception? fault = null) : IServiceScopeFactory
     {
         public IServiceScope CreateScope()
         {
@@ -156,7 +186,7 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
             {
                 if (db.ChangeTracker.Entries<SyncOpRow>().Any(e => e.State == EntityState.Added && e.Entity.SpaceId == feedId))
                 {
-                    throw new DbUpdateException("another writer took the feed's next sequence number");
+                    throw fault ?? new DbUpdateException("another writer took the feed's next sequence number");
                 }
             };
             return scope;
