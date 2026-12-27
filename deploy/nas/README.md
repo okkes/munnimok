@@ -109,10 +109,13 @@ pgAdmin's settings and the connector agents' browser profiles.
 
 **The restore drill.** Before a night counts, each dump is restored into
 a throwaway Postgres of the same image, without a network, and every
-table is counted there. A count must equal the live one, taken before and
-after the dump; a table written to meanwhile may lie between the two. One
-table off and the whole night is thrown away, so the backup folder only
-ever holds nights that restored.
+table is counted there. That server gets the stack's roles first, because
+a dump can give rights to them, and it does not wait for the disk: it is
+thrown away either way, and with that wait at every statement a database
+of very many tables does not fit the limit. A count must equal the live
+one, taken before and after the dump; a table written to meanwhile may
+lie between the two. One table off and the whole night is thrown away, so
+the backup folder only ever holds nights that restored.
 
 **Encryption.** Every file is encrypted with `openssl cms` to the stack's
 backup certificate (`BACKUP_CERT` in its env file). The key that opens
@@ -155,8 +158,8 @@ fit, never a red run, because that is this workflow's part.
 through the poller:
 
 - `check` (the default) opens the night with the key, restores it into a
-  throwaway server and counts it against the counts kept with it. Nothing
-  live is touched.
+  throwaway server like the drill's (the night's roles first) and counts
+  it against the counts kept with it. Nothing live is touched.
 - `swap` first restores and counts each dump beside the live database.
   Then the stack's other services stop, the live database is renamed to
   `<name>__before_<id>` and the restored one takes its name, the vault's
