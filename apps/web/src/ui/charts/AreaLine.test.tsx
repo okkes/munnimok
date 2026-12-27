@@ -439,7 +439,7 @@ describe('the payday words on the balance line', () => {
 
   it('a payday whose only free place is far off stays a ring, and leaves the next payday its place right by its dot', () => {
     const { marks, size } = drawn(319, 100, MIXED);
-    expect(marks.length).toBe(7);
+    expect(marks).toHaveLength(7);
     const near = marks.filter((mark) => mark.word).map((mark) => gapTo(boxOf(mark.word!, size), mark.dot));
     expect(near.length).toBeGreaterThanOrEqual(3);
     for (const gap of near) expect(gap).toBeLessThan(13);

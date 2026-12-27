@@ -27,8 +27,7 @@ import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { sourceKeyFor, sourceParamsFor } from './AttachSheet';
 import { AccountTypeRow } from './AccountTypeRow';
-import { accountChanges, accountForm, accountNow, balanceDelta, currencyChange, hasEdits, unreadFields } from './accountForm';
-import type { AccountEdits } from './accountForm';
+import { accountChanges, accountForm, accountNow, balanceDelta, currencyChange, hasEdits, typedEdits, unreadFields } from './accountForm';
 import { isLiability, manualBalanceDate, typeDef } from './accountTypes';
 import { LoanCadenceControl, offersNoPlan } from './LoanCadenceControl';
 import { AmountInput } from '@/ui/AmountInput';
@@ -130,20 +129,23 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   const [logoOpen, setLogoOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [confirmCurrency, setConfirmCurrency] = useState(false);
-  const edits: AccountEdits = {
-    ...(nameTyped && { name }),
-    ...(balanceTyped && { balance }),
-    ...(ibanTyped && { iban }),
-    ...(originalTyped && { original }),
-    ...(aprTyped && { apr }),
-    ...(paymentTyped && { payment }),
-    ...(payDayTyped && { payDay }),
-    ...(cadenceTyped && { cadence }),
-    ...((noPlanTyped || typedPlan) && { noPlan }),
-    ...(noteTyped && { note }),
-    ...(trackTyped && { track }),
-    ...(stressTyped && { stress }),
-  };
+  const edits = typedEdits(
+    { name, balance, iban, original, apr, payment, payDay, cadence, noPlan, note, track, stress },
+    {
+      name: nameTyped,
+      balance: balanceTyped,
+      iban: ibanTyped,
+      original: originalTyped,
+      apr: aprTyped,
+      payment: paymentTyped,
+      payDay: payDayTyped,
+      cadence: cadenceTyped,
+      noPlan: noPlanTyped || typedPlan,
+      note: noteTyped,
+      track: trackTyped,
+      stress: stressTyped,
+    },
+  );
 
   const manual = account?.source === 'manual';
   const liability = !!account && isLiability(account.type);

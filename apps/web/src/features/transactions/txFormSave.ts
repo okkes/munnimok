@@ -89,7 +89,8 @@ function clearable<K extends 'cats' | 'linkedAccountId' | 'recurringId' | 'notes
   next: TransactionRow[K] | null,
   before: TransactionRow[K] | null,
 ): TxFields {
-  return next || before ? { [field]: next || null } : {};
+  if (next) return { [field]: next };
+  return before ? { [field]: null } : {};
 }
 
 function filedCatId(values: TxFormValues, reading: TxFormReading): string {

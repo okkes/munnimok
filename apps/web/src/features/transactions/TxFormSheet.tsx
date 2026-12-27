@@ -707,6 +707,21 @@ function legShownText(typedBefore: number | undefined, suggestion: CounterSugges
   return suggestion ? centsToInput(suggestion.cents, currency, lang) : '';
 }
 
+/** the figure a person typed for this account's side before, while its entry stands and holds one */
+function typedBeforeOn(leg: TransactionRow | undefined, on: SpaceAccount): number | undefined {
+  const own = leg?.deleted === 0 && leg.accountId === on.id && leg.currency === on.currency;
+  return own && !leg.fx ? Math.abs(leg.amountCents) : undefined;
+}
+
+/** what the other side's field holds now: nothing while it is untouched or empty, no amount when it reads as none */
+function typedLegNow(text: string | null, currency: string, lang: Lang): { invalid: boolean; cents: number | undefined } {
+  const now = text === null ? null : fieldCents(text, currency, lang);
+  return {
+    invalid: text !== null && text.trim() !== '' && (now === null || now <= 0),
+    cents: now !== null && now > 0 ? now : undefined,
+  };
+}
+
 /** a hand-kept account on the other side kept in another currency: its leg is sized in that currency, by the estimate
  *  at the payment's date or by what the person types here; with neither there is no leg until the amount is known */
 function useLegCounter(args: {
@@ -729,12 +744,9 @@ function useLegCounter(args: {
   const leg = useQuery(store, async () => (txId && legOn ? ((await mintOn(store, txId, { id: legOn })) ?? undefined) : undefined), [txId, legOn]);
   if (!legAccount) return { rates, typed: undefined, touched, invalid: false, field: null };
   const text = typed?.on === legAccount.id ? typed.text : null;
-  const ownLeg = leg?.deleted === 0 && leg.accountId === legAccount.id && leg.currency === legAccount.currency ? leg : undefined;
-  const typedBefore = ownLeg && !ownLeg.fx ? Math.abs(ownLeg.amountCents) : undefined;
+  const typedBefore = typedBeforeOn(leg, legAccount);
   const suggestion = args.cents ? suggestCounter({ cents: args.cents, currency: args.currency }, legAccount.currency, args.date, rates) : null;
-  const typedNow = text === null ? null : fieldCents(text, legAccount.currency, lang);
-  const invalid = text !== null && text.trim() !== '' && (typedNow === null || typedNow <= 0);
-  const typedCents = typedNow !== null && typedNow > 0 ? typedNow : undefined;
+  const { invalid, cents: typedCents } = typedLegNow(text, legAccount.currency, lang);
   // a figure typed for the other side stays when the payment's amount changes: it is shown to be checked
   const recheck = text === null && typedBefore !== undefined && !!args.tx && args.cents !== null && args.cents !== Math.abs(args.tx.amountCents);
   const estimate = text === null && typedBefore === undefined && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null;

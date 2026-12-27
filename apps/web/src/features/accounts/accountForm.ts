@@ -42,6 +42,12 @@ export interface AccountForm {
 /** only the fields the person changed */
 export type AccountEdits = Partial<AccountForm>;
 
+/** what the form shows, narrowed to the fields somebody typed in: the others keep following the stored account */
+export function typedEdits(shown: AccountForm, typed: Readonly<Record<keyof AccountForm, boolean>>): AccountEdits {
+  const fields = Object.keys(shown) as (keyof AccountForm)[];
+  return Object.fromEntries(fields.filter((field) => typed[field]).map((field) => [field, shown[field]])) as AccountEdits;
+}
+
 const EMPTY_FORM: AccountForm = {
   name: '',
   balance: { text: '', negative: false },

@@ -173,7 +173,7 @@ describe('the measured chart frame (#822)', () => {
       return found;
     };
     const phone = sizes(361, 393);
-    expect(phone.length).toBe(4);
+    expect(phone).toHaveLength(4);
     expect(Math.min(...phone)).toBe(8);
     expect(Math.max(...phone)).toBe(8.5);
     // every chart's smallest word, a scale figure too, is 11 px or more beside a desktop page's 11 px text

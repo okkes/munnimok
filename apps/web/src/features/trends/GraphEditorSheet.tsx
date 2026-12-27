@@ -184,6 +184,17 @@ function LockedCategories() {
   );
 }
 
+/** the graph as the space row holds it now; the built-in card's accounts stand beside the graphs, and one that is
+ *  gone is no choice of its */
+function graphIn(
+  row: SpaceRow | undefined,
+  graph: EditableGraph,
+  held: Readonly<{ builtIn: boolean; spending: boolean; accounts: Parameters<typeof chosenAccountIds>[1] }>,
+): EditableGraph {
+  if (!held.builtIn) return storedGraph(held.spending ? row?.trendGraphs : row?.cashflowGraphs, graph);
+  return row ? { ...graph, accountIds: chosenAccountIds(row.allExpensesAccountIds, held.accounts) ?? undefined } : graph;
+}
+
 /** #531: a spending graph reads every account until ticked otherwise;
  *  a balance line (`kind` cashflow) starts with the money in hand ticked */
 export function GraphEditorSheet({
@@ -212,12 +223,8 @@ export function GraphEditorSheet({
   const { store, spaceId } = useData();
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const spending = kind === 'spending';
-  const graphIn = (row: SpaceRow | undefined, graph: EditableGraph): EditableGraph => {
-    // the built-in card's accounts stand beside the graphs, and one that is gone is no choice of its
-    if (builtIn) return row ? { ...graph, accountIds: chosenAccountIds(row.allExpensesAccountIds, loadedAccounts) ?? undefined } : graph;
-    return storedGraph(spending ? row?.trendGraphs : row?.cashflowGraphs, graph);
-  };
-  const initial = opened && graphIn(space, opened);
+  const held = { builtIn, spending, accounts: loadedAccounts };
+  const initial = opened && graphIn(space, opened, held);
   const form = useFormFill(open ? (opened?.id ?? 'new') : null);
   const [name, setName, nameTyped] = useFormField(form, initial?.name ?? '');
   const [skipGoals, setSkipGoals, skipTyped] = useFormField(form, initial?.skipGoalSpending === true);
@@ -248,7 +255,7 @@ export function GraphEditorSheet({
       return;
     }
     // the space row holds a graph whole: the changes go onto the one stored now, not onto the one that was opened
-    const now = draftOf(graphIn(await store.get('space', spaceId), opened));
+    const now = draftOf(graphIn(await store.get('space', spaceId), opened, held));
     const draft = changed(now);
     if (!complete(draft)) return;
     if (isChanged(now)) onSave(draft);
