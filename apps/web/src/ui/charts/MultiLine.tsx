@@ -2,7 +2,7 @@
  *  aria-hidden, one end dot per series; `markerIndex` pins the tracking start (#168) */
 import { useMemo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { WORD_INK, chartHeight, pointWords, useChartWidth } from './frame';
+import { AXIS_WORD, SCALE_WORD, WORD_INK, chartHeight, labelZone, pointWords, tipWidth, useChartWidth, wordSize, wordWidth } from './frame';
 import { monotonePath, monotonePointAt } from './monotone';
 import type { ChartPt } from './monotone';
 import { scrubKeyTarget, useScrubPointer } from './scrub';
@@ -12,11 +12,18 @@ import { useUserInk } from '@/ui/userInk';
 
 /** room for the selected dot (r=4.5 + 2px stroke): the peak's dot clipped the viewBox edge (#168) */
 const PAD = 8;
-const WORD_SIZE = 8.5;
+/** the scrub's tip on a phone; it grows with its words */
+const TIP_WORD = 9;
 const TIP_W = 118;
 const TIP_LINE = 11;
-/** the gutter a value scale stands in: wide enough for "€12.5K" at the scale's size */
+const TIP_TOP = 12;
+const TIP_PAD = 8;
+/** where a row's words begin, right of the line sample before them */
+const TIP_ROW_X = 14;
+/** the gutter a value scale stands in on a phone */
 export const AXIS_W = 32;
+/** from a scale's figures to the plot */
+const SCALE_GAP = 5;
 /** a dot is 3 px: the finger and the pointer get this much around it, less only where the points stand closer */
 const HIT_MAX = 14;
 const HIT_MIN = 8;
@@ -30,6 +37,21 @@ export function scaleTicks(min: number, max: number): number[] {
   if (max === min) return [max];
   const inner = min < 0 && max > 0 ? 0 : (min + max) / 2;
   return [max, inner, min];
+}
+
+/** the gutter these figures need at this size: "€ 12,5 mln." takes more than "€12M" */
+export function scaleZone(figures: readonly string[], fontSize: number): number {
+  const widest = Math.max(0, ...figures.map((figure) => wordWidth(figure, fontSize)));
+  return Math.max(Math.round((AXIS_W * fontSize) / SCALE_WORD), Math.ceil(widest) + SCALE_GAP);
+}
+
+/** a scale's figure beside its line, the middle of its digits on it */
+export function ScaleFigure({ zone, y, fontSize, text }: Readonly<{ zone: number; y: number; fontSize: number; text: string }>) {
+  return (
+    <text x={zone - SCALE_GAP} y={y + fontSize * 0.375} textAnchor="end" fontSize={fontSize} fill={WORD_INK} className="m-num">
+      {text}
+    </text>
+  );
 }
 
 type Values = readonly (number | null)[];
@@ -151,9 +173,19 @@ function ScrubLayer({
     const point = runPoint(s.values, at, x, y);
     return point ? [{ key: si, point, color: s.color }] : [];
   });
-  const tipH = 8 + TIP_LINE * (tip.rows.length + 1);
+  const titleSize = wordSize(AXIS_WORD, width);
+  const rowSize = wordSize(TIP_WORD, width);
+  const grown = rowSize / TIP_WORD;
+  const line = TIP_LINE * grown;
+  const top = TIP_TOP * grown;
+  const tipH = TIP_PAD * grown + line * (tip.rows.length + 1);
+  const tipW = tipWidth(
+    TIP_W * grown,
+    [{ text: tip.title, size: titleSize, at: TIP_PAD }, ...tip.rows.map((row) => ({ text: row.text, size: rowSize, at: TIP_PAD + TIP_ROW_X }))],
+    width,
+  );
   const topY = Math.min(height, ...dots.map((dot) => dot.point.y));
-  const tipX = Math.min(Math.max(0, gx - TIP_W / 2), width - TIP_W);
+  const tipX = Math.min(Math.max(0, gx - tipW / 2), width - tipW);
   const above = topY - tipH - 8;
   const tipY = above < 0 ? Math.min(height - tipH, topY + 10) : above;
   return (
@@ -163,14 +195,14 @@ function ScrubLayer({
         <circle key={dot.key} cx={dot.point.x} cy={dot.point.y} r={4} fill={dot.color} stroke="var(--m-surface)" strokeWidth={2} />
       ))}
       <g transform={`translate(${tipX.toFixed(1)},${tipY.toFixed(1)})`} data-testid={testId ? `${testId}-tip` : undefined}>
-        <rect width={TIP_W} height={tipH} rx={6} fill="var(--m-surface)" stroke="var(--m-line)" />
-        <text x={8} y={12} fontSize={8.5} fill="var(--m-ink-3)">
+        <rect width={tipW} height={tipH} rx={6} fill="var(--m-surface)" stroke="var(--m-line)" />
+        <text x={TIP_PAD} y={top} fontSize={titleSize} fill="var(--m-ink-3)">
           {tip.title}
         </text>
         {tip.rows.map((row, i) => (
-          <g key={`${row.color}-${row.text}`} transform={`translate(8,${12 + TIP_LINE * (i + 1)})`}>
+          <g key={`${row.color}-${row.text}`} transform={`translate(${TIP_PAD},${top + line * (i + 1)})`}>
             <line x1={0} x2={10} y1={-3} y2={-3} stroke={row.color} strokeWidth={2} strokeDasharray={row.dashed ? '3 2' : undefined} />
-            <text x={14} y={0} fontSize={9} fontWeight={600} fill="var(--m-ink)" className="m-num">
+            <text x={TIP_ROW_X} y={0} fontSize={rowSize} fontWeight={600} fill="var(--m-ink)" className="m-num">
               {row.text}
             </text>
           </g>
@@ -313,7 +345,13 @@ export function MultiLine({
   // #500: the selection is a marker that travels along the line to the tapped point
   const markerAt = useGlide(selected ? selected.pointIndex : null);
   const n = Math.max(0, ...series.map((s) => s.values.length));
-  const axisZone = scale ? AXIS_W : 0;
+  const all = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
+  const min = Math.min(...all, 0);
+  const max = Math.max(...all, 0);
+  const fontSize = wordSize(AXIS_WORD, width);
+  const scaleSize = wordSize(SCALE_WORD, width);
+  const figures = scale ? scaleTicks(min, max).map((tick) => ({ tick, text: scale(tick) })) : [];
+  const axisZone = scale ? scaleZone(figures.map((figure) => figure.text), scaleSize) : 0;
   const plotWidth = width - axisZone;
   const pickScrub = (index: number | null, follow: boolean) => {
     setDragging(follow);
@@ -323,11 +361,8 @@ export function MultiLine({
   // the pointer is read across the whole picture; the points stand right of the scale's gutter
   const scrubIndexAt = (fraction: number) => Math.min(n - 1, Math.max(0, Math.round(((fraction * width - axisZone) / plotWidth) * (n - 1))));
   const gesture = useScrubPointer({ indexAt: scrubIndexAt, pick: pickScrub, scrubbing: scrubbed !== null });
-  const all = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
   if (n === 0 || all.length === 0) return null;
-  const labelZone = labels ? 16 : 0;
-  const min = Math.min(...all, 0);
-  const max = Math.max(...all, 0);
+  const zone = labels ? labelZone(fontSize) : 0;
   const span = max - min || 1;
   const x = (i: number) => axisZone + (n === 1 ? plotWidth / 2 : (i / (n - 1)) * plotWidth);
   const y = (value: number) => height - PAD - ((value - min) / span) * (height - 2 * PAD);
@@ -385,8 +420,8 @@ export function MultiLine({
 
   const picture = (
     <svg
-      viewBox={`0 0 ${width} ${height + labelZone}`}
-      height={height + labelZone}
+      viewBox={`0 0 ${width} ${height + zone}`}
+      height={height + zone}
       // a dot on the first or the last point stands on the picture's edge: it must not be cut there, least of all grown
       className="w-full overflow-visible outline-none"
       aria-hidden={onPointClick || scrub ? undefined : true}
@@ -395,12 +430,10 @@ export function MultiLine({
     >
       {scale && (
         <g pointerEvents="none" data-testid={testId ? `${testId}-scale` : undefined}>
-          {scaleTicks(min, max).map((tick) => (
+          {figures.map(({ tick, text }) => (
             <g key={tick}>
               <line x1={axisZone} x2={width} y1={y(tick)} y2={y(tick)} stroke="var(--m-line-2)" strokeWidth={1} />
-              <text x={axisZone - 5} y={y(tick) + 3} textAnchor="end" fontSize={8} fill={WORD_INK} className="m-num">
-                {scale(tick)}
-              </text>
+              <ScaleFigure zone={axisZone} y={y(tick)} fontSize={scaleSize} text={text} />
             </g>
           ))}
         </g>
@@ -465,8 +498,8 @@ export function MultiLine({
       {scrub && scrubbed !== null && scrubAt !== null && (
         <ScrubLayer series={series} at={scrubAt} tip={scrub.tip(scrubbed)} height={height} width={width} x={x} y={y} testId={testId} />
       )}
-      {pointWords(labels ?? [], n, x, WORD_SIZE, narrowLabels).map((word) => (
-        <text key={word.index} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill={WORD_INK}>
+      {pointWords(labels ?? [], n, x, fontSize, narrowLabels).map((word) => (
+        <text key={word.index} x={word.at} y={height + zone - 4} textAnchor={word.anchor} fontSize={fontSize} fill={WORD_INK}>
           {word.text}
         </text>
       ))}

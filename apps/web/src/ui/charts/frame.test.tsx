@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FRAME_W, chartHeight, fittingWords, inwardAnchor, pointWords, useChartWidth, wordSpan, wordWidth, wordsClear } from './frame';
+import { FRAME_W, chartHeight, fittingWords, inwardAnchor, labelZone, pointWords, tipWidth, useChartWidth, wordReach, wordSize, wordSpan, wordWidth, wordsClear } from './frame';
 import type { PlacedWord } from './frame';
 import { AreaLine } from './AreaLine';
 import { Bars } from './Bars';
@@ -113,6 +113,44 @@ describe('the measured chart frame (#822)', () => {
     expect(chartHeight(140, 1100)).toBe(210);
     expect(chartHeight(140, 4000)).toBe(210);
     expect(chartHeight(36, 96)).toBe(11);
+  });
+
+  it('a word keeps its phone size on every phone, grows slowly with a wider chart and stops at a little over a third more', () => {
+    for (const base of [8, 8.5, 9, 10.5]) {
+      for (const width of [96, 240, FRAME_W, 393, 400]) expect(wordSize(base, width)).toBe(base);
+      let before = base;
+      for (let width = 400; width <= 2600; width += 10) {
+        const size = wordSize(base, width);
+        expect(size).toBeGreaterThanOrEqual(before);
+        expect(size).toBeLessThanOrEqual(base * 1.375);
+        // half pixels only: two charts of about the same width read alike
+        expect(Number.isInteger(size * 2)).toBe(true);
+        before = size;
+      }
+    }
+    expect([8, 8.5, 9, 10.5].map((base) => wordSize(base, 1100))).toEqual([11, 11.5, 12, 14]);
+    expect(wordSize(8, 4000)).toBe(11);
+    expect(wordSize(8, 700)).toBe(9);
+  });
+
+  it('the zone under a plot holds its word whole at every size, and is the phone zone at the phone size', () => {
+    expect(labelZone(8.5)).toBe(16);
+    expect(labelZone(9)).toBe(16);
+    for (let width = 320; width <= 1400; width += 20) {
+      for (const [base, rise] of [[8.5, 4], [9, 3]]) {
+        const size = wordSize(base, width);
+        const [top, bottom] = wordReach(labelZone(size) - rise, size);
+        expect(top).toBeGreaterThanOrEqual(5);
+        expect(bottom).toBeLessThanOrEqual(labelZone(size));
+      }
+    }
+  });
+
+  it('a tip is as wide as its longest line needs, never under its usual width nor over the picture', () => {
+    expect(tipWidth(108, [{ text: '4 Jun', size: 8.5, at: 8 }], 320)).toBe(108);
+    const long = 'A rather long name for an employer';
+    expect(tipWidth(108, [{ text: '4 Jun', size: 8.5, at: 8 }, { text: long, size: 8.5, at: 8 }], 320)).toBeGreaterThan(8 + wordWidth(long, 8.5));
+    expect(tipWidth(108, [{ text: long, size: 8.5, at: 8 }], 120)).toBe(120);
   });
 
   it('every word a chart writes on its card reads at 4.5 to 1 or better, in the light and in the dark theme', () => {

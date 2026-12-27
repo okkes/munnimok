@@ -386,15 +386,18 @@ describe('#822: the balance chart draws at its box’s width', () => {
       .filter((el) => el.textContent?.startsWith('Day '))
       .map((el) => ({ at: Number(el.getAttribute('x')), text: el.textContent ?? '', anchor: (el.getAttribute('text-anchor') ?? 'middle') as 'start' | 'middle' | 'end' }));
 
-  it('at a phone width and a desktop width the words, the lines and the dots keep their sizes; the wide one is a little taller, not three times', () => {
+  it('at a phone width and a desktop width the lines and the dots keep their sizes and the words grow a little; the wide one is a little taller, not three times', () => {
     const narrow = renderAt(300);
+    fireEvent.keyDown(narrow.svg, { key: 'ArrowLeft' });
     const phone = sizes(narrow.svg);
+    expect(phone.fonts).toEqual(['10.5', '8.5']);
     const phoneHeight = Number(narrow.svg.getAttribute('height'));
     expect(narrow.svg.getAttribute('viewBox')).toBe(`0 0 300 ${phoneHeight}`);
     narrow.unmount();
     const wide = renderAt(1100);
+    fireEvent.keyDown(wide.svg, { key: 'ArrowLeft' });
     expect(wide.svg.getAttribute('viewBox')).toMatch(/^0 0 1100 /);
-    expect(sizes(wide.svg)).toEqual(phone);
+    expect(sizes(wide.svg)).toEqual({ ...phone, fonts: ['11.5', '14'] });
     const desktopHeight = Number(wide.svg.getAttribute('height'));
     expect(desktopHeight).toBeGreaterThan(phoneHeight);
     expect(desktopHeight).toBeLessThan(phoneHeight * 2);
@@ -409,7 +412,7 @@ describe('#822: the balance chart draws at its box’s width', () => {
     narrow.unmount();
     const wide = renderAt(1100);
     const many = axisWords(wide.svg);
-    expect(wordsClear(many, 8.5)).toBe(true);
+    expect(wordsClear(many, 11.5)).toBe(true);
     expect(many.length).toBeGreaterThanOrEqual(few.length);
     expect(many).toHaveLength(days.length);
   });

@@ -2,7 +2,7 @@
 import { render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { wordsClear } from '@/ui/charts/frame';
-import { AXIS_W } from '@/ui/charts/MultiLine';
+import { AXIS_W, scaleZone } from '@/ui/charts/MultiLine';
 import { PayoffChart } from './PayoffChart';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
@@ -177,20 +177,23 @@ describe('#822: the payoff chart draws at its box’s width', () => {
       anchor: (el.getAttribute('text-anchor') ?? 'middle') as 'start' | 'middle' | 'end',
     }));
 
-  it('at a phone width and a desktop width the words, the lines and the dots keep their sizes; the wide one is a little taller, not three times', () => {
+  it('at a phone width and a desktop width the lines and the dots keep their sizes and the words grow a little; the wide one is a little taller, not three times', () => {
     const narrow = renderAt(300);
     const phone = sizes(narrow.svg);
+    expect(phone.fonts).toEqual(['8', '9']);
     const phoneHeight = Number(narrow.svg.getAttribute('height'));
     expect(narrow.svg.getAttribute('viewBox')).toBe(`0 0 300 ${phoneHeight}`);
     narrow.unmount();
     const wide = renderAt(1100);
     expect(wide.svg.getAttribute('viewBox')).toMatch(/^0 0 1100 /);
-    expect(sizes(wide.svg)).toEqual(phone);
+    expect(sizes(wide.svg)).toEqual({ ...phone, fonts: ['11', '12'] });
     expect(Number(wide.svg.getAttribute('height'))).toBeGreaterThan(phoneHeight);
     expect(Number(wide.svg.getAttribute('height'))).toBeLessThan(phoneHeight * 2);
     // the plan lands where its tenth year stands across the wide picture
+    const gutter = scaleZone(['€1000', '€500', '€0'], 11);
+    expect(gutter).toBeGreaterThan(AXIS_W);
     const planEnd = screen.getByTestId('w-plan').getAttribute('d')!.split(' ').at(-1)!;
-    expect(Number(planEnd.split(',')[0])).toBeCloseTo(AXIS_W + 5 + (120 / 360) * (1100 - AXIS_W - 10), 0);
+    expect(Number(planEnd.split(',')[0])).toBeCloseTo(gutter + 5 + (120 / 360) * (1100 - gutter - 10), 0);
   });
 
   it('a wide chart names at least as many years as a narrow one, the first and the last kept, none touching; every year keeps its mark', () => {
@@ -202,7 +205,7 @@ describe('#822: the payoff chart draws at its box’s width', () => {
     narrow.unmount();
     renderAt(1100);
     const many = yearWords();
-    expect(wordsClear(many, 9)).toBe(true);
+    expect(wordsClear(many, 12)).toBe(true);
     expect(many.length).toBeGreaterThan(few.length);
   });
 

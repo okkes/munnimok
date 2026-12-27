@@ -1,5 +1,5 @@
-import { WORD_INK, chartHeight, fittingWords, inwardAnchor, useChartWidth } from '@/ui/charts/frame';
-import { AXIS_W, scaleTicks } from '@/ui/charts/MultiLine';
+import { SCALE_WORD, WORD_INK, chartHeight, fittingWords, inwardAnchor, labelZone, useChartWidth, wordSize } from '@/ui/charts/frame';
+import { ScaleFigure, scaleTicks, scaleZone } from '@/ui/charts/MultiLine';
 import { monotonePath } from '@/ui/charts/monotone';
 import { useUserInk } from '@/ui/userInk';
 import { axisFraction, hasTail } from '@/domain/debtPlan';
@@ -11,8 +11,8 @@ import type { ChartAxis, ChartTick, WalkPoint } from '@/domain/debtPlan';
 /** room for the r=4 landing dot and its surface ring, top and bottom */
 const PAD = 7;
 const PAD_X = 5;
-const LABEL_ZONE = 16;
-const LABEL_FONT = 9;
+/** the phone size of the year words */
+const YEAR_WORD = 9;
 
 export interface PayoffSeries {
   points: readonly WalkPoint[];
@@ -57,7 +57,11 @@ export function PayoffChart({
   const height = chartHeight(phoneHeight, width);
   // balances never go below zero: the scale runs from the zero line to the biggest opening balance
   const top = Math.max(1, ...series.flatMap((s) => s.points.map((point) => point.value)));
-  const left = scale ? AXIS_W : 0;
+  const yearSize = wordSize(YEAR_WORD, width);
+  const zone = labelZone(yearSize);
+  const scaleSize = wordSize(SCALE_WORD, width);
+  const figures = scale ? scaleTicks(0, top).map((value) => ({ value, text: scale(value) })) : [];
+  const left = scale ? scaleZone(figures.map((figure) => figure.text), scaleSize) : 0;
   const plot = width - left - 2 * PAD_X;
   const x = (month: number) => left + PAD_X + axisFraction(axis, month) * plot;
   const y = (value: number) => height - PAD - (Math.max(0, value) / top) * (height - 2 * PAD);
@@ -65,20 +69,18 @@ export function PayoffChart({
   const suffixed = (suffix: string) => (testId ? `${testId}-${suffix}` : undefined);
   // a label stands under its mark; one that would touch its neighbour is left out, its mark stays (#698)
   const labels = fittingWords(
-    ticks.map((tick) => ({ month: tick.month, text: tick.label, at: x(tick.month), anchor: inwardAnchor(x(tick.month), tick.label, LABEL_FONT, width) })),
-    LABEL_FONT,
+    ticks.map((tick) => ({ month: tick.month, text: tick.label, at: x(tick.month), anchor: inwardAnchor(x(tick.month), tick.label, yearSize, width) })),
+    yearSize,
   );
   return (
     <div ref={boxRef}>
-      <svg viewBox={`0 0 ${width} ${height + LABEL_ZONE}`} height={height + LABEL_ZONE} className="w-full" aria-hidden data-testid={testId}>
+      <svg viewBox={`0 0 ${width} ${height + zone}`} height={height + zone} className="w-full" aria-hidden data-testid={testId}>
         {scale && (
           <g data-testid={suffixed('scale')}>
-            {scaleTicks(0, top).map((value) => (
+            {figures.map(({ value, text }) => (
               <g key={value}>
                 {value > 0 && <line x1={left} x2={width} y1={y(value)} y2={y(value)} stroke="var(--m-line-2)" strokeWidth={1} />}
-                <text x={left - 5} y={y(value) + 3} textAnchor="end" fontSize={8} fill={WORD_INK} className="m-num">
-                  {scale(value)}
-                </text>
+                <ScaleFigure zone={left} y={y(value)} fontSize={scaleSize} text={text} />
               </g>
             ))}
           </g>
@@ -113,7 +115,7 @@ export function PayoffChart({
         })}
         <g data-testid={suffixed('marks')}>
           {labels.map((label) => (
-            <text key={`t${label.month}`} x={label.at} y={height + LABEL_ZONE - 3} textAnchor={label.anchor} fontSize={LABEL_FONT} fill={WORD_INK}>
+            <text key={`t${label.month}`} x={label.at} y={height + zone - 3} textAnchor={label.anchor} fontSize={yearSize} fill={WORD_INK}>
               {label.text}
             </text>
           ))}

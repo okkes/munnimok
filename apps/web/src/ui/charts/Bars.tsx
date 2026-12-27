@@ -1,8 +1,9 @@
 import type { KeyboardEvent } from 'react';
-import { WORD_INK, baseAbove, chartHeight, fittingWords, useChartWidth, wordReach } from './frame';
+import { AXIS_WORD, WORD_INK, baseAbove, baseUnder, chartHeight, fittingWords, labelZone, useChartWidth, wordReach, wordSize } from './frame';
 import { HaloText } from './HaloText';
 
-const WORD_SIZE = 8.5;
+/** the phone size of the reference line's own name */
+const AVERAGE_WORD = 9;
 /** the gap between two bars on a phone; a narrow slot (a sparkline) gives up a share of itself instead */
 const GAP = 6;
 const GAP_SHARE = 0.12;
@@ -42,22 +43,28 @@ const suffixed = (testId: string | undefined, suffix: string | undefined): strin
 const LINE_AIR = 1.5;
 
 /** a value stands right over its bar; one the reference line would run through is written just above that line */
-function valueWordY(barTop: number, lineY: number | null): number {
+function valueWordY(barTop: number, lineY: number | null, fontSize: number): number {
   const y = barTop - 4;
   if (lineY === null) return y;
-  const [top, bottom] = wordReach(y, WORD_SIZE);
+  const [top, bottom] = wordReach(y, fontSize);
   const struck = top - LINE_AIR < lineY && bottom + LINE_AIR > lineY;
-  return struck ? baseAbove(lineY - LINE_AIR, WORD_SIZE) : y;
+  return struck ? baseAbove(lineY - LINE_AIR, fontSize) : y;
+}
+
+/** the reference line's name stands on it, or under it when the line runs along the top */
+function averageWordY(lineY: number, fontSize: number): number {
+  const above = lineY - 3;
+  return wordReach(above, fontSize)[0] < 0 ? baseUnder(lineY + 3, fontSize) : above;
 }
 
 /** text wears ink, never the series colour; the selected bar's number reads stronger */
-function ValueLabel({ x, y, text, selected }: Readonly<{ x: number; y: number; text: string; selected: boolean }>) {
+function ValueLabel({ x, y, text, fontSize, selected }: Readonly<{ x: number; y: number; text: string; fontSize: number; selected: boolean }>) {
   return (
     <text
       x={x}
       y={y}
       textAnchor="middle"
-      fontSize={WORD_SIZE}
+      fontSize={fontSize}
       fontWeight={selected ? 600 : 400}
       fill={selected ? 'var(--m-ink)' : 'var(--m-ink-3)'}
       className="m-num"
@@ -84,10 +91,12 @@ interface BarProps {
   valueY: number;
   label?: string;
   labelY: number;
+  /** the size both words of a bar are written at */
+  fontSize: number;
   testId?: string;
 }
 
-function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeColor, valueLabel, valueY, label, labelY, testId }: Readonly<BarProps>) {
+function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeColor, valueLabel, valueY, label, labelY, fontSize, testId }: Readonly<BarProps>) {
   const flat = h === 0 && !down;
   // a sparkline's narrow bar keeps the phone chart's roundness, not a pill
   const corner = Math.min(3, barW / 6);
@@ -113,9 +122,9 @@ function Bar({ x, barW, zeroY, h, down, hollow, mark, selected, color, negativeC
         <rect x={x} y={zeroY - h} width={barW} height={h} rx={corner} {...barPaint(hollow, color)} />
       )}
       {down !== undefined && <rect x={x} y={zeroY + 1} width={barW} height={down} rx={corner} fill={negativeColor} opacity={0.85} />}
-      {valueLabel && <ValueLabel x={x + barW / 2} y={valueY} text={valueLabel} selected={selected} />}
+      {valueLabel && <ValueLabel x={x + barW / 2} y={valueY} text={valueLabel} fontSize={fontSize} selected={selected} />}
       {label && (
-        <text x={x + barW / 2} y={labelY} textAnchor="middle" fontSize={WORD_SIZE} fill={WORD_INK}>
+        <text x={x + barW / 2} y={labelY} textAnchor="middle" fontSize={fontSize} fill={WORD_INK}>
           {label}
         </text>
       )}
@@ -168,13 +177,15 @@ export function Bars({
   const n = values.length;
   if (n === 0) return null;
   const height = chartHeight(phoneHeight, width);
-  const labelZone = labels ? 16 : 0;
+  const fontSize = wordSize(AXIS_WORD, width);
+  const averageSize = wordSize(AVERAGE_WORD, width);
+  const zone = labels ? labelZone(fontSize) : 0;
   const slots = barSlots(n, width);
   const centre = (slot: BarSlot) => slot.x + slot.width / 2;
   const shownLabels = new Set(
     fittingWords(
       slots.map((slot, i) => ({ index: i, at: centre(slot), text: labels?.[i] ?? '', anchor: 'middle' as const })),
-      WORD_SIZE,
+      fontSize,
     ).map((word) => word.index),
   );
   const maxUp = Math.max(...values, average ?? 0, 1);
@@ -191,8 +202,8 @@ export function Bars({
   return (
     <div ref={boxRef}>
       <svg
-        viewBox={`0 0 ${width} ${height + labelZone}`}
-        height={height + labelZone}
+        viewBox={`0 0 ${width} ${height + zone}`}
+        height={height + zone}
         className="w-full"
         data-testid={testId}
         style={{ overflow: 'visible' }}
@@ -221,9 +232,10 @@ export function Bars({
                 color={color}
                 negativeColor={negativeColor}
                 valueLabel={valueLabels?.[i]}
-                valueY={valueWordY(zeroY - h, averageY)}
+                valueY={valueWordY(zeroY - h, averageY, fontSize)}
                 label={shownLabels.has(i) ? labels?.[i] : undefined}
-                labelY={height + labelZone - 4}
+                labelY={height + zone - 4}
+                fontSize={fontSize}
                 testId={testId}
               />
             </g>
@@ -245,9 +257,9 @@ export function Bars({
           // #375: the line names itself at its right end — above it, or under it when it runs along the top
           <HaloText
             x={width - 2}
-            y={averageY > 12 ? averageY - 3 : averageY + 10}
+            y={averageWordY(averageY, averageSize)}
             anchor="end"
-            size={9}
+            size={averageSize}
             fill="var(--m-ink-2)"
             text={averageLabel}
             testId={suffixed(testId, 'average-label')}

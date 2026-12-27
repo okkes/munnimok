@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AXIS_W, MultiLine, hitRadius, scaleTicks } from './MultiLine';
+import { AXIS_W, MultiLine, hitRadius, scaleTicks, scaleZone } from './MultiLine';
 import { monotonePath, monotonePointAt, monotoneTangents } from './monotone';
-import { wordsClear } from './frame';
+import { wordSize, wordWidth, wordsClear } from './frame';
 import { SCRUB_HOLD_MS } from './scrub';
 import type { ChartPt } from './monotone';
 // harness registers RTL cleanup between tests
@@ -228,6 +228,14 @@ describe('MultiLine', () => {
     expect(Number(screen.getByTestId('plain-dot-0-0').getAttribute('cx'))).toBe(0);
   });
 
+  it('a scale’s gutter is as wide as its figures are written: the phone gutter for short ones, more for a longer figure or a bigger word', () => {
+    expect(scaleZone(['€400', '€200', '€0'], 8)).toBe(AXIS_W);
+    expect(scaleZone(['€400', '€200', '€0'], 11)).toBeGreaterThan(AXIS_W);
+    for (const size of [8, 9, 11]) {
+      for (const figure of ['€12.5K', '€ 12,5K', '-€ 12,5 mln.', '₺12,5 B']) expect(scaleZone([figure, '€0'], size)).toBeGreaterThanOrEqual(5 + wordWidth(figure, size));
+    }
+  });
+
   it('#510: a scrub reads any index — a guide, a dot on each line there, the tip, and the index reported upward; the keys walk it and Escape lets go', () => {
     const onScrub = vi.fn();
     render(
@@ -449,17 +457,18 @@ describe('#822: the line chart draws at its box’s width', () => {
       .filter((el) => MONTHS.includes(el.textContent ?? ''))
       .map((el) => ({ at: Number(el.getAttribute('x')), text: el.textContent ?? '', anchor: (el.getAttribute('text-anchor') ?? 'middle') as 'start' | 'middle' | 'end' }));
 
-  it('at a phone width and a desktop width the words, the lines and the dots keep their sizes, the scrub’s tip too; the wide one is a little taller', () => {
+  it('at a phone width and a desktop width the lines and the dots keep their sizes and the words grow a little, the scrub’s tip too; the wide one is a little taller', () => {
     const narrow = renderAt(300);
     fireEvent.keyDown(narrow.svg, { key: 'ArrowLeft' });
     const phone = sizes(narrow.svg);
+    expect(phone.fonts).toEqual(['8', '8.5', '9']);
     const phoneHeight = Number(narrow.svg.getAttribute('height'));
     expect(narrow.svg.getAttribute('viewBox')).toBe(`0 0 300 ${phoneHeight}`);
     narrow.unmount();
     const wide = renderAt(1100);
     fireEvent.keyDown(wide.svg, { key: 'ArrowLeft' });
     expect(wide.svg.getAttribute('viewBox')).toMatch(/^0 0 1100 /);
-    expect(sizes(wide.svg)).toEqual(phone);
+    expect(sizes(wide.svg)).toEqual({ ...phone, fonts: ['11', '11.5', '12'] });
     expect(Number(wide.svg.getAttribute('height'))).toBeGreaterThan(phoneHeight);
     expect(Number(wide.svg.getAttribute('height'))).toBeLessThan(phoneHeight * 2);
     // the tip stays inside the wide picture, not inside the phone frame
@@ -476,7 +485,7 @@ describe('#822: the line chart draws at its box’s width', () => {
     narrow.unmount();
     const wide = renderAt(1100);
     const many = axisWords(wide.svg);
-    expect(wordsClear(many, 8.5)).toBe(true);
+    expect(wordsClear(many, 11.5)).toBe(true);
     expect(many.length).toBeGreaterThanOrEqual(few.length);
     expect(many.map((word) => word.text)).toEqual(MONTHS);
   });
@@ -485,7 +494,8 @@ describe('#822: the line chart draws at its box’s width', () => {
     const { svg, onScrub } = renderAt(1000);
     // nine tenths of its size, shifted right by the animation: the pointer is read across what is shown
     vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 50, width: 900, top: 0, height: 180, right: 950, bottom: 180, x: 50, y: 0, toJSON: () => ({}) });
-    const april = AXIS_W + (3 / 11) * (1000 - AXIS_W);
+    const gutter = scaleZone(['€90', '€45', '€0'], wordSize(8, 1000));
+    const april = gutter + (3 / 11) * (1000 - gutter);
     fireEvent.pointerDown(svg, { pointerId: 1, pointerType: 'mouse', clientX: 50 + april * 0.9 });
     expect(onScrub).toHaveBeenLastCalledWith(3);
   });
@@ -493,7 +503,8 @@ describe('#822: the line chart draws at its box’s width', () => {
   it('the pointer lands on the same month at both widths: it maps through the measured width, right of the scale’s gutter', () => {
     for (const width of [300, 1100]) {
       const { svg, onScrub, unmount } = renderAt(width);
-      const third = AXIS_W + (3 / 11) * (width - AXIS_W);
+      const gutter = scaleZone(['€90', '€45', '€0'], wordSize(8, width));
+      const third = gutter + (3 / 11) * (width - gutter);
       fireEvent.pointerDown(svg, { pointerId: 1, pointerType: 'mouse', clientX: third });
       expect(onScrub).toHaveBeenLastCalledWith(3);
       expect(screen.getByTestId('w-tip').textContent).toContain('Apr');

@@ -1,7 +1,6 @@
-import { WORD_INK, chartHeight, pointWords, useChartWidth } from './frame';
+import { AXIS_WORD, WORD_INK, chartHeight, labelZone, pointWords, useChartWidth, wordSize } from './frame';
 import { useUserInk } from '@/ui/userInk';
 
-const WORD_SIZE = 8.5;
 const DOT_R = 3.5;
 /** the newest value stands at the right edge: its whole dot and a hair of air fit in the picture */
 const PAD_RIGHT = DOT_R + 1;
@@ -25,7 +24,8 @@ export function Line({
   const n = values.length;
   if (n === 0) return null;
   const height = chartHeight(phoneHeight, width);
-  const labelZone = labels ? 16 : 0;
+  const fontSize = wordSize(AXIS_WORD, width);
+  const zone = labels ? labelZone(fontSize) : 0;
   const min = Math.min(...values, 0);
   const max = Math.max(...values, 0);
   const span = max - min || 1;
@@ -37,12 +37,12 @@ export function Line({
   return (
     <div ref={boxRef}>
       {/* decorative: the surrounding card states the current value in text */}
-      <svg viewBox={`0 0 ${width} ${height + labelZone}`} height={height + labelZone} className="w-full" aria-hidden data-testid={testId}>
+      <svg viewBox={`0 0 ${width} ${height + zone}`} height={height + zone} className="w-full" aria-hidden data-testid={testId}>
         {zeroInRange && <line x1={0} x2={width} y1={y(0)} y2={y(0)} stroke="var(--m-ink-4)" strokeWidth={1} strokeDasharray="4 3" />}
         <path d={path} fill="none" stroke={color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
         <circle cx={x(n - 1)} cy={y(values[n - 1])} r={DOT_R} fill={color} />
-        {pointWords(labels ?? [], n, x, WORD_SIZE).map((word) => (
-          <text key={word.index} x={word.at} y={height + labelZone - 4} textAnchor={word.anchor} fontSize={WORD_SIZE} fill={WORD_INK}>
+        {pointWords(labels ?? [], n, x, fontSize).map((word) => (
+          <text key={word.index} x={word.at} y={height + zone - 4} textAnchor={word.anchor} fontSize={fontSize} fill={WORD_INK}>
             {word.text}
           </text>
         ))}

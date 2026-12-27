@@ -2,7 +2,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Bars, barSlots } from './Bars';
-import { wordsClear } from './frame';
+import { wordSize, wordsClear } from './frame';
 // harness registers RTL cleanup between tests
 import '@/test/harness';
 
@@ -74,15 +74,16 @@ describe('Bars (user 2026-10-08: numbers on top, a pick with a ring)', () => {
     for (const width of [300, 1100]) {
       vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
       const { unmount } = render(<Bars testId="avg" values={spent} valueLabels={spent.map((cents) => `€${cents / 100}`)} average={985} selectedIndex={4} />);
+      const size = wordSize(8.5, width);
       const lineY = Number(screen.getByTestId('avg-average').getAttribute('y1'));
       spent.forEach((_, i) => {
         const bar = screen.getByTestId(`avg-bar-${i}`);
         const y = Number(bar.querySelector('text')?.getAttribute('y'));
-        const [top, bottom] = [y - 8.5 * 0.73, y + 8.5 * 0.2];
+        const [top, bottom] = [y - size * 0.73, y + size * 0.2];
         expect(top > lineY || bottom < lineY).toBe(true);
         const barTop = Number(bar.querySelector('rect:not([fill="none"])')?.getAttribute('y'));
         expect(barTop - y).toBeGreaterThanOrEqual(3.9);
-        expect(barTop - y).toBeLessThan(17);
+        expect(barTop - y).toBeLessThan(size * 2);
         expect(top).toBeGreaterThanOrEqual(0);
       });
       unmount();
@@ -142,15 +143,16 @@ describe('#822: the bars draw at their box’s width', () => {
 
   const barWidths = (svg: Element) => spent.map((_, i) => Number(svg.querySelector(`[data-testid="w-bar-${i}"] rect:not([fill="none"])`)?.getAttribute('width')));
 
-  it('at a phone width and a desktop width the words and the lines keep their sizes; the wide one is a little taller, not three times', () => {
+  it('at a phone width and a desktop width the lines keep their sizes and the words grow a little; the wide one is a little taller, not three times', () => {
     const narrow = renderAt(300);
     const phone = { fonts: distinct(narrow.svg, '[font-size]', 'font-size'), strokes: distinct(narrow.svg, '[stroke-width]', 'stroke-width') };
+    expect(phone.fonts).toEqual(['8.5', '9']);
     const phoneHeight = Number(narrow.svg.getAttribute('height'));
     expect(narrow.svg.getAttribute('viewBox')).toBe(`0 0 300 ${phoneHeight}`);
     narrow.unmount();
     const wide = renderAt(1100);
     expect(wide.svg.getAttribute('viewBox')).toMatch(/^0 0 1100 /);
-    expect({ fonts: distinct(wide.svg, '[font-size]', 'font-size'), strokes: distinct(wide.svg, '[stroke-width]', 'stroke-width') }).toEqual(phone);
+    expect({ fonts: distinct(wide.svg, '[font-size]', 'font-size'), strokes: distinct(wide.svg, '[stroke-width]', 'stroke-width') }).toEqual({ ...phone, fonts: ['11.5', '12'] });
     expect(Number(wide.svg.getAttribute('height'))).toBeGreaterThan(phoneHeight);
     expect(Number(wide.svg.getAttribute('height'))).toBeLessThan(phoneHeight * 2);
   });
@@ -183,7 +185,7 @@ describe('#822: the bars draw at their box’s width', () => {
     narrow.unmount();
     const wide = renderAt(1100);
     const many = axisWords(wide.svg);
-    expect(wordsClear(many, 8.5)).toBe(true);
+    expect(wordsClear(many, 11.5)).toBe(true);
     expect(many.map((word) => word.text)).toEqual(WEEKS);
   });
 

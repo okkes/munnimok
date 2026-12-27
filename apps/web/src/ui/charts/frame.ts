@@ -1,5 +1,5 @@
 /** What every chart shares to draw at its box's own width (#822): a viewBox stretched to the window scaled its words
- *  and lines with it. The sizes written in the charts are the phone sizes and stay; only the room changes. */
+ *  and lines with it. The sizes written in the charts are the phone sizes: lines and dots stay, words grow a little. */
 import { useCallback, useState } from 'react';
 
 /** the frame the charts were drawn in on a phone; a chart draws at it until its box is measured */
@@ -7,6 +7,16 @@ export const FRAME_W = 320;
 
 /** the ink of the axis, scale and Today words: at 8 to 9 px the lighter ink of the drawn lines is too faint on a card in either theme */
 export const WORD_INK = 'var(--m-ink-3)';
+
+/** the phone sizes of the words along an axis and of the figures of a value scale */
+export const AXIS_WORD = 8.5;
+export const SCALE_WORD = 8;
+
+/** words keep their phone size up to the widest phone, then grow with the chart until it fills a desktop window; past
+ *  that they stop, so a word never again outgrows the page around it */
+const WORDS_GROW_FROM = 400;
+const WORDS_GROW_TO = 1100;
+const WORDS_GROW_MAX = 1.375;
 
 /** a wide chart grows this share as fast as its width, up to this much of its phone height */
 const GROW_RATE = 0.25;
@@ -51,7 +61,14 @@ export function chartHeight(base: number, width: number): number {
   return Math.round(base * grow);
 }
 
-const THIN = new Set('iljI.,:;\'’!|ı ');
+/** the size a chart of this width writes a word at, from its phone size; whatever is measured from a word takes this one */
+export function wordSize(base: number, width: number): number {
+  const share = Math.min(1, Math.max(0, (width - WORDS_GROW_FROM) / (WORDS_GROW_TO - WORDS_GROW_FROM)));
+  // half pixels, rounded down: charts of about one width read alike, and none passes the limit
+  return Math.max(base, Math.floor(base * (1 + share * (WORDS_GROW_MAX - 1)) * 2) / 2);
+}
+
+const THIN = new Set('iljI.,:;\'’!|ı \u00a0');
 const NARROW = new Set('tfr-');
 const WIDE = new Set('mwMW%@…');
 
@@ -82,6 +99,10 @@ export const wordReach = (y: number, fontSize: number): readonly [number, number
 export const baseAbove = (edge: number, fontSize: number): number => edge - DESCENT_EM * fontSize;
 export const baseUnder = (edge: number, fontSize: number): number => edge + ASCENT_EM * fontSize;
 
+/** the strip under a plot its axis words stand in: the word's own height and the air over it */
+const LABEL_AIR = 7.5;
+export const labelZone = (fontSize: number): number => Math.floor(fontSize + LABEL_AIR);
+
 export function wordSpan(word: PlacedWord, fontSize: number): readonly [number, number] {
   const width = wordWidth(word.text, fontSize);
   if (word.anchor === 'start') return [word.at, word.at + width];
@@ -94,6 +115,21 @@ export function inwardAnchor(at: number, text: string, fontSize: number, right: 
   const half = wordWidth(text, fontSize) / 2;
   if (at - half < left) return 'start';
   return at + half > right ? 'end' : 'middle';
+}
+
+/** a line of a scrub's tip: its words, their size and how far from the tip's left edge they begin */
+export interface TipLine {
+  text: string;
+  size: number;
+  at: number;
+}
+
+/** the air right of a tip's longest line */
+const TIP_AIR = 8;
+
+/** a tip's box: its usual width, wider only for a line that needs it, never wider than the picture */
+export function tipWidth(usual: number, lines: readonly TipLine[], room: number): number {
+  return Math.min(room, Math.max(usual, ...lines.map((line) => line.at + wordWidth(line.text, line.size) + TIP_AIR)));
 }
 
 const touches = (before: PlacedWord, after: PlacedWord, fontSize: number): boolean =>

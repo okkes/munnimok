@@ -64,13 +64,14 @@ describe('Line (the net-worth line on Trends)', () => {
     }
   });
 
-  it('#822: at a phone width and a desktop width the words, the line and the dot keep their sizes; the wide one is a little taller, not three times', () => {
+  it('#822: at a phone width and a desktop width the line and the dot keep their sizes and the words grow a little; the wide one is a little taller, not three times', () => {
     const narrow = renderAt(300);
     const phone = {
       fonts: distinct(narrow.svg, '[font-size]', 'font-size'),
       strokes: distinct(narrow.svg, '[stroke-width]', 'stroke-width'),
       dots: distinct(narrow.svg, 'circle', 'r'),
     };
+    expect(phone.fonts).toEqual(['8.5']);
     const phoneHeight = Number(narrow.svg.getAttribute('height'));
     expect(narrow.svg.getAttribute('viewBox')).toBe(`0 0 300 ${phoneHeight}`);
     narrow.unmount();
@@ -80,7 +81,7 @@ describe('Line (the net-worth line on Trends)', () => {
       fonts: distinct(wide.svg, '[font-size]', 'font-size'),
       strokes: distinct(wide.svg, '[stroke-width]', 'stroke-width'),
       dots: distinct(wide.svg, 'circle', 'r'),
-    }).toEqual(phone);
+    }).toEqual({ ...phone, fonts: ['11.5'] });
     expect(Number(wide.svg.getAttribute('height'))).toBeGreaterThan(phoneHeight);
     expect(Number(wide.svg.getAttribute('height'))).toBeLessThan(phoneHeight * 2);
   });
@@ -94,7 +95,7 @@ describe('Line (the net-worth line on Trends)', () => {
     narrow.unmount();
     const wide = renderAt(1100);
     const many = axisWords(wide.svg);
-    expect(wordsClear(many, 8.5)).toBe(true);
+    expect(wordsClear(many, 11.5)).toBe(true);
     expect(many.map((word) => word.text)).toEqual(MONTHS);
   });
 
