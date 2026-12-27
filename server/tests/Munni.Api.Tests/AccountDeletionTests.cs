@@ -198,6 +198,34 @@ public class AccountDeletionTests : IClassFixture<AdminApiFactory>
         Write(db => db.Users.Remove(db.Users.Single(u => u.Id == freshId)));
     }
 
+    [Fact]
+    public async Task A_deletion_the_database_drops_out_of_is_taken_up_and_goes_on_by_itself()
+    {
+        var (leaverId, _) = await SeedWorldAsync("away-leaver", "away-friend", "d9");
+        var config = LogtoSettings(deleteIdentity: false);
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            // everything after the save that keeps the deletion
+            db.SavingChanges += (_, _) =>
+            {
+                if (!db.ChangeTracker.Entries<AccountErasure>().Any(e => e.State == EntityState.Added)) throw TestOutage.Refused;
+            };
+            var deletion = new AccountDeletion(
+                db,
+                new LogtoManagement(new CountingHttpFactory(new FakeLogtoHandler()), config, TimeProvider.System),
+                config,
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<AccountDeletion>.Instance,
+                TimeProvider.System);
+
+            Assert.False(await deletion.DeleteUserAsync(await db.Users.SingleAsync(u => u.Id == leaverId), deleteIdentity: false));
+        }
+
+        await ActivatorUtilities.CreateInstance<AccountErasureService>(_factory.Services).RunOnceAsync(CancellationToken.None);
+        Assert.NotNull(ErasureOf(leaverId).FinishedAt);
+        Assert.False(Read(db => db.Users.Any(u => u.Id == leaverId)));
+    }
+
     private AccountErasure ErasureOf(Guid userId) => Read(db => db.AccountErasures.AsNoTracking().Single(e => e.UserId == userId));
 
     private T Read<T>(Func<AppDbContext, T> read)

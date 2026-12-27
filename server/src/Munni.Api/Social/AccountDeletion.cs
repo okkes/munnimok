@@ -41,7 +41,16 @@ public sealed class AccountDeletion(
             user.Sub = $"deleted:{user.Id:N}";
             await db.SaveChangesAsync();
         }
-        return await RunAsync(erasure, CancellationToken.None);
+        try
+        {
+            return await RunAsync(erasure, CancellationToken.None);
+        }
+        // it is kept and goes on by itself: "later" would tell the person that nothing had happened
+        catch (Exception ex) when (DatabaseOutage.KindOf(ex) is not null)
+        {
+            logger.LogWarning(ex, "account deletion: the database went out of reach, the steps left are tried again later");
+            return false;
+        }
     }
 
     public async Task<bool> ContinueAsync(Guid erasureId, CancellationToken ct)
