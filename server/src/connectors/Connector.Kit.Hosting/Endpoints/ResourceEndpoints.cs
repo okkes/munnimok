@@ -152,7 +152,6 @@ public sealed class FetchRunner(
     ConnectorDbContext db,
     ViewBuilder views,
     ResultService results,
-    SessionService sessions,
     ConnectorSignals signals,
     SyncInterval interval,
     IOptions<ConnectorOptions> options,
@@ -218,7 +217,7 @@ public sealed class FetchRunner(
             Request = floor is null ? request : HistoryWalk.FirstStep(request),
             HistoryFloor = floor,
             Config = MergeConfig(session, grant),
-            Material = sessions.Uncollected(session) ?? grant.Material,
+            Material = grant.Material,
             ProfileId = session.ProfileId,
             // routing comes off the session: the pin says which machine holds the browser, FleetOnly that the caller asked
             // for the fleet; forgetting it would land the fetch on the NAS the login was kept off

@@ -137,7 +137,7 @@ public sealed class HistoryRunTests(ShopApiFactory factory)
         using var http = factory.CreateAuthorizedClient();
         var connection = await ConnectAsync(http, "history-fails");
         var ticket = await Flows.ResumeAsync(http, Provider, connection);
-        HistoryStoreAdapter.RefuseNext(connection.SessionId, ErrorCode.ProviderChanged);
+        HistoryStoreAdapter.Refuse(connection.SessionId, afterReads: 0, ErrorCode.ProviderChanged);
 
         var steps = await FollowAsync(http, await StartAsync(http, ticket));
         Assert.Equal("failed", Assert.Single(steps).Text("state"));

@@ -25,7 +25,7 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
     private static readonly ProviderManifest Contract = Build();
 
     private static readonly ConcurrentDictionary<string, int> Issued = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, ErrorCode> Refusals = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (int AfterReads, ErrorCode Code)> Refusals = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, TaskCompletionSource> Gates = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, ConcurrentQueue<ResourceRequest>> Reads = new(StringComparer.Ordinal);
 
@@ -33,8 +33,8 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
     public static IReadOnlyList<ResourceRequest> ReadsOf(string sessionId) =>
         Reads.TryGetValue(sessionId, out var reads) ? [.. reads] : [];
 
-    /// <summary>The session's next fetch ends on this code.</summary>
-    public static void RefuseNext(string sessionId, ErrorCode code) => Refusals[sessionId] = code;
+    /// <summary>The fetch that follows so many reads of the session ends on this code, once.</summary>
+    public static void Refuse(string sessionId, int afterReads, ErrorCode code) => Refusals[sessionId] = (afterReads, code);
 
     /// <summary>Holds the session's fetches until the returned source is completed.</summary>
     public static TaskCompletionSource Hold(string sessionId) =>
@@ -63,7 +63,11 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
         ArgumentNullException.ThrowIfNull(request);
 
         if (Gates.TryGetValue(ctx.SessionId, out var gate)) await gate.Task.WaitAsync(ct);
-        if (Refusals.TryRemove(ctx.SessionId, out var refusal)) throw new ConnectorException(refusal, "refused by the test");
+        if (Refusals.TryGetValue(ctx.SessionId, out var refusal) && ReadsOf(ctx.SessionId).Count == refusal.AfterReads)
+        {
+            Refusals.TryRemove(ctx.SessionId, out _);
+            throw new ConnectorException(refusal.Code, "refused by the test");
+        }
 
         var current = Issued[ctx.SessionId];
         if (ctx.Material?.RefreshToken != Token(current).RefreshToken) throw ConnectorException.SessionExpired("a spent token");
