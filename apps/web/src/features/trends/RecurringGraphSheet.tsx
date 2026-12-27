@@ -1,13 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
-import type { RecurringKind } from '@/db/types';
+import { useData } from '@/app/data';
+import type { RecurringKind, SpaceRow } from '@/db/types';
+import { useQuery } from '@/db/useQuery';
 import type { LuxuryScope } from '@/domain/recurring';
 import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { useFormField, useFormFill, useFormTicks } from '@/ui/formFill';
+import { useSingleFlight } from '@/lib/useSingleFlight';
 import { TickBox } from './GraphEditorSheet';
+import { usePick, withTicks } from './graphForm';
 import type { RecurringCatOption } from './RecurringTab';
 import type { RecurringGraph, RecurringGraphDraft } from './useTrendGraphs';
 
@@ -25,65 +30,92 @@ const LUXURY: readonly { value: Luxury; labelKey: TranslationKey }[] = [
 
 const ROW = 'm-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-3 py-2.5 text-left last:border-0';
 
-const sameSet = (a: ReadonlySet<string> | null, b: readonly string[] | undefined): boolean =>
-  a === null || b === undefined ? (a === null) === (b === undefined) : a.size === b.length && b.every((id) => a.has(id));
+const BOTH: readonly RecurringKind[] = KINDS.map(({ kind }) => kind);
+
+const graphIn = (space: SpaceRow | undefined, graph: RecurringGraph): RecurringGraph =>
+  space?.recurringGraphs?.find((stored) => stored.id === graph.id) ?? graph;
+
+const draftOf = (graph: RecurringGraph): RecurringGraphDraft => ({
+  id: graph.id,
+  name: graph.name,
+  kinds: graph.kinds ? [...graph.kinds] : null,
+  luxury: graph.luxury ?? null,
+  catIds: graph.catIds ? [...graph.catIds] : null,
+});
+
+const BLANK: RecurringGraphDraft = { name: '', kinds: null, luxury: null, catIds: null };
+
+const complete = (draft: RecurringGraphDraft): boolean => draft.name.trim().length > 0 && draft.kinds?.length !== 0 && draft.catIds?.length !== 0;
 
 /** #690: a graph over recurring costs says which of them it reads — the kinds, its word on luxury, the categories.
  *  Every category is the absence of a list, so a category that turns up later joins by itself (like a spending graph's accounts) */
 export function RecurringGraphSheet({
   open,
   onOpenChange,
-  initial,
+  initial: opened,
   options,
   onSave,
   onDelete,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** null = a new graph */
+  /** the graph as it was opened, null = a new one; the sheet itself follows what the space row says of it */
   initial: RecurringGraph | null;
   options: readonly RecurringCatOption[];
   onSave: (draft: RecurringGraphDraft) => void;
   onDelete: (id: string) => void;
 }>) {
   const { t } = useLang();
-  const [name, setName] = useState('');
-  const [kinds, setKinds] = useState<ReadonlySet<RecurringKind>>(new Set(['fixed', 'subscription']));
-  const [luxury, setLuxury] = useState<Luxury>('all');
-  const [catPick, setCatPick] = useState<Set<string> | null>(null);
+  const { store, spaceId } = useData();
+  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
+  const initial = opened && graphIn(space, opened);
+  const form = useFormFill(open ? (opened?.id ?? 'new') : null);
+  const [name, setName, nameTyped] = useFormField(form, initial?.name ?? '');
+  const storedKinds: ReadonlySet<RecurringKind> = new Set(initial?.kinds ?? BOTH);
+  const [kinds, toggleKind, kindsTouched] = useFormTicks<RecurringKind>(form, storedKinds);
+  const [luxury, setLuxury, luxuryTyped] = useFormField<Luxury>(form, initial?.luxury ?? 'all');
+  const { picked: catPick, change: setCatPick, onto: catsOnto } = usePick(form, initial?.catIds ?? null, options.map((option) => option.id), true);
   const [confirming, setConfirming] = useState(false);
+  const once = useSingleFlight();
 
-  // every opening starts from the graph it edits (or blank)
-  useEffect(() => {
-    if (!open) return;
-    setName(initial?.name ?? '');
-    setKinds(new Set(initial?.kinds ?? ['fixed', 'subscription']));
-    setLuxury(initial?.luxury ?? 'all');
-    setCatPick(initial?.catIds ? new Set(initial.catIds) : null);
-  }, [open, initial]);
-
-  const toggleKind = (kind: RecurringKind) =>
-    setKinds((prev) => {
-      const next = new Set(prev);
-      if (next.has(kind)) next.delete(kind);
-      else next.add(kind);
-      return next;
-    });
   const toggleCat = (id: string) => {
     const next = new Set(catPick ?? options.map((option) => option.id));
     if (next.has(id)) next.delete(id);
     else next.add(id);
-    setCatPick(options.every((option) => next.has(option.id)) ? null : next);
+    setCatPick(next);
   };
 
-  const initialKinds = initial?.kinds ?? ['fixed', 'subscription'];
-  const dirty =
-    name !== (initial?.name ?? '') ||
-    kinds.size !== initialKinds.length ||
-    initialKinds.some((kind) => !kinds.has(kind)) ||
-    luxury !== (initial?.luxury ?? 'all') ||
-    !sameSet(catPick, initial?.catIds);
-  const canSave = name.trim().length > 0 && kinds.size > 0 && (catPick === null || catPick.size > 0);
+  const kindsOnto = (now: RecurringKind[] | null): RecurringKind[] | null => {
+    if (!kindsTouched) return now;
+    const list = withTicks(now ?? BOTH, storedKinds, kinds);
+    return list.length === BOTH.length ? null : list;
+  };
+  const typedLuxury = luxury === 'all' ? null : luxury;
+  /** the person's changes on a graph as it is stored */
+  const changed = (graph: RecurringGraphDraft): RecurringGraphDraft => ({
+    ...graph,
+    name: nameTyped ? name.trim() : graph.name,
+    kinds: kindsOnto(graph.kinds),
+    luxury: luxuryTyped ? typedLuxury : graph.luxury,
+    catIds: catsOnto(graph.catIds),
+  });
+  const isChanged = (graph: RecurringGraphDraft) => JSON.stringify(changed(graph)) !== JSON.stringify(graph);
+  const shown = initial ? draftOf(initial) : BLANK;
+  const dirty = isChanged(shown);
+  const canSave = complete(changed(shown));
+
+  const save = () => once(async () => {
+    if (!opened) {
+      onSave(changed(BLANK));
+      return;
+    }
+    // the space row holds a graph whole: the changes go onto the one stored now, not onto the one that was opened
+    const now = draftOf(graphIn(await store.get('space', spaceId), opened));
+    const draft = changed(now);
+    if (!complete(draft)) return;
+    if (isChanged(now)) onSave(draft);
+    else onOpenChange(false);
+  });
 
   return (
     <>
@@ -104,15 +136,7 @@ export function RecurringGraphSheet({
               className="flex-1"
               data-testid="trends-rec-save"
               disabled={!canSave}
-              onClick={() =>
-                onSave({
-                  id: initial?.id,
-                  name: name.trim(),
-                  kinds: kinds.size === KINDS.length ? null : [...kinds],
-                  luxury: luxury === 'all' ? null : luxury,
-                  catIds: catPick ? [...catPick] : null,
-                })
-              }
+              onClick={() => void save()}
             >
               {t('action.save')}
             </Button>

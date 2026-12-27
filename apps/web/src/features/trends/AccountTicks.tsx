@@ -55,6 +55,7 @@ export function AccountTicks({
 }: Readonly<{
   accounts: readonly SpaceAccount[];
   picked: ReadonlySet<string> | null;
+  /** null = the "every account" row was ticked; one tick more or less is a list */
   onChange: (next: Set<string> | null) => void;
   allowAll: boolean;
   testId: string;
@@ -64,7 +65,7 @@ export function AccountTicks({
     const next = new Set(picked ?? accounts.map((account) => account.id));
     if (next.has(id)) next.delete(id);
     else next.add(id);
-    onChange(allowAll && accounts.every((account) => next.has(account.id)) ? null : next);
+    onChange(next);
   };
   return (
     <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid={testId}>
