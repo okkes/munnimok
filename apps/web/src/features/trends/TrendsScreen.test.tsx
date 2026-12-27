@@ -125,6 +125,40 @@ describe('TrendsScreen (demo identity)', () => {
     await waitFor(() => expect(within(list).getAllByTestId(/^tx-row-/).length).toBeGreaterThan(0));
   }, 15_000);
 
+  it('#855: the breakdown gives every category its own row, however many there are', async () => {
+    pinMidMonth();
+    const first = renderApp('/trends');
+    await screen.findByTestId('trends-cat-chart');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    // eight small payments today, each in a category of its own: smaller than anything the demo spends on
+    const small = ['restaurants', 'gym', 'subs', 'groceries', 'coffee', 'alcohol', 'transport', 'telecom'];
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-save'), { trackOutbox: false });
+    for (const [i, catId] of small.entries()) {
+      await repo.upsert('transaction', DEMO_SPACE_ID, `tx_small_${i}`, {
+        accountId: cashWalletId(DEMO_SPACE_ID),
+        date: isoDaysAgo(0),
+        amountCents: -(i + 1),
+        currency: 'EUR',
+        merchant: `Shop Example ${i}`,
+        catId,
+        needsReview: 0,
+      });
+    }
+    db.close();
+    first.unmount();
+
+    renderApp('/trends');
+    await screen.findByTestId('trends-cat-chart');
+    fireEvent.click(screen.getByTestId('trends-graph-view-breakdown-all'));
+    // the view draws its empty line until the rows are read: ask for the rows themselves
+    await waitFor(() => expect(screen.getByTestId('trends-breakdown-row-all-telecom')).toBeTruthy(), { timeout: 5000 });
+    for (const catId of small) expect(screen.getByTestId(`trends-breakdown-row-all-${catId}`)).toBeTruthy();
+    // no row lumps the smaller categories together
+    const breakdown = screen.getByTestId('trends-breakdown-all');
+    expect(within(breakdown).getAllByRole('button')).toHaveLength(breakdown.children.length);
+  }, 15_000);
+
   it('the Transactions door lists the picked period’s rows in the scope and a row travels to the transaction', async () => {
     renderApp('/trends');
     await screen.findByTestId('trends-cat-chart');

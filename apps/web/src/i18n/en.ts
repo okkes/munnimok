@@ -1960,7 +1960,6 @@ export const en = {
   'trends.compareNone': 'Nothing to compare with yet.',
   'trends.prevPeriod': 'Previous period',
   'trends.sameDay': 'Same day, previous periods',
-  'trends.other': 'Other',
   'trends.newGraph': 'New graph',
   'trends.editGraph': 'Edit graph',
   'trends.graphName': 'Name',

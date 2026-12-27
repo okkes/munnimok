@@ -1962,7 +1962,6 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'trends.compareNone': 'Nog niets om mee te vergelijken.',
   'trends.prevPeriod': 'Vorige periode',
   'trends.sameDay': 'Dezelfde dag, eerdere periodes',
-  'trends.other': 'Overig',
   'trends.newGraph': 'Nieuwe grafiek',
   'trends.editGraph': 'Grafiek bewerken',
   'trends.graphName': 'Naam',

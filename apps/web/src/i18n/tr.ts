@@ -1962,7 +1962,6 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'trends.compareNone': 'Henüz karşılaştırılacak bir şey yok.',
   'trends.prevPeriod': 'Önceki dönem',
   'trends.sameDay': 'Aynı gün, önceki dönemler',
-  'trends.other': 'Diğer',
   'trends.newGraph': 'Yeni grafik',
   'trends.editGraph': 'Grafiği düzenle',
   'trends.graphName': 'Ad',

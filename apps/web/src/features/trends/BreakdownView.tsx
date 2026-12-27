@@ -8,8 +8,6 @@ import { catName, useCategories } from '@/features/categories/useCategories';
 import { markEstimated } from '@/features/currency/NotCountedNote';
 import { Icon } from '@/ui/Icon';
 
-const TOP = 6;
-
 export function BreakdownView({
   graphId,
   period,
@@ -33,10 +31,7 @@ export function BreakdownView({
   // a category says "≈" only when a converted payment went into it
   const converted = useMemo(() => estimatedCats(txs, period, ids, lens), [txs, period, ids, lens]);
   const total = groups.reduce((sum, group) => sum + group.cents, 0);
-  const rows = groups.slice(0, TOP);
-  const rest = groups.slice(TOP).reduce((sum, group) => sum + group.cents, 0);
-  const restConverted = groups.slice(TOP).some((group) => converted.has(group.catId));
-  const top = rows[0]?.cents ?? 1;
+  const top = groups[0]?.cents ?? 1;
   const share = (cents: number) => `${Math.round((cents / Math.max(total, 1)) * 100)}%`;
 
   if (groups.length === 0) {
@@ -48,7 +43,7 @@ export function BreakdownView({
   }
   return (
     <div className="flex flex-col" data-testid={`trends-breakdown-${graphId}`}>
-      {rows.map(({ catId, cents }) => {
+      {groups.map(({ catId, cents }) => {
         const cat = cats.byId(catId || undefined);
         const parent = cat.parentId ? cats.byId(cat.parentId) : undefined;
         const color = cat.color ?? parent?.color ?? 'var(--m-ink-3)';
@@ -74,15 +69,6 @@ export function BreakdownView({
           </button>
         );
       })}
-      {rest > 0 && (
-        <div className="flex items-center gap-3 py-2 text-[12px] text-ink-3" data-testid={`trends-breakdown-other-${graphId}`}>
-          <Icon name="dots-horizontal" size={18} color="var(--m-ink-3)" />
-          <span className="flex-1">{t('trends.other')}</span>
-          <span className="m-num">
-            {markEstimated(fmt(rest), restConverted)} · {share(rest)}
-          </span>
-        </div>
-      )}
     </div>
   );
 }
