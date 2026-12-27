@@ -21,7 +21,7 @@ import { LOCALES, useLang } from '@/i18n';
 import type { TFunc } from '@/i18n';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
-import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
+import { normalizeReimbursements, settleSpaceReimbursements } from '@/application/catalogMaintenance';
 import { cameBackInFull, countPreAnchorTx, overpaidByPayment } from '@/application/loanBalance';
 import { MoneyMovement } from './MoneyMovement';
 import { isLiability } from '@/features/accounts/accountTypes';
@@ -62,7 +62,7 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { kindOf } from '@/domain/txKind';
 import { settleCounterEntry } from '@/application/counterEntry';
 import { legInOtherCurrency, removeMirrorForDeletedSource } from '@/application/mirrorMint';
-import { txAsStored } from '@/application/txRecord';
+import { removeTxRecord, txAsStored } from '@/application/txRecord';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
 import type { RateBook } from '@/domain/fx';
@@ -310,7 +310,7 @@ async function oncePerRow(key: string, run: () => Promise<void>): Promise<void> 
   }
 }
 
-// deleting takes the mint along: the manual counter's mirror is tombstoned, and a hand-kept account reads both rows gone
+// deleting takes the mint along: the counterparty's entry is tombstoned, and a hand-kept account reads both rows gone
 async function deleteManualTxRow(
   store: ReturnType<typeof useData>['store'],
   repo: ReturnType<typeof useData>['repo'],
@@ -318,11 +318,10 @@ async function deleteManualTxRow(
   tx: SpaceTx,
 ): Promise<void> {
   // a row already gone is told in the history once
-  if ((await store.get('transaction', tx.id))?.deleted !== 0) return;
-  await removeMirrorForDeletedSource(store, repo, tx, tx.linkedAccountId).catch(() => undefined);
-  await repo.remove('transaction', tx.spaceId, tx.id);
+  if (!(await removeTxRecord(repo, spaceId, tx.id))) return;
   // #617: what it reimbursed, or was reimbursed by, stops reading as settled now — not at the next start
-  await settleSpaceReimbursements(store, repo, spaceId).catch(() => undefined);
+  // a record another space keeps is read by more spaces than this one
+  await (tx.feedSpaceId ? normalizeReimbursements(store, repo.upkeep()) : settleSpaceReimbursements(store, repo, spaceId)).catch(() => undefined);
   void logActivity(store, repo, spaceId, 'txDelete', txTitle(tx));
 }
 
@@ -862,9 +861,13 @@ const valuesEditorValue = (
   parts: TxSplit[],
 ): TxSplit[] | undefined => stage ?? (multiPart ? parts : undefined);
 
+/** a row a person or munni made: a bank's own is the bank's truth, also one that states no reference */
+const isHandMade = (tx: Pick<SpaceTx, 'importRef' | 'feedSpaceId'>, account: Pick<AccountRow, 'source'> | undefined): boolean =>
+  !tx.importRef && (!tx.feedSpaceId || account?.source === 'manual');
+
 function detailTrailingAction(
   isPart: boolean,
-  importRef: string | undefined,
+  factsEditable: boolean,
   t: TFunc,
   onRename: () => void,
   onEdit: () => void,
@@ -876,7 +879,7 @@ function detailTrailingAction(
       </IconButton>
     );
   }
-  if (importRef) {
+  if (!factsEditable) {
     return (
       <IconButton label={t('tx.renameTitle')} testId="tx-detail-rename" onClick={onRename}>
         <Icon name="pencil-outline" size={20} />
@@ -2091,6 +2094,9 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const { fmt, fmtSensitive } = useDisplayMoney();
   const pairFailure = useWriteFailure('tx-pair');
   const categoryFailure = useWriteFailure('tx-category');
+  const deleteFailure = useWriteFailure('tx-delete');
+  // the record is changed by whoever may write where it is kept, whichever space it is looked at from
+  const mayWriteRecord = useCanEdit(tx?.feedSpaceId);
 
   if (!tx)
     return (
@@ -2389,8 +2395,12 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
 
   const deleteManualTx = async () => {
     setLeaving(true);
-    await oncePerRow(`delete:${tx.id}`, () => deleteManualTxRow(store, repo, spaceId, tx));
-    void navigate({ to: backTo });
+    let gone = true;
+    await oncePerRow(`delete:${tx.id}`, async () => {
+      gone = await deleteFailure.run(() => deleteManualTxRow(store, repo, spaceId, tx));
+    });
+    if (gone) void navigate({ to: backTo });
+    else setLeaving(false);
   };
 
   const fmtDay = dayFormat(lang);
@@ -2407,7 +2417,9 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
       ? (entries: TxSplitCat[]) =>
           applyRowCats({ tx, settledCents: settledPartitionCents, transform, applySingle: applySingleEntry, armCatsBulk: () => undefined }, entries)
       : undefined;
-  const trailingAction = canEdit ? detailTrailingAction(!!partView, tx.importRef, t, () => setRenameOpen(true), () => setEditOpen(true)) : null;
+  const madeByHand = isHandMade(tx, account);
+  const ownsFacts = madeByHand && mayWriteRecord;
+  const trailingAction = canEdit ? detailTrailingAction(!!partView, ownsFacts, t, () => setRenameOpen(true), () => setEditOpen(true)) : null;
   const editorValue = valuesEditorValue(splitStage, multiPart, parts);
 
   return (
@@ -2420,7 +2432,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         }
         trailing={trailingAction}
       />
-      {!tx.importRef && <TxFormSheet open={editOpen} onOpenChange={setEditOpen} tx={tx} />}
+      {ownsFacts && <TxFormSheet open={editOpen} onOpenChange={setEditOpen} tx={tx} />}
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
         <ReadOnlyNote className="mt-3" testId="tx-detail-readonly-note" />
         {partView ? (
@@ -2504,6 +2516,11 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           readOnly={!canEdit}
         />
         <WriteFailedNote show={pairFailure.failed} testId="tx-detail-pair-failed" className="mt-2" />
+        {canEdit && madeByHand && !mayWriteRecord && (
+          <p className="mt-2 px-1 text-[12px] leading-snug text-ink-3" data-testid="tx-detail-record-readonly">
+            {t('acct.sharedReadOnly')}
+          </p>
+        )}
 
         {!partView && <EntryLinkSection tx={tx} account={account} readOnly={!canEdit} />}
 
@@ -2641,7 +2658,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         )}
 
         {/* bank rows are the bank's truth and only ever tombstone via their feed */}
-        {canEdit && !tx.importRef && !tx.feedSpaceId && (
+        <WriteFailedNote show={deleteFailure.failed} testId="tx-detail-delete-failed" className="mt-6" />
+        {canEdit && ownsFacts && (
           <button
             data-testid="tx-detail-delete"
             onClick={() => setConfirmDelete(true)}

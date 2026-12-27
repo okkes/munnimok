@@ -7,7 +7,8 @@ import { DexieBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import type { TransactionRow, TxSplitCat } from '@/db/types';
-import { mintId } from '@/domain/feedIds';
+import { visibleAccounts, visibleTransactions } from '@/db/joined';
+import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
 import { hasOpenSheet } from '@/ui/Sheet';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
@@ -1802,6 +1803,181 @@ describe('a hand-entered payment edited here while another device writes it', ()
     type('txform-merchant', 'My own name');
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(await screen.findByTestId('sheet-discard')).toBeTruthy();
+  }, 30_000);
+});
+
+describe('a payment another space holds, edited from a space that shows its account', () => {
+  const HOME = 's-home';
+  const TRIP = 's-trip';
+  const PAY = 'home-pay';
+  const DAY = localToday();
+  const LEG = mintId('trip-pay', 'joint');
+  let db: MunniDB;
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    db?.close();
+  });
+
+  const SPACES = [
+    { id: HOME, name: 'Home' },
+    { id: TRIP, name: 'Trip' },
+  ];
+
+  /** Home keeps the joint account, Trip shows it; the page of `txId` is opened from Trip */
+  const openFromTrip = async (txId: string, { more = async () => undefined, roles = {} }: { more?: (repo: Repo) => Promise<void>; roles?: Record<string, 'owner' | 'contributor' | 'reader'> } = {}) => {
+    db = new MunniDB(USER_TEST_DB);
+    await db.meta.put({ key: 'activeSpaceId', value: TRIP });
+    await db.meta.put({ key: 'spaceRoles', value: roles });
+    await fromAnotherDevice(USER_TEST_DB, async (repo) => {
+      for (const space of SPACES) await repo.upsert('space', space.id, space.id, { name: space.name, kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+      await repo.upsert('account', HOME, 'joint', { name: 'Joint', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 100_000 });
+      await repo.upsert('account', HOME, 'home-pot', { name: 'Home pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+      await repo.upsert('accountLink', TRIP, accountLinkId(TRIP, HOME), { feedSpaceId: HOME, accountId: 'joint', type: 'checking' });
+      await repo.upsert('account', TRIP, 'trip-cash', { name: 'Trip cash', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 50_000 });
+      await repo.upsert('transaction', HOME, PAY, { accountId: 'joint', date: DAY, amountCents: -10_000, currency: 'EUR', merchant: 'Garden centre', catId: 'groceries', notes: 'from home', needsReview: 0 });
+      await repo.upsert('txMeta', TRIP, txMetaId(TRIP, PAY), { txId: PAY, catId: 'transport', needsReview: 0 });
+      // the trip's own payment onto the joint account, with the entry munni keeps for it there
+      await repo.upsert('transaction', TRIP, 'trip-pay', { accountId: 'trip-cash', date: DAY, amountCents: -2_000, currency: 'EUR', merchant: 'Put back', catId: 'transfer', linkedAccountId: 'joint', transferPeerId: LEG, needsReview: 0 });
+      await repo.upsert('transaction', HOME, LEG, { accountId: 'joint', date: DAY, amountCents: 2_000, currency: 'EUR', merchant: 'Put back', catId: 'savingDeposit', linkedAccountId: 'trip-cash', transferPeerId: 'trip-pay', mintedFor: TRIP, needsReview: 0 });
+      await more(repo);
+    });
+    renderAppAsUser(`/transactions/${txId}`, { spaces: SPACES.map((space) => ({ ...space, role: roles[space.id] })), roles });
+    await screen.findByTestId('tx-detail-amount', {}, { timeout: 8000 });
+  };
+  const openEditor = async () => {
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-save');
+    await waitFor(() => expect(screen.getByTestId('txform-account').textContent).toContain('Joint'));
+  };
+  const type = (testId: string, value: string) => fireEvent.change(screen.getByTestId(testId), { target: { value } });
+  const save = async () => {
+    const logged = await db.activities.count();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => expect(await db.activities.count()).toBeGreaterThan(logged), { timeout: 8000 });
+  };
+  const stored = async (id: string) => (await db.transactions.get(id))!;
+  const shownIn = async (spaceId: string, accountId = 'joint') =>
+    (await visibleAccounts(new DexieBackend(db), spaceId)).find((account) => account.id === accountId)?.balanceCents;
+  const readIn = async (spaceId: string, id: string) => (await visibleTransactions(new DexieBackend(db), spaceId)).filter((row) => row.id === id);
+
+  it('a new amount and name change the one record in the space it belongs to, and both spaces count it alike', async () => {
+    await openFromTrip(PAY);
+    await openEditor();
+    type('txform-amount', '125,00');
+    type('txform-merchant', 'Garden centre East');
+    await save();
+
+    expect(await stored(PAY)).toMatchObject({ spaceId: HOME, amountCents: -12_500, merchant: 'Garden centre East', catId: 'groceries', notes: 'from home' });
+    expect(await db.transactions.filter((row) => row.merchant === 'Garden centre East').count()).toBe(1);
+    expect((await readIn(HOME, PAY)).map((row) => [row.amountCents, row.catId])).toEqual([[-12_500, 'groceries']]);
+    expect((await readIn(TRIP, PAY)).map((row) => [row.amountCents, row.catId, row.feedSpaceId])).toEqual([[-12_500, 'transport', HOME]]);
+    expect([await shownIn(HOME), await shownIn(TRIP)]).toEqual([89_500, 89_500]);
+    const queued = (await db.outbox.toArray()).filter((op) => op.entity === 'transaction');
+    expect(queued.map((op) => op.spaceId)).toEqual([HOME]);
+  }, 30_000);
+
+  it('the entry munni keeps for a payment stays in its account’s space when it is edited from the space of the payment', async () => {
+    await openFromTrip(LEG);
+    await openEditor();
+    type('txform-merchant', 'Put back in the pot');
+    await save();
+
+    expect(await stored(LEG)).toMatchObject({ spaceId: HOME, accountId: 'joint', merchant: 'Put back in the pot', amountCents: 2_000 });
+    expect(await readIn(HOME, LEG)).toHaveLength(1);
+    expect([await shownIn(HOME), await shownIn(TRIP)]).toEqual([92_000, 92_000]);
+  }, 30_000);
+
+  it('a category and a note are the word of the space they are given in: the record and the other space’s word stay as they were', async () => {
+    await openFromTrip(PAY);
+    await openEditor();
+    const before = await stored(PAY);
+    fireEvent.click(screen.getByTestId('txform-category'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
+    fireEvent.click(await screen.findByTestId('part-cat-save'));
+    await save();
+
+    expect(await stored(PAY)).toEqual(before);
+    expect(await db.txMeta.get(txMetaId(TRIP, PAY))).toMatchObject({ catId: 'restaurants', spaceId: TRIP });
+    expect((await readIn(HOME, PAY)).map((row) => row.catId)).toEqual(['groceries']);
+  }, 30_000);
+
+  it('a new amount reaches the owner’s spread and the entries both spaces keep for it, and moves no other balance', async () => {
+    const homeLeg = mintId(PAY, 'home-pot');
+    const tripLeg = mintId(PAY, 'trip-cash');
+    await openFromTrip(PAY, {
+      more: async (repo) => {
+        await repo.upsert('transaction', HOME, PAY, { cats: [{ catId: 'groceries', amountCents: 7_500 }, { catId: 'transport', amountCents: 2_500 }], linkedAccountId: 'home-pot', transferPeerId: homeLeg });
+        const leg = { date: DAY, amountCents: 10_000, currency: 'EUR', merchant: 'Garden centre', linkedAccountId: 'joint', transferPeerId: PAY, needsReview: 0 as const };
+        await repo.upsert('transaction', HOME, homeLeg, { ...leg, accountId: 'home-pot', catId: 'savingDeposit', mintedFor: HOME });
+        await repo.upsert('transaction', TRIP, tripLeg, { ...leg, accountId: 'trip-cash', catId: 'transferIn', mintedFor: TRIP });
+        await repo.upsert('txMeta', TRIP, txMetaId(TRIP, PAY), { linkedAccountId: 'trip-cash', transferPeerId: tripLeg, catId: 'transferOut' });
+      },
+    });
+    await openEditor();
+    type('txform-amount', '120,00');
+    await save();
+
+    expect(await stored(PAY)).toMatchObject({ spaceId: HOME, amountCents: -12_000, cats: [{ catId: 'groceries', amountCents: 9_000 }, { catId: 'transport', amountCents: 3_000 }], linkedAccountId: 'home-pot', transferPeerId: homeLeg });
+    expect(await stored(homeLeg)).toMatchObject({ spaceId: HOME, amountCents: 12_000 });
+    expect(await stored(tripLeg)).toMatchObject({ spaceId: TRIP, amountCents: 12_000 });
+    expect(await db.txMeta.get(txMetaId(TRIP, PAY))).toMatchObject({ linkedAccountId: 'trip-cash', transferPeerId: tripLeg });
+    expect([await shownIn(HOME), await shownIn(TRIP), await shownIn(HOME, 'home-pot'), await shownIn(TRIP, 'trip-cash')]).toEqual([90_000, 90_000, 12_000, 60_000]);
+  }, 30_000);
+
+  it('a balance correction marked here is one in the owner’s space as well', async () => {
+    await openFromTrip(PAY);
+    await openEditor();
+    fireEvent.click(screen.getByTestId('txform-adjustment'));
+    await save();
+    expect(await stored(PAY)).toMatchObject({ spaceId: HOME, adjustment: 1, catId: 'balanceAdjustment', amountCents: -10_000 });
+    expect((await readIn(TRIP, PAY)).map((row) => [row.txType, row.catId])).toEqual([['adjustment', 'balanceAdjustment']]);
+  }, 30_000);
+
+  it('only the accounts of the owner’s space are offered: on another one no space would read the record', async () => {
+    await openFromTrip(PAY);
+    await openEditor();
+    fireEvent.click(screen.getByTestId('txform-account'));
+    await screen.findByTestId('txform-account-joint');
+    expect(screen.queryByTestId('txform-account-trip-cash')).toBeNull();
+  }, 30_000);
+
+  it('what the owner’s space reads as paid back holds a lower amount up here', async () => {
+    await openFromTrip(PAY, {
+      more: (repo) => repo.upsert('transaction', HOME, PAY, { reimbursements: [{ txId: 'refund', amountCents: 6_000 }] }),
+    });
+    await openEditor();
+    type('txform-amount', '50,00');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(() => expect(screen.queryByTestId('txform-save-blocker')?.textContent ?? '').toContain('60.00'));
+    expect(await stored(PAY)).toMatchObject({ spaceId: HOME, amountCents: -10_000 });
+  }, 30_000);
+
+  it('a person who only reads the owner’s space changes none of its facts, and still files the payment here', async () => {
+    await openFromTrip(PAY, { roles: { [HOME]: 'reader', [TRIP]: 'owner' } });
+    expect((await screen.findByTestId('tx-detail-record-readonly')).textContent).toBe('Shared with you — the owner manages this account');
+    expect(screen.queryByTestId('tx-detail-edit')).toBeNull();
+    expect(screen.queryByTestId('tx-detail-delete')).toBeNull();
+    fireEvent.click(screen.getByTestId('tx-detail-rename'));
+    expect(screen.getByTestId('tx-detail-cats-edit')).toBeTruthy();
+  }, 30_000);
+
+  it('deleted from here it is gone where it was kept, with the entries both spaces had for it', async () => {
+    await openFromTrip(LEG);
+    fireEvent.click(await screen.findByTestId('tx-detail-delete'));
+    fireEvent.click(await screen.findByTestId('tx-delete-confirm'));
+    await waitFor(async () => expect((await stored(LEG)).deleted).toBe(1), { timeout: 8000 });
+    expect(await stored(LEG)).toMatchObject({ spaceId: HOME });
+    // the payment names its counterparty still, and no entry that is not there
+    await waitFor(async () => expect((await stored('trip-pay')).transferPeerId).toBeNull());
+    expect(await stored('trip-pay')).toMatchObject({ deleted: 0, linkedAccountId: 'joint' });
+    expect([await shownIn(HOME), await shownIn(TRIP)]).toEqual([90_000, 90_000]);
   }, 30_000);
 });
 

@@ -30,7 +30,7 @@ import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { legInOtherCurrency, mintOn } from '@/application/mirrorMint';
 import { settleCounterEntry } from '@/application/counterEntry';
-import { txAsStored } from '@/application/txRecord';
+import { followInOtherSpaces, otherReadings, txAsStored, writeTxEdit } from '@/application/txRecord';
 import type { RateBook } from '@/domain/fx';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
@@ -580,6 +580,23 @@ function LinkAskSheet({ bank, onAnswer, onClose }: Readonly<{ bank: BankRowRef |
 
 const DRAFT_TX_ID = 'tx:being-typed';
 
+/** the record and how this space reads it, both as they are stored now */
+async function storedPayment(store: StorageBackend, spaceId: string, txId: string): Promise<{ record?: TransactionRow; row?: SpaceTx }> {
+  return { record: await store.get('transaction', txId), row: await txAsStored(store, spaceId, txId) };
+}
+
+/** a new payment is this space's own; a stored one is changed where it is kept */
+async function writeTxRow(set: Repo, at: { spaceId: string; id: string; record?: TransactionRow; row?: SpaceTx }, fields: Partial<TransactionRow>): Promise<void> {
+  if (at.record && at.row) await writeTxEdit(set, at.row, at.record, fields);
+  else await set.upsert('transaction', at.spaceId, at.id, fields);
+}
+
+async function mostPaidBackElsewhere(store: StorageBackend, spaceId: string, txId: string): Promise<number> {
+  const record = await store.get('transaction', txId);
+  if (!record) return 0;
+  return Math.max(0, ...(await otherReadings(store, spaceId, record)).map(totalReimbursedCents));
+}
+
 interface TypedTx {
   accountId: string | null;
   date: string;
@@ -844,9 +861,14 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   // #547: bank-filled accounts take hand entries too; #221: default accounts are system-managed, never a target,
   // except the cash wallet (#348)
+  // a record another space (or a feed) keeps moves between that one's accounts only: on any other nobody would read it
+  const keptIn = tx?.feedSpaceId;
   const writable = useMemo(
-    () => (accounts ?? []).filter((a) => (a.source === 'manual' ? !a.defaultFor || a.defaultFor === 'cash' : a.type !== 'funding')),
-    [accounts],
+    () =>
+      (accounts ?? [])
+        .filter((a) => (a.source === 'manual' ? !a.defaultFor || a.defaultFor === 'cash' : a.type !== 'funding'))
+        .filter((a) => !keptIn || a.spaceId === keptIn),
+    [accounts, keptIn],
   );
   const recurrings = useRecurrings();
 
@@ -877,9 +899,12 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     typed: { accountId: effectiveAccount, date, cents, isExpense, currency: formCurrency, merchant, catId, cats: stagedCats },
     onOpen: onLinkReimb,
   });
-  const linkedBlockOn = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean) =>
+  // what another space reads as paid back holds the amount up as well: it is one amount for all of them
+  const txId = open ? tx?.id : undefined;
+  const paidBackElsewhere = useQuery(store, async () => (txId ? mostPaidBackElsewhere(store, spaceId, txId) : 0), [spaceId, txId]) ?? 0;
+  const linkedBlockOn = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean, elsewhere = paidBackElsewhere) =>
     linkedBlockFor(t, lang, {
-      linkedCents: totalReimbursedCents(row ?? {}),
+      linkedCents: Math.max(totalReimbursedCents(row ?? {}), elsewhere),
       linkedCurrency: row?.currency ?? read.currency,
       isExpense: expense,
       cents: read.cents,
@@ -901,7 +926,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     // the balance a correction lands on is the account's at this very moment
     const accountsNow = adjustTarget ? await Promise.all(writable.map((a) => (a.id === now.accountId ? withManualBalance(store, a) : a))) : writable;
     const read = readForm(formEntry(now), { ...facts, writable: accountsNow, row });
-    if (!read.valid || !read.accountId || linkedBlockOn(row, read, now.isExpense)) return null;
+    if (!read.valid || !read.accountId || linkedBlockOn(row, read, now.isExpense, await mostPaidBackElsewhere(store, spaceId, row.id))) return null;
     // the number was typed beside another currency's code: it is shown in this one before it counts
     if (touched.amount && read.currency !== formCurrency) return null;
     return editedTxFields(now, touched, { ...read, accountId: read.accountId }, row, adjustTarget);
@@ -909,7 +934,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
 
   const writeEntry = async (set: Repo, rowId: string, bank: { link?: BankRowRef; apart?: string } | undefined): Promise<boolean> => {
     if (!effectiveAccount) return false;
-    const row = tx ? await txAsStored(set.store, spaceId, rowId) : undefined;
+    const { record, row } = tx ? await storedPayment(set.store, spaceId, rowId) : {};
     const edit = tx ? await editOf(set.store, row) : newTxFields(values, { ...reading, accountId: effectiveAccount });
     if (!edit) return false;
     // saving the editor confirms the payment: one that waits for its review is marked seen whatever was changed
@@ -918,13 +943,14 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const written = Object.keys(fields).length > 0;
     // saved as it was opened: nothing of the payment is written, and the history has nothing to tell
     if (!written && !legCounter.typed) return true;
-    if (written) await set.upsert('transaction', spaceId, rowId, fields);
+    if (written) await writeTxRow(set, { spaceId, id: rowId, record, row }, fields);
     const saved = { ...row, ...fields, id: rowId, spaceId, deleted: 0 } as unknown as SpaceTx;
     // the parts of an entry taken apart add up to it: a corrected amount is shared out over them as they stood
     const resized = resizeSplits(row?.splits, Math.abs(saved.amountCents));
-    if (resized) await writeTxTransform(set, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
+    if (resized) await writeTxTransform(set, { id: rowId, spaceId, feedSpaceId: row?.feedSpaceId, needsReview: 0 }, { splits: resized });
     // the leg first: a link to the bank's row then retires the entry's leg and mints the bank row's, never both
     if (legCounter.typed || movesTheLeg(fields) || lacksEntry(saved)) await followCounterLeg(set, saved, row, legCounter);
+    if (record) await followInOtherSpaces(set, spaceId, record, fields, legCounter.rates);
     // before the bank link, so the links move onto the bank's row with the rest of the entry's story
     await reimb.write(set, saved);
     await linkSavedEntry(set.store, set, spaceId, rowId, bank?.link);
