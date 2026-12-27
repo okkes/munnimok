@@ -313,6 +313,13 @@ public sealed class AlbertHeijnAdapterTests
     }
 
     [Fact]
+    public Task A_window_of_the_history_holds_what_the_whole_read_holds_of_those_days() => WindowedReads.HoldWhatTheWholeReadHoldsAsync(async (since, until) =>
+    {
+        using var ctx = new FakeJobContext(new StubHttpHandler(Route)) { Material = new SessionMaterial { AccessToken = "live" } };
+        return await Adapter().FetchAsync(ctx, Requests.Receipts(since, until), CancellationToken.None);
+    });
+
+    [Fact]
     public async Task The_providers_own_document_comes_back_only_when_it_was_asked_for()
     {
         var handler = new StubHttpHandler(Route);

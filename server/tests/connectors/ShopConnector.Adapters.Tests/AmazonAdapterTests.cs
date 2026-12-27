@@ -707,6 +707,15 @@ public sealed class AmazonAdapterTests
     }
 
     [Fact]
+    public Task A_window_of_the_history_holds_what_the_whole_read_holds_of_those_days() => WindowedReads.HoldWhatTheWholeReadHoldsAsync(async (since, until) =>
+    {
+        using var ctx = new FakeJobContext { Material = Material() };
+        return await Adapter().FetchAsync(
+            ctx, Requests.Receipts(since ?? Requests.Day(2026, 1, 1), until ?? Requests.Day(2026, 12, 31)),
+            OrderPages(), wall: null, redirects: null, CancellationToken.None);
+    });
+
+    [Fact]
     public async Task A_year_of_dutch_orders_becomes_normalized_receipts()
     {
         var pages = OrderPages();

@@ -635,6 +635,13 @@ public sealed class CoolblueAdapterTests
     }
 
     [Fact]
+    public Task A_window_of_the_history_holds_what_the_whole_read_holds_of_those_days() => WindowedReads.HoldWhatTheWholeReadHoldsAsync(async (since, until) =>
+    {
+        using var ctx = Fetching(Coolblue());
+        return await Adapter().FetchAsync(ctx, Receipts(since, until, items: true), CancellationToken.None);
+    });
+
+    [Fact]
     public async Task A_page_wholly_older_than_the_window_stops_the_walk_rather_than_paging_on()
     {
         var handler = Coolblue();

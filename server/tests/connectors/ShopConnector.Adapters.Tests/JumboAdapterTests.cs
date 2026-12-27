@@ -149,6 +149,15 @@ public sealed class JumboAdapterTests
     }
 
     [Fact]
+    public Task A_window_of_the_history_holds_what_the_whole_read_holds_of_those_days() => WindowedReads.HoldWhatTheWholeReadHoldsAsync(async (since, until) =>
+    {
+        using var ctx = new FakeJobContext { Material = JumboFixtures.LiveSession };
+        var graphql = FakeJumboGraphQl.Recorded(FixtureCatalog.Read("jumbo/walk-page-1.json"), FixtureCatalog.Read("jumbo/walk-page-2.json"));
+        return await Adapter(graphql, new JumboOptions { OrdersPageSize = 2, ReceiptsPageSize = 1 })
+            .FetchAsync(ctx, Requests.Receipts(since, until, items: false), CancellationToken.None);
+    });
+
+    [Fact]
     public async Task The_confirmed_order_input_is_sent_verbatim()
     {
         var graphql = FakeJumboGraphQl.Recorded();
