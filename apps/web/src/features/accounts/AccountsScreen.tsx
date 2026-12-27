@@ -605,6 +605,9 @@ export function AccountsScreen() {
   }, [identity?.kind]);
 
   const global = useGlobalAccounts(myFeedIds);
+  // the row as it is now; the copy it was opened with only while the list does not hold it
+  const edited =
+    editing && (global?.spaceScoped.flatMap((s) => s.accounts).find((e) => e.account.id === editing.id)?.account ?? editing);
   const mine = useMemo(() => (global?.mine ?? []).filter((e) => !e.account.archived), [global]);
   // a bank connected on this screen brings a feed the first answer could not name: until it is asked again the
   // account offers no merge, and reads as somebody else's the moment it is attached
@@ -857,7 +860,7 @@ export function AccountsScreen() {
 
       <ReconcileSheet open={reconcileOffer !== null} onOpenChange={(next) => !next && setReconcileOffer(null)} accountIds={reconcileOffer ?? []} />
 
-      <EditAccountSheet account={editing} onClose={() => setEditing(null)} />
+      <EditAccountSheet account={edited} onClose={() => setEditing(null)} />
 
       <SharedAccountSheet info={sharedInfo} onClose={() => setSharedInfo(null)} lang={lang} />
     </div>

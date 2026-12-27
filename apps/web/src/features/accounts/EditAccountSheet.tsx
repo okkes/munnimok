@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { useLang } from '@/i18n';
-import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
@@ -16,10 +15,9 @@ import { CURRENCIES } from '@/domain/countries';
 import { useReconnectReader } from '@/features/connectors/useReconnect';
 import { fmtDay } from '@/features/connectors/syncText';
 import { ReconnectNote } from './ReconnectNote';
-import { hasNoFixedPayment, isDebtTracked } from '@/domain/debts';
-import { amountPlaceholder, centsToInput, decimalPlaceholder, decimalToInput, fieldCents, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, decimalPlaceholder } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import type { AccountRow, RecurringEvery } from '@/db/types';
+import type { AccountRow } from '@/db/types';
 import { BrandIconPicker } from '@/features/recurring/BrandIconPicker';
 import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
@@ -29,108 +27,14 @@ import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { sourceKeyFor, sourceParamsFor } from './AttachSheet';
 import { AccountTypeRow } from './AccountTypeRow';
-import { isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
-import { isCustomCadence, LoanCadenceControl, offersNoPlan, parsedDueDay } from './LoanCadenceControl';
+import { accountChanges, accountForm, accountNow, balanceDelta, currencyChange, hasEdits, unreadFields } from './accountForm';
+import type { AccountEdits } from './accountForm';
+import { isLiability, manualBalanceDate, typeDef } from './accountTypes';
+import { LoanCadenceControl, offersNoPlan } from './LoanCadenceControl';
 import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
-
-/** typed, and no number: saving past it would clear what is stored, or leave a balance the person thinks they corrected */
-const unreadable = (text: string, read: (text: string) => number | null): boolean => text.trim() !== '' && read(text) === null;
-
-/** the fields whose text reads as no number (a save past one would clear what is stored), and the ones to mark once
- *  a save was tried */
-function unreadFields(form: {
-  manual: boolean;
-  liability: boolean;
-  whenever: boolean;
-  attempted: boolean;
-  balance: string;
-  original: string;
-  apr: string;
-  payment: string;
-  currency: string;
-  lang: Lang;
-}) {
-  const readAmount = (text: string) => fieldCents(text, form.currency, form.lang);
-  const balance = form.manual && unreadable(form.balance, readAmount);
-  const original = form.liability && unreadable(form.original, readAmount);
-  const apr = form.liability && unreadable(form.apr, parseDecimal);
-  const payment = form.liability && !form.whenever && unreadable(form.payment, readAmount);
-  const any = balance || original || apr || payment;
-  const marked = (bad: boolean) => form.attempted && bad;
-  return { any, marked: { balance: marked(balance), original: marked(original), apr: marked(apr), payment: marked(payment), any: marked(any) } };
-}
-
-/** an emptied field must clear the row (null): undefined would drop from the op and leave the stale value */
-const orClear = <T,>(value: T | undefined): T | null => value ?? null;
-
-/** what the form says about paying: "whenever" is a payment of 0 with no rhythm (hasNoFixedPayment reads it) */
-function paymentPlanChanges(plan: { whenever: boolean; payment: string; every: RecurringEvery; everyN: number; day: string; currency: string; lang: Lang }): Partial<AccountRow> {
-  const paymentCents = fieldCents(plan.payment, plan.currency, plan.lang);
-  const hasPayment = !plan.whenever && !!paymentCents && paymentCents > 0;
-  const amount = orClear(hasPayment ? paymentCents : undefined);
-  return {
-    paymentCents: (plan.whenever ? 0 : amount) as never,
-    paymentEvery: orClear(hasPayment ? plan.every : undefined) as never,
-    paymentEveryN: orClear(hasPayment && plan.everyN > 1 ? plan.everyN : undefined) as never,
-    // #190: the due day rides the plan; weekly plans carry none
-    paymentDay: orClear(hasPayment && plan.every !== 'week' ? parsedDueDay(plan.day) : undefined) as never,
-  };
-}
-
-/** #269: the signed cents the adjustment row of a save holds; null while unparseable or unchanged */
-const balanceDelta = (account: AccountRow, balance: string, negative: boolean, lang: Lang): number | null => {
-  const cents = fieldCents(balance || '', account.currency, lang);
-  if (cents === null) return null;
-  const signed = statedBalance(cents, negative);
-  return signed === account.balanceCents ? null : signed - account.balanceCents;
-};
-
-const seedFrom = (account: AccountRow, lang: Lang) => ({
-  name: account.name,
-  balance: centsToInput(Math.abs(account.balanceCents), account.currency, lang),
-  negative: account.balanceCents < 0 || (account.balanceCents === 0 && isLiability(account.type)),
-  logo: account.logo || undefined,
-  iban: account.iban ?? '',
-  original: account.originalCents ? centsToInput(account.originalCents, account.currency, lang) : '',
-  // a cleared rate is stored as null
-  apr: account.interestPctYear == null ? '' : decimalToInput(account.interestPctYear, lang),
-  // #413: weight the payoff planner's tsunami order reads (0 = unranked)
-  stress: account.debtStress ?? 0,
-  payment: account.paymentCents ? centsToInput(account.paymentCents, account.currency, lang) : '',
-  noPlan: offersNoPlan(account.type) && hasNoFixedPayment(account),
-  payDay: account.paymentDay ? String(account.paymentDay) : '',
-  payEvery: account.paymentEvery ?? ('month' as RecurringEvery),
-  payEveryN: Math.max(1, account.paymentEveryN ?? 1),
-  payCustom: isCustomCadence(account.paymentEvery, account.paymentEveryN),
-  note: account.note ?? '',
-  // the switch shows the EFFECTIVE state (type default or explicit)
-  track: isDebtTracked(account),
-});
-
-// explicit −/+ sign: an overpaid credit card IS positive. Bank-fed accounts keep their balance (the bank's)
-// and cannot be deleted from here.
-function editedVsSeed(
-  seed: ReturnType<typeof seedFrom>,
-  now: {
-    name: string; balance: string; negative: boolean; iban: string; original: string; apr: string;
-    payment: string; payDay: string; payEvery: RecurringEvery; payEveryN: number; note: string; track: boolean; stress: number;
-    noPlan: boolean; named: string | undefined;
-  },
-  manual: boolean,
-  liability: boolean,
-): boolean {
-  if (now.name !== seed.name || now.named !== undefined) return true;
-  if (manual && (now.balance !== seed.balance || now.negative !== seed.negative)) return true;
-  if (!liability) return false;
-  return (
-    now.iban !== seed.iban || now.original !== seed.original || now.apr !== seed.apr ||
-    now.payment !== seed.payment || now.payDay !== seed.payDay || now.payEvery !== seed.payEvery ||
-    now.payEveryN !== seed.payEveryN || now.note !== seed.note || now.track !== seed.track || now.stress !== seed.stress ||
-    now.noPlan !== seed.noPlan
-  );
-}
+import { useFormField, useFormFill } from '@/ui/formFill';
 
 // #348: manual accounts delete, the cash wallet included; the other defaults are the space's fixtures
 const stressLabel = (t: (key: 'debtplan.stress1' | 'debtplan.stress5') => string, level: number): string => {
@@ -165,10 +69,6 @@ function UncoveredRow({ account, onClose }: Readonly<{ account: AccountRow; onCl
 
 const asksFirst = (named: string | undefined, sure: boolean): boolean => named !== undefined && !sure;
 
-/** what a save writes of the currency: the one chosen for an account that names none, nothing for any other */
-const currencyChange = (account: AccountRow | null, chosen: string): { currency?: string } =>
-  account && chosen !== '' && namesNoCurrency(account) ? { currency: chosen } : {};
-
 /** #804: an account that came without a currency takes one from the person, once. Nothing is picked ahead: a guess would
  *  be read as the account's own word in every space */
 function CurrencyChooser({ account, ...choice }: Readonly<{ account: AccountRow; value: string; onPick: (currency: string) => void; disabled: boolean }>) {
@@ -199,6 +99,7 @@ function CurrencyChoices({ accountId, value, onPick, disabled }: Readonly<{ acco
   );
 }
 
+/** `account` is the live row: what another device changes while the sheet is open reaches the fields nobody touched */
 export function EditAccountSheet({ account, onClose }: Readonly<{ account: AccountRow | null; onClose: () => void }>) {
   const { t, lang } = useLang();
   // #530: sensitive fields read as dots while the device hides them
@@ -206,96 +107,93 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   const { store, repo } = useData();
   // #505: the account's own space decides — a manual row of a space this identity only reads, or a feed someone else owns
   const canEdit = useCanEdit(account?.spaceId);
-  const [seedId, setSeedId] = useState<string | null>(null);
-  const [name, setName] = useState('');
-  const [balance, setBalance] = useState('');
-  const [negative, setNegative] = useState(false);
-  const [logo, setLogo] = useState<string | undefined>(undefined);
+  const stored = accountForm(account, lang);
+  const form = useFormFill(account?.id ?? null);
+  const [name, setName, nameTyped] = useFormField(form, stored.name);
+  const [balance, setBalance, balanceTyped] = useFormField(form, stored.balance);
+  const [iban, setIban, ibanTyped] = useFormField(form, stored.iban);
+  const [original, setOriginal, originalTyped] = useFormField(form, stored.original);
+  const [apr, setApr, aprTyped] = useFormField(form, stored.apr);
+  const [payment, setPayment, paymentTyped] = useFormField(form, stored.payment);
+  const [payDay, setPayDay, payDayTyped] = useFormField(form, stored.payDay);
+  const [cadence, setCadence, cadenceTyped] = useFormField(form, stored.cadence);
+  const [planless, setNoPlan, noPlanTyped] = useFormField(form, stored.noPlan);
+  // a payment typed here is a plan, also when another device says "paid back whenever" meanwhile
+  const typedPlan = paymentTyped && !noPlanTyped;
+  const noPlan = planless && !typedPlan;
+  const [note, setNote, noteTyped] = useFormField(form, stored.note);
+  const [track, setTrack, trackTyped] = useFormField(form, stored.track);
+  const [stress, setStress, stressTyped] = useFormField(form, stored.stress);
+  const [currency, setCurrency] = useFormField(form, '');
+  const [attempted, setAttempted] = useFormField(form, false);
+  const [saveFailed, setSaveFailed] = useFormField(form, false);
   const [logoOpen, setLogoOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [iban, setIban] = useState('');
-  const [original, setOriginal] = useState('');
-  const [apr, setApr] = useState('');
-  const [payment, setPayment] = useState('');
-  const [payDay, setPayDay] = useState('');
-  const [payEvery, setPayEvery] = useState<RecurringEvery>('month');
-  const [payEveryN, setPayEveryN] = useState(1);
-  const [payCustom, setPayCustom] = useState(false);
-  const [noPlan, setNoPlan] = useState(false);
-  const [note, setNote] = useState('');
-  const [track, setTrack] = useState(false);
-  const [stress, setStress] = useState(0);
-  const [attempted, setAttempted] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
-  const [currency, setCurrency] = useState('');
   const [confirmCurrency, setConfirmCurrency] = useState(false);
-
-  // seed during render keyed on the account id, no effect: a late flush could clobber typing right after open
-  if (account && account.id !== seedId) {
-    setSeedId(account.id);
-    const seed = seedFrom(account, lang);
-    setName(seed.name);
-    setBalance(seed.balance);
-    setNegative(seed.negative);
-    setLogo(seed.logo);
-    setIban(seed.iban);
-    setOriginal(seed.original);
-    setApr(seed.apr);
-    setPayment(seed.payment);
-    setPayDay(seed.payDay);
-    setPayEvery(seed.payEvery);
-    setPayEveryN(seed.payEveryN);
-    setPayCustom(seed.payCustom);
-    setNoPlan(seed.noPlan);
-    setNote(seed.note);
-    setTrack(seed.track);
-    setStress(seed.stress);
-    setCurrency('');
-    setAttempted(false);
-  }
-  if (!account && seedId !== null) setSeedId(null);
+  const edits: AccountEdits = {
+    ...(nameTyped && { name }),
+    ...(balanceTyped && { balance }),
+    ...(ibanTyped && { iban }),
+    ...(originalTyped && { original }),
+    ...(aprTyped && { apr }),
+    ...(paymentTyped && { payment }),
+    ...(payDayTyped && { payDay }),
+    ...(cadenceTyped && { cadence }),
+    ...((noPlanTyped || typedPlan) && { noPlan }),
+    ...(noteTyped && { note }),
+    ...(trackTyped && { track }),
+    ...(stressTyped && { stress }),
+  };
 
   const manual = account?.source === 'manual';
   const liability = !!account && isLiability(account.type);
   const noPlanOffered = !!account && offersNoPlan(account.type);
-  const whenever = noPlanOffered && noPlan;
-  const naming = currencyChange(account, currency);
-  const named = naming.currency;
+  const named = currencyChange(account, currency).currency;
+  // the amounts typed beside a currency named just now are in that currency
+  const money = named ?? account?.currency ?? 'EUR';
   // #269: the note below the field names the adjustment side effect before saving
-  const adjustDelta = account && manual ? balanceDelta(account, balance, negative, lang) : null;
+  const adjustDelta = account ? balanceDelta(account, edits, money, lang) : null;
   const newest = useQuery(store, async () => (account ? newestTxDate(store, account.id) : undefined), [account?.id]);
 
-  // an untouched sheet closes freely, an edited one asks; the logo saves on pick and stays out of the comparison
-  const seedNow = account ? seedFrom(account, lang) : null;
-  const dirty =
-    !!seedNow &&
-    editedVsSeed(
-      seedNow,
-      { name, balance, negative, iban, original, apr, payment, payDay, payEvery, payEveryN, note, track, stress, noPlan: whenever, named },
-      manual,
-      liability,
-    );
-
-  const storyChanges = (currency: string): Partial<AccountRow> => {
-    const originalCents = fieldCents(original, currency, lang);
-    const aprNumber = parseDecimal(apr) ?? Number.NaN;
-    return {
-      ...(manual ? { iban: orClear(iban.trim() || undefined) as never } : {}),
-      originalCents: orClear(originalCents && originalCents > 0 ? originalCents : undefined) as never,
-      // 0% is a real answer; only the EMPTY field means "remind me"
-      interestPctYear: orClear(Number.isFinite(aprNumber) && aprNumber >= 0 ? aprNumber : undefined) as never,
-      ...paymentPlanChanges({ whenever, payment, every: payEvery, everyN: payEveryN, day: payDay, currency, lang }),
-      note: orClear(note.trim() || undefined) as never,
-      trackAsDebt: track ? 1 : 0,
-      debtStress: orClear(stress >= 1 && stress <= 5 ? (stress as 1 | 2 | 3 | 4 | 5) : undefined) as never,
-    };
+  // an untouched sheet closes freely, an edited one asks; the logo saves on pick and is no part of it
+  const chooseSign = (negative: boolean) => {
+    if (negative !== balance.negative) setBalance((was) => ({ ...was, negative }));
   };
+  const dirty = !!account && (named !== undefined || hasEdits(edits, stored));
 
-  const unread = unreadFields({ manual, liability, whenever, attempted, balance, original, apr, payment, currency: account?.currency ?? 'EUR', lang });
+  const unread = unreadFields(edits, noPlanOffered && noPlan, money, lang);
+  const anyUnread = Object.values(unread).some(Boolean);
+  const marked = (bad: boolean) => attempted && bad;
+
+  // the account as it is stored now, so what another device changed while the sheet was open stands; its own changes and
+  // the adjustment row stand or fall together
+  const writeEdits = (shown: AccountRow) =>
+    repo.atomic(async (tx) => {
+      const now = await accountNow(tx.store, shown, edits, currency);
+      const changes = accountChanges(now, edits, currency, lang);
+      const rowCurrency = changes.currency ?? now.currency;
+      // a hand-kept balance is its opening plus its rows: a typed balance is reached by an adjustment row, nothing else
+      const delta = balanceDelta(now, edits, rowCurrency, lang);
+      if (delta !== null) {
+        await tx.upsert('transaction', now.spaceId, tx.newId(), {
+          accountId: now.id,
+          date: manualBalanceDate(),
+          amountCents: delta,
+          currency: rowCurrency,
+          merchant: t('cat.balanceAdjustment'),
+          adjustment: 1,
+          catId: 'balanceAdjustment',
+          needsReview: 0,
+        });
+      }
+      const changed = Object.keys(changes).length > 0;
+      if (changed) await tx.upsert('account', now.spaceId, now.id, changes);
+      return { name: changes.name ?? now.name, wrote: changed || delta !== null, delta, fromCents: now.balanceCents };
+    });
 
   const save = async (sure = false) => {
     if (!account || !name.trim()) return;
-    if (unread.any) {
+    if (anyUnread) {
       setAttempted(true);
       return;
     }
@@ -305,42 +203,24 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
       return;
     }
     setConfirmCurrency(false);
-    // the amounts saved with a currency named just now are in that currency
-    const money = named ?? account.currency;
-    const changes: Partial<AccountRow> = { name: name.trim(), ...naming };
-    const story = liability ? storyChanges(money) : {};
-    // a hand-kept balance is its opening plus its rows: a typed balance is reached by an adjustment row, nothing else
-    const delta = manual ? balanceDelta(account, balance, negative, lang) : null;
     setSaveFailed(false);
+    let saved: Awaited<ReturnType<typeof writeEdits>>;
     try {
-      // the account's own changes and the adjustment row stand or fall together
-      await repo.atomic(async (tx) => {
-        if (delta !== null) {
-          await tx.upsert('transaction', account.spaceId, tx.newId(), {
-            accountId: account.id,
-            date: manualBalanceDate(),
-            amountCents: delta,
-            currency: money,
-            merchant: t('cat.balanceAdjustment'),
-            adjustment: 1,
-            catId: 'balanceAdjustment',
-            needsReview: 0,
-          });
-        }
-        await tx.upsert('account', account.spaceId, account.id, { ...changes, ...story });
-      });
+      saved = await writeEdits(account);
     } catch {
       setSaveFailed(true);
       return;
     }
     if (named) void nameRowCurrencies(store, repo);
-    // #509: an original amount that now matches a loan nobody paid on lifts its date too
-    if (liability && manual) void settlePristineLoan(store, repo, account.id);
-    void logActivity(store, repo, account.spaceId, 'accountEdit', name.trim());
-    if (delta !== null) {
-      void logActivity(store, repo, account.spaceId, 'balanceAdjust', name.trim(), {
-        fromCents: account.balanceCents,
-        amountCents: account.balanceCents + delta,
+    if (saved.wrote) {
+      // #509: an original amount that now matches a loan nobody paid on lifts its date too
+      if (liability && manual) void settlePristineLoan(store, repo, account.id);
+      void logActivity(store, repo, account.spaceId, 'accountEdit', saved.name);
+    }
+    if (saved.delta !== null) {
+      void logActivity(store, repo, account.spaceId, 'balanceAdjust', saved.name, {
+        fromCents: saved.fromCents,
+        amountCents: saved.fromCents + saved.delta,
       });
     }
     onClose();
@@ -374,8 +254,8 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
             onClick={() => setLogoOpen(true)}
             className="m-tap flex w-full items-center gap-3 rounded-input border border-line bg-surface px-4 py-3 text-left text-[15px] text-ink"
           >
-            {logo ? (
-              <Picture src={logo} className="h-6 w-6 rounded object-contain" />
+            {account?.logo ? (
+              <Picture src={account.logo} className="h-6 w-6 rounded object-contain" />
             ) : (
               <Icon name={typeIconOf(account)} size={20} color="var(--m-ink-3)" />
             )}
@@ -396,15 +276,15 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                 <div className="flex h-12 overflow-hidden rounded-input border border-line">
                   <button
                     data-testid="acctedit-neg"
-                    onClick={() => setNegative(true)}
-                    className={`m-tap rounded-l-input border-none px-3 text-[13px] font-medium ${negative ? 'bg-negative-soft text-negative' : 'bg-surface text-ink-3'}`}
+                    onClick={() => chooseSign(true)}
+                    className={`m-tap rounded-l-input border-none px-3 text-[13px] font-medium ${balance.negative ? 'bg-negative-soft text-negative' : 'bg-surface text-ink-3'}`}
                   >
                     −
                   </button>
                   <button
                     data-testid="acctedit-pos"
-                    onClick={() => setNegative(false)}
-                    className={`m-tap rounded-r-input border-none px-3 text-[13px] font-medium ${negative ? 'bg-surface text-ink-3' : 'bg-accent-soft text-accent-deep'}`}
+                    onClick={() => chooseSign(false)}
+                    className={`m-tap rounded-r-input border-none px-3 text-[13px] font-medium ${balance.negative ? 'bg-surface text-ink-3' : 'bg-accent-soft text-accent-deep'}`}
                   >
                     +
                   </button>
@@ -412,16 +292,16 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                 <AmountInput
                   testId="acctedit-balance"
                   entry="plain"
-                  currency={named ?? account?.currency ?? 'EUR'}
+                  currency={money}
                   label={t('acct.balanceNow')}
-                  invalid={unread.marked.balance}
-                  value={balance}
-                  onValue={setBalance}
+                  invalid={marked(unread.balance)}
+                  value={balance.text}
+                  onValue={(text) => setBalance((was) => ({ ...was, text }))}
                   masked={hideSensitive}
                   autoComplete="off"
                   placeholder={t('acct.balanceNow')}
                   wrapClassName="min-w-0 flex-1"
-                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(unread.marked.balance)}`}
+                  className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(marked(unread.balance))}`}
                 />
               </div>
               {account && adjustDelta !== null && (
@@ -457,39 +337,35 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                   <AmountInput
                     testId="acctedit-original"
                     entry="decimal"
-                    currency={named ?? account?.currency ?? 'EUR'}
+                    currency={money}
                     label={t('debts.original')}
-                    invalid={unread.marked.original}
+                    invalid={marked(unread.original)}
                     masked={hideSensitive}
                     autoComplete="off"
                     value={original}
                     onValue={setOriginal}
                     placeholder={amountPlaceholder(account?.currency ?? 'EUR', lang)}
                     wrapClassName="mt-1"
-                    className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(unread.marked.original)}`}
+                    className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(marked(unread.original))}`}
                   />
                 </label>
                 <label className="min-w-0 flex-1 text-[12px] text-ink-3">
                   {t('debts.apr')}
                   <DecimalInput
                     data-testid="acctedit-apr"
-                    aria-invalid={unread.marked.apr}
+                    aria-invalid={marked(unread.apr)}
                     value={apr}
                     onValue={setApr}
                     placeholder={decimalPlaceholder(1, lang)}
-                    className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(unread.marked.apr)}`}
+                    className={`mt-1 h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(marked(unread.apr))}`}
                   />
                 </label>
               </div>
               {/* #377: the due day is asked after the rhythm (inside the control), like recurring */}
               <LoanCadenceControl
-                value={{ every: payEvery, everyN: payEveryN }}
-                custom={payCustom}
-                onChange={(next, isCustom) => {
-                  setPayEvery(next.every);
-                  setPayEveryN(next.everyN);
-                  setPayCustom(isCustom);
-                }}
+                value={cadence}
+                custom={cadence.custom}
+                onChange={(next, isCustom) => setCadence({ every: next.every, everyN: next.everyN, custom: isCustom })}
                 offersFlexible={noPlanOffered}
                 flexible={noPlan}
                 onFlexible={setNoPlan}
@@ -499,14 +375,14 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
                     <AmountInput
                       testId="acctedit-payment"
                       entry="decimal"
-                      currency={named ?? account?.currency ?? 'EUR'}
+                      currency={money}
                       label={t('debts.payment')}
-                      invalid={unread.marked.payment}
+                      invalid={marked(unread.payment)}
                       value={payment}
                       onValue={setPayment}
                       placeholder={amountPlaceholder(account?.currency ?? 'EUR', lang)}
                       wrapClassName="mt-1"
-                      className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(unread.marked.payment)}`}
+                      className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(marked(unread.payment))}`}
                     />
                   </label>
                 }
@@ -569,7 +445,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
             </>
           )}
           <ReadOnlyNote spaceId={account?.spaceId} testId="acctedit-readonly-note" />
-          <FormBlockerNote show={unread.marked.any} text={t('form.needFields')} testId="acctedit-save-blocker" />
+          <FormBlockerNote show={marked(anyUnread)} text={t('form.needFields')} testId="acctedit-save-blocker" />
           {saveFailed && (
             <p className="px-1 text-[12px] leading-snug text-negative" role="alert" data-testid="acctedit-save-failed">
               {t('acct.saveFailed')}
@@ -594,7 +470,6 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
           if (account) {
             void repo.upsert('account', account.spaceId, account.id, { logo: picked ?? (null as never) });
             void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
-            setLogo(picked ?? undefined);
           }
           setLogoOpen(false);
         }}

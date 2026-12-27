@@ -518,7 +518,8 @@ export function SpaceAccountsScreen() {
         )}
       </Sheet>
 
-      <EditAccountSheet account={editing} onClose={() => setEditing(null)} />
+      {/* the row as it is now; the copy it was opened with only while the list does not hold it */}
+      <EditAccountSheet account={editing && (entries?.find((e) => e.manual?.id === editing.id)?.manual ?? editing)} onClose={() => setEditing(null)} />
 
       <Sheet
         open={attachOpen}

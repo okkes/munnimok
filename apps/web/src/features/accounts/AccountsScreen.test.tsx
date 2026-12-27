@@ -4,11 +4,14 @@ import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CAMT_FIXTURE } from '@/test/camt-fixture';
-import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { etaSecondsLeft, newEtaState } from './StatementImportFlow';
 import { statedBalance } from './accountTypes';
 import { shownBalance } from '@/test/balances';
 import { settingsArrived } from '@/lib/settingsBus';
+import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { MunniDB, identityDbName } from '@/db/schema';
+import type { AccountRow } from '@/db/types';
 
 // a minimal real-shape PayPal export: columns are looked up by header name, so the short header parses
 const PAYPAL_CSV = [
@@ -2202,5 +2205,203 @@ describe('an account two connections reach: one primary, one standby', () => {
     fireEvent.click(screen.getByTestId('acct-source-confirm-go'));
     await waitFor(() => expect(screen.queryByTestId('acct-source-confirm')).toBeNull(), { timeout: 5000 });
     expect(asked).toEqual([{ sourceId: 'src-gc' }, { sourceId: 'src-gc' }]);
+  }, 20_000);
+});
+
+describe('the account editor while another device changes the same account', () => {
+  const LOAN = {
+    name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: -500_000, interestPctYear: 4,
+    originalCents: 800_000, paymentCents: 10_000, paymentEvery: 'month', paymentDay: 5, note: 'From the bank', trackAsDebt: 1,
+  } as const;
+  const value = (field: string): string => (screen.getByTestId(`acctedit-${field}`) as HTMLInputElement).value;
+  const type = (field: string, text: string) => fireEvent.change(screen.getByTestId(`acctedit-${field}`), { target: { value: text } });
+  const press = (field: string) => fireEvent.click(screen.getByTestId(`acctedit-${field}`));
+
+  /** the button that opens the editor, per screen that has one */
+  const DOORS = {
+    debt: ['/debts/loan', 'debtdetail-edit'],
+    space: [`/spaces/${OFFLINE_TEST_SPACE}/accounts`, 'space-account-loan'],
+    all: ['/accounts', 'account-row-loan'],
+  } as const;
+
+  /** the editor open on a loan, in an offline profile of its own */
+  const openEditor = async (fields: Partial<AccountRow> = {}, from: keyof typeof DOORS = 'debt') => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('account', OFFLINE_TEST_SPACE, 'loan', { ...LOAN, ...fields });
+    });
+    const dbName = identityDbName(`offline_${(identity as { profileId: string }).profileId}`);
+    const [path, door] = DOORS[from];
+    renderApp(path, { identity });
+    if (from === 'all') fireEvent.click(await screen.findByTestId(`accounts-space-head-${OFFLINE_TEST_SPACE}`, {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId(door, {}, { timeout: 5000 }));
+    await screen.findByTestId('acctedit-name');
+    const db = new MunniDB(dbName);
+    const row = async () => (await db.accounts.get('loan'))!;
+    const elsewhere = (changes: Partial<AccountRow>) =>
+      fromAnotherDevice(dbName, async (repo) => void (await repo.upsert('account', OFFLINE_TEST_SPACE, 'loan', changes)));
+    /** saves, waits for the sheet to let go, and names the fields the save wrote */
+    const save = async (confirm?: () => Promise<void>) => {
+      const before = (await row()).fieldVersions;
+      press('save');
+      await confirm?.();
+      await waitFor(() => expect(screen.queryByTestId('acctedit-source')).toBeNull());
+      const after = (await row()).fieldVersions;
+      return Object.keys(after).filter((field) => after[field] !== before[field]).sort();
+    };
+    return { db, dbName, row, elsewhere, save };
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('shows what changed elsewhere in the fields nobody touched, and saves only the one the person changed', async () => {
+    const { db, row, elsewhere, save } = await openEditor();
+    type('apr', '3.5');
+    await elsewhere({ note: 'Paid off sooner', name: 'Van loan' });
+    await waitFor(() => expect(value('note')).toBe('Paid off sooner'));
+    expect(value('name')).toBe('Van loan');
+    expect(value('apr')).toBe('3.5');
+    expect(await save()).toEqual(['interestPctYear']);
+    expect(await row()).toMatchObject({ ...LOAN, name: 'Van loan', note: 'Paid off sooner', interestPctYear: 3.5 });
+    db.close();
+  }, 20_000);
+
+  it('keeps the name typed here when another device gives the same field another value', async () => {
+    const { db, row, elsewhere, save } = await openEditor();
+    type('name', 'My car');
+    await elsewhere({ name: 'Van loan', debtStress: 4 });
+    await waitFor(() => expect(screen.getByTestId('acctedit-stress-4').getAttribute('aria-pressed')).toBe('true'));
+    expect(value('name')).toBe('My car');
+    expect(await save()).toEqual(['name']);
+    expect(await row()).toMatchObject({ name: 'My car', debtStress: 4 });
+    db.close();
+  }, 20_000);
+
+  it('keeps what is typed while the account arrives late, fills in the rest, and saves the typed field only', async () => {
+    const { db, row, save } = await openEditor();
+    const release = holdReads('account');
+    // put straight into the store: a Repo's own write reads the row first, and that read is held too
+    await act(async () => void (await db.accounts.update('loan', { note: 'Paid off sooner', interestPctYear: 2, name: 'Van loan' })));
+    type('name', 'My car');
+    expect(value('note')).toBe('From the bank');
+    await release();
+    await waitFor(() => expect(value('note')).toBe('Paid off sooner'));
+    expect(['name', 'apr'].map(value)).toEqual(['My car', '2']);
+    expect(await save()).toEqual(['name']);
+    expect(await row()).toMatchObject({ name: 'My car', note: 'Paid off sooner', interestPctYear: 2 });
+    db.close();
+  }, 20_000);
+
+  it('a note, a rate and an original amount emptied on purpose stay empty when another device wrote them meanwhile', async () => {
+    const { db, row, elsewhere, save } = await openEditor();
+    for (const field of ['note', 'apr', 'original']) type(field, '');
+    await elsewhere({ note: 'Paid off sooner', interestPctYear: 2, originalCents: 900_000, name: 'Van loan' });
+    await waitFor(() => expect(value('name')).toBe('Van loan'));
+    expect(['note', 'apr', 'original'].map(value)).toEqual(['', '', '']);
+    expect(await save()).toEqual(['interestPctYear', 'note', 'originalCents']);
+    expect(await row()).toMatchObject({ name: 'Van loan', note: null, interestPctYear: null, originalCents: null });
+    db.close();
+  }, 20_000);
+
+  it('a balance typed here is what the account holds after the save, whatever rows and name arrived meanwhile', async () => {
+    const { db, dbName, row, save } = await openEditor();
+    type('balance', '4500');
+    await fromAnotherDevice(dbName, async (repo) => {
+      await repo.upsert('account', OFFLINE_TEST_SPACE, 'loan', { name: 'Van loan' });
+      await repo.upsert('transaction', OFFLINE_TEST_SPACE, 'row-1', { accountId: 'loan', date: '2026-07-05', amountCents: 20_000, currency: 'EUR', merchant: 'Payment', needsReview: 0 });
+    });
+    await waitFor(() => expect(screen.getByTestId('acctedit-adjust-note').textContent).toContain('+€300.00'));
+    expect(value('name')).toBe('Van loan');
+    // the opening is never moved: the typed balance is reached by a row
+    expect(await save()).toEqual([]);
+    expect(await row()).toMatchObject({ name: 'Van loan', openingCents: -500_000 });
+    expect(await shownBalance(db, 'loan')).toBe(-450_000);
+    expect(await db.transactions.filter((tx) => tx.adjustment === 1).toArray()).toMatchObject([{ accountId: 'loan', amountCents: 30_000, currency: 'EUR' }]);
+    db.close();
+  }, 20_000);
+
+  it('a balance nobody touched follows the rows that arrive, and a save of the name corrects nothing', async () => {
+    const { db, dbName, save } = await openEditor();
+    type('name', 'My car');
+    await fromAnotherDevice(dbName, async (repo) => {
+      await repo.upsert('transaction', OFFLINE_TEST_SPACE, 'row-1', { accountId: 'loan', date: '2026-07-05', amountCents: 20_000, currency: 'EUR', merchant: 'Payment', needsReview: 0 });
+    });
+    await waitFor(() => expect(value('balance')).toBe('4800.00'));
+    expect(await save()).toEqual(['name']);
+    expect(await shownBalance(db, 'loan')).toBe(-480_000);
+    expect(await db.transactions.count()).toBe(1);
+    db.close();
+  }, 20_000);
+
+  it('a payment changed here goes with the rhythm set elsewhere, and the rate set elsewhere stands', async () => {
+    const { db, row, elsewhere, save } = await openEditor();
+    type('payment', '300');
+    await elsewhere({ interestPctYear: 2, paymentEvery: 'month', paymentEveryN: 3, paymentDay: 12 });
+    await waitFor(() => expect(value('payday')).toBe('12'));
+    expect(value('everyn')).toBe('3');
+    expect(await save()).toEqual(['paymentCents', 'paymentDay', 'paymentEvery', 'paymentEveryN']);
+    expect(await row()).toMatchObject({ interestPctYear: 2, paymentCents: 30_000, paymentEvery: 'month', paymentEveryN: 3, paymentDay: 12 });
+    db.close();
+  }, 20_000);
+
+  it('a payment typed here stays a plan when another device says "paid back whenever" meanwhile', async () => {
+    const { db, row, elsewhere, save } = await openEditor();
+    type('payment', '300');
+    await elsewhere({ paymentCents: 0, paymentEvery: null as never, paymentDay: null as never, name: 'Van loan' });
+    await waitFor(() => expect(value('name')).toBe('Van loan'));
+    expect(value('payment')).toBe('300');
+    await save();
+    expect(await row()).toMatchObject({ paymentCents: 30_000, paymentEvery: 'month' });
+    db.close();
+  }, 20_000);
+
+  it('a currency named here still names the account’s rows, and its amounts stay the amounts they were', async () => {
+    const { db, dbName, row, elsewhere, save } = await openEditor({ currency: 'XXX', source: 'connector' });
+    await fromAnotherDevice(dbName, async (repo) => {
+      await repo.upsert('transaction', OFFLINE_TEST_SPACE, 'row-1', { accountId: 'loan', date: '2026-07-05', amountCents: 20_000, currency: 'XXX', merchant: 'Payment', needsReview: 0 });
+    });
+    press('currency-EUR');
+    await elsewhere({ name: 'Van loan' });
+    await waitFor(() => expect(value('name')).toBe('Van loan'));
+    const written = await save(async () => void fireEvent.click(await screen.findByTestId('acctedit-currency-confirm-confirm')));
+    expect(written).toEqual(['currency']);
+    expect(await row()).toMatchObject({ name: 'Van loan', currency: 'EUR', originalCents: 800_000, paymentCents: 10_000 });
+    await waitFor(async () => expect((await db.transactions.get('row-1'))?.currency).toBe('EUR'));
+    db.close();
+  }, 20_000);
+
+  it('a credit card given a rate stays off the debts while its switch is off', async () => {
+    const { db, row, save } = await openEditor({ type: 'credit', trackAsDebt: undefined, interestPctYear: undefined, originalCents: undefined, paymentCents: undefined, paymentEvery: undefined, paymentDay: undefined }, 'space');
+    expect((screen.getByTestId('acctedit-track-debt') as HTMLInputElement).checked).toBe(false);
+    type('apr', '14');
+    expect(await save()).toEqual(['interestPctYear', 'trackAsDebt']);
+    expect(await row()).toMatchObject({ interestPctYear: 14, trackAsDebt: 0 });
+    db.close();
+  }, 20_000);
+
+  it.each(['space', 'all'] as const)('the sheet opened from the list of %s accounts shows a change from elsewhere too', async (from) => {
+    const { db, row, elsewhere, save } = await openEditor({}, from);
+    type('note', '');
+    await elsewhere({ name: 'Van loan', note: 'Paid off sooner' });
+    await waitFor(() => expect(value('name')).toBe('Van loan'));
+    expect(value('note')).toBe('');
+    expect(await save()).toEqual(['note']);
+    expect(await row()).toMatchObject({ name: 'Van loan', note: null });
+    db.close();
+  }, 20_000);
+
+  it('a save without a change writes nothing and leaves no line in the activity history', async () => {
+    const { db, elsewhere, save } = await openEditor();
+    // typed over and put back: nothing is changed
+    type('name', 'My car');
+    type('name', 'Car loan');
+    await elsewhere({ note: 'Paid off sooner' });
+    await waitFor(() => expect(value('note')).toBe('Paid off sooner'));
+    expect(await save()).toEqual([]);
+    expect(await db.activities.count()).toBe(0);
+    expect(await db.transactions.count()).toBe(0);
+    db.close();
   }, 20_000);
 });
