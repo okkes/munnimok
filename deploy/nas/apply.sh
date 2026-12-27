@@ -28,6 +28,27 @@ tree_of() {
   for child in $(children_of "$1"); do tree_of "$child"; done
 }
 
+# What the NAS had to carry, one line a look and one every five minutes of a long step, kept for a week
+# (host-sample.txt in the live dir). When services lose their database for a few seconds, this says whether the NAS
+# itself stood still at that minute and what it was doing (#847). "waited" is the share of the last five minutes in
+# which something waited for the processor, the disk or memory, where the kernel counts that
+host_sample() {
+  [ -r /proc/loadavg ] || return 0
+  load="$(cut -d' ' -f1-3 /proc/loadavg | tr ' ' ',')"
+  mem="$(awk '/^MemAvailable:/ { a = $2 } /^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 } END { printf "%d %d", a, t - f }' /proc/meminfo 2>/dev/null)"
+  swaps="$(awk '/^pswpin / { i = $2 } /^pswpout / { o = $2 } END { printf "%d %d", i, o }' /proc/vmstat 2>/dev/null)"
+  waits=""
+  for what in cpu io memory; do
+    share="$(sed -n 's/^some .*avg300=\([0-9.]*\).*/\1/p' "/proc/pressure/$what" 2>/dev/null | head -n 1)"
+    waits="$waits $what=${share:--}"
+  done
+  doing="$(head -n 1 "$LIVE/operation.txt" 2>/dev/null | cut -d' ' -f2,3 | tr ' ' ':')"
+  echo "$(date +%s) load=$load mem_available_kb=${mem% *} swap_used_kb=${mem#* } swapped_in=${swaps% *} swapped_out=${swaps#* } waited$waits doing=${doing:--}" >>"$LIVE/host-sample.txt"
+  if [ "$(wc -l <"$LIVE/host-sample.txt")" -gt 2100 ]; then
+    tail -n 2016 "$LIVE/host-sample.txt" >"$LIVE/host-sample.txt.new" && mv -f "$LIVE/host-sample.txt.new" "$LIVE/host-sample.txt"
+  fi
+}
+
 # DSM starts no new cycle while one runs, so a command that never returns would hold every later deploy: the
 # cycle keeps the limit itself. 124 = the limit passed, the command and all it started were killed.
 # 9>&-: nothing the cycle starts may inherit its lock — left behind, it would keep every later cycle out
@@ -49,6 +70,8 @@ limited() {
     fi
     sleep 2
     waited=$(( waited + 2 ))
+    # no look happens while a step runs: the sample is taken from here meanwhile
+    if [ $(( waited % 300 )) -eq 0 ]; then host_sample 2>/dev/null || true; fi
   done
   wait "$step"
 }
@@ -99,6 +122,7 @@ op_end() { # op_end ok|failed
   op_write "NOW idle - - $(date +%s)" "DONE $OP_KIND $OP_STACK ${OP_REF:--} $1 $OP_AT $(date +%s)"
 }
 op_write "NOW idle - - $(date +%s)"
+host_sample 2>/dev/null || true
 
 stack_of() { echo "$1" | sed 's/^VERSION_//' | tr 'A-Z_' 'a-z-' | sed 's/^/munni-/'; }
 key_of() { echo "$1" | sed 's/^munni-//' | tr 'a-z-' 'A-Z_'; }

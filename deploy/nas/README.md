@@ -90,6 +90,17 @@ workflow until the marker matches and the services answer with the
 seeded credentials, then the Bootstrap runs once more and writes the app
 ids and DSNs back.
 
+**What the NAS had to carry.** Every look also adds one line to
+`host-sample.txt` in the live dir, and a long step adds one every five
+minutes: the load, the memory still free, the swap in use and how much
+was swapped in and out, the share of the last five minutes in which
+something waited for the processor, the disk or memory (where the kernel
+counts that), and what the NAS was doing. A week of them is kept. All
+stacks share this one machine, so when services of several stacks lose
+their database for a few seconds at the same moment, this file says
+whether the NAS itself stood still then, and during what (#847).
+`nas-diag.yml` with `file=host-sample.txt` fetches it.
+
 **The three parts of a deploy.** After the upload the deploy job follows
 the NAS in three steps, each with a limit of its own:
 

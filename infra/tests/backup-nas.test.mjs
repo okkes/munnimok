@@ -669,6 +669,22 @@ test('apply.sh: a cycle that finds the lock held leaves its holder alone while t
   }
 });
 
+test('apply.sh: every look notes what the NAS had to carry at that moment and what it was doing, one line each, a week of them', () => {
+  const p = poller(['munni-nas-prod']);
+  p.clock.FAKE_HOUR = '01';
+  p.cycle();
+  const file = join(p.live, 'host-sample.txt');
+  const lines = () => readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  const LINE = /^1798254000 load=[\d.]+,[\d.]+,[\d.]+ mem_available_kb=\d+ swap_used_kb=\d+ swapped_in=\d+ swapped_out=\d+ waited cpu=\S+ io=\S+ memory=\S+ doing=idle:-$/;
+  assert.equal(lines().length, 1);
+  assert.match(lines()[0], LINE, 'numbers and the name of a stack only: nothing of anybody\'s data');
+  writeFileSync(file, 'an older look\n'.repeat(2100));
+  p.cycle();
+  assert.equal(lines().length, 2016, 'a week of looks, five minutes apart');
+  assert.match(lines().at(-1), LINE);
+  p.cleanup();
+});
+
 // ---- the poller says what it is doing (#851): operation.txt, read by whoever waits for the NAS
 
 // each stand-in notes the line the poller shows while it runs
