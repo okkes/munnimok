@@ -386,7 +386,7 @@ function PortfolioWorkspace() {
             <NotCountedNote count={model.totals.notCounted} testId="pf-not-counted" className="mt-1" />
             {model.totals.unpricedCount > 0 && (
               <p className="mt-1 text-[11px] text-ink-3" data-testid="pf-unpriced">
-                {t('pf.unpriced', { n: model.totals.unpricedCount })}
+                {model.totals.unpricedCount === 1 ? t('pf.unpricedOne') : t('pf.unpriced', { n: model.totals.unpricedCount })}
               </p>
             )}
           </div>

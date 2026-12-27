@@ -419,6 +419,7 @@ describe('a holding’s form while another device changes the same holding', () 
     cleanup();
     renderApp('/portfolio');
     expect((await screen.findByTestId('pf-value-fund', {}, { timeout: 5000 })).textContent).toBe('—');
+    expect(screen.getByTestId('pf-unpriced').textContent).toBe('1 holding has no usable price and is left out of the totals.');
     db.close();
   }, 20_000);
 
