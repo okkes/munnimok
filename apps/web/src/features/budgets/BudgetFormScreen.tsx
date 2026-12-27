@@ -415,7 +415,7 @@ export function BudgetFormScreen() {
               <span className="block text-[14px] text-ink">{t('budgets.carryOver')}</span>
               <span className="block text-[11px] text-ink-3">{t('budgets.carryHint')}</span>
             </span>
-            <span className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${carryOver ? 'justify-end bg-accent' : 'justify-start bg-bg-2'}`}>
+            <span className={`flex h-6 w-10 items-center rounded-full p-0.5 transition-colors ${carryOver ? 'justify-end bg-accent' : 'justify-start bg-ink-4'}`}>
               <span className="h-5 w-5 rounded-full bg-surface shadow" />
             </span>
           </button>

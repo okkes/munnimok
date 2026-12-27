@@ -137,7 +137,7 @@ export function ConnectionSheet({
               disabled={busy}
               onClick={() => void ops.setReportFailures(view.meta.id, !view.device?.reportFailures)}
               className={`flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-none p-0.5 transition-colors ${
-                view.device.reportFailures ? 'justify-end bg-accent' : 'justify-start bg-bg-2'
+                view.device.reportFailures ? 'justify-end bg-accent' : 'justify-start bg-ink-4'
               }`}
             >
               <span className="h-4 w-4 rounded-full bg-surface shadow" />

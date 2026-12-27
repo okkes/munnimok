@@ -146,7 +146,7 @@ const FACE_LABEL = { logo: 'recurring.iconChosen', own: 'recurring.iconOwn', def
 const faceLabelKey = (form: Pick<FormState, 'logo' | 'icon'>) => FACE_LABEL[faceOf(form)];
 const faceIconColor = (icon: string | undefined): string => (icon ? 'var(--m-accent-deep)' : 'var(--m-ink-3)');
 
-const switchTrack = (on: boolean): string => (on ? 'justify-end bg-accent' : 'justify-start bg-bg-2');
+const switchTrack = (on: boolean): string => (on ? 'justify-end bg-accent' : 'justify-start bg-ink-4');
 
 // what Save will write: a zero or a lone comma is no amount, and the form says so where Save refused in silence
 const amountMissing = (form: FormState, currency: string, lang: Lang): boolean => (parseCents(form.amount, currency, lang) ?? 0) <= 0;

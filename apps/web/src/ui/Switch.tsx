@@ -18,7 +18,7 @@ export function Switch({
         if (!disabled) onToggle();
       }}
       className={`flex h-5 w-9 shrink-0 items-center rounded-full border-none p-0.5 transition-colors ${
-        on ? 'justify-end bg-accent' : 'justify-start bg-bg-2'
+        on ? 'justify-end bg-accent' : 'justify-start bg-ink-4'
       } ${disabled ? 'opacity-40' : 'cursor-pointer'}`}
     >
       <span className="h-4 w-4 rounded-full bg-surface shadow" />

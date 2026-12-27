@@ -85,3 +85,12 @@ describe('text colours', () => {
     expect(white).toEqual([]);
   });
 });
+
+describe('a switch', () => {
+  it('that is off still shows: its track stands at 3:1 on a card and under its knob, in light and dark', () => {
+    for (const theme of ['light', 'dark'] as const) expect(contrast(token(theme, 'ink-4'), token(theme, 'surface')), theme).toBeGreaterThanOrEqual(3);
+    // a track in the page's own fill under a card-coloured knob was all but unseen in the dark theme
+    const faint = sources(SRC).filter((path) => /justify-start bg-(?:bg-2|bg|surface|line|line-2)(?![\w-])/.test(readFileSync(path, 'utf8')));
+    expect(faint.map((path) => relative(SRC, path).replaceAll('\\', '/'))).toEqual([]);
+  });
+});
