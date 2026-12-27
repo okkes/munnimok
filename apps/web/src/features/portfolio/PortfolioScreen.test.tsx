@@ -446,6 +446,28 @@ describe('a holding’s form while another device changes the same holding', () 
     db.close();
   }, 20_000);
 
+  it.each([
+    ['digits that make no number', '1.2.3,4', 'unreadable-pf-manual-price'],
+    ['marks alone', ',', 'pf-price-blocker'],
+  ])('a price that reads as no amount is refused, %s: the sheet stays open and the stored price stands', async (_, text, note) => {
+    const { db, row, elsewhere, save } = await openForm();
+    const lines = await db.activities.count();
+    type('manual-price', text);
+    fireEvent.click(screen.getByTestId('pf-save'));
+    expect(await screen.findByTestId(note)).toBeTruthy();
+    expect(screen.getByTestId('pf-manual-price').getAttribute('aria-invalid')).toBe('true');
+    // what another device writes still arrives in the open form: nothing closed it meanwhile
+    await elsewhere({ name: 'Their fund' });
+    await waitFor(() => expect(value('name')).toBe('Their fund'));
+    expect(await row()).toMatchObject({ manualPriceCents: 5_000, priceSource: 'manual' });
+    expect(await db.activities.count()).toBe(lines);
+    type('manual-price', '70');
+    // a price is written with where it comes from: one choice
+    expect(await save()).toEqual(['manualPriceCents', 'priceKey', 'priceSource']);
+    expect(await row()).toMatchObject({ manualPriceCents: 7_000 });
+    db.close();
+  }, 20_000);
+
   it('a save without a change writes nothing and leaves no line in the activity history', async () => {
     const { db, elsewhere, save } = await openForm();
     const lines = await db.activities.count();

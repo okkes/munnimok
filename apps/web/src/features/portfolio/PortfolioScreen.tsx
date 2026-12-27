@@ -102,6 +102,10 @@ export function HoldingFormSheet({
   const [attempted, setAttempted] = useFormField(form, false);
   const once = useSingleFlight();
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const priceCurrency = editing?.currency ?? currency;
+  // saved, a typed price that is no amount would be no price at all and take the stored one away
+  const priceRefused = !price.live && price.typed.trim() !== '' && (fieldCents(price.typed, priceCurrency, lang) ?? -1) < 0;
+  const priceBlocked = attempted && priceRefused;
 
   useEffect(() => {
     if (!quotesAvailable() || query.trim().length < 2) {
@@ -144,7 +148,7 @@ export function HoldingFormSheet({
   };
 
   const save = () => once(async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || priceRefused) return;
     if (editing) {
       const fields = changedFields((await store.get('holding', editing.id)) ?? editing);
       if (Object.keys(fields).length > 0) await ops.saveHolding(editing.id, fields);
@@ -240,25 +244,30 @@ export function HoldingFormSheet({
             </button>
           </div>
         ) : (
-          <label className="text-[12px] text-ink-3">
-            {t('pf.manualPrice')}
-            <AmountInput
-              testId="pf-manual-price"
-              entry="decimal"
-              currency={editing?.currency ?? currency}
-              label={t('pf.manualPrice')}
-              value={price.typed}
-              onValue={(typed) => setPrice((was) => ({ ...was, typed }))}
-              placeholder={amountPlaceholder(editing?.currency ?? currency, lang)}
-              wrapClassName="mt-1"
-              className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
-            />
-          </label>
+          <>
+            <label className="text-[12px] text-ink-3">
+              {t('pf.manualPrice')}
+              <AmountInput
+                testId="pf-manual-price"
+                entry="decimal"
+                currency={priceCurrency}
+                label={t('pf.manualPrice')}
+                value={price.typed}
+                onValue={(typed) => setPrice((was) => ({ ...was, typed }))}
+                placeholder={amountPlaceholder(priceCurrency, lang)}
+                invalid={priceBlocked}
+                wrapClassName="mt-1"
+                className={`h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(priceBlocked)}`}
+              />
+            </label>
+            {/* where digits stand in it the field says itself what it cannot read; marks alone it lets pass */}
+            <FormBlockerNote show={priceBlocked && !/\d/u.test(price.typed)} text={t('form.amountUnreadable')} testId="pf-price-blocker" />
+          </>
         )}
         <Button
           data-testid="pf-save"
           onClick={() => {
-            if (!name.trim()) {
+            if (!name.trim() || priceRefused) {
               setAttempted(true);
               return;
             }
