@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SpaceAccount } from '@/db/joined';
 import type { AccountRow, TransactionRow } from '@/db/types';
+import { buildCatalog } from '@/domain/catalog';
 import { readForm } from './txFormReading';
 import { editedTxFields, formEntry, storedValues, valuesOnRow } from './txFormSave';
 import type { TxFormTouched, TxFormValues } from './txFormSave';
@@ -29,7 +30,7 @@ function edit(typed: Partial<TxFormValues>, row: TransactionRow, { opened = row,
   const touched = { ...NOTHING, ...Object.fromEntries(Object.keys(typed).map((key) => [key, true])) };
   const values = valuesOnRow({ ...storedValues(opened, 'en'), ...typed }, touched, row, 'en');
   const reading = readForm(formEntry(values), {
-    row, accounts: ACCOUNTS, writable: ACCOUNTS, counterAccounts: ACCOUNTS, historyStartDate: undefined, adjustTarget, lang: 'en',
+    row, accounts: ACCOUNTS, writable: ACCOUNTS, counterAccounts: ACCOUNTS, cats: buildCatalog([], false), historyStartDate: undefined, adjustTarget, lang: 'en',
   });
   return { valid: reading.valid, fields: editedTxFields(values, touched, { ...reading, accountId: reading.accountId ?? '' }, row, adjustTarget) };
 }
@@ -49,6 +50,31 @@ describe('the fields a save writes on a stored payment', () => {
 
   it('a payment turned into money in lets its recurring cost go', () => {
     expect(edit({ isExpense: false }, { ...ROW, recurringId: 'rec' }).fields).toEqual({ amountCents: 10_000, currency: 'EUR', recurringId: null });
+  });
+
+  it('a payment turned around keeps a category that fits, takes the other half of a pair, and is held until one is picked where nothing fits', () => {
+    const turned = (row: Partial<TransactionRow>, more: Partial<TxFormValues> = {}) => edit({ isExpense: (row.amountCents ?? -10_000) > 0, ...more }, { ...ROW, ...row });
+    const aside = turned({ catId: 'savingDeposit', linkedAccountId: 'pot' });
+    expect(aside).toEqual({ valid: true, fields: { amountCents: 10_000, currency: 'EUR', catId: 'savingWithdraw', adjustment: 0 } });
+    // money in on an expense category is a refund
+    expect(turned({}).fields).toEqual({ amountCents: 10_000, currency: 'EUR' });
+    expect(turned({ catId: 'expenseReimburse' }).fields).toMatchObject({ catId: 'reimburse' });
+    expect(turned({ amountCents: 10_000, catId: 'salary' }).valid).toBe(false);
+    expect(turned({ amountCents: 10_000, catId: 'salary' }, { filing: filed('groceries') })).toMatchObject({ valid: true, fields: { catId: 'groceries', amountCents: -10_000 } });
+    // on the pot's own side interest has no other half
+    expect(turned({ accountId: 'pot', amountCents: 10_000, catId: 'savingInterest' }).valid).toBe(false);
+    expect(turned({ accountId: 'pot', catId: 'savingWithdraw', linkedAccountId: 'main' }).fields).toMatchObject({ catId: 'savingDeposit' });
+  });
+
+  it('a spread turned around is judged entry by entry', () => {
+    const cats = [{ catId: 'groceries', amountCents: 6_000 }, { catId: 'expenseReimburse', amountCents: 4_000 }];
+    expect(edit({ isExpense: false }, { ...ROW, cats }).fields).toMatchObject({ catId: 'groceries', cats: [cats[0], { catId: 'reimburse', amountCents: 4_000 }] });
+    const income = { ...ROW, amountCents: 10_000, catId: 'salary', cats: [{ catId: 'salary', amountCents: 6_000 }, { catId: 'reimburse', amountCents: 4_000 }] };
+    expect(edit({ isExpense: true }, income).valid).toBe(false);
+  });
+
+  it('a payment that stands wrong already is judged only once it is turned, moved or filed', () => {
+    expect(edit({ merchant: 'Renamed' }, { ...ROW, amountCents: 10_000, catId: 'savingDeposit', linkedAccountId: 'pot' })).toEqual({ valid: true, fields: { merchant: 'Renamed' } });
   });
 
   it('the amount and its currency go with an account in another currency, read off the amount another device stored', () => {

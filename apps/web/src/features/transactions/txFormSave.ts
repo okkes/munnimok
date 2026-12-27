@@ -80,6 +80,7 @@ export const formEntry = ({ filing, ...values }: TxFormValues): TxFormEntry => (
   linkedAccountId: values.linkedAccountId,
   catId: filing.catId,
   catFromCounter: filing.fromCounter,
+  cats: filing.cats,
   adjustment: filing.adjustment,
 });
 
@@ -136,7 +137,7 @@ export function newTxFields(values: TxFormValues, reading: TxFormReading & { acc
     currency: reading.currency,
     merchant: values.merchant.trim(),
     needsReview: 0,
-    ...filingFields(values.filing, undefined, filedCatId(values, reading), reading.signed),
+    ...filingFields({ ...values.filing, cats: reading.cats }, undefined, filedCatId(values, reading), reading.signed),
     ...clearable('linkedAccountId', counterOf(values), undefined),
     ...clearable('recurringId', recurringOf(values), undefined),
     ...clearable('notes', values.notes.trim(), undefined),
@@ -159,8 +160,8 @@ function filingEdit(values: TxFormValues, touched: TxFormTouched, reading: TxFor
   // an account, a counterparty or a sign the person changed can mean another category
   const follows = touched.filing || touched.linkedAccountId || touched.isExpense || touched.accountId;
   const catId = follows ? filedCatId(values, reading) : stored;
-  if (!touched.filing && catId === stored && addsUpTo(row.cats, amountCents)) return {};
-  return { ...filingFields(values.filing, row, catId, amountCents), ...(touched.filing ? { needsReview: 0 } : {}) };
+  if (!touched.filing && catId === stored && reading.cats === values.filing.cats && addsUpTo(row.cats, amountCents)) return {};
+  return { ...filingFields({ ...values.filing, cats: reading.cats }, row, catId, amountCents), ...(touched.filing ? { needsReview: 0 } : {}) };
 }
 
 function linkEdits(values: TxFormValues, touched: TxFormTouched, row: TransactionRow): TxFields {

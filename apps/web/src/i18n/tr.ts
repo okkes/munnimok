@@ -1433,6 +1433,8 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'txform.linkedOver': 'Bu kayda bağlı geri ödemeler {amount} ediyor — tutardan fazla. Önce birinin bağlantısını kaldır ya da tutarı artır.',
   'txform.linkedFlip': 'Bu kayda bağlı geri ödemeler var. Gelen paraya çevirmeden önce bağlantılarını kaldır.',
   'txform.linkedCurrency': 'Bu kayda bağlı geri ödemeler {currency} cinsinden. Başka para birimindeki bir hesaba taşımadan önce bağlantılarını kaldır.',
+  'txform.entryFollows': 'munni bu kaydı başka bir hesaptaki bir ödeme için tutuyor. Yönü o ödemede değiştir: bu kayıt onu izler.',
+  'txform.categoryLost': '“{name}” artık bu ödemeye uymuyor. Başka bir kategori seç.',
   'txform.counterSide': '{name} üzerindeki tutar',
   'txform.counterRecheck': 'Tutar değişti: {name} için yazdığın tutarı kontrol et.',
   'txform.editTitle': 'İşlemi düzenle',

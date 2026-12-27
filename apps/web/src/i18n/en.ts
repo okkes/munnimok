@@ -1431,6 +1431,8 @@ export const en = {
   'txform.linkedOver': 'Reimbursements linked to this entry come to {amount} — more than the amount. Unlink one first or raise the amount.',
   'txform.linkedFlip': 'This entry has reimbursements linked to it. Unlink them before turning it into money in.',
   'txform.linkedCurrency': 'Reimbursements linked to this entry are in {currency}. Unlink them before moving it to an account in another currency.',
+  'txform.entryFollows': 'munni keeps this entry for a payment on another account. Turn that payment around instead: this one follows.',
+  'txform.categoryLost': '“{name}” no longer fits this payment. Pick another category.',
   'txform.counterSide': 'Amount on {name}',
   'txform.counterRecheck': 'The amount changed: check the amount typed for {name}.',
   'txform.editTitle': 'Edit transaction',

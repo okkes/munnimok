@@ -1433,6 +1433,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'txform.linkedOver': 'De terugbetalingen die aan deze boeking hangen komen op {amount} — meer dan het bedrag. Ontkoppel er eerst een of verhoog het bedrag.',
   'txform.linkedFlip': 'Aan deze boeking hangen terugbetalingen. Ontkoppel ze voordat je er inkomend geld van maakt.',
   'txform.linkedCurrency': 'De terugbetalingen die aan deze boeking hangen zijn in {currency}. Ontkoppel ze voordat je haar naar een rekening in een andere valuta verplaatst.',
+  'txform.entryFollows': 'munni houdt deze boeking bij voor een betaling op een andere rekening. Draai die betaling om: deze volgt vanzelf.',
+  'txform.categoryLost': '“{name}” past niet meer bij deze betaling. Kies een andere categorie.',
   'txform.counterSide': 'Bedrag op {name}',
   'txform.counterRecheck': 'Het bedrag is gewijzigd: controleer het bedrag dat je voor {name} typte.',
   'txform.editTitle': 'Transactie bewerken',

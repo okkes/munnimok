@@ -8,7 +8,7 @@ import type { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import type { TransactionRow, TxSplitCat } from '@/db/types';
 import { visibleAccounts, visibleTransactions } from '@/db/joined';
-import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
+import { accountLinkId, mintId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
 import { hasOpenSheet } from '@/ui/Sheet';
 import { offeredIn, seedEveryKind } from '@/test/ledgers';
@@ -1399,7 +1399,7 @@ describe('TxFormSheet (demo identity)', () => {
     db.close();
   }, 20_000);
 
-  it('#684: a category picked by hand stays when the sign changes afterwards', async () => {
+  it('#684: a category picked by hand turns to its other half with the sign, and back', async () => {
     const db = await openLoanPaymentDoor();
     const category = () => screen.getByTestId('txform-category').textContent;
     await waitFor(() => expect(category()).toContain('Repaid'));
@@ -1411,8 +1411,9 @@ describe('TxFormSheet (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('txform-counter').textContent).toContain('Family loan'));
 
     fireEvent.click(screen.getByTestId('txform-income'));
-    expect(category()).toContain('Repaid');
-    expect(category()).not.toContain('Borrowed');
+    await waitFor(() => expect(category()).toContain('Borrowed'));
+    fireEvent.click(screen.getByTestId('txform-expense'));
+    await waitFor(() => expect(category()).toContain('Repaid'));
     db.close();
   }, 20_000);
 });
@@ -1657,6 +1658,99 @@ describe('a hand-entered payment edited here while another device writes it', ()
     type('txform-amount', '200,00');
     expect(await savedFields()).toEqual(['amountCents', 'currency', 'splits']);
     expect((await stored()).splits?.map((part) => [part.id, part.amountCents])).toEqual([['p1', 5_000], ['p2', 15_000]]);
+  }, 30_000);
+
+  it('“Set aside” turned into money in is “Taken out”, its entry on the savings account turns along, and both balances are right', async () => {
+    const leg = mintId(ID, 'demo_save');
+    await openEditor({ catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: leg }, async (repo) => {
+      await repo.upsert('transaction', 'demo_space', leg, { ...FIELDS, accountId: 'demo_save', amountCents: 10_000, catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: ID });
+    });
+    const before = [(await shownBalance(db, 'demo_main'))!, (await shownBalance(db, 'demo_save'))!];
+    fireEvent.click(screen.getByTestId('txform-income'));
+    await waitFor(() => expect(screen.getByTestId('txform-category').textContent).toContain('Taken out'));
+    expect(screen.queryByTestId('txform-category-lost')).toBeNull();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await closed();
+    expect(await stored()).toMatchObject({ amountCents: 10_000, catId: 'savingWithdraw', linkedAccountId: 'demo_save', transferPeerId: leg });
+    expect(await stored(leg)).toMatchObject({ amountCents: -10_000, catId: 'savingWithdraw', transferPeerId: ID });
+    expect([await shownBalance(db, 'demo_main'), await shownBalance(db, 'demo_save')]).toEqual([before[0] + 20_000, before[1] - 20_000]);
+  }, 30_000);
+
+  it('an expense turned into money in keeps its category: it is a refund', async () => {
+    await openEditor();
+    const before = (await shownBalance(db, 'demo_main'))!;
+    fireEvent.click(screen.getByTestId('txform-income'));
+    expect(await savedFields()).toEqual(['amountCents', 'currency']);
+    expect(await stored()).toMatchObject({ amountCents: 10_000, catId: 'groceries' });
+    expect(await shownBalance(db, 'demo_main')).toBe(before + 20_000);
+  }, 30_000);
+
+  it('an income category cannot stay on money going out: the form says so at once and saves with the one picked', async () => {
+    await openEditor({ amountCents: 10_000, catId: 'salary' });
+    fireEvent.click(screen.getByTestId('txform-expense'));
+    expect((await screen.findByTestId('txform-category-lost')).textContent).toContain('Salary');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect(hasOpenSheet()).toBe(true);
+    expect((await stored()).amountCents).toBe(10_000);
+    // turned back, it is what it was
+    fireEvent.click(screen.getByTestId('txform-income'));
+    await waitFor(() => expect(screen.getByTestId('txform-category').textContent).toContain('Salary'));
+    fireEvent.click(screen.getByTestId('txform-expense'));
+    await pickCategory('groceries');
+    await waitFor(() => expect(screen.queryByTestId('txform-category-lost')).toBeNull());
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await closed();
+    expect(await stored()).toMatchObject({ amountCents: -10_000, catId: 'groceries' });
+  }, 30_000);
+
+  it('a split turned around turns its parts and the entry of the part that went to savings', async () => {
+    const part = mintId(partMirrorSourceId(ID, 'p1'), 'demo_save');
+    const splits = [
+      { id: 'p1', catId: 'savingDeposit', amountCents: 6_000, linkedAccountId: 'demo_save', transferPeerId: part },
+      { id: 'p2', catId: 'groceries', amountCents: 4_000 },
+    ];
+    await openEditor({ catId: 'savingDeposit', splits }, async (repo) => {
+      await repo.upsert('transaction', 'demo_space', part, { ...FIELDS, accountId: 'demo_save', amountCents: 6_000, catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: partMirrorSourceId(ID, 'p1') });
+    });
+    const before = (await shownBalance(db, 'demo_save'))!;
+    fireEvent.click(screen.getByTestId('txform-income'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await closed();
+    const row = await stored();
+    expect(row.amountCents).toBe(10_000);
+    expect(row.splits?.map((one) => [one.catId, one.amountCents])).toEqual([['savingWithdraw', 6_000], ['groceries', 4_000]]);
+    expect(row.needsReview).toBe(0);
+    expect(await stored(part)).toMatchObject({ amountCents: -6_000, catId: 'savingWithdraw' });
+    expect(await shownBalance(db, 'demo_save')).toBe(before - 12_000);
+  }, 30_000);
+
+  it('a part nothing fits for after the turn sends the payment to the review', async () => {
+    await openEditor({ amountCents: 10_000, catId: 'salary', splits: [{ id: 'p1', catId: 'salary', amountCents: 6_000 }, { id: 'p2', catId: 'reimburse', amountCents: 4_000 }] });
+    fireEvent.click(screen.getByTestId('txform-expense'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await closed();
+    const row = await stored();
+    expect(row.splits?.map((one) => one.catId)).toEqual(['uncategorized', 'expenseReimburse']);
+    expect(row).toMatchObject({ amountCents: -10_000, needsReview: 1 });
+  }, 30_000);
+
+  it('the entry munni keeps for a payment is not turned by itself', async () => {
+    const leg = mintId('source-pay', 'demo_main');
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    db = new MunniDB('munni_demo');
+    await fromAnotherDevice('munni_demo', async (repo) => {
+      await repo.upsert('transaction', 'demo_space', 'source-pay', { ...FIELDS, accountId: 'demo_save', amountCents: -10_000, catId: 'savingWithdraw', linkedAccountId: 'demo_main', transferPeerId: leg });
+      await repo.upsert('transaction', 'demo_space', leg, { ...FIELDS, amountCents: 10_000, catId: 'savingWithdraw', linkedAccountId: 'demo_save', transferPeerId: 'source-pay' });
+    });
+    cleanup();
+    renderApp(`/transactions/${leg}`);
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await waitFor(() => expect(screen.getByTestId('txform-account').textContent).toContain('Demo Checking'));
+    fireEvent.click(screen.getByTestId('txform-expense'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(() => expect(screen.getByTestId('txform-save-blocker').textContent).toContain('Turn that payment around'));
+    expect((await stored(leg)).amountCents).toBe(10_000);
   }, 30_000);
 
   it('a new amount goes to the counterparty’s entry with the date another device gave the payment', async () => {
@@ -1930,6 +2024,33 @@ describe('a payment another space holds, edited from a space that shows its acco
     expect(await stored(tripLeg)).toMatchObject({ spaceId: TRIP, amountCents: 12_000 });
     expect(await db.txMeta.get(txMetaId(TRIP, PAY))).toMatchObject({ linkedAccountId: 'trip-cash', transferPeerId: tripLeg });
     expect([await shownIn(HOME), await shownIn(TRIP), await shownIn(HOME, 'home-pot'), await shownIn(TRIP, 'trip-cash')]).toEqual([90_000, 90_000, 12_000, 60_000]);
+  }, 30_000);
+
+  it('a payment turned around here is filed by each space as the new direction allows, on the account as that space reads it', async () => {
+    const homeLeg = mintId(PAY, 'home-pot');
+    await openFromTrip(PAY, {
+      more: async (repo) => {
+        // home reads a savings account: money taken out of it to the other pot; the trip reads a checking account
+        await repo.upsert('transaction', HOME, PAY, { catId: 'savingWithdraw', linkedAccountId: 'home-pot', transferPeerId: homeLeg });
+        await repo.upsert('transaction', HOME, homeLeg, { accountId: 'home-pot', date: DAY, amountCents: 10_000, currency: 'EUR', merchant: 'Garden centre', catId: 'savingDeposit', linkedAccountId: 'joint', transferPeerId: PAY, needsReview: 0 });
+      },
+    });
+    await openEditor();
+    const pot = (await shownIn(HOME, 'home-pot'))!;
+    fireEvent.click(screen.getByTestId('txform-income'));
+    await save();
+    expect(await stored(PAY)).toMatchObject({ amountCents: 10_000, catId: 'savingDeposit', needsReview: 0 });
+    expect(await stored(homeLeg)).toMatchObject({ amountCents: -10_000, catId: 'savingWithdraw' });
+    expect(await shownIn(HOME, 'home-pot')).toBe(pot - 20_000);
+    expect((await readIn(TRIP, PAY)).map((row) => [row.amountCents, row.catId])).toEqual([[10_000, 'transport']]);
+  }, 30_000);
+
+  it('a category another space gave that cannot say money out waits in that space’s review', async () => {
+    await openFromTrip(PAY, { more: async (repo) => void (await repo.upsert('transaction', HOME, PAY, { amountCents: 10_000, catId: 'salary' })) });
+    await openEditor();
+    fireEvent.click(screen.getByTestId('txform-expense'));
+    await save();
+    expect(await stored(PAY)).toMatchObject({ amountCents: -10_000, catId: 'uncategorized', needsReview: 1 });
   }, 30_000);
 
   it('a balance correction marked here is one in the owner’s space as well', async () => {

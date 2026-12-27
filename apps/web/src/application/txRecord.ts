@@ -9,6 +9,7 @@ import type { RateBook } from '@/domain/fx';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { settleCounterEntry } from './counterEntry';
 import { retireLegs } from './rowCarry';
+import { hasTurned, turnPartEntries, turnedWord } from './turnedPayment';
 
 // A payment is one record, kept by the space it was made in (or the feed of its account), whichever space it is looked
 // at from. Its facts are changed there; what a space makes of it (category, parts, notes, counterparty, links) is that
@@ -106,16 +107,20 @@ function resizedWord(before: TransactionRow, facts: TxFields, reading: SpaceTx):
   return { ...(cats ? { cats } : {}), ...(splits ? { splits } : {}) };
 }
 
-/** The spaces that read the same record follow a change of its facts: their spreads and parts add up to the new amount
- *  and their counterparty's entries take the change over. A space this identity only reads is left to its writers. */
+/** The spaces that read the same record follow a change of its facts: their spreads and parts add up to the new amount,
+ *  a payment that turned is filed as its new direction allows, and their counterparty's entries take the change over. A space this identity only reads is left to its writers. */
 export async function followInOtherSpaces(set: Repo, spaceId: string, before: TransactionRow, facts: TxFields, rates: RateBook): Promise<void> {
   const changed = halves(before, facts).facts;
   if (Object.keys(changed).length === 0) return;
   const repo = set.upkeep();
   for (const reading of await otherReadings(set.store, spaceId, before)) {
-    const word = { ...resizedWord(before, changed, reading), ...correctionWord(before, changed, reading) };
+    const resized = resizedWord(before, changed, reading);
+    const turned = hasTurned(before, changed.amountCents) && (changed.adjustment ?? before.adjustment) !== 1;
+    const refiled = turned ? await turnedWord(set.store, { ...reading, ...changed, ...resized } as SpaceTx) : {};
+    const word = { ...resized, ...refiled, ...correctionWord(before, changed, reading) };
     if (Object.keys(word).length > 0) await writeTxTransform(repo, reading, word);
     const now = { ...reading, ...changed, ...word } as SpaceTx;
+    if (turned) await turnPartEntries(repo, now, rates);
     if (now.linkedAccountId) await settleCounterEntry(repo, now, { from: now.linkedAccountId, make: 'never', rates });
   }
 }

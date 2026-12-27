@@ -8,7 +8,7 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
-import { isOwnMint } from '@/domain/feedIds';
+import { isMintedLeg, isOwnMint } from '@/domain/feedIds';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { withManualBalance, writeTxTransform, type SpaceAccount } from '@/db/joined';
 import { useCounterAccounts } from '@/application/accounts';
@@ -31,6 +31,7 @@ import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { legInOtherCurrency, mintOn } from '@/application/mirrorMint';
 import { settleCounterEntry } from '@/application/counterEntry';
+import { hasTurned, turnPartEntries, turnedWord } from '@/application/turnedPayment';
 import { followInOtherSpaces, otherReadings, txAsStored, writeTxEdit } from '@/application/txRecord';
 import type { RateBook } from '@/domain/fx';
 import { useRateBook } from '@/application/fxBook';
@@ -86,6 +87,17 @@ async function followCounterLeg(
   if (!from && !saved.linkedAccountId) return;
   const typed = leg.typed && leg.typed.on === saved.linkedAccountId ? leg.typed.cents : undefined;
   await settleCounterEntry(set, saved, { from, make: typed === undefined ? 'linked' : 'asked', rates: leg.rates, cents: typed });
+}
+
+/** The parts of an entry taken apart add up to it and run its way: a corrected amount is shared out over them as they
+ *  stood, and turned around each part's category and entry turn along */
+async function followParts(set: Repo, saved: SpaceTx, before: SpaceTx, rates: RateBook): Promise<void> {
+  const splits = resizeSplits(before.splits, Math.abs(saved.amountCents)) ?? before.splits;
+  const turned = hasTurned(before, saved.amountCents);
+  if (splits === before.splits && !turned) return;
+  const word = turned ? await turnedWord(set.store, { ...saved, splits }) : { splits };
+  await writeTxTransform(set, { id: saved.id, spaceId: saved.spaceId, feedSpaceId: before.feedSpaceId, needsReview: 0 }, word);
+  if (turned) await turnPartEntries(set, { ...saved, ...word } as SpaceTx, rates);
 }
 
 /** a payment that names a counterparty and no entry of it: the entry may never have been made */
@@ -180,12 +192,14 @@ function FormCategoryRow({
   cat,
   cats,
   stagedCats,
+  bad,
   onOpen,
 }: Readonly<{
   tx: TransactionRow | undefined;
   cat: ReturnType<ReturnType<typeof useCategories>['byId']>;
   cats: ReturnType<typeof useCategories>;
   stagedCats: TxSplitCat[] | null;
+  bad: boolean;
   onOpen: () => void;
 }>) {
   const { t } = useLang();
@@ -206,7 +220,8 @@ function FormCategoryRow({
     <button
       data-testid="txform-category"
       onClick={onOpen}
-      className="m-tap flex w-full items-center gap-3 rounded-input border border-line bg-surface px-4 py-3 text-left text-[15px] text-ink"
+      data-invalid={bad || undefined}
+      className={`m-tap flex w-full items-center gap-3 rounded-input border border-line bg-surface px-4 py-3 text-left text-[15px] text-ink${blockerRing(bad)}`}
     >
       <Icon name={cat.icon} size={20} color={cat.color ?? cats.byId(cat.parentId).color} />
       <span className="flex-1">
@@ -374,6 +389,7 @@ function manualBlockerFor(args: {
   valid: boolean;
   merchant: string;
   amountMissing: boolean;
+  lostCat: boolean;
   adjustNoop: boolean;
   effectiveAccount: string | null;
   counterMissing: boolean;
@@ -391,6 +407,8 @@ function manualBlockerFor(args: {
   if (args.linkedBlock) return ['amount', args.linkedBlock];
   if (!args.effectiveAccount) return ['account', t('form.needAccount')];
   if (args.futureOnBank) return ['date', t('txform.futureDate')];
+  // said under the category from the moment it is lost, not only once a save was tried
+  if (args.lostCat) return ['category', ''];
   if (args.counterMissing) return ['counter', t('review.counterRequired')];
   if (args.stagedOver) return ['reimb', t('txform.reimbOver', { amount: args.stagedOver })];
   if (args.startGateBlocking) return ['form', t('form.fixErrors')];
@@ -445,6 +463,7 @@ function FormCategorySlot({
   cat,
   cats,
   stagedCats,
+  lostCatId,
   onOpen,
 }: Readonly<{
   adjustment: boolean;
@@ -452,10 +471,19 @@ function FormCategorySlot({
   cat: ReturnType<ReturnType<typeof useCategories>['byId']>;
   cats: ReturnType<typeof useCategories>;
   stagedCats: TxSplitCat[] | null;
+  /** the category that stopped fitting when the payment was turned or moved */
+  lostCatId: string | undefined;
   onOpen: () => void;
 }>) {
   const { t } = useLang();
-  if (!adjustment) return <FormCategoryRow tx={tx} cat={cat} cats={cats} stagedCats={stagedCats} onOpen={onOpen} />;
+  if (!adjustment) {
+    return (
+      <>
+        <FormCategoryRow tx={tx} cat={cat} cats={cats} stagedCats={stagedCats} bad={!!lostCatId} onOpen={onOpen} />
+        <FormBlockerNote show={!!lostCatId} text={t('txform.categoryLost', { name: catParts(cats.byId(lostCatId), cats, t).name })} testId="txform-category-lost" />
+      </>
+    );
+  }
   return (
     <div
       className="flex w-full items-center gap-3 rounded-input border border-line bg-surface px-4 py-3 text-[15px] text-ink-3"
@@ -844,7 +872,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     eventId: eventTyped,
     countIn: countInTyped,
   };
-  const { adjustment, cats: stagedCats } = filing;
+  const { adjustment } = filing;
   const [catsSheetOpen, setCatsSheetOpen] = useState(false);
   const [eventOpen, setEventOpen] = useState(false);
   const [counterOpen, setCounterOpen] = useState(false);
@@ -881,9 +909,10 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     saving.current = false;
   }, [open, form.opening]);
 
-  const facts = { accounts, writable, counterAccounts, historyStartDate: space?.historyStartDate, adjustTarget, lang };
+  const facts = { accounts, writable, counterAccounts, cats, historyStartDate: space?.historyStartDate, adjustTarget, lang };
   const reading = readForm(formEntry(values), { ...facts, row: tx });
   const { onBank, futureOnBank, canCount, cents, catId, ownStamp, effectiveType, adjustBase, adjustDelta, adjustNoop, counterMissing } = reading;
+  const { cats: stagedCats, lostCatId } = reading;
   const { accountId: effectiveAccount, account: selectedAccount, currency: formCurrency, linkedAccount, bookedCounter, noAmount, startGateBlocking } = reading;
   const cat = cats.byId(catId);
   // #693: what the loan still owes reads its own rows too; only a new payment asks
@@ -905,6 +934,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const txId = open ? tx?.id : undefined;
   const paidBackElsewhere = useQuery(store, async () => (txId ? mostPaidBackElsewhere(store, spaceId, txId) : 0), [spaceId, txId]) ?? 0;
   const linkedBlockOn = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean, elsewhere = paidBackElsewhere) =>
+    // munni's own entry is the other side of a payment: turned by itself, the two would run the same way
+    (row && isMintedLeg(row) && expense !== (row.amountCents < 0) ? t('txform.entryFollows') : undefined) ??
     linkedBlockFor(t, lang, {
       linkedCents: Math.max(totalReimbursedCents(row ?? {}), elsewhere),
       linkedCurrency: row?.currency ?? read.currency,
@@ -915,7 +946,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const linkedBlock = linkedBlockOn(tx, reading, isExpense);
   const valid = reading.valid && !reimb.over && !linkedBlock && !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({
-    attempted, valid, merchant, amountMissing: noAmount, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
+    attempted, valid, merchant, amountMissing: noAmount, lostCat: !!lostCatId, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
     stagedOver: reimb.over,
     linkedBlock,
   });
@@ -947,9 +978,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     if (!written && !legCounter.typed) return true;
     if (written) await writeTxRow(set, { spaceId, id: rowId, record, row }, fields);
     const saved = { ...row, ...fields, id: rowId, spaceId, deleted: 0 } as unknown as SpaceTx;
-    // the parts of an entry taken apart add up to it: a corrected amount is shared out over them as they stood
-    const resized = resizeSplits(row?.splits, Math.abs(saved.amountCents));
-    if (resized) await writeTxTransform(set, { id: rowId, spaceId, feedSpaceId: row?.feedSpaceId, needsReview: 0 }, { splits: resized });
+    if (row?.splits?.length) await followParts(set, saved, row, legCounter.rates);
     // the leg first: a link to the bank's row then retires the entry's leg and mints the bank row's, never both
     if (legCounter.typed || movesTheLeg(fields) || lacksEntry(saved)) await followCounterLeg(set, saved, row, legCounter);
     if (record) await followInOtherSpaces(set, spaceId, record, fields, legCounter.rates);
@@ -1135,7 +1164,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
             </p>
           )}
 
-          <FormCategorySlot adjustment={adjustment} tx={tx} cat={cat} cats={cats} stagedCats={stagedCats} onOpen={() => setCatsSheetOpen(true)} />
+          <FormCategorySlot adjustment={adjustment} tx={tx} cat={cat} cats={cats} stagedCats={stagedCats} lostCatId={lostCatId} onOpen={() => setCatsSheetOpen(true)} />
 
           {/* a manual counter's leg is always minted: the special account's ledger is the record */}
           <CounterAdjustRows
