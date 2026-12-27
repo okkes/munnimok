@@ -10,21 +10,17 @@ import type { Cat } from '@/features/categories/useCategories';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { ColorPicker } from '@/ui/ColorPicker';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { IconPicker } from '@/ui/IconPicker';
 import { Sheet } from '@/ui/Sheet';
+import { pressedOf } from '@/ui/TickBox';
+import type { TickState } from '@/ui/TickBox';
 import { SUBJECT_COLORS, SUBJECT_ICONS } from './planningUi';
 import type { MoneyFmt } from './SegmentSection';
 import { AmountSuggestions } from './AmountSuggestions';
-
-type TickState = 'checked' | 'half' | 'off';
-const TICK_BOX: Record<TickState, string> = {
-  checked: 'border-accent bg-accent',
-  half: 'border-accent bg-accent-soft',
-  off: 'border-line bg-transparent',
-};
 
 interface Draft {
   name: string;
@@ -136,13 +132,11 @@ function CategoryTree({
             <div className="flex items-center gap-3 px-3 py-2">
               <button
                 data-testid={`plan-editor-cat-${main.id}`}
+                aria-pressed={pressedOf(tick)}
                 onClick={() => onToggleMain(main, subs)}
                 className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
               >
-                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${TICK_BOX[tick]}`}>
-                  {tick === 'checked' && <Icon name="check" size={14} color="white" />}
-                  {tick === 'half' && <span className="h-0.5 w-2.5 rounded bg-accent" />}
-                </span>
+                <ChoiceMark of="several" on={tick} />
                 <Icon name={main.icon} size={18} color={main.color} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{catName(main, t)}</span>
@@ -172,12 +166,11 @@ function CategoryTree({
                   <button
                     key={sub.id}
                     data-testid={`plan-editor-sub-${sub.id}`}
+                    aria-pressed={pressedOf(state)}
                     onClick={() => onToggleSub(main, sub)}
                     className="m-tap flex w-full items-center gap-3 border-none bg-transparent py-2 pr-3 pl-11 text-left"
                   >
-                    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${TICK_BOX[state]}`}>
-                      {state === 'checked' && <Icon name="check" size={14} color="white" />}
-                    </span>
+                    <ChoiceMark of="several" on={state} />
                     <Icon name={sub.icon} size={16} color={sub.color ?? main.color} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] text-ink">{catName(sub, t)}</span>

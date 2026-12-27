@@ -26,6 +26,7 @@ import type { PhotoCleanup } from '@/features/shopping/receiptAi';
 import { getApiCapabilities } from '@/lib/api';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { Pill, Row } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
@@ -196,7 +197,7 @@ function PhotoCleanupRow() {
               onClick={() => pick(option)}
               className={`m-tap flex w-full items-start gap-3 rounded-card border bg-surface px-4 py-3 text-left ${option === mode ? 'border-accent' : 'border-line'}`}
             >
-              <Icon name={option === mode ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={option === mode ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
+              <ChoiceMark of="one" on={option === mode} />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-medium text-ink">{t(`receipts.photoCleanup.${option}`)}</span>
                 <span className="text-[11px] leading-snug text-ink-3">{t(`receipts.photoCleanup.${option}Sub`)}</span>

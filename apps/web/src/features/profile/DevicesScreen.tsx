@@ -10,6 +10,7 @@ import { apiFetch } from '@/lib/api';
 import { fmtTimeAgo } from '@/lib/text';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
@@ -220,11 +221,7 @@ function DeviceRow(props: Readonly<RowProps>) {
         className={`m-tap ${rowClass}`}
       >
         <span data-testid={`device-tick-${device.id}`} className="inline-flex">
-          <Icon
-            name={selected ? 'checkbox-marked' : 'checkbox-blank-outline'}
-            size={20}
-            color={selected ? 'var(--m-accent)' : 'var(--m-ink-3)'}
-          />
+          <ChoiceMark of="several" on={selected} />
         </span>
         {platformIcon}
         <DeviceRowText device={device} label={props.label} mine={mine} />

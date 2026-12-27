@@ -7,6 +7,7 @@ import { isDebtTracked } from '@/domain/debts';
 import { isEventPast, overlapsOf } from '@/domain/planning';
 import type { Overlap } from '@/domain/planning';
 import { catName } from '@/features/categories/useCategories';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { Button } from '@/ui/Button';
 import { SelectAllRow } from '@/ui/SelectAllRow';
@@ -155,11 +156,7 @@ export function AddSourceSheet({
                 onClick={() => toggle(source.id)}
                 className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left last:border-0"
               >
-                <span
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${on ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'}`}
-                >
-                  {on && <Icon name="check" size={12} />}
-                </span>
+                <ChoiceMark of="several" on={on} />
                 {/* the source's own face: a recurring cost's logo, a loan's logo, the plan's tile otherwise */}
                 <SourceTile segment={segment} sourceId={source.id} icon={source.icon} color={source.color} model={model} testId={`plan-add-source-logo-${source.id}`} />
                 <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{source.name}</span>

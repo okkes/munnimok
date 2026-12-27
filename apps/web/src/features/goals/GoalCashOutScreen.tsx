@@ -17,6 +17,7 @@ import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNot
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { MoreRows, PAGE_ROWS } from '@/ui/MoreRows';
 import { SearchField } from '@/ui/SearchField';
@@ -40,11 +41,9 @@ function PickRow({ tx, checked, testId, onToggle }: Readonly<{ tx: SpaceTx; chec
         aria-label={tx.merchant}
         aria-pressed={checked}
         onClick={onToggle}
-        className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-          checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
-        }`}
+        className="m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
       >
-        {checked && <Icon name="check" size={12} />}
+        <ChoiceMark of="several" on={checked} />
       </button>
       <div className="min-w-0 flex-1">
         <TxRow tx={tx} showDate hideCategory={false} onClick={onToggle} />

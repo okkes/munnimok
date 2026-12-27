@@ -1,4 +1,5 @@
 import { localDate } from '@/domain/periods';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
@@ -1489,11 +1490,9 @@ function BulkConfirmSection({
           aria-label={t('review.alsoApply', { n: similar.length })}
           aria-pressed={all}
           onClick={() => onChange(all ? new Set() : new Set(similar.map((s) => s.id)))}
-          className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-            all ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
-          }`}
+          className="m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
         >
-          {all && <Icon name="check" size={12} />}
+          <ChoiceMark of="several" on={all} />
         </button>
         <button
           data-testid="review-bulk-expand"
@@ -1527,11 +1526,9 @@ function BulkConfirmSection({
                   aria-label={cleanBankText(item.merchant)}
                   aria-pressed={checked}
                   onClick={() => toggleOne(item.id)}
-                  className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-                    checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
-                  }`}
+                  className="m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
                 >
-                  {checked && <Icon name="check" size={12} />}
+                  <ChoiceMark of="several" on={checked} />
                 </button>
                 <div className="flex min-w-0 flex-1 items-center gap-1" data-testid={`review-bulk-open-${item.id}`}>
                   <div className="min-w-0 flex-1">

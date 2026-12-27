@@ -5,9 +5,10 @@ import { useLang } from '@/i18n';
 import type { SpaceRow } from '@/db/types';
 import { SpacePicture } from '@/features/spaces/SpacePicture';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
-import { TickBox, enterToggles, halfRef } from '@/ui/TickBox';
+import { enterToggles, halfRef } from '@/ui/TickBox';
 import type { TickState } from '@/ui/TickBox';
 import { copyDeclineKey, copyFaces, copyGroupToSpace, declineCopyGroup, restoreCopyOffers } from './categoryOps';
 import type { CopyGroup } from './categoryOps';
@@ -65,7 +66,7 @@ function CopyGroupRows({
             onKeyDown={enterToggles}
             className="sr-only"
           />
-          <TickBox state={tick} />
+          <ChoiceMark of="several" on={tick} />
           <Icon name={group.main?.icon ?? into?.icon ?? 'shape-outline'} size={19} color={color} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] font-semibold text-ink">{group.main?.name ?? (into ? catName(into, t) : '')}</span>
@@ -94,7 +95,7 @@ function CopyGroupRows({
               onKeyDown={enterToggles}
               className="sr-only"
             />
-            <TickBox state={on ? 'checked' : 'off'} />
+            <ChoiceMark of="several" on={on} />
             <Icon name={faces.get(sub.id) ?? sub.icon} size={17} color={color} />
             <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{sub.name}</span>
           </label>

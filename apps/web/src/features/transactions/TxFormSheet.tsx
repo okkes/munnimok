@@ -5,6 +5,7 @@ import type { SpaceTx } from '@/application/transactions';
 import { useEvents } from '@/application/events';
 import { EventPickList } from '@/features/events/EventPickList';
 import { AppBar, IconButton } from '@/ui/AppBar';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
 import { isOwnMint } from '@/domain/feedIds';
@@ -140,12 +141,13 @@ function CounterAdjustRows({
       {!noAdjustment && (
         <button
           data-testid="txform-adjustment"
+          aria-pressed={adjustment}
           onClick={onToggleAdjustment}
           className="m-tap flex w-full items-center gap-3 rounded-input border border-line bg-surface px-4 py-2.5 text-left text-[13px] text-ink-2"
         >
           <Icon name="tune-variant" size={18} color="var(--m-ink-3)" />
           <span className="flex-1">{t('txform.adjustment')}</span>
-          <Icon name={adjustment ? 'checkbox-marked' : 'checkbox-blank-outline'} size={18} color={adjustment ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
+          <ChoiceMark of="several" on={adjustment} />
         </button>
       )}
     </>

@@ -683,7 +683,7 @@ describe('AccountsScreen (demo identity)', () => {
 
     fireEvent.click(await screen.findByTestId('account-row-feedacct-1'));
     const row = await screen.findByTestId('attach-space-s-user');
-    expect(row.querySelector('.mdi-checkbox-marked, .mdi-checkbox-blank-outline')).toBeNull();
+    expect(row.querySelector('[data-mark]')).toBeNull();
     fireEvent.click(screen.getByTestId('attach-detach-s-user'));
     fireEvent.click(await screen.findByTestId('attach-detach-confirm'));
     // a refused detach says so in the confirm instead of leaving it as it was

@@ -1,3 +1,4 @@
+import { TickInput } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
@@ -144,12 +145,10 @@ function MatchRow({
   return (
     <div className="flex items-stretch gap-2 border-b border-line-2 py-1 last:border-0">
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <input
+        <TickInput
           data-testid={`loanmatch-pick-${tx.id}`}
-          type="checkbox"
           checked={picked}
           onChange={onPick}
-          className="h-5 w-5 shrink-0 accent-[var(--m-accent)]"
         />
         <span className="min-w-0 flex-1">
           <TxRow tx={tx} showDate onClick={onPick} />

@@ -16,6 +16,7 @@ import type { BudgetCarryMode, BudgetEvery, BudgetRow } from '@/db/types';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { useFormField, useFormFill } from '@/ui/formFill';
@@ -23,7 +24,7 @@ import { Button } from '@/ui/Button';
 import { Collapse } from '@/ui/Collapse';
 import { Icon } from '@/ui/Icon';
 import { IconPicker } from '@/ui/IconPicker';
-import { TickBox, enterToggles, halfRef } from '@/ui/TickBox';
+import { enterToggles, halfRef } from '@/ui/TickBox';
 import type { TickState } from '@/ui/TickBox';
 import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
@@ -257,7 +258,7 @@ export function BudgetFormScreen() {
           onKeyDown={enterToggles}
           className="sr-only"
         />
-        <TickBox state={tick} />
+        <ChoiceMark of="several" on={tick} />
         <Icon name={cat.icon} size={16} color={cat.color ?? cats.byId(cat.parentId)?.color ?? 'var(--m-ink-3)'} />
         <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{catName(cat, t)}</span>
         {conflictOwner && (

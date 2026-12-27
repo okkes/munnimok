@@ -5,8 +5,8 @@ import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { POOL_TYPES, poolTotal } from '@/domain/planning';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useFormFill, useFormTicks } from '@/ui/formFill';
-import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import type { MoneyFmt } from './SegmentSection';
 
@@ -71,9 +71,7 @@ export function PoolSheet({
                 onClick={() => toggle(account.id)}
                 className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-4 py-3 text-left last:border-0"
               >
-                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${on ? 'border-accent bg-accent' : 'border-line bg-transparent'}`}>
-                  {on && <Icon name="check" size={14} color="white" />}
-                </span>
+                <ChoiceMark of="several" on={on} />
                 <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{account.name}</span>
                 <span className="m-num text-[13px] text-ink-2">{balance(account.balanceCents, account.currency ?? currency)}</span>
               </button>

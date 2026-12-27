@@ -12,6 +12,7 @@ import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { markEstimated } from '@/features/currency/NotCountedNote';
 import { eventBudgetIn } from '@/domain/events';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useSingleFlight } from '@/lib/useSingleFlight';
@@ -288,7 +289,7 @@ function FundingPlan({
                     onClick={() => onPace(offer.pace)}
                     className={`m-tap flex w-full items-start gap-3 rounded-card border px-3 py-2.5 text-left disabled:opacity-70 ${on ? 'border-accent bg-accent-soft/40' : 'border-line bg-surface'}`}
                   >
-                    <Icon name={on ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={on ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
+                    <ChoiceMark of="one" on={on} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline justify-between gap-3">
                         <span className="text-[14px] font-medium text-ink">{t(PACE_TITLE[offer.pace])}</span>

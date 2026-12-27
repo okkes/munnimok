@@ -1,3 +1,4 @@
+import { TickInput } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
@@ -140,12 +141,10 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
       <div className="flex flex-col" data-testid="recmatch-list">
         {candidates.map((tx) => (
           <label key={tx.id} className="flex items-center gap-2 border-b border-line-2 py-1 last:border-0">
-            <input
+            <TickInput
               data-testid={`recmatch-pick-${tx.id}`}
-              type="checkbox"
               checked={picked.has(tx.id)}
               onChange={() => toggle(tx.id)}
-              className="h-5 w-5 shrink-0 accent-[var(--m-accent)]"
             />
             <span className="min-w-0 flex-1">
               <TxRow tx={tx} showDate />

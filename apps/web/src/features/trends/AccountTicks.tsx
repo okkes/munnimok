@@ -4,6 +4,7 @@ import type { AccountType } from '@/db/types';
 import { typeDef } from '@/features/accounts/accountTypes';
 import { institutionLogoUrl } from '@/features/accounts/useInstitutionLogos';
 import { LIQUID_TYPES } from '@/domain/balanceBand';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 
@@ -28,14 +29,6 @@ export function accountsText(accounts: readonly SpaceAccount[], ids: readonly st
     .filter((account) => ids.includes(account.id))
     .map((account) => account.name)
     .join(', ');
-}
-
-function Tick({ on }: Readonly<{ on: boolean }>) {
-  return (
-    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${on ? 'border-accent bg-accent' : 'border-line bg-transparent'}`}>
-      {on && <Icon name="check" size={14} color="white" />}
-    </span>
-  );
 }
 
 function AccountFace({ account }: Readonly<{ account: SpaceAccount }>) {
@@ -77,7 +70,7 @@ export function AccountTicks({
           onClick={() => onChange(picked === null ? new Set() : null)}
           className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-3 py-2.5 text-left"
         >
-          <Tick on={picked === null} />
+          <ChoiceMark of="several" on={picked === null} />
           <Icon name="bank-outline" size={18} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] text-ink">{t('trends.allAccounts')}</span>
@@ -96,7 +89,7 @@ export function AccountTicks({
             onClick={() => toggle(account.id)}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-3 py-2.5 text-left last:border-0"
           >
-            <Tick on={on} />
+            <ChoiceMark of="several" on={on} />
             <AccountFace account={account} />
             <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{account.name}</span>
           </button>

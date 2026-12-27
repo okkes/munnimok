@@ -393,9 +393,9 @@ describe('Connections hub (signed-in user)', () => {
 
     fireEvent.click(screen.getByTestId(`conn-manage-${id}`));
     const rows = [await screen.findByTestId('conn-space-s-user'), await screen.findByTestId('conn-space-s-two')];
-    await waitFor(() => expect(rows.filter((row) => row.querySelector('.mdi-checkbox-marked'))).toHaveLength(1));
-    fireEvent.click(rows.find((row) => !row.querySelector('.mdi-checkbox-marked'))!);
-    await waitFor(() => expect(rows.filter((row) => row.querySelector('.mdi-checkbox-marked'))).toHaveLength(2));
+    await waitFor(() => expect(rows.filter((row) => row.querySelector('[data-mark="several"][data-tick="checked"]'))).toHaveLength(1));
+    fireEvent.click(rows.find((row) => !row.querySelector('[data-mark="several"][data-tick="checked"]'))!);
+    await waitFor(() => expect(rows.filter((row) => row.querySelector('[data-mark="several"][data-tick="checked"]'))).toHaveLength(2));
 
     await waitFor(async () => {
       const links = (await db.storeConnLinks.toArray()).filter((l) => l.deleted === 0);
@@ -1634,7 +1634,7 @@ const TWO_SPACES = [
   { id: 's-user', name: 'Personal' },
   { id: 's-two', name: 'Second', kind: 'shared' as const },
 ];
-const ticked = (spaceId: string) => !!screen.getByTestId(`conn-space-${spaceId}`).querySelector('.mdi-checkbox-marked');
+const ticked = (spaceId: string) => !!screen.getByTestId(`conn-space-${spaceId}`).querySelector('[data-mark="several"][data-tick="checked"]');
 
 describe('Connections hub: which spaces read a connection’s receipts (#648)', () => {
   beforeEach(() => {

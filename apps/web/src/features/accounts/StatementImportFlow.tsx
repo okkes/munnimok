@@ -25,6 +25,7 @@ import type { Repo } from '@/db/repo';
 import type { AccountRow } from '@/db/types';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
+import { TickInput } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { SearchField } from '@/ui/SearchField';
@@ -443,12 +444,10 @@ export function StatementImportFlow({
                 <div key={`${stmt.iban}-${i}`}>
                   <label className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3">
                     {((importPreview?.length ?? 0) > 1 || fed) && (
-                      <input
-                        type="checkbox"
+                      <TickInput
                         data-testid={`import-select-${i}`}
                         checked={!excluded.has(i)}
                         onChange={() => toggleStatement(i)}
-                        className="h-5 w-5 shrink-0 accent-[var(--m-accent)]"
                       />
                     )}
                     <Icon name={match ? 'bank-check' : 'bank-plus'} size={22} color="var(--m-accent)" />

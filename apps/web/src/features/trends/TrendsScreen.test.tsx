@@ -198,6 +198,8 @@ describe('TrendsScreen (demo identity)', () => {
     await waitFor(() => expect((name as HTMLInputElement).value).toBe('Food'));
     fireEvent.change(name, { target: { value: 'Food out' } });
     fireEvent.click(screen.getByTestId('trends-graph-cat-restaurants'));
+    // some of its subs are left: neither picked nor empty
+    expect(screen.getByTestId('trends-graph-cat-consumption').getAttribute('aria-pressed')).toBe('mixed');
     fireEvent.click(screen.getByTestId('trends-graph-save'));
     await screen.findByText('Food out', {}, { timeout: 5000 });
     await waitFor(async () => {

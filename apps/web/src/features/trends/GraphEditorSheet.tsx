@@ -10,9 +10,11 @@ import { useQuery } from '@/db/useQuery';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Cat } from '@/features/categories/useCategories';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { pressedOf } from '@/ui/TickBox';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AccountTicks, graphAccounts, liquidAccountIds } from './AccountTicks';
@@ -36,11 +38,6 @@ const draftOf = (graph: EditableGraph): TrendGraphDraft => ({
 });
 
 type Tick = 'checked' | 'half' | 'off';
-const TICK_BOX: Record<Tick, string> = {
-  checked: 'border-accent bg-accent',
-  half: 'border-accent bg-accent-soft',
-  off: 'border-line bg-transparent',
-};
 
 const mainTick = (picked: ReadonlySet<string>, main: Cat, subs: readonly Cat[]): Tick => {
   if (picked.has(main.id)) return 'checked';
@@ -80,12 +77,7 @@ function withoutHeld(cats: ReturnType<typeof useCategories>, ids: string[], stor
 }
 
 export function TickBox({ tick }: Readonly<{ tick: Tick }>) {
-  return (
-    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${TICK_BOX[tick]}`}>
-      {tick === 'checked' && <Icon name="check" size={14} color="white" />}
-      {tick === 'half' && <span className="h-0.5 w-2.5 rounded bg-accent" />}
-    </span>
-  );
+  return <ChoiceMark of="several" on={tick} />;
 }
 
 function CategoryTree({ picked, onChange }: Readonly<{ picked: ReadonlySet<string>; onChange: (next: ReadonlySet<string>) => void }>) {
@@ -120,6 +112,7 @@ function CategoryTree({ picked, onChange }: Readonly<{ picked: ReadonlySet<strin
             <div className="flex items-center gap-3 px-3 py-2">
               <button
                 data-testid={`trends-graph-cat-${main.id}`}
+                aria-pressed={pressedOf(mainTick(picked, main, subs))}
                 onClick={() => onChange(toggleMain(picked, main, subs))}
                 className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
               >
@@ -143,6 +136,7 @@ function CategoryTree({ picked, onChange }: Readonly<{ picked: ReadonlySet<strin
                 <button
                   key={sub.id}
                   data-testid={`trends-graph-cat-${sub.id}`}
+                  aria-pressed={picked.has(sub.id) || picked.has(main.id)}
                   onClick={() => onChange(toggleSub(picked, main, sub, subs))}
                   className="m-tap flex w-full items-center gap-3 border-none bg-transparent py-2 pr-3 pl-11 text-left"
                 >

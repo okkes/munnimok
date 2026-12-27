@@ -1,4 +1,5 @@
 import { localDate } from '@/domain/periods';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
@@ -520,12 +521,11 @@ function DetailBulkBar({
                 <button
                   data-testid={`tx-detail-bulk-${item.id}`}
                   aria-label={cleanBankText(item.merchant)}
+                  aria-pressed={checked}
                   onClick={() => toggleOne(item.id)}
-                  className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-                    checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
-                  }`}
+                  className="m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
                 >
-                  {checked && <Icon name="check" size={12} />}
+                  <ChoiceMark of="several" on={checked} />
                 </button>
                 <div className="min-w-0 flex-1">
                   <TxRow tx={item} showDate onClick={() => toggleOne(item.id)} />

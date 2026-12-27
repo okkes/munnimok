@@ -8,6 +8,7 @@ import { shareTargets } from '@/application/eventStore';
 import { useQuery } from '@/db/useQuery';
 import type { EventRow } from '@/db/types';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { SpacePicture } from '@/features/spaces/SpacePicture';
@@ -135,7 +136,7 @@ export function EventShareSheet({ event }: Readonly<{ event: EventRow }>) {
                     </span>
                   )}
                   <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{space.name}</span>
-                  <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
+                  <ChoiceMark of="one" on={selected} />
                 </button>
               );
             })}

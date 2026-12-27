@@ -11,6 +11,7 @@ import { convert } from '@/domain/fx';
 import { downscaleImage } from '@/lib/image';
 import { amountPlaceholder, centsToInput, decimalToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { Button } from '@/ui/Button';
+import { TickInput } from '@/ui/ChoiceMark';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
@@ -143,12 +144,10 @@ function SharesEditor({
         {members.map((member) => (
           <label key={member.userId} className="flex items-center gap-3 py-2 text-[14px] text-ink">
             {draft.mode === 'equal' && (
-              <input
-                type="checkbox"
+              <TickInput
                 data-testid={`splitentry-share-${member.userId}`}
                 checked={draft.included.has(member.userId)}
                 onChange={() => toggle(member.userId)}
-                className="h-5 w-5 shrink-0 accent-[var(--m-accent-deep)]"
               />
             )}
             <span className="min-w-0 flex-1 truncate">{memberName(member, t)}</span>

@@ -38,6 +38,7 @@ import { freshnessKeys } from '@/features/accounts/coverage';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
@@ -548,6 +549,7 @@ export function SpaceAccountsScreen() {
                 <button
                   key={candidate.accountId}
                   data-testid={`space-attach-pick-${candidate.accountId}`}
+                  aria-pressed={picked?.accountId === candidate.accountId}
                   onClick={() => {
                     setPicked(candidate);
                     setAttachType(candidate.statedType ?? candidate.reportedType);
@@ -555,11 +557,7 @@ export function SpaceAccountsScreen() {
                   }}
                   className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-4 py-3 text-left last:border-0"
                 >
-                  <Icon
-                    name={picked?.accountId === candidate.accountId ? 'radiobox-marked' : 'radiobox-blank'}
-                    size={18}
-                    color={picked?.accountId === candidate.accountId ? 'var(--m-accent)' : 'var(--m-ink-3)'}
-                  />
+                  <ChoiceMark of="one" on={picked?.accountId === candidate.accountId} />
                   <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{candidate.name}</span>
                   {candidate.ibanTail && <span className="font-mono text-[11px] text-ink-3">{candidate.ibanTail}</span>}
                 </button>

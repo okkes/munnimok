@@ -7,6 +7,7 @@ import { useData } from '@/app/data';
 import { useConnectionOps } from '@/application/connections';
 import type { AdoptResult } from '@/application/connections';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
@@ -586,11 +587,12 @@ export function ConnectFlowSheet({
                 <button
                   key={agent.id}
                   data-testid={`connect-agent-${agent.id}`}
+                  aria-pressed={agentId === agent.id}
                   disabled={!agent.online}
                   onClick={() => setAgentId(agent.id)}
                   className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left last:border-0 disabled:opacity-60"
                 >
-                  <Icon name={agentId === agent.id ? 'radiobox-marked' : 'radiobox-blank'} size={18} color={agentId === agent.id ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
+                  <ChoiceMark of="one" on={agentId === agent.id} />
                   <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{agent.name}</span>
                   {!agent.online && <span className="text-[11px] text-ink-3">{t('connect.agentOffline')}</span>}
                 </button>

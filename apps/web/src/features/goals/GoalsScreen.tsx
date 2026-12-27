@@ -27,6 +27,7 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { useFormField, useFormFill } from '@/ui/formFill';
+import { TickInput } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { IconPicker } from '@/ui/IconPicker';
 import { ProgressBar, Tile } from '@/ui/primitives';
@@ -296,12 +297,10 @@ function GoalPoolCard({
           )}
           {candidates.map((a) => (
             <label key={a.id} className="flex items-center gap-2 py-1.5 text-[13px]">
-              <input
+              <TickInput
                 data-testid={`goalpool-acct-${a.id}`}
-                type="checkbox"
                 checked={pool.has(a.id)}
                 onChange={() => onToggle(a.id)}
-                className="h-4 w-4 shrink-0 accent-[var(--m-accent)]"
               />
               <span className="min-w-0 flex-1 truncate text-ink">{a.name}</span>
               <span className="m-num text-ink-3">{money(a.balanceCents)}</span>

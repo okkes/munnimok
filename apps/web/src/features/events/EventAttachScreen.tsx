@@ -1,3 +1,4 @@
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
@@ -244,11 +245,9 @@ function PickList({ rows, eventId, mode, picked, held, events, money, spaceNameO
                 aria-pressed={checked}
                 disabled={!!heldBy}
                 onClick={() => onToggle(tx, key)}
-                className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-                  checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
-                } ${heldBy ? 'opacity-40' : ''}`}
+                className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0 ${heldBy ? 'opacity-40' : ''}`}
               >
-                {checked && <Icon name="check" size={12} />}
+                <ChoiceMark of="several" on={checked} />
               </button>
               <div className="min-w-0 flex-1">
                 {part ? (

@@ -15,12 +15,13 @@ import { LOCALES, useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { useFormField, useFormFill, useFormTicks } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { HeroCard, Row, Tile } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
-import { TickBox, enterToggles } from '@/ui/TickBox';
+import { enterToggles } from '@/ui/TickBox';
 import { safeToSpendColor, useSafeToSpend } from './useSafeToSpend';
 
 const SET_ASIDE_LABEL: Record<SpendSetAside, TranslationKey> = {
@@ -363,7 +364,7 @@ function SpendAccountsSheet({
                   onKeyDown={enterToggles}
                   className="sr-only"
                 />
-                <TickBox state={on ? 'checked' : 'off'} />
+                <ChoiceMark of="several" on={on} />
                 <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{account.name}</span>
                 <span className="m-num text-[13px] text-ink-2">{fmtSensitive(account.balanceCents, account.currency)}</span>
               </label>

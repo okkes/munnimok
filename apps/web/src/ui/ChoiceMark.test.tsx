@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChoiceMark, TickInput } from './ChoiceMark';
 
@@ -55,4 +57,35 @@ describe('the mark in front of a choice', () => {
     fireEvent.click(box);
     expect(onChange).toHaveBeenCalledTimes(1);
   });
+});
+
+const SRC = path.resolve(__dirname, '..');
+function screens(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return screens(full);
+    return entry.name.endsWith('.tsx') && !entry.name.includes('.test.') ? [full] : [];
+  });
+}
+
+/** a class list that draws a small box or ring with an edge of its own */
+const drawsSmallBox = (classes: string): boolean =>
+  /(?:^|\s)[hw]-[456](?=\s|$)/.test(classes) &&
+  /(?:^|\s)rounded(?:-\S+)?(?=\s|$)/.test(classes) &&
+  /(?:^|\s)border(?:-2)?(?=\s|$)/.test(classes);
+
+describe('every choice wears the shared mark', () => {
+  it('no screen draws a mark by hand or with an icon of its own', () => {
+    /** neither is a choice's mark: where a captcha was tapped, and the lock of a source another subject holds */
+    const notAChoice = new Set(['features/connectors/ChallengeCard.tsx: box', 'features/planning/AddSourceSheet.tsx: box']);
+    const drawn = screens(SRC).flatMap((full) => {
+      const file = path.relative(SRC, full).replaceAll('\\', '/');
+      if (file === 'ui/ChoiceMark.tsx') return [];
+      const text = readFileSync(full, 'utf8');
+      const icons = text.match(/['"](?:radiobox|checkbox)-[\w-]+['"]/g) ?? [];
+      const boxes = (text.match(/"[^"\n]*"|'[^'\n]*'|`[^`]*`/g) ?? []).filter((literal) => drawsSmallBox(literal.slice(1, -1)));
+      return [...icons, ...boxes.map(() => 'box')].map((what) => `${file}: ${what}`);
+    });
+    expect(drawn.filter((hit) => !notAChoice.has(hit))).toEqual([]);
+  }, 30_000);
 });
