@@ -62,6 +62,7 @@ public sealed class EfLeasedJobQueue(
             FleetOnly = job.FleetOnly,
             Trigger = job.Trigger,
             Record = job.Record,
+            HistoryFloor = job.HistoryFloor,
             CreatedAt = now,
             UpdatedAt = now,
         };
@@ -98,7 +99,7 @@ public sealed class EfLeasedJobQueue(
     private async Task RefuseIfPastShareAsync(NewJob job, CancellationToken ct)
     {
         var share = options.Value.MaxQueuedJobsPerSubject;
-        if (share <= 0 || job.Trigger is not (JobRow.UserTrigger or JobRow.ScheduleTrigger or JobRow.BackfillTrigger)) return;
+        if (share <= 0 || job.Trigger is not (JobRow.UserTrigger or JobRow.ScheduleTrigger or JobRow.BackfillTrigger or JobRow.HistoryTrigger)) return;
 
         var subject = await db.Sessions
             .Where(s => s.Id == job.SessionId)

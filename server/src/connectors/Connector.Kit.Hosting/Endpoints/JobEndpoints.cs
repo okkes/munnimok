@@ -8,6 +8,7 @@ using Connector.Kit.Hosting.Jobs;
 using Connector.Kit.Jobs;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
 
@@ -22,6 +23,8 @@ internal static class JobEndpoints
             HttpContext http,
             string provider,
             string jobId,
+            // keep_bundle: read by a caller that has nowhere to keep a rotated bundle, so it stays for the one that has
+            [FromQuery(Name = "keep_bundle")] bool? keepBundle,
             IProviderRegistry registry,
             ConnectorDbContext db,
             ViewBuilder views,
@@ -31,7 +34,7 @@ internal static class JobEndpoints
             RequestContext.StampManifestVersion(http, manifest.ManifestVersion);
 
             var job = await RequireAsync(db, manifest.Id, jobId, RequestContext.RequireSubject(http), ct);
-            return ConnectorResults.Json(await views.JobAsync(job, deliverBundle: true, ct));
+            return ConnectorResults.Json(await views.JobAsync(job, deliverBundle: keepBundle != true, ct));
         });
 
         api.MapGet("/{provider}/jobs/{jobId}/events", async (

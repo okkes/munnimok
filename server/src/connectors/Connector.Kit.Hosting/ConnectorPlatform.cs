@@ -87,6 +87,7 @@ public static class ConnectorPlatform
         services.AddScoped<CanaryService>();
         services.AddScoped<JobArtifactService>();
         services.AddScoped<JobTraceService>();
+        services.AddScoped<HistoryRunService>();
         services.AddScoped<JobOutcomeService>();
         services.AddScoped<ViewBuilder>();
         services.AddScoped<FetchRunner>();

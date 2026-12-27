@@ -113,6 +113,7 @@ public static class RequestContext
     {
         FetchTrigger.Schedule => JobRow.ScheduleTrigger,
         FetchTrigger.Backfill => JobRow.BackfillTrigger,
+        FetchTrigger.History => JobRow.HistoryTrigger,
         FetchTrigger.Lab => JobRow.LabTrigger,
         _ => JobRow.UserTrigger,
     };
@@ -153,12 +154,13 @@ public static class RequestContext
             "user" => FetchTrigger.User,
             "schedule" => FetchTrigger.Schedule,
             "backfill" => FetchTrigger.Backfill,
+            "history" => FetchTrigger.History,
             // "lab" is the operator's word only: a lab run's failure pictures are retained without asking,
             // so a consumer claiming it would claim a person's consent; in development everybody is the operator
             "lab" => http.RequestServices.GetRequiredService<Auth.ConnectorAuth>().IsOperator(http)
                 ? FetchTrigger.Lab
                 : throw ConnectorException.InvalidRequest($"{TriggerHeader} 'lab' needs the admin scope"),
-            _ => throw ConnectorException.InvalidRequest($"{TriggerHeader} must be 'user', 'schedule', 'backfill' or 'lab'"),
+            _ => throw ConnectorException.InvalidRequest($"{TriggerHeader} must be 'user', 'schedule', 'backfill', 'history' or 'lab'"),
         };
     }
 
@@ -203,6 +205,10 @@ public enum FetchTrigger
     /// a schedule's pass over older history (#460): unattended, held to the same interval on its own clock
     /// a party sees one of each per interval
     Backfill,
+
+    /// the older records of a new connection, read in steps that follow each other without the caller: one long first
+    /// fetch cut in pieces, so the steps are paced by the provider's request gap and not by its interval between syncs
+    History,
 
     /// <summary>The operator's lab (#441): paced like a person's, and its failures are the operator's own to read.</summary>
     Lab,

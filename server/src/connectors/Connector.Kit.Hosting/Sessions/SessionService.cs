@@ -245,6 +245,22 @@ public sealed class SessionService(
         return new OpenedSession(session, payload);
     }
 
+    /// a run that rotated the material while its caller was away left the new bundle here; the one the caller still holds
+    /// is spent, so its next fetch runs on this. Null when nothing waits or it no longer opens
+    public SessionMaterial? Uncollected(SessionRow session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (session.PendingBundle is not { } waiting) return null;
+        try
+        {
+            return codec.Open(waiting, Binding(session.ProviderId, session.Subject, session.ManifestVersion)).Material;
+        }
+        catch (ConnectorException)
+        {
+            return null;
+        }
+    }
+
     /// tickets die first so no request slips in behind the purge;
     /// upstream logout is the caller's and its failure never blocks a local disconnect
     public async Task PurgeAsync(SessionRow session, CancellationToken ct)

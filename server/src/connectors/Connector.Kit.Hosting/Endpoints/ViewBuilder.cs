@@ -112,8 +112,20 @@ public sealed class ViewBuilder(
                 : null,
             ArtifactsJobId = await PendingArtifactsAsync(job, ct),
             RanOn = await RunPlace.OfJobAsync(db, options.Value, job, ct),
+            History = HistoryOf(job),
         };
     }
+
+    private HistoryView? HistoryOf(JobRow job) =>
+        job is { State: JobState.Succeeded, HistoryFloor: { } floor, HistoryReached: { } reached }
+            ? new HistoryView
+            {
+                Reached = reached,
+                NextJobId = job.NextJobId,
+                Done = reached <= floor,
+                Lapsed = job.UpdatedAt < time.GetUtcNow().AddDays(-options.Value.Timeouts.ResultRetentionDays),
+            }
+            : null;
 
     public async Task<JobAcceptedResponse> AcceptedAsync(JobRow job, CancellationToken ct)
     {

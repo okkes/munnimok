@@ -26,6 +26,7 @@ public sealed class JobOutcomeService(
     ProviderStatusService providerStatus,
     JobArtifactService artifactStore,
     LiveChannel live,
+    HistoryRunService history,
     RowSecrets secrets,
     ConnectorSignals signals,
     ILogger<JobOutcomeService> logger)
@@ -90,6 +91,8 @@ public sealed class JobOutcomeService(
         if (session.State == SessionState.AwaitingInput) sessions.Stage(session, SessionState.Running);
         if (SessionStateMachine.CanTransition(session.State, SessionState.Active)) sessions.Stage(session, SessionState.Active);
 
+        await history.StageAsync(job, result, ct);
+
         // ONE commit for the job, the bundle and the session's state. A reader between two writes finds the bundle under
         // `running`, takes it and stops asking (#631); and the sync interval, which measures from the job table, must
         // never see an active session before its succeeded job
@@ -106,6 +109,7 @@ public sealed class JobOutcomeService(
         // woken after the commit: a waiter woken inside it would read the rows as they were and wait again
         signals.Signal(ConnectorSignals.Job(job.Id));
         signals.Signal(ConnectorSignals.Session(session.Id));
+        if (job.NextJobId is not null) signals.Signal(ConnectorSignals.Queue);
 
         // recovers only `degraded` (machine-set): `paused` and `retired` are human decisions a success must not overrule
         await providerStatus.RecoverAsync(job.ProviderId, ct);
