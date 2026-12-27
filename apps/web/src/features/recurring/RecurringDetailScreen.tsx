@@ -18,7 +18,6 @@ import { detectPriceChange, priceChangeTold, yearlyCents, yearlyDeltaCents } fro
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { RecurringFormSheet, formFromRec, notifyLabel } from './RecurringFormSheet';
 import { RecurringLinkSheet } from './RecurringLinkSheet';
-import type { FormState } from './RecurringFormSheet';
 import { HeroCard, Pill, Tile } from '@/ui/primitives';
 import { RecurringVisual, cadenceLabel } from './RecurringVisual';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -57,7 +56,7 @@ export function RecurringDetailScreen() {
   const navigate = useNavigate();
   const ops = useRecurringOps();
   const canEdit = useCanEdit(); // #505
-  const [formInitial, setFormInitial] = useState<FormState | null>(null);
+  const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
 
   // 'loading' sentinel: Dexie's get() yields undefined both while loading
@@ -110,7 +109,7 @@ export function RecurringDetailScreen() {
         }
         trailing={
           canEdit && (
-            <IconButton label={t('recurring.edit')} testId="recdetail-edit" onClick={() => setFormInitial(formFromRec(rec, spaceCurrency, lang))}>
+            <IconButton label={t('recurring.edit')} testId="recdetail-edit" onClick={() => setEditing(true)}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )
@@ -236,8 +235,8 @@ export function RecurringDetailScreen() {
       </div>
 
       <RecurringFormSheet
-        initial={formInitial}
-        onClose={() => setFormInitial(null)}
+        initial={editing ? formFromRec(rec, spaceCurrency, lang) : null}
+        onClose={() => setEditing(false)}
         onDeleted={() => void navigate({ to: '/recurring', replace: true })}
       />
       <RecurringLinkSheet rec={linking ? rec : null} onClose={() => setLinking(false)} />

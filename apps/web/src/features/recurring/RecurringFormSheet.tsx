@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang, type Lang, type TFunc } from '@/i18n';
@@ -28,6 +28,7 @@ import { KIND_ICON, RECURRING_ICONS, ownIcon } from './RecurringVisual';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Chip } from '@/ui/primitives';
@@ -158,22 +159,13 @@ const blockerKeyFor = (form: FormState | null, currency: string, lang: Lang): 'f
   return null;
 };
 
-const formDirty = (form: FormState | null, baseline: string): boolean =>
-  form !== null && JSON.stringify(form) !== baseline;
-
-const seedKeyOf = (initial: FormState | null): string | null => (initial === null ? null : (initial.id ?? 'new'));
+const formKeyOf = (initial: FormState | null): string | null => (initial === null ? null : (initial.id ?? 'new'));
 
 /** the recurring owns its payments' category and counterparty: a change re-files them. False when that failed; the
  *  failure is reported, and the cost itself is saved either way */
-async function refileIfMoved(
-  deps: { store: StorageBackend; repo: Repo; spaceId: string },
-  form: FormState,
-  initial: { catId?: string; linkedAccountId?: string },
-): Promise<boolean> {
-  if (!form.id || (form.catId === initial.catId && form.linkedAccountId === initial.linkedAccountId)) return true;
-  const recurringId = form.id;
+async function refile(deps: { store: StorageBackend; repo: Repo; spaceId: string }, recurringId: string, form: FormState): Promise<boolean> {
   // the payments move as one set: a failed write leaves every one of them where it was, so Save again starts clean
-  return deps.repo.atomic((set) => propagateRecurringCategory(set.store, set, deps.spaceId, recurringId, form.catId, form.linkedAccountId || undefined)).then(
+  return deps.repo.atomic((set) => propagateRecurringCategory(set.store, set, deps.spaceId, recurringId, form.catId || undefined, form.linkedAccountId || undefined)).then(
     () => true,
     (err: unknown) => {
       reportError('recurring-refile', err);
@@ -208,7 +200,42 @@ function cadenceFieldsFor(form: FormState) {
   };
 }
 
+/** everything a form says of its cost, in the parts a save writes whole: an amount means nothing without its currency,
+ *  nor does a due day without its rhythm */
+function costParts(form: FormState, amountCents: number, spaceCurrency: string): Partial<RecurringRow>[] {
+  return [
+    { name: form.name.trim() },
+    { kind: form.kind },
+    // #332: a fixed cost is never a luxury
+    { luxury: form.luxury && form.kind !== 'fixed' ? 1 : 0 },
+    { amountCents, ...currencyPatch(form, spaceCurrency) },
+    { icon: form.icon ?? KIND_ICON[form.kind] },
+    { logo: form.logo ?? '' }, // '' clears — an absent field would not sync
+    cadenceFieldsFor(form),
+    { active: form.active ? 1 : 0 },
+    { notifyDaysBefore: form.notify },
+    { catId: form.catId ?? '' }, // '' clears -- an absent field would not sync
+    { linkedAccountId: form.linkedAccountId ?? '' }, // #274 — same clear rule
+  ];
+}
+
+/** the parts the person's changes made different from the cost as it is stored */
+function changedParts(form: FormState, amountCents: number, stored: { form: FormState; cents: number }, spaceCurrency: string): Partial<RecurringRow> {
+  const before = costParts(stored.form, stored.cents, spaceCurrency);
+  const changed = costParts(form, amountCents, spaceCurrency).filter((part, i) => JSON.stringify(part) !== JSON.stringify(before[i]));
+  return Object.assign({}, ...changed) as Partial<RecurringRow>;
+}
+
+const newCost = (form: FormState, amountCents: number, spaceCurrency: string): Partial<RecurringRow> => ({
+  ...(Object.assign({}, ...costParts(form, amountCents, spaceCurrency)) as Partial<RecurringRow>),
+  notifyDaysBefore: form.notify || undefined,
+  merchantKey: form.merchantKey,
+});
+
+const NO_EDITS: Partial<FormState> = {};
+
 interface RecurringFormSheetProps {
+  /** what the form shows where the person typed nothing: a new cost's prefill, or the LIVE record through formFromRec */
   initial: FormState | null;
   onClose: () => void;
   onDeleted?: () => void;
@@ -249,7 +276,11 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const spaceCurrency = space?.currency ?? 'EUR';
   const cats = useCategories();
   const accounts = useSpaceAccounts();
-  const [form, setForm] = useState<FormState | null>(null);
+  const fill = useFormFill(formKeyOf(initial));
+  // only what the person changed; everything else follows `initial`
+  const [edits, setEdits] = useFormField(fill, NO_EDITS);
+  const change = (patch: Partial<FormState>) => setEdits((prev) => ({ ...prev, ...patch }));
+  const form: FormState | null = initial && { ...initial, ...edits };
   const currency = form?.currency ?? spaceCurrency;
   const currencies = costCurrencies(spaceCurrency, currency, accounts);
   const [brandPickerOpen, setBrandPickerOpen] = useState(false);
@@ -257,36 +288,15 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const [counterPickerOpen, setCounterPickerOpen] = useState(false);
   const [counterChooserOpen, setCounterChooserOpen] = useState(false);
   const [debtIntent, setDebtIntent] = useState(false);
-  // propagation fires only on a real category change
-  const initialCatIdRef = useRef<string | undefined>(undefined);
-  const initialLinkRef = useRef<string | undefined>(undefined);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useFormField(fill, false);
   // free-typed so the '1' can be deleted while editing; clamped on blur
-  const [dueDayText, setDueDayText] = useState('1');
-  const [everyNText, setEveryNText] = useState('1');
-  const [attempted, setAttempted] = useState(false);
-  const [refileFailed, setRefileFailed] = useState(false);
-
-  // seed on open or when the RECORD changes, never on object identity: callers rebuild `initial` per render and
-  // the native SQL backend re-emits fresh objects every sync, which overwrote mid-typing edits
-  const seedKey = seedKeyOf(initial);
-  const seededRef = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
-    if (seededRef.current === seedKey) return;
-    seededRef.current = seedKey;
-    initialCatIdRef.current = initial?.catId;
-    initialLinkRef.current = initial?.linkedAccountId;
-    setForm(initial);
-    setDueDayText(String(initial?.dueDay ?? 1));
-    setEveryNText(String(initial?.everyN ?? 1));
-    setConfirmDelete(false);
-    setAttempted(false);
-    setRefileFailed(false);
-    baselineRef.current = JSON.stringify(initial);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seedKey]);
-  const baselineRef = useRef('');
-  const dirty = formDirty(form, baselineRef.current);
+  const [dueDayTyped, setDueDayTyped] = useFormField<string | null>(fill, null);
+  const [everyNTyped, setEveryNTyped] = useFormField<string | null>(fill, null);
+  const dueDayText = dueDayTyped ?? String(form?.dueDay ?? 1);
+  const everyNText = everyNTyped ?? String(form?.everyN ?? 1);
+  const [attempted, setAttempted] = useFormField(fill, false);
+  const [refileFailed, setRefileFailed] = useFormField(fill, false);
+  const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const blockerKey = blockerKeyFor(form, currency, lang);
   const counterChoices = counterChoicesFor(form?.catId, accounts);
   const { nameBad, amountBad, dateBad } = recformRings(attempted, form, currency, lang);
@@ -296,46 +306,34 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const save = () => once(write);
 
   const write = async () => {
-    if (form === null) return;
+    if (initial === null) return;
     // a save made before the space is read waits for its currency: an amount is never read as euro for want of it
     const spaceMoney = space?.currency ?? (await store.get('space', spaceId))?.currency ?? 'EUR';
-    const money = form.currency ?? spaceMoney;
-    if (blockerKeyFor(form, money, lang) !== null) {
+    // the person's changes go onto the cost as it is stored now, not onto the one the form last showed
+    const row = initial.id ? await store.get('recurring', initial.id) : undefined;
+    const stored = row ? formFromRec(row, spaceMoney, lang) : initial;
+    const saving = { ...stored, ...edits };
+    const money = saving.currency ?? spaceMoney;
+    if (blockerKeyFor(saving, money, lang) !== null) {
       setAttempted(true);
       return;
     }
-    const amountCents = parseCents(form.amount, money, lang) ?? Number.NaN;
-    if (!Number.isFinite(amountCents) || amountCents <= 0) return;
-    const fromSuggestion = form.id === null && !!form.merchantKey;
-    const cadence = cadenceFieldsFor(form);
-    const savedId = await ops.save(form.id, {
-      name: form.name.trim(),
-      kind: form.kind,
-      // #332: a fixed cost is never a luxury
-      luxury: form.luxury ? 1 : 0,
-      amountCents,
-      ...currencyPatch(form, spaceMoney),
-      icon: form.icon ?? KIND_ICON[form.kind],
-      logo: form.logo ?? '', // '' clears — an absent field would not sync
-      ...cadence,
-      active: form.active ? 1 : 0,
-      notifyDaysBefore: form.notify || undefined,
-      merchantKey: form.merchantKey,
-      catId: form.catId ?? '', // '' clears -- an absent field would not sync
-      linkedAccountId: form.linkedAccountId ?? '', // #274 — same clear rule
-    });
-    // the recurring OWNS its transactions' category: a change re-files every linked tx; #274: a changed counterparty rides along
-    const refiled = await refileIfMoved({ store, repo, spaceId }, form, { catId: initialCatIdRef.current, linkedAccountId: initialLinkRef.current });
+    const amountCents = parseCents(saving.amount, money, lang) ?? 0;
+    const fields = row ? changedParts(saving, amountCents, { form: stored, cents: row.amountCents }, spaceMoney) : newCost(saving, amountCents, spaceMoney);
+    const savedId = row && Object.keys(fields).length === 0 ? row.id : await ops.save(saving.id, fields);
+    // the recurring OWNS its transactions' category: a change re-files every linked tx; #274: a changed counterparty rides
+    // along. One that failed is owed: the next Save finds the cost already changed
+    const moved = 'catId' in fields || 'linkedAccountId' in fields || refileFailed;
+    const refiled = !row || !moved || (await refile({ store, repo, spaceId }, savedId, saving));
     // the cost is saved but its payments are not: the sheet stays, says so, and Save tries them again
     setRefileFailed(!refiled);
     if (!refiled) return;
     onSaved?.(savedId);
     onClose();
     // an accepted suggestion owns its past payments at once: hosts with an occurrence review (#257) take over, others reconcile
-    if (fromSuggestion) {
-      if (onAccepted) onAccepted(savedId);
-      else await ops.reconcile();
-    }
+    if (initial.id !== null || !saving.merchantKey) return;
+    if (onAccepted) onAccepted(savedId);
+    else await ops.reconcile();
   };
 
   const removeCurrent = async () => {
@@ -363,17 +361,17 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
             <input
               data-testid="recform-name"
               value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              onChange={(e) => change({ name: e.target.value })}
               placeholder={t('recurring.name')}
               aria-invalid={nameBad}
               className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(nameBad)}`}
             />
             <div className="flex gap-2">
               {/* #332: a fixed cost is never a luxury — picking it clears the flag so no hidden value survives */}
-              <Chip testId="recform-kind-fixed" selected={form.kind === 'fixed'} onClick={() => setForm({ ...form, kind: 'fixed', luxury: false })}>
+              <Chip testId="recform-kind-fixed" selected={form.kind === 'fixed'} onClick={() => change({ kind: 'fixed', luxury: false })}>
                 {t('recurring.kindFixed')}
               </Chip>
-              <Chip testId="recform-kind-subscription" selected={form.kind === 'subscription'} onClick={() => setForm({ ...form, kind: 'subscription' })}>
+              <Chip testId="recform-kind-subscription" selected={form.kind === 'subscription'} onClick={() => change({ kind: 'subscription' })}>
                 {t('recurring.kindSub')}
               </Chip>
               {/* a cost that pays something OFF is a DEBT: picking it asks first, then hands the form's facts to debt creation */}
@@ -414,7 +412,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               label={t('recurring.amount')}
               currency={currency}
               value={form.amount}
-              onValue={(typed) => setForm({ ...form, amount: typed })}
+              onValue={(typed) => change({ amount: typed })}
               placeholder={amountPlaceholder(currency, lang)}
               invalid={amountBad}
               className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(amountBad)}`}
@@ -423,7 +421,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               <div className="flex flex-wrap items-center gap-2" data-testid="recform-currency">
                 <span className="px-1 text-[12px] text-ink-3">{t('recurring.paidIn')}</span>
                 {currencies.map((code) => (
-                  <Chip key={code} testId={`recform-currency-${code}`} selected={code === currency} onClick={() => setForm({ ...form, currency: code })}>
+                  <Chip key={code} testId={`recform-currency-${code}`} selected={code === currency} onClick={() => change({ currency: code })}>
                     {code}
                   </Chip>
                 ))}
@@ -452,18 +450,18 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               <Chip
                 testId="recform-every-month"
                 selected={!form.custom && form.every === 'month'}
-                onClick={() => setForm({ ...form, custom: false, every: 'month', everyN: 1 })}
+                onClick={() => change({ custom: false, every: 'month', everyN: 1 })}
               >
                 {t('recurring.everyMonth')}
               </Chip>
               <Chip
                 testId="recform-every-year"
                 selected={!form.custom && form.every === 'year'}
-                onClick={() => setForm({ ...form, custom: false, every: 'year', everyN: 1 })}
+                onClick={() => change({ custom: false, every: 'year', everyN: 1 })}
               >
                 {t('recurring.everyYear')}
               </Chip>
-              <Chip testId="recform-every-custom" selected={form.custom} onClick={() => setForm({ ...form, custom: true })}>
+              <Chip testId="recform-every-custom" selected={form.custom} onClick={() => change({ custom: true })}>
                 {t('recurring.everyCustom')}
               </Chip>
             </div>
@@ -478,18 +476,19 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
                     min={1}
                     max={99}
                     value={everyNText}
-                    onChange={(e) => setEveryNText(e.target.value)}
+                    onChange={(e) => setEveryNTyped(e.target.value)}
                     onBlur={() => {
+                      if (everyNTyped === null) return;
                       const clamped = Math.min(99, Math.max(1, Math.round(Number(everyNText)) || 1));
-                      setForm({ ...form, everyN: clamped });
-                      setEveryNText(String(clamped));
+                      change({ everyN: clamped });
+                      setEveryNTyped(null);
                     }}
                     className="h-10 w-16 rounded-input border border-line bg-surface px-3 text-center text-[14px] text-ink outline-none"
                   />
                   <select
                     data-testid="recform-every-unit"
                     value={form.every}
-                    onChange={(e) => setForm({ ...form, every: e.target.value as RecurringEvery })}
+                    onChange={(e) => change({ every: e.target.value as RecurringEvery })}
                     className="h-10 rounded-input border border-line bg-surface px-2 text-[13px] text-ink"
                   >
                     <option value="week">{t(everyUnitKey('week', everyNText))}</option>
@@ -503,7 +502,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
                     data-testid="recform-firstdue"
                     type="date"
                     value={form.firstDue}
-                    onChange={(e) => setForm({ ...form, firstDue: e.target.value })}
+                    onChange={(e) => change({ firstDue: e.target.value })}
                     aria-invalid={dateBad}
                     className={`h-10 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none${blockerRing(dateBad)}`}
                   />
@@ -518,11 +517,12 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
                   min={1}
                   max={31}
                   value={dueDayText}
-                  onChange={(e) => setDueDayText(e.target.value)}
+                  onChange={(e) => setDueDayTyped(e.target.value)}
                   onBlur={() => {
+                    if (dueDayTyped === null) return;
                     const clamped = Math.min(31, Math.max(1, Number(dueDayText) || 1));
-                    setForm({ ...form, dueDay: clamped });
-                    setDueDayText(String(clamped));
+                    change({ dueDay: clamped });
+                    setDueDayTyped(null);
                   }}
                   className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none"
                 />
@@ -532,7 +532,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
                     <select
                       data-testid="recform-duemonth"
                       value={form.dueMonth}
-                      onChange={(e) => setForm({ ...form, dueMonth: Number(e.target.value) })}
+                      onChange={(e) => change({ dueMonth: Number(e.target.value) })}
                       className="h-10 rounded-input border border-line bg-surface px-2 text-[13px] text-ink"
                     >
                       {Array.from({ length: 12 }, (_, i) => (
@@ -550,7 +550,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               <button
                 data-testid="recform-luxury"
                 aria-pressed={!!form.luxury}
-                onClick={() => setForm({ ...form, luxury: !form.luxury })}
+                onClick={() => change({ luxury: !form.luxury })}
                 className="m-tap flex w-full items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left"
               >
                 <span className="min-w-0 flex-1">
@@ -568,7 +568,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
             <div className="m-cap px-1">{t('recurring.notify')}</div>
             <div className="flex flex-wrap gap-2">
               {NOTIFY_CHOICES.map((n) => (
-                <Chip key={n} testId={`recform-notify-${n}`} selected={form.notify === n} onClick={() => setForm({ ...form, notify: n })}>
+                <Chip key={n} testId={`recform-notify-${n}`} selected={form.notify === n} onClick={() => change({ notify: n })}>
                   {n === 0 ? t('recurring.notifyOff') : notifyLabel(n, t)}
                 </Chip>
               ))}
@@ -577,7 +577,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
             {form.id && (
               <button
                 data-testid="recform-active"
-                onClick={() => setForm({ ...form, active: !form.active })}
+                onClick={() => change({ active: !form.active })}
                 className="m-tap flex w-full items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left"
               >
                 <span className="min-w-0 flex-1 text-[14px] text-ink">{t('recurring.activeLabel')}</span>
@@ -618,7 +618,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
         initialQuery={form?.name ?? ''}
         icons={form ? { value: form.icon ?? KIND_ICON[form.kind], featured: RECURRING_ICONS, face: faceOf(form) } : undefined}
         onPick={({ logo, icon }) => {
-          if (form) setForm({ ...form, logo: logo ?? undefined, ...(icon ? { icon } : {}) });
+          change({ logo: logo ?? undefined, ...(icon ? { icon } : {}) });
         }}
       />
       <CategoryPicker
@@ -628,7 +628,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
         selectedId={form?.catId}
         onPick={(catId) => {
           // #274: a counter only means something under a special category
-          if (form) setForm({ ...form, catId, ...(specialCatType(catId) ? {} : { linkedAccountId: undefined }) });
+          change({ catId, ...(specialCatType(catId) ? {} : { linkedAccountId: undefined }) });
         }}
       />
       {/* #274: sheet SIBLING, never nested (portal order) */}
@@ -639,7 +639,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               key={acct.id}
               data-testid={`recform-counter-acct-${acct.id}`}
               onClick={() => {
-                if (form) setForm({ ...form, linkedAccountId: acct.id });
+                change({ linkedAccountId: acct.id });
                 setCounterPickerOpen(false);
               }}
               className="m-tap flex w-full items-center gap-3 rounded-input border border-line bg-surface px-4 py-3 text-left text-[14px] text-ink"
@@ -667,7 +667,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               variant="outline"
               data-testid="recform-counter-clear"
               onClick={() => {
-                if (form) setForm({ ...form, linkedAccountId: undefined });
+                change({ linkedAccountId: undefined });
                 setCounterPickerOpen(false);
               }}
             >
@@ -682,7 +682,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
         onOpenChange={setCounterChooserOpen}
         manualTypes={form?.catId ? (counterTypesFor(form.catId) ?? undefined) : undefined}
         onCreated={(account) => {
-          if (form) setForm({ ...form, linkedAccountId: account.id });
+          change({ linkedAccountId: account.id });
           setCounterChooserOpen(false);
           setCounterPickerOpen(false);
         }}
