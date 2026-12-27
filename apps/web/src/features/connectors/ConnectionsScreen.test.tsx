@@ -479,7 +479,10 @@ describe('Connections hub (signed-in user)', () => {
         [`POST /connectors/${PROVIDER}/login`]: () => live,
         [`GET /connectors/${PROVIDER}/login/ses_l`]: () => {
           polls += 1;
-          return polls < 2 ? live : settled;
+          // a phone that slept through a look, and a server that stalls: neither ends the sign-in
+          if (polls === 1) throw new DOMException('signal timed out', 'TimeoutError');
+          if (polls === 2) return new Response('{"error":"database-unreachable"}', { status: 503 });
+          return settled;
         },
         // the platform refuses further pixels: the sign-in landed
         [`GET /connectors/${PROVIDER}/login/ses_l/challenges/ch_live/live/frame`]: () => envelope(410, 'challenge_expired'),
@@ -493,9 +496,9 @@ describe('Connections hub (signed-in user)', () => {
     fireEvent.change(screen.getByTestId('connect-field-password'), { target: { value: 'pw' } });
     fireEvent.click(screen.getByTestId('connect-next'));
     await screen.findByTestId('connect-live', {}, { timeout: 5000 });
-    expect(await screen.findByTestId('conn-name-input', {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByTestId('conn-name-input', {}, { timeout: 14_000 })).toBeTruthy();
     expect(screen.queryByTestId('connect-live')).toBeNull();
-  }, 20_000);
+  }, 30_000);
 
   it('closing the sheet mid-sign-in keeps it going: the hub lists it, continues it, and adopts it when it settles', async () => {
     let polls = 0;

@@ -12,7 +12,7 @@ import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { publicOrigin } from '@/app/config';
-import { ConnectorError, connectorApi, deviceClass } from './api';
+import { connectorApi, deviceClass, failureOf, relayAway } from './api';
 import { ChallengeCard } from './ChallengeCard';
 import { rememberReturn } from './connectorReturn';
 import { noteSignInFailure, settleQuestion } from './connectorSync';
@@ -63,6 +63,8 @@ export interface ResumeLogin {
 }
 
 const POLL_MS = 2_500;
+// a phone that slept or a server that stalls costs a look, not the sign-in: a minute of them in a row does
+const POLL_MISSES = 24;
 const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3';
 
 
@@ -322,7 +324,7 @@ export function ConnectFlowSheet({
       await work();
     } catch (err) {
       // a sign-in the sheet let go of meanwhile is the hub's to read, its failure included
-      if (!letGo(id)) fail(err instanceof ConnectorError ? err.envelope : failedWith('failed'));
+      if (!letGo(id)) fail(failureOf(err, failedWith('failed')));
     } finally {
       setBusy(false);
     }
@@ -330,14 +332,24 @@ export function ConnectFlowSheet({
 
   const follow = (sessionId: string) => {
     const id = connectionId.current;
+    let missed = 0;
+    const look = async () => {
+      let view: SessionView;
+      try {
+        view = await connectorApi.login(provider, sessionId);
+      } catch (err) {
+        missed += 1;
+        if (relayAway(err) && missed < POLL_MISSES) return;
+        throw err;
+      }
+      await handleView(view, id);
+    };
     const refresh = () => {
       if (inFlight.current) return;
       inFlight.current = true;
-      void connectorApi
-        .login(provider, sessionId)
-        .then((view) => handleView(view, id))
+      void look()
         .catch((err: unknown) => {
-          if (!letGo(id)) fail(err instanceof ConnectorError ? err.envelope : failedWith('failed'));
+          if (!letGo(id)) fail(failureOf(err, failedWith('failed')));
         })
         .finally(() => {
           inFlight.current = false;
@@ -352,10 +364,20 @@ export function ConnectFlowSheet({
     };
   };
 
-  pickUp.current = (sessionId: string) => {
+  /** reads where the sign-in stands now; a look that got no answer goes on with the following */
+  const readNow = (sessionId: string) => {
     const id = connectionId.current;
-    void guarded(async () => handleView(await connectorApi.login(provider, sessionId), id));
+    void guarded(async () => {
+      const view = await connectorApi.login(provider, sessionId).catch((err: unknown) => {
+        if (!relayAway(err)) throw err;
+        return null;
+      });
+      if (view) await handleView(view, id);
+      else if (!letGo(id)) follow(sessionId);
+    });
   };
+
+  pickUp.current = readNow;
 
   const start = () =>
     guarded(async () => {
@@ -457,8 +479,7 @@ export function ConnectFlowSheet({
 
   const liveEnded = (view: SessionView) => {
     stopFollowing.current();
-    const id = connectionId.current;
-    void guarded(async () => handleView(await connectorApi.login(provider, view.sessionId), id));
+    readNow(view.sessionId);
   };
 
   const controlFor = (field: FormField, value: string, invalid: boolean, set: (v: string) => void) => {

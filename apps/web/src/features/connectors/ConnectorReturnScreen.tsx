@@ -9,7 +9,7 @@ import { isMobileWeb, isNativeApp, openApp } from '@/lib/platform';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
-import { ConnectorError, connectorApi } from './api';
+import { connectorApi, failureOf, relayAway } from './api';
 import { forgetReturn, pendingReturnFor, returnCodeOf } from './connectorReturn';
 import type { PendingReturn } from './connectorReturn';
 import { RETURN_PATH, TERMINAL_STATES, errorKey, failedWith } from './manifestForm';
@@ -50,7 +50,11 @@ async function settledView(provider: string, first: SessionView): Promise<Sessio
   let view = first;
   for (let i = 0; i < POLL_LIMIT && !settled(view); i += 1) {
     await delay(POLL_MS);
-    view = await connectorApi.login(provider, view.sessionId);
+    try {
+      view = await connectorApi.login(provider, view.sessionId);
+    } catch (err) {
+      if (!relayAway(err)) throw err;
+    }
   }
   return view;
 }
@@ -110,7 +114,7 @@ function ReturnFlow() {
       setName(meta?.displayName ?? manifest.name);
       setState({ kind: 'done', connectionId: result.connectionId, reconnect: pending.reconnect });
     } catch (err) {
-      setState({ kind: 'failed', error: err instanceof ConnectorError ? err.envelope : failedWith('failed') });
+      setState({ kind: 'failed', error: failureOf(err, failedWith('failed')) });
     }
   };
 
