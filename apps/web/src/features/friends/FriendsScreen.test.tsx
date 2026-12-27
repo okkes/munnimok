@@ -46,6 +46,28 @@ describe('FriendsScreen', () => {
     expect(screen.getByTestId('friends-accept-r1')).toBeTruthy();
   }, 15_000);
 
+  it('a request the server never answered says so and keeps the typed id; the list read behind it fails without a word', async () => {
+    let away = false;
+    const offline = () => {
+      throw new DOMException('signal timed out', 'TimeoutError');
+    };
+    renderAppAsUser('/friends', {
+      api: {
+        'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+        'GET /friends': () => (away ? offline() : { friends: [{ userId: BOB, displayName: 'Bob', picture: null }], sentPending: [], receivedPending: [] }),
+        'POST /friends/requests': offline,
+      },
+    });
+    await screen.findByTestId(`friends-row-${BOB}`);
+    away = true;
+    fireEvent.change(screen.getByTestId('friends-add-input'), { target: { value: CARA } });
+    fireEvent.click(screen.getByTestId('friends-add-send'));
+
+    expect(await screen.findByTestId('friends-action-failed')).toBeTruthy();
+    expect((screen.getByTestId('friends-add-input') as HTMLInputElement).value).toBe(CARA);
+    expect(screen.getByTestId(`friends-row-${BOB}`)).toBeTruthy();
+  }, 15_000);
+
   it('lists friends and pending requests; accept and remove round-trip', async () => {
     let friends = [{ userId: BOB, displayName: 'Bob', picture: null }];
     let received = [{ id: 'r1', fromUserId: CARA, fromName: 'Cara', toUserId: ME, toName: null }];

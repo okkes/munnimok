@@ -167,6 +167,7 @@ describe('SpaceSharing (user identity, scripted server)', () => {
     fireEvent.click(await screen.findByTestId(`member-row-${BOB}`));
     fireEvent.click(await screen.findByTestId('member-sheet-role-reader'));
     await waitFor(() => expect(asked).toEqual(['role']));
+    expect(await screen.findByTestId('member-sheet-failed')).toBeTruthy();
     fireEvent.click(screen.getByTestId('member-sheet-remove'));
     const confirm = await screen.findByTestId('space-kick-confirm');
     // the list is read again after the answer: by then a history line would have been written
@@ -174,6 +175,7 @@ describe('SpaceSharing (user identity, scripted server)', () => {
     fireEvent.click(confirm);
     await waitFor(() => expect(asked).toEqual(['role', 'remove']));
     await waitFor(() => expect(loads).toBeGreaterThan(before));
+    expect(await screen.findByTestId('space-kick-error')).toBeTruthy();
     expect(screen.getByTestId(`member-row-${BOB}`)).toBeTruthy();
 
     const { MunniDB } = await import('@/db/schema');

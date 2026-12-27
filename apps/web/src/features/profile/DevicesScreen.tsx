@@ -12,6 +12,7 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
+import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { DeviceAfresh } from './DeviceAfresh';
@@ -320,6 +321,7 @@ export function DevicesScreen() {
   const [revoking, setRevoking] = useState<DeviceDto | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [actionFailed, setActionFailed] = useState(false);
   const [bulkNote, setBulkNote] = useState<{ done: number; total: number } | null>(null);
   const myId = getDeviceId();
   const select = useSelectMode(devices, myId);
@@ -341,9 +343,11 @@ export function DevicesScreen() {
 
   const saveRename = async () => {
     if (!renaming || !name.trim()) return;
-    await apiFetch(`/me/devices/${renaming.id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) }).catch(
+    const res = await apiFetch(`/me/devices/${renaming.id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) }).catch(
       () => null,
     );
+    setActionFailed(!res?.ok);
+    if (!res?.ok) return;
     setRenaming(null);
     await reload();
   };
@@ -351,7 +355,9 @@ export function DevicesScreen() {
   const confirmRevoke = async () => {
     if (!revoking) return;
     const res = await apiFetch(`/me/devices/${revoking.id}/revoke`, { method: 'POST' }).catch(() => null);
-    if (res?.ok) void logActivity(store, repo, spaceId, 'deviceRevoke', logName(revoking));
+    setActionFailed(!res?.ok);
+    if (!res?.ok) return;
+    void logActivity(store, repo, spaceId, 'deviceRevoke', logName(revoking));
     setRevoking(null);
     await reload();
   };
@@ -388,10 +394,14 @@ export function DevicesScreen() {
       selected={select.chosen.includes(device.id)}
       onToggle={() => select.toggle(device.id)}
       onRename={() => {
+        setActionFailed(false);
         setRenaming(device);
         setName(logName(device));
       }}
-      onRevoke={() => setRevoking(device)}
+      onRevoke={() => {
+        setActionFailed(false);
+        setRevoking(device);
+      }}
     />
   );
 
@@ -457,6 +467,7 @@ export function DevicesScreen() {
             onChange={(e) => setName(e.target.value)}
             className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none"
           />
+          <FormBlockerNote show={actionFailed} text={t('friends.actionFailed')} testId="device-name-failed" />
           <Button data-testid="device-name-save" onClick={() => void saveRename()}>
             {t('action.save')}
           </Button>
@@ -468,6 +479,7 @@ export function DevicesScreen() {
         onOpenChange={(open) => !open && setRevoking(null)}
         title={t('devices.disconnect')}
         body={t('devices.disconnectBody', { name: revoking ? logName(revoking) : '' })}
+        error={actionFailed ? t('friends.actionFailed') : null}
         onConfirm={() => void confirmRevoke()}
         testId="device-revoke-confirm"
       />

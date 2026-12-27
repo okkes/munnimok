@@ -288,6 +288,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
   // removing is disruptive (they lose the shared accounts too): the door only opens a confirm sheet
   const [kickTarget, setKickTarget] = useState<MemberDto | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<OutgoingInviteDto | null>(null);
+  const [actionFailed, setActionFailed] = useState(false);
 
   const reload = useCallback(async () => {
     const [membersRes, friendsRes, meRes, outgoingRes] = await Promise.all([
@@ -340,6 +341,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
       method: 'POST',
       body: JSON.stringify({ toUserId: friend.userId, role, spaceName }),
     }).catch(() => null);
+    setActionFailed(!res?.ok);
     if (res?.ok) {
       setInviteSentTo(friend.displayName ?? short(friend.userId));
       void logActivity(store, repo, spaceId, 'memberInvite', friend.displayName ?? short(friend.userId));
@@ -348,9 +350,10 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
     await reload();
   };
   const revokeInvite = async (inviteId: string) => {
-    await apiFetch(`/spaces/invites/${inviteId}`, { method: 'DELETE' }).catch(() => null);
+    const res = await apiFetch(`/spaces/invites/${inviteId}`, { method: 'DELETE' }).catch(() => null);
+    setActionFailed(!res?.ok);
     setInviteSentTo(null);
-    setRevokeTarget(null);
+    if (res?.ok) setRevokeTarget(null);
     await reload();
   };
   // #169: the friend request carries this space and the role, so accepting it also joins them here
@@ -370,17 +373,25 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
     const res = await apiFetch(`/spaces/${spaceId}/members/${userId}?spaceName=${encodeURIComponent(spaceName)}`, { method: 'DELETE' }).catch(
       () => null,
     );
+    setActionFailed(!res?.ok);
     // the history holds what happened: a removal the server refused or never got leaves the member in the list
-    if (res?.ok) void logActivity(store, repo, spaceId, 'memberRemove', name);
-    setKickTarget(null);
+    if (res?.ok) {
+      void logActivity(store, repo, spaceId, 'memberRemove', name);
+      setKickTarget(null);
+    }
     await reload();
   };
   const changeRole = async (userId: string, role: SpaceRole) => {
     const res = await apiFetch(`/spaces/${spaceId}/members/${userId}/role`, { method: 'PUT', body: JSON.stringify({ role, spaceName }) }).catch(
       () => null,
     );
+    setActionFailed(!res?.ok);
     if (res?.ok) void logActivity(store, repo, spaceId, 'memberRole', members.find((m) => m.userId === userId)?.displayName ?? short(userId));
     await reload();
+  };
+  const openMember = (userId: string) => {
+    setActionFailed(false);
+    setMemberSheetId(userId);
   };
   const leave = async () => {
     setLeaveError(null);
@@ -395,9 +406,10 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
       <div className="overflow-hidden rounded-card border border-line bg-surface">
         {/* #292: self is matched on the authenticated id, never the name */}
         {members.map((m) => (
-          <MemberRow key={m.userId} member={m} isSelf={m.userId === me} onOpen={setMemberSheetId} />
+          <MemberRow key={m.userId} member={m} isSelf={m.userId === me} onOpen={openMember} />
         ))}
       </div>
+      <FormBlockerNote show={actionFailed} text={t('friends.actionFailed')} testId="space-members-action-failed" className="mt-2 px-1" />
       {isOwner && (outgoing.length > 0 || friendPendingRows.length > 0) && (
         <>
           <div className="m-cap mt-3 mb-1 px-1">{t('space.invitePendingTitle')}</div>
@@ -416,7 +428,10 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
                 <button
                   aria-label={t('friends.cancelInvite')}
                   data-testid={`space-invite-revoke-${invitation.id}`}
-                  onClick={() => setRevokeTarget(invitation)}
+                  onClick={() => {
+                    setActionFailed(false);
+                    setRevokeTarget(invitation);
+                  }}
                   className="m-tap border-none bg-transparent text-ink-3"
                 >
                   <Icon name="close" size={16} />
@@ -487,9 +502,13 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
         member={members.find((m) => m.userId === memberSheetId) ?? null}
         meIsOwner={isOwner}
         isSelf={memberSheetId === me}
+        failed={actionFailed}
         onOpenChange={(next) => !next && setMemberSheetId(null)}
         onChangeRole={(userId, role) => void changeRole(userId, role)}
-        onKick={(m) => setKickTarget(m)}
+        onKick={(m) => {
+          setActionFailed(false);
+          setKickTarget(m);
+        }}
       />
       <DangerConfirmSheet
         open={kickTarget !== null}
@@ -501,6 +520,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
         onConfirm={() => {
           if (kickTarget) void kick(kickTarget.userId);
         }}
+        error={actionFailed ? t('friends.actionFailed') : null}
         testId="space-kick"
       />
       <DangerConfirmSheet
@@ -527,6 +547,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
         onConfirm={() => {
           if (revokeTarget) void revokeInvite(revokeTarget.id);
         }}
+        error={actionFailed ? t('friends.actionFailed') : null}
         testId="space-revoke"
         cooldown={0}
       />

@@ -134,6 +134,22 @@ describe('Your own computer — the household agents (§10.4)', () => {
     await screen.findByTestId('agents-private-request', {}, { timeout: 5000 });
   }, 20_000);
 
+  it('a revoke the server never answered says so and keeps the agent', async () => {
+    renderAppAsUser('/connections/agents', {
+      api: {
+        'GET /connectors': () => info(true),
+        'GET /connectors/agents': () => ({ agents: [agent()] }),
+        'DELETE /connectors/agents/agt_1': () => {
+          throw new DOMException('signal timed out', 'TimeoutError');
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId('agent-revoke-agt_1', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('agent-revoke-confirm'));
+    expect(await screen.findByTestId('agents-error')).toBeTruthy();
+    expect(screen.getByTestId('agent-agt_1')).toBeTruthy();
+  }, 15_000);
+
   it('says so where household agents are not offered, and asks the demo to sign in', async () => {
     renderAppAsUser('/connections/agents', {
       api: {

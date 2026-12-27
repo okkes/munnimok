@@ -10,11 +10,13 @@ import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
-import { ConnectorError, connectorApi } from './api';
+import { UNREACHABLE, connectorApi, failureOf } from './api';
 import { errorKey } from './manifestForm';
 import type { AgentView, EnrollmentView, ErrorEnvelope, PrivateAgentStatus } from './types';
 
 const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3';
+
+const envelopeOf = (err: unknown): ErrorEnvelope => failureOf(err, UNREACHABLE);
 
 /** the clipboard, when the platform offers one — a failure is the person's cue to select the text */
 async function copyText(text: string): Promise<boolean> {
@@ -59,7 +61,7 @@ export function AgentsScreen() {
       setHosted(standing);
       setError(null);
     } catch (err) {
-      setError(err instanceof ConnectorError ? err.envelope : { code: 'provider_unavailable', retriable: true, userAction: 'retry', messageKey: 'connect.error.provider_unavailable' });
+      setError(envelopeOf(err));
       setAgents([]);
     }
   }, [signedIn]);
@@ -93,7 +95,7 @@ export function AgentsScreen() {
       setEnrollment(await connectorApi.enrol(name.trim()));
       setCopied(false);
     } catch (err) {
-      setError(err instanceof ConnectorError ? err.envelope : null);
+      setError(envelopeOf(err));
     } finally {
       setBusy(false);
     }
@@ -106,6 +108,8 @@ export function AgentsScreen() {
       if (agent.hosted) await connectorApi.giveBackPrivateAgent();
       else await connectorApi.revokeAgent(agent.id);
       await reload();
+    } catch (err) {
+      setError(envelopeOf(err));
     } finally {
       setBusy(false);
       setRevoking(null);
@@ -118,7 +122,7 @@ export function AgentsScreen() {
       await connectorApi.requestPrivateAgent();
       await reload();
     } catch (err) {
-      setError(err instanceof ConnectorError ? err.envelope : null);
+      setError(envelopeOf(err));
     } finally {
       setBusy(false);
     }
@@ -129,6 +133,8 @@ export function AgentsScreen() {
     try {
       await connectorApi.withdrawPrivateRequest(requestId);
       await reload();
+    } catch (err) {
+      setError(envelopeOf(err));
     } finally {
       setBusy(false);
     }

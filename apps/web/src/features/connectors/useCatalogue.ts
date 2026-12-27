@@ -3,7 +3,7 @@ import { useData } from '@/app/data';
 import { connectorsAvailable } from '@/application/connections';
 import type { StorageBackend } from '@/db/backend';
 import type { ReachedBy } from '@/domain/accountCoverage';
-import { ConnectorError, connectorApi } from './api';
+import { ConnectorError, UNREACHABLE, connectorApi } from './api';
 import { CATALOGUE_META_KEY, readCachedCatalogue } from './catalogueCache';
 import type { Cached } from './catalogueCache';
 import type { BindingView, Catalogue, ErrorEnvelope, HistoryView, ProviderManifest, RelayInfo } from './types';
@@ -109,13 +109,6 @@ interface Snapshot {
   loading: boolean;
   error: ErrorEnvelope | null;
 }
-
-const UNREACHABLE: ErrorEnvelope = {
-  code: 'provider_unavailable',
-  retriable: true,
-  userAction: 'retry',
-  messageKey: 'connect.error.provider_unavailable',
-};
 
 export async function refreshCatalogueCache(store: StorageBackend, cached: Cached | undefined): Promise<Catalogue | null> {
   const fresh = await connectorApi.catalogue(cached?.etag ?? null);

@@ -142,6 +142,30 @@ describe('DevicesScreen (logged-in devices)', () => {
     expect(screen.getByTestId(`device-row-${otherDevice.id}`)).toBeTruthy();
   }, 20_000);
 
+  it('a rename and a disconnect that did not go through say so where they were pressed', async () => {
+    const away = () => {
+      throw new DOMException('signal timed out', 'TimeoutError');
+    };
+    renderAppAsUser('/devices', {
+      api: {
+        'GET /me/devices': () => [{ ...otherDevice, id: getDeviceId(), platform: 'web' }, otherDevice],
+        [`PATCH /me/devices/${otherDevice.id}`]: away,
+        [`POST /me/devices/${otherDevice.id}/revoke`]: () => new Response('{}', { status: 503 }),
+      },
+    });
+    fireEvent.click(await screen.findByTestId(`device-rename-${otherDevice.id}`, {}, { timeout: 5000 }));
+    fireEvent.change(await screen.findByTestId('device-name-input'), { target: { value: 'The attic' } });
+    fireEvent.click(screen.getByTestId('device-name-save'));
+    expect(await screen.findByTestId('device-name-failed')).toBeTruthy();
+    expect((screen.getByTestId('device-name-input') as HTMLInputElement).value).toBe('The attic');
+
+    fireEvent.click(screen.getByTestId(`device-revoke-${otherDevice.id}`));
+    const confirm = await screen.findByTestId('device-revoke-confirm-confirm');
+    expect(screen.queryByTestId('device-revoke-confirm-error')).toBeNull();
+    fireEvent.click(confirm);
+    expect(await screen.findByTestId('device-revoke-confirm-error')).toBeTruthy();
+  }, 20_000);
+
   it('folds the disconnected devices away behind one row, and a refresh leaves the fold as it was (#685)', async () => {
     let calls = 0;
     renderAppAsUser('/devices', {
