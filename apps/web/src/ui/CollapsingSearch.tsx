@@ -1,64 +1,74 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode, UIEvent } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode, RefObject, UIEvent } from 'react';
 
-// the ride-along search moves 1:1 with the scroll, no animation or thresholds; rubber-band frames never count (#273)
-export function useSearchCollapse(searchH: number, resetKey?: unknown) {
-  const [offset, setOffset] = useState(0);
-  const lastScrollTop = useRef(0);
-  // #273: a sheet that stays mounted reopens with the field collapsed — hosts reset on open
-  const reset = () => {
-    setOffset(0);
-    lastScrollTop.current = 0;
+export type SearchCollapse = {
+  slotRef: RefObject<HTMLDivElement | null>;
+  faceRef: RefObject<HTMLDivElement | null>;
+  onListScroll: (e: UIEvent<HTMLElement>) => void;
+  reveal: () => void;
+};
+
+// the ride-along search moves 1:1 with the scroll, no animation or thresholds (#273). It never changes a height:
+// folded as a box above the list it grew the scroller while that scrolled, and the rows travelled twice as far (#859)
+export function useSearchCollapse(): SearchCollapse {
+  const slotRef = useRef<HTMLDivElement>(null);
+  const faceRef = useRef<HTMLDivElement>(null);
+  const lastTop = useRef(0);
+  /** how much of the field is drawn back over the list, in px */
+  const shown = useRef(0);
+
+  // written straight to the element: a state here would draw the whole list again on every frame of a scroll
+  const draw = (px: number) => {
+    shown.current = px;
+    if (faceRef.current) faceRef.current.style.transform = px > 0 ? `translateY(${px}px)` : '';
   };
-  // #323: filtering shrank the content while the offset held the field collapsed; the stale slack left phantom scroll
-  // range that rubber-banded forever — a resetKey change restores the field, hosts rewind their scroller with it
-  const keyRef = useRef(resetKey);
-  useEffect(() => {
-    if (Object.is(keyRef.current, resetKey)) return;
-    keyRef.current = resetKey;
-    setOffset(0);
-    lastScrollTop.current = 0;
-  }, [resetKey]);
-  const onListScroll = (e: UIEvent<HTMLDivElement>) => {
+  const heightOf = () => slotRef.current?.offsetHeight ?? 0;
+
+  const onListScroll = (e: UIEvent<HTMLElement>) => {
     const el = e.currentTarget;
     const top = el.scrollTop;
-    const delta = top - lastScrollTop.current;
-    lastScrollTop.current = Math.max(0, top);
-    const maxTop = el.scrollHeight - el.clientHeight;
-    // rubber band: bounce frames at either end must not eat the field
-    if (top < 0 || top > maxTop) return;
-    // #323: growth is capped at the scroll room still below, else on a short filtered list
-    // the browser clamps back and the tug-of-war bounces forever
-    const step = delta > 0 ? Math.min(delta, Math.max(0, maxTop - top)) : delta;
-    setOffset((prev) => Math.min(searchH, Math.max(0, prev + step)));
+    // rubber band: bounce frames at either end are no scroll of the list
+    if (top < 0 || top > el.scrollHeight - el.clientHeight) return;
+    const delta = top - lastTop.current;
+    lastTop.current = top;
+    // never more than the list has scrolled: near its head the field's own place is in view and takes over
+    draw(Math.max(0, Math.min(heightOf(), top, shown.current - delta)));
   };
-  return { offset, searchH, onListScroll, reset };
+
+  /** a field that takes the focus while it is away comes back whole */
+  const reveal = () => {
+    const scroller = slotRef.current?.parentElement;
+    if (scroller) draw(Math.max(0, Math.min(heightOf(), scroller.scrollTop)));
+  };
+
+  return { slotRef, faceRef, onListScroll, reveal };
 }
 
+/**
+ * The first child of the scroller whose `onScroll` is the collapse's `onListScroll`. It scrolls away with the first rows
+ * as part of the list, waits just above the scroller's edge, and is drawn back over the rows on a scroll up.
+ */
 export function CollapsingSearch({
-  offset,
+  collapse,
   children,
+  className = '',
   testId,
-}: Readonly<{ offset: number; children: ReactNode; testId?: string }>) {
-  const inner = useRef<HTMLDivElement>(null);
-  const [measured, setMeasured] = useState<number | null>(null);
+}: Readonly<{ collapse: SearchCollapse; children: ReactNode; className?: string; testId?: string }>) {
+  const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
-    if (inner.current) setMeasured(inner.current.scrollHeight);
-  }, [children]);
-  // `|| 200`: environments without layout (tests) measure 0 — the field
-  // must still show fully at offset 0
-  const full = measured || 200;
-  const height = Math.max(0, full - offset);
+    const el = collapse.slotRef.current;
+    if (!el) return;
+    const measure = () => setHeight(el.offsetHeight);
+    measure();
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [collapse.slotRef]);
   return (
-    <div
-      data-testid={testId}
-      className="overflow-hidden"
-      style={{
-        height,
-        pointerEvents: height === 0 ? 'none' : undefined,
-      }}
-    >
-      <div ref={inner} style={{ transform: offset ? `translateY(-${offset}px)` : undefined }}>
+    // sticky at minus its own height: it leaves with the rows by itself and then stays one step above the edge
+    <div ref={collapse.slotRef} data-testid={testId} className="sticky z-10" style={{ top: -height }}>
+      <div ref={collapse.faceRef} className={`bg-bg ${className}`} onFocus={collapse.reveal}>
         {children}
       </div>
     </div>

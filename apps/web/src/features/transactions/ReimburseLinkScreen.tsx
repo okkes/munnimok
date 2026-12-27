@@ -292,8 +292,8 @@ export function ReimburseLinkPicker({
   const [error, setError] = useState<{ key?: string; text: string } | null>(null);
   const cats = useCategories();
 
-  // the search bar rides the shared gliding collapse so the list flows into the freed space (#273)
-  const { offset: searchOffset, onListScroll } = useSearchCollapse(56);
+  // the search rides along with the list and comes back on a scroll up (#273)
+  const search = useSearchCollapse();
 
   const anchorIsExpense = (tx?.amountCents ?? 0) < 0;
   const currency = tx?.currency ?? 'EUR';
@@ -636,9 +636,8 @@ export function ReimburseLinkPicker({
           {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
         </div>
       )}
-      {/* the field sits above the scroller: the sticky+translate version left its slot as a void (#273) */}
-      <CollapsingSearch offset={searchOffset}>
-        <div className="px-5 pt-1 pb-2">
+      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-4" onScroll={search.onListScroll}>
+        <CollapsingSearch collapse={search} className="-mx-5 px-5 pt-1 pb-2" testId="reimb-link-search-slot">
           <SearchField
             testId="reimb-link-search"
             value={query}
@@ -648,9 +647,7 @@ export function ReimburseLinkPicker({
             }}
             placeholder={t('tx.searchPlaceholder')}
           />
-        </div>
-      </CollapsingSearch>
-      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-4" onScroll={onListScroll}>
+        </CollapsingSearch>
         {!query && suggested.length > 0 && (
           <>
             <div className="m-cap mt-2 mb-1 flex items-center gap-1.5 px-1 text-accent-deep">
