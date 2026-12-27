@@ -336,9 +336,7 @@ public class ConnectorHistoryStandInTests(ConnectorApiFactory factory) : IClassF
         using var login = await client.PostAsJsonAsync($"/connectors/{MockStoreAdapters.Simple}/login", new { connectionId, inputs });
         var bundle = (await login.Content.ReadFromJsonAsync<JsonObject>())!["bundle"]!.GetValue<string>();
 
-        using var sync = await client.PostAsJsonAsync($"/connectors/{MockStoreAdapters.Simple}/sync", new { connectionId, bundle });
-        var first = (await sync.Content.ReadFromJsonAsync<JsonObject>())!;
-        Assert.True(sync.StatusCode == HttpStatusCode.OK, first.ToJsonString());
+        var first = await client.SyncToTheEndAsync(MockStoreAdapters.Simple, connectionId, bundle);
         var recent = first["ingested"]!["receipts"]!.GetValue<int>();
         Assert.True(recent > 0, "every four weeks hold receipts, whatever the day");
 
@@ -358,8 +356,8 @@ public class ConnectorHistoryStandInTests(ConnectorApiFactory factory) : IClassF
         Assert.True(ids.Count > recent, $"{ids.Count} receipts, {recent} of them from the first fetch");
 
         // one whole read holds the same receipts under the same ids: nothing is new to the feed
-        using var whole = await client.PostAsJsonAsync($"/connectors/{MockStoreAdapters.Simple}/sync", new { connectionId, bundle, since = "2020-01-01" });
-        Assert.Equal(0, (await whole.Content.ReadFromJsonAsync<JsonObject>())!["ingested"]!["receipts"]!.GetValue<int>());
+        var whole = await client.SyncToTheEndAsync(MockStoreAdapters.Simple, connectionId, bundle, "2020-01-01");
+        Assert.Equal(0, whole["ingested"]!["receipts"]!.GetValue<int>());
         Assert.Equal(ids.Count, factory.Read(db => db.EntityRows.Count(r => r.SpaceId == feedId && r.Entity == "receipt")));
     }
 }
