@@ -2,14 +2,23 @@
 # Reads one night of a stack's backup back (as root on the NAS), run by deploy/nas/apply.sh for a request the
 # Restore workflow sent, or by hand:
 #   sh /volume1/docker/munni-nas-prod/restore.sh docker-compose.munni-nas-prod.yml <request folder>
-# The request folder holds request.conf (ID, NIGHT, DATABASE, MODE, DEVICES) and key.pem, the key that opens the night.
+# The request folder holds request.conf (ID, NIGHT, DATABASE, MODE, DEVICES, LIMIT) and key.pem, the key that opens
+# the night.
 #
-# MODE=check  opens every file of the night, restores each dump into a THROWAWAY postgres without a network and
-#             counts its rows against the counts kept with the dump. The live services are not touched.
-# MODE=swap   restores each dump into a NEW database beside the live one, counts it the same way, and only then
-#             stops the stack's other services, renames the live database to <name>__before_<id> and the restored
-#             one into its place, and starts the services again. The database from before is kept: removing it
-#             is somebody's own later decision. The vault's data is swapped the same way (before-<id> inside it).
+# MODE=check     opens every file of the night, restores each dump into a THROWAWAY postgres without a network and
+#                counts its rows against the counts kept with the dump. The live services are not touched.
+# MODE=swap      restores each dump into a NEW database beside the live one, counts it the same way, and only then
+#                stops the stack's other services, renames the live database to <name>__before_<id> and the restored
+#                one into its place, and starts the services again. The database from before is kept: removing it
+#                is somebody's own later decision. The vault's data is swapped the same way (before-<id> inside it).
+#                Until the renames the stack runs on as it was: the long part happens beside it.
+# MODE=rehearse  a check on a throwaway postgres that waits for the disk as the live one does, under the swap's
+#                limit: it says how long a swap of this night would spend restoring, and touches nothing live.
+# LIMIT (swap and rehearse) is how many minutes the restoring of all the dumps together may take: a live server
+#   waits for the disk at every statement, and a database of very many tables needs most of an hour for that on a
+#   NAS. None named: 180. What comes after it (stopping, renaming, starting) keeps its own short limits.
+#   `restore.sh --limit <request folder>` prints the seconds the whole request may need, for whoever runs it
+#   under a limit of their own (the poller).
 # DEVICES (swap only) says what the apps do once they meet the night:
 #   recover   (when the request names none) they send back every change they still hold and the night lacks
 #   rollback  the newer state was put away on purpose: they take the night as it is and send nothing back
@@ -18,6 +27,25 @@ PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
 set -u
 umask 077
 cd "$(dirname "$0")" || exit 1
+
+CALL_LIMIT="${MUNNI_BACKUP_CALL_LIMIT:-120}"
+DUMP_LIMIT="${MUNNI_BACKUP_DUMP_LIMIT:-1800}"
+SWAP_MINUTES_DEFAULT=180
+# minutes_of FOLDER: the request's own limit, else the default; anything but a plain number is the default
+minutes_of() {
+  asked="$(sed -n 's/^LIMIT=//p' "$1/request.conf" 2>/dev/null | head -n 1 | tr -d '\r')"
+  case "$asked" in ''|0*|*[!0-9]*) echo "$SWAP_MINUTES_DEFAULT" ;; *) echo "$asked" ;; esac
+}
+if [ "${1:-}" = --limit ]; then
+  mode="$(sed -n 's/^MODE=//p' "${2:-.}/request.conf" 2>/dev/null | head -n 1 | tr -d '\r')"
+  case "$mode" in
+    # after the restoring: the services stop, the vault's data moves, the services start, each within DUMP_LIMIT
+    swap) echo $(( $(minutes_of "$2") * 60 + 3 * DUMP_LIMIT + 600 )) ;;
+    rehearse) echo $(( $(minutes_of "$2") * 60 + 600 )) ;;
+    *) echo 0 ;;
+  esac
+  exit 0
+fi
 
 COMPOSE_FILE="${1:-}"
 REQUEST="${2:-}"
@@ -41,6 +69,7 @@ DEVICES="$(req_val DEVICES)"
 [ -n "$DEVICES" ] || DEVICES=recover
 [ -n "$ID" ] || ID="$(date +%s)"
 [ -n "$WANTED" ] || WANTED=all
+SWAP_MINUTES="$(minutes_of "$REQUEST")"
 KEY="$REQUEST/key.pem"
 ROOT_SHARE="$(env_val BACKUP_ROOT)"
 [ -n "$ROOT_SHARE" ] || ROOT_SHARE="/backups/munni"
@@ -67,8 +96,6 @@ tree_of() {
   echo "$1"
   for child in $(children_of "$1"); do tree_of "$child"; done
 }
-CALL_LIMIT="${MUNNI_BACKUP_CALL_LIMIT:-120}"
-DUMP_LIMIT="${MUNNI_BACKUP_DUMP_LIMIT:-1800}"
 BOUNDED_IN=/dev/null
 bounded() {
   limit="$1"; shift
@@ -94,6 +121,17 @@ bounded_from() { # bounded_from FILE LIMIT cmd…
   BOUNDED_IN=/dev/null
   return "$from_rc"
 }
+took() { # took SINCE: "42 s", "37 min 12 s"
+  spent=$(( $(date +%s) - $1 ))
+  if [ "$spent" -lt 60 ]; then echo "$spent s"; else echo "$(( spent / 60 )) min $(( spent % 60 )) s"; fi
+}
+# the restoring of a swap (and of its rehearsal) has ONE limit for all its dumps together: each gets what is left
+RESTORING_SINCE=0
+left() {
+  rest=$(( RESTORING_SINCE + SWAP_MINUTES * 60 - $(date +%s) ))
+  [ "$rest" -gt 1 ] || rest=1
+  echo "$rest"
+}
 
 finish() { # finish ok|failed
   rm -rf "$WORK"
@@ -106,10 +144,11 @@ trap 'rm -rf "$WORK"; docker rm -f -v "$DRILL" >/dev/null 2>&1' EXIT
 
 rm -rf "$WORK"
 mkdir -p "$WORK" || { say "the work folder could not be made"; finish failed; exit 1; }
-case "$MODE" in check|swap) ;; *) say "the request names no mode (check or swap): nothing done"; finish failed; exit 1 ;; esac
+case "$MODE" in check|rehearse|swap) ;; *) say "the request names no mode (check, rehearse or swap): nothing done"; finish failed; exit 1 ;; esac
 case "$DEVICES" in recover|rollback) ;; *) say "the request names no known word for the apps (recover or rollback): nothing done"; finish failed; exit 1 ;; esac
 say "restore request $ID for $STACK: mode $MODE, night ${NIGHT:-latest}, what: $WANTED"
 [ "$MODE" = swap ] && say "the apps: $DEVICES"
+[ "$MODE" = check ] || say "the limit for all the restoring: $SWAP_MINUTES min"
 [ -s "$KEY" ] || { say "the request holds no key: nothing done"; finish failed; exit 1; }
 command -v openssl >/dev/null 2>&1 || { say "no openssl on this NAS: nothing can be opened"; finish failed; exit 1; }
 
@@ -161,6 +200,8 @@ wanted() { # wanted SERVICE DATABASE
 # a server that is thrown away waits for no disk: with that wait on every statement, a restore of a thousand tables
 # takes the NAS longer than its limit
 DRILL_SETTINGS="-c fsync=off -c synchronous_commit=off -c full_page_writes=off"
+# a rehearsal is there to take the time a live server would need: its throwaway server waits like one
+[ "$MODE" = rehearse ] && DRILL_SETTINGS=""
 drill_start() { # drill_start SERVICE
   id="$(compose ps -q "$1" 2>>"$LOG" | head -n 1)"
   image="$(docker inspect -f '{{ .Config.Image }}' "$id" 2>>"$LOG")"
@@ -186,13 +227,24 @@ psql_live() { # psql_live SERVICE DATABASE SQL
 # check: the dump goes into a throwaway postgres and is counted there
 check_database() { # check_database SERVICE DATABASE
   bounded "$CALL_LIMIT" docker exec "$DRILL" psql -U munni -d postgres -q -c "create database \"$2\"" >>"$LOG" 2>&1 || true
-  if ! bounded_from "$WORK/$1.$2.dump" "$DUMP_LIMIT" docker exec -i "$DRILL" pg_restore -U munni -d "$2" --no-owner --exit-on-error >>"$LOG" 2>&1; then
+  began="$(date +%s)"
+  within="$DUMP_LIMIT"
+  [ "$MODE" = rehearse ] && within="$(left)"
+  check_rc=0
+  bounded_from "$WORK/$1.$2.dump" "$within" docker exec -i "$DRILL" pg_restore -U munni -d "$2" --no-owner --exit-on-error >>"$LOG" 2>&1 || check_rc=$?
+  if [ "$check_rc" -eq 124 ] && [ "$MODE" = rehearse ]; then
+    say "$1/$2: NOT RESTORED WITHIN THE LIMIT ($SWAP_MINUTES min for all the restoring, over after $(took "$began") on this one). A swap would stop here too, with the live database untouched"
+    return 1
+  fi
+  if [ "$check_rc" -ne 0 ]; then
     say "$1/$2: THE RESTORE FAILED"
     return 1
   fi
   bounded "$CALL_LIMIT" docker exec "$DRILL" psql -U munni -d "$2" -A -t -c "$COUNTS_SQL" > "$WORK/$1.$2.now" 2>>"$LOG" || true
-  if same_counts "$WORK/$1.$2.counts.txt" "$WORK/$1.$2.now"; then
-    say "$1/$2: CAN BE RESTORED, $(wc -l < "$WORK/$1.$2.now" | tr -d ' ') tables, every count as it was when the night was made"
+  if same_counts "$WORK/$1.$2.counts.txt" "$WORK/$1.$2.now" && [ "$MODE" = rehearse ]; then
+    say "$1/$2: restored in $(took "$began") on a server that waits for the disk as the live one does, $(wc -l < "$WORK/$1.$2.now" | tr -d ' ') tables, every count as it was when the night was made"
+  elif same_counts "$WORK/$1.$2.counts.txt" "$WORK/$1.$2.now"; then
+    say "$1/$2: CAN BE RESTORED, $(wc -l < "$WORK/$1.$2.now" | tr -d ' ') tables, every count as it was when the night was made ($(took "$began"))"
   else
     say "$1/$2: RESTORED BUT ITS COUNTS ARE NOT THOSE KEPT WITH THE NIGHT"
     return 1
@@ -208,13 +260,20 @@ prepare_database() { # prepare_database SERVICE DATABASE
     return 1
   fi
   SIDE="$SIDE $1/$2"
-  if ! bounded_from "$WORK/$1.$2.dump" "$DUMP_LIMIT" compose exec -T "$1" pg_restore -U munni -d "$side" --no-owner --exit-on-error >>"$LOG" 2>&1; then
+  began="$(date +%s)"
+  side_rc=0
+  bounded_from "$WORK/$1.$2.dump" "$(left)" compose exec -T "$1" pg_restore -U munni -d "$side" --no-owner --exit-on-error >>"$LOG" 2>&1 || side_rc=$?
+  if [ "$side_rc" -eq 124 ]; then
+    say "$1/$2: NOT RESTORED WITHIN THE LIMIT ($SWAP_MINUTES min for all the restoring, over after $(took "$began") on this one); the live database is untouched. A request can name a longer limit, and a rehearsal says how long this night needs"
+    return 1
+  fi
+  if [ "$side_rc" -ne 0 ]; then
     say "$1/$2: THE RESTORE FAILED; the live database is untouched"
     return 1
   fi
   psql_live "$1" "$side" "$COUNTS_SQL" > "$WORK/$1.$2.now" || true
   if same_counts "$WORK/$1.$2.counts.txt" "$WORK/$1.$2.now"; then
-    say "$1/$2: restored beside the live database and counted, $(wc -l < "$WORK/$1.$2.now" | tr -d ' ') tables"
+    say "$1/$2: restored beside the live database and counted, $(wc -l < "$WORK/$1.$2.now" | tr -d ' ') tables ($(took "$began"))"
   else
     say "$1/$2: RESTORED BUT ITS COUNTS ARE NOT THOSE KEPT WITH THE NIGHT; the live database is untouched"
     return 1
@@ -235,7 +294,8 @@ mark_restored() { # mark_restored SERVICE DATABASE: only the app's own database 
 }
 drop_sides() {
   for entry in $SIDE; do
-    psql_live "${entry%%/*}" postgres "drop database if exists \"${entry#*/}__restored_$ID\"" >/dev/null || true
+    # a restore that was stopped at its limit may still hold a session in the copy: it goes with it
+    psql_live "${entry%%/*}" postgres "drop database if exists \"${entry#*/}__restored_$ID\" with (force)" >/dev/null || true
   done
 }
 # swap, second half: nobody is connected any more, so two renames put the restored database in the live one's place
@@ -295,7 +355,7 @@ if grep -q '^  vaultwarden:' "$COMPOSE_FILE" && grep -q '  vault\.tar\.gz\.cms$'
     FAILED=1
   elif tar -tzf "$WORK/vault.tar.gz" > "$WORK/vault.list" 2>>"$LOG" && grep -q 'sqlite3$' "$WORK/vault.list"; then
     VAULT=1
-    [ "$MODE" = check ] && say "vault: CAN BE READ, $(wc -l < "$WORK/vault.list" | tr -d ' ') entries with its database"
+    [ "$MODE" = swap ] || say "vault: CAN BE READ, $(wc -l < "$WORK/vault.list" | tr -d ' ') entries with its database"
   else
     say "vault: OPENED BUT IT IS NO ARCHIVE WITH A DATABASE"
     FAILED=1
@@ -306,7 +366,8 @@ if [ -z "$TODO" ] && [ "$VAULT" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
   FAILED=1
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$MODE" = check ]; then
+if [ "$FAILED" -eq 0 ] && [ "$MODE" != swap ]; then
+  RESTORING_SINCE="$(date +%s)"
   for svc in $PG_SERVICES; do
     echo "$TODO" | grep -q " $svc/" || continue
     rc=0
@@ -329,9 +390,13 @@ if [ "$FAILED" -eq 0 ] && [ "$MODE" = check ]; then
     done
     docker rm -f -v "$DRILL" >/dev/null 2>&1 || true
   done
+  if [ "$FAILED" -eq 0 ] && [ "$MODE" = rehearse ]; then
+    say "REHEARSED: a swap of this night would spend about $(took "$RESTORING_SINCE") restoring beside the live databases (its limit: $SWAP_MINUTES min)"
+  fi
 fi
 
 if [ "$FAILED" -eq 0 ] && [ "$MODE" = swap ]; then
+  RESTORING_SINCE="$(date +%s)"
   for entry in $TODO; do
     prepare_database "${entry%%/*}" "${entry#*/}" || { FAILED=1; break; }
   done
@@ -339,6 +404,7 @@ if [ "$FAILED" -eq 0 ] && [ "$MODE" = swap ]; then
     drop_sides
     say "nothing was swapped: every live database is as it was"
   else
+    say "everything is restored and counted beside the live databases in $(took "$RESTORING_SINCE") (limit: $SWAP_MINUTES min): now the services stop and the names change"
     # everything but the database servers stops: nothing may write while the names change
     OTHERS="$(compose config --services 2>>"$LOG" | grep -v -x -F "$(echo "$PG_SERVICES" | tr ' ' '\n')" | tr '\n' ' ')"
     # shellcheck disable=SC2086

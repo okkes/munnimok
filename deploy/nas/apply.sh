@@ -32,12 +32,17 @@ tree_of() {
 # cycle keeps the limit itself. 124 = the limit passed, the command and all it started were killed.
 # 9>&-: nothing the cycle starts may inherit its lock — left behind, it would keep every later cycle out
 STEP_LIMIT="${MUNNI_STEP_LIMIT:-3600}"
+# a step that needs longer names it here for its own run (a swap restore says how long it may take)
+STEP_NOW=""
 limited() {
+  step_limit="${STEP_NOW:-$STEP_LIMIT}"
+  # until when this step may run: a later cycle that finds the lock held takes its holder for hung only after that
+  echo $(( $(date +%s) + step_limit + 300 )) >"$LIVE/.apply.deadline" 2>/dev/null || true
   "$@" 9>&- </dev/null &
   step=$!
   waited=0
   while kill -0 "$step" 2>/dev/null; do
-    if [ "$waited" -ge "$STEP_LIMIT" ]; then
+    if [ "$waited" -ge "$step_limit" ]; then
       for p in $(tree_of "$step"); do kill -9 "$p" 2>/dev/null; done
       wait "$step" 2>/dev/null
       return 124
@@ -49,17 +54,21 @@ limited() {
 }
 
 # never run two applies at once (an image pull can outlast the schedule);
-# a holder older than 90 minutes is a hung apply and is killed
+# a holder older than 90 minutes AND past the time its own step may take is a hung apply and is killed: a restore
+# beside the live databases may rightly take hours, and killing it between two renames would leave a stack down
 if command -v flock >/dev/null 2>&1; then
   exec 9>"$LIVE/.apply.lock2"
   if ! flock -n 9; then
     holder="$(cat "$LIVE/.apply.pid" 2>/dev/null || echo)"
     started="$(cat "$LIVE/.apply.started" 2>/dev/null || echo 0)"
+    deadline="$(cat "$LIVE/.apply.deadline" 2>/dev/null | tr -cd '0-9')"
     age=$(( $(date +%s) - started ))
-    if [ -n "$holder" ] && [ "$age" -gt 5400 ] && grep -q "apply" "/proc/$holder/cmdline" 2>/dev/null; then
+    overdue=0
+    [ "$age" -gt 5400 ] && [ "$(date +%s)" -gt "${deadline:-0}" ] && overdue=1
+    if [ -n "$holder" ] && [ "$overdue" -eq 1 ] && grep -q "apply" "/proc/$holder/cmdline" 2>/dev/null; then
       log "apply held by PID $holder for ${age}s — killing the stale holder; next cycle retries"
       for p in $(tree_of "$holder"); do kill -9 "$p" 2>/dev/null; done
-    elif [ "$age" -gt 5400 ]; then
+    elif [ "$overdue" -eq 1 ]; then
       log "apply lock held >90min with no identifiable holder — waiting; if this repeats, reboot the NAS or clear the lock"
     fi
     echo "another apply is running (pid ${holder:-?}, ${age}s) — skipped"
@@ -67,6 +76,7 @@ if command -v flock >/dev/null 2>&1; then
   fi
   echo $$ >"$LIVE/.apply.pid"
   date +%s >"$LIVE/.apply.started"
+  rm -f "$LIVE/.apply.deadline"
 fi
 
 # What this cycle is doing, for whoever waits on it (a deploy job, a backup or restore somebody asked for): one NOW
@@ -211,11 +221,16 @@ answer_restore() { # answer_restore DIR STACK KEY ASKED
   rm -f "$sent"
   if [ -s "$request/key.pem" ] && [ -s "$request/request.conf" ]; then
     restore_rc=0
+    # the script says how long this request may take (hours, for a restore beside the live databases); an older
+    # one says nothing and keeps the cycle's own limit
+    need="$( (cd "$1" && sh ./restore.sh --limit "$request") 2>/dev/null | head -n 1 | tr -cd '0-9')"
+    [ "${need:-0}" -gt "$STEP_LIMIT" ] && STEP_NOW="$need"
     (cd "$1" && limited sh ./restore.sh "$(basename "$(compose_of "$1")")" "$request") >>"$LOG" 2>&1 || restore_rc=$?
     if [ "$restore_rc" -eq 124 ]; then
-      log "restore request $4 for $2: still running after ${STEP_LIMIT}s and was stopped"
+      log "restore request $4 for $2: still running after ${STEP_NOW:-$STEP_LIMIT}s and was stopped"
       echo "RESULT failed $(date +%s) $2 $4 -" >"$LIVE/restore-status_$2.txt"
     fi
+    STEP_NOW=""
     if [ "$restore_rc" -eq 0 ]; then log "restore request $4 for $2 done"; else log "restore request $4 for $2 NOT done (restore-status_$2.txt says why)"; fi
   else
     log "restore request $4 for $2: its key did not arrive — nothing done"
@@ -234,6 +249,11 @@ if [ "$deployed" -eq 0 ]; then
     [ -d "$d" ] && [ -f "$d/.env" ] && [ "$d" != "$LIVE" ] || continue
     stack="$(basename "$d")"
     key="$(key_of "$stack")"
+    # a key whose request is gone (it was answered, or its stamp never came) does not stay in the shared folder
+    if [ -f "$PUBLISHED/restore-$stack.key" ] && [ ! -f "$PUBLISHED/RESTORE_$key" ] && [ -n "$(find "$PUBLISHED/restore-$stack.key" -mmin +10 2>/dev/null)" ]; then
+      rm -f "$PUBLISHED/restore-$stack.key"
+      log "a restore key for $stack lay in the shared folder without a request — removed"
+    fi
     if [ -f "$PUBLISHED/RESTORE_$key" ] && [ -f "$d/restore.sh" ]; then
       asked="$(sed -n 's/^ID=//p' "$PUBLISHED/RESTORE_$key" | head -n 1 | tr -cd '0-9a-z')"
       if [ -n "$asked" ] && [ "$asked" != "$(cat "$LIVE/.restore-done_$stack" 2>/dev/null)" ]; then

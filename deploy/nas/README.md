@@ -214,10 +214,37 @@ through the poller:
   Nothing is dropped: removing what was set aside is a later decision of
   your own. When one database cannot be swapped, the ones before it are
   put back, so a stack never runs on a mix of nights.
+- `rehearse` is a check on a throwaway server that waits for the disk as
+  the live one does. It says how long each database took and how long a
+  swap of this night would spend restoring. Nothing live is touched.
+
+**How long a swap may take.** The long part of a swap is the restoring
+beside the live databases, and the stack runs on as it was all that time:
+it stops only for the renames at the end. A live server waits for the
+disk at every statement, as it must, and on this NAS that is about a
+fifth of a second; a database of very many small tables (the error
+monitor's) so needs most of an hour. All the restoring of one request
+together has one limit, in minutes: the `limit` input of the run, else
+the repository variable `RESTORE_LIMIT_MINUTES`, else 180
+(`SWAP_MINUTES_DEFAULT` in `restore.sh`). Past it the restore is stopped,
+its copy is removed and the live database is as it was. Run a `rehearse`
+before a swap of a large stack and after it has grown: the limit should
+be several times what the rehearsal says. Nothing about how safely the
+live server writes is changed for a restore.
+
+The poller asks the script how long a request may take
+(`restore.sh --limit`) and gives it that instead of its own hour; a later
+cycle takes a running one for hung only after that time. The run on
+GitHub waits a little longer than the NAS allows itself. A GitHub job
+ends after six hours, so a limit above 300 is run by hand on the NAS
+(`LIMIT=` in `request.conf`).
 
 The request travels like a deploy: the key and a `RESTORE_<STACK>` stamp
 go into the published folder, and the poller takes the key out of that
-folder before it does anything else.
+folder before it does anything else. A key that lies there without a
+request is removed after ten minutes. A run's request is named after the
+run (`run<id>`), so a job that is started again follows what its first
+attempt asked for and restores nothing twice; a new restore is a new run.
 
 A swap puts the server back to that night and marks the app's database
 as put back (#829). Every app notices at its next sync and settles its
