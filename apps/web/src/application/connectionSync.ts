@@ -61,22 +61,29 @@ const registerBody = (device: DeviceRecord): RequestInit => ({
   body: JSON.stringify({ deviceId: device.deviceId, publicJwk: device.publicJwk, name: deviceName() }),
 });
 
+// "later" or "no" is not "there is no key yet": read as one, a second key was made and the devices could not read each other
+async function accepted(path: string, init?: RequestInit): Promise<Response> {
+  const res = await apiFetch(path, init);
+  if (!res.ok) throw new Error(`connection sync: the server answered ${res.status}`);
+  return res;
+}
+
 export async function enableConnectionSync(store: StorageBackend): Promise<void> {
   // turned on again before an earlier off reached the server: the on is the person's latest word
   await store.metaDelete(ERASE_PENDING_KEY);
   const device = await ensureDevice(store);
-  await apiFetch(`${BASE}/devices`, registerBody(device));
+  await accepted(`${BASE}/devices`, registerBody(device));
   let csk = (await store.metaGet(CSK_KEY))?.value as string | undefined;
   if (!csk) {
     // maybe another device enabled first — adopt its wrap if one waits
-    const wrapRes = await apiFetch(`${BASE}/devices/${device.deviceId}/wrap`);
-    if (wrapRes.ok && wrapRes.status !== 204) {
+    const wrapRes = await accepted(`${BASE}/devices/${device.deviceId}/wrap`);
+    if (wrapRes.status !== 204) {
       const { wrappedCsk } = (await wrapRes.json()) as { wrappedCsk: string };
       csk = await unwrapCsk(wrappedCsk, device.privateJwk);
     } else {
       csk = mintCsk();
       // self-wrap so the server state is complete from day one
-      await apiFetch(`${BASE}/devices/${device.deviceId}/wrap`, {
+      await accepted(`${BASE}/devices/${device.deviceId}/wrap`, {
         method: 'POST',
         body: JSON.stringify({ wrappedCsk: await wrapCsk(csk, device.publicJwk) }),
       });
@@ -179,7 +186,7 @@ export async function pullConnections(store: StorageBackend): Promise<number> {
 export async function requestEnrollment(store: StorageBackend): Promise<void> {
   await store.metaDelete(ERASE_PENDING_KEY);
   const device = await ensureDevice(store);
-  await apiFetch(`${BASE}/devices`, registerBody(device));
+  await accepted(`${BASE}/devices`, registerBody(device));
 }
 
 export async function adoptWrapIfApproved(store: StorageBackend): Promise<boolean> {
@@ -202,12 +209,12 @@ export async function listSyncDevices(): Promise<SyncDeviceInfo[]> {
 export async function approveDevice(store: StorageBackend, target: SyncDeviceInfo): Promise<void> {
   const csk = (await store.metaGet(CSK_KEY))?.value as string | undefined;
   if (!csk) throw new Error('connection sync is not enabled on this device');
-  await apiFetch(`${BASE}/devices/${target.deviceId}/wrap`, {
+  await accepted(`${BASE}/devices/${target.deviceId}/wrap`, {
     method: 'POST',
     body: JSON.stringify({ wrappedCsk: await wrapCsk(csk, target.publicJwk) }),
   });
 }
 
 export async function revokeDevice(deviceId: string): Promise<void> {
-  await apiFetch(`${BASE}/devices/${deviceId}`, { method: 'DELETE' });
+  await accepted(`${BASE}/devices/${deviceId}`, { method: 'DELETE' });
 }

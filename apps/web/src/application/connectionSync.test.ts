@@ -20,11 +20,12 @@ import {
 function fakeServer() {
   const devices = new Map<string, { publicJwk: string; name: string; wrappedCsk: string | null }>();
   const ciphers = new Map<string, string>();
-  const link = { down: false };
+  const link = { down: false, busy: false };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (link.down) throw new TypeError('Failed to fetch');
+      if (link.busy) return new Response('{"error":"database-unreachable"}', { status: 503 });
       const url = new URL(String(input), 'http://api');
       const method = (init?.method ?? 'GET').toUpperCase();
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
@@ -85,6 +86,17 @@ describe('E2EE connection sync (two devices, real crypto)', () => {
     stores.push(b);
     return b;
   };
+
+  it('a server that says "later" is no server without a key: nothing is turned on, and a later try works', async () => {
+    const server = fakeServer();
+    const phone = backend();
+    server.link.busy = true;
+    await expect(enableConnectionSync(phone)).rejects.toThrow('503');
+    expect(await syncEnabled(phone)).toBe(false);
+    server.link.busy = false;
+    await enableConnectionSync(phone);
+    expect(await syncEnabled(phone)).toBe(true);
+  });
 
   it('phone enables, desktop enrolls, approval hands the bundle over — all ciphertext', async () => {
     const server = fakeServer();
