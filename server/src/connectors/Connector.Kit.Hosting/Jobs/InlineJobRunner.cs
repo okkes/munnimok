@@ -1,6 +1,7 @@
 using Connector.Kit.Adapters;
 using Connector.Kit.AgentProtocol;
 using Connector.Kit.Errors;
+using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
 using Connector.Kit.Jobs;
 using Connector.Kit.Logging;
@@ -21,9 +22,12 @@ public sealed class InlineJobRunner(
     Providers.ProviderQuotaService quotas,
     ConnectorSignals signals,
     IOptions<ConnectorOptions> options,
+    DatabaseOutage outage,
     ILogger<InlineJobRunner> logger) : IInlineJobRunner
 {
     public const string AgentId = "agt_inline";
+
+    internal const string InlineWork = "inline-job";
 
     public const string HttpClientName = "connector.provider";
 
@@ -103,6 +107,11 @@ public sealed class InlineJobRunner(
         catch (OperationCanceledException) when (budget.IsCancellationRequested && !ct.IsCancellationRequested)
         {
             await FailAsync(context, job, ErrorCode.ProviderUnavailable, "inline job exceeded its time budget", ct);
+        }
+        // the party did nothing wrong and nor did the adapter: a failure the queue may try again
+        catch (Exception ex) when (outage.Note(ex, InlineWork))
+        {
+            await FailAsync(context, job, ErrorCode.ProviderUnavailable, DatabaseOutage.ErrorCode, ct);
         }
         catch (Exception ex)
         {
@@ -238,6 +247,7 @@ public sealed class InlineJobPump(
     IServiceScopeFactory scopes,
     ConnectorSignals signals,
     IOptions<ConnectorOptions> options,
+    DatabaseOutage outage,
     ILogger<InlineJobPump> logger) : BackgroundService
 {
     private static readonly IReadOnlyList<JobKind> AllKinds =
@@ -268,12 +278,13 @@ public sealed class InlineJobPump(
                 // no owner scope: this is the control plane's own process, not an enrolled machine, and it already holds every material
                 job = await queue.TryLeaseAsync(
                     InlineJobRunner.AgentId, null, capabilities, AllKinds, ttl, stoppingToken);
+                outage.Answered();
             }
             // A call that timed out is an OperationCanceledException too, and
             // one that leaves this loop stops the whole control plane.
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                logger.LogError(ex, "inline lease attempt failed");
+                if (!outage.Note(ex, "inline-lease")) logger.LogError(ex, "inline lease attempt failed");
             }
 
             if (job is null)
@@ -292,7 +303,8 @@ public sealed class InlineJobPump(
                 }
                 catch (Exception ex)
                 {
-                    logger.LogError(ex, "inline job {JobId} escaped its own error handling", leased.JobId);
+                    // the lease runs out and the sweeper ends or re-runs the job
+                    if (!outage.Note(ex, InlineJobRunner.InlineWork)) logger.LogError(ex, "inline job {JobId} escaped its own error handling", leased.JobId);
                 }
                 finally
                 {

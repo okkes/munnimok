@@ -28,7 +28,7 @@ public class ConnectorScheduleNoiseTests
         var services = new ServiceCollection();
         register?.Invoke(services);
         var scopes = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
-        return (new ConnectorScheduleService(scopes, TimeProvider.System, log), log);
+        return (new ConnectorScheduleService(scopes, TimeProvider.System, TestOutage.Quiet(), log), log);
     }
 
     private static (ConnectorScheduleService Service, CapturingLogger Log) BuildTimingOut() =>

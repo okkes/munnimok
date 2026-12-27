@@ -8,7 +8,7 @@ namespace Munni.Api.Connectors;
 
 // hourly, and at once when a consent was kept; syncs every session whose bundle the relay keeps (a household agent's
 // pointer, an open-banking consent) on the provider's own interval (docs/connectors/relay.md)
-public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, TimeProvider time, ILogger<ConnectorScheduleService> logger) : BackgroundService
+public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, TimeProvider time, DatabaseOutage outage, ILogger<ConnectorScheduleService> logger) : BackgroundService
 {
     internal TimeSpan JobPatience { get; set; } = TimeSpan.FromMinutes(10);
 
@@ -42,6 +42,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
     private const string RateLimitedCode = "rate_limited";
     private const string ScheduleTrigger = "schedule";
     private const string BackfillTrigger = "backfill";
+    private const string ScheduleWork = "connector-schedule";
     private const string DayFormat = "yyyy-MM-dd";
 
     private sealed record Pass(string? Since, string? Until, string Trigger);
@@ -80,6 +81,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         try
         {
             await RunOnceAsync(stoppingToken);
+            outage.Answered();
             _unreachableCycles = 0;
         }
         // a call that timed out is an OperationCanceledException too, and one that leaves this loop stops the whole api:
@@ -102,6 +104,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
 
     internal void NoteCycleFailure(Exception ex)
     {
+        if (outage.Note(ex, ScheduleWork)) return;
         if (!IsTransport(ex))
         {
             logger.LogError(ex, "connector schedule cycle failed");
@@ -297,7 +300,9 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
                 Refused(row, code, end.RetryAfter);
             }
         }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
+        // a database out of reach ends the cycle instead, with nothing of this run kept: the connection is not at fault,
+        // and marked as run it would wait a whole interval
+        catch (Exception ex) when (!ct.IsCancellationRequested && DatabaseOutage.KindOf(ex) is null)
         {
             logger.LogError(ex, "scheduled connector sync of {Provider} failed", row.Provider);
             DropUnsavedWrites(cycle.Relay.Db);
@@ -396,7 +401,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "backfill pass of {Provider} failed; it is asked again on the next scheduled run", row.Provider);
+            if (!outage.Note(ex, ScheduleWork)) logger.LogWarning(ex, "backfill pass of {Provider} failed; it is asked again on the next scheduled run", row.Provider);
             DropUnsavedWrites(cycle.Relay.Db);
             return;
         }

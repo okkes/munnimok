@@ -1,4 +1,5 @@
 using System.Globalization;
+using Munni.Api.Data;
 using Npgsql;
 using Sentry;
 using Sentry.AspNetCore;
@@ -65,7 +66,7 @@ public static class SentryNoise
     public static SentryEvent? Quiet(SentryEvent sentryEvent)
     {
         ArgumentNullException.ThrowIfNull(sentryEvent);
-        if (IsHandledRace(sentryEvent) || IsConnectionLogLine(sentryEvent)) return null;
+        if (IsHandledRace(sentryEvent) || IsConnectionLogLine(sentryEvent) || IsOutageEcho(sentryEvent)) return null;
         if (IsDatabaseUnreachable(sentryEvent)) sentryEvent.SetFingerprint(UnreachableFingerprint);
         else if (IsSlowStatement(sentryEvent)) sentryEvent.SetFingerprint(SlowFingerprint);
         else if (FailedStatement(sentryEvent) is { } statement) sentryEvent.SetFingerprint(StatementFingerprint, statement);
@@ -117,6 +118,15 @@ public static class SentryNoise
     {
         ArgumentNullException.ThrowIfNull(sentryEvent);
         return sentryEvent.Logger?.StartsWith("Microsoft.EntityFrameworkCore.Database.Connection", StringComparison.Ordinal) == true;
+    }
+
+    // EF writes an error line of its own for every query and save an outage cut short; the outage itself is told once, when
+    // it lasts (DatabaseOutage)
+    public static bool IsOutageEcho(SentryEvent sentryEvent)
+    {
+        ArgumentNullException.ThrowIfNull(sentryEvent);
+        return sentryEvent.Logger?.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) == true
+            && DatabaseOutage.KindOf(sentryEvent.Exception) is not null;
     }
 
     // the share of requests that become transactions, 0..1; unset or unreadable is the default 0.2, 0 means errors only

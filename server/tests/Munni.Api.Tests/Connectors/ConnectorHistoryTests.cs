@@ -227,7 +227,7 @@ public class ConnectorHistoryTests(HistoryApiFactory factory) : IClassFixture<Hi
 
     // the state is on the rows: every look is a service that was not there before, as after a restart
     private Task<int> RunOnceAsync() => new ConnectorHistoryService(
-        factory.Services.GetRequiredService<IServiceScopeFactory>(), NullLogger<ConnectorHistoryService>.Instance).RunOnceAsync(CancellationToken.None);
+        factory.Services.GetRequiredService<IServiceScopeFactory>(), TestOutage.Quiet(), NullLogger<ConnectorHistoryService>.Instance).RunOnceAsync(CancellationToken.None);
 
     private async Task FollowToTheEndAsync()
     {

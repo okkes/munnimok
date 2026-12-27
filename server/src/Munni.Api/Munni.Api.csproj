@@ -34,6 +34,8 @@
   <ItemGroup>
     <!-- one rule for whose forwarded address is believed, compiled into the control plane too -->
     <Compile Include="..\Shared\TrustedProxies.cs" Link="Shared\TrustedProxies.cs" />
+    <!-- one test for a database out of reach, and one way to tell it -->
+    <Compile Include="..\Shared\DatabaseOutage.cs" Link="Shared\DatabaseOutage.cs" />
   </ItemGroup>
 
   <ItemGroup>

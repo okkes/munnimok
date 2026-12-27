@@ -121,7 +121,7 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         var failingFeed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-failing"), "scheduler-failing");
         var laterFeed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-later"), "scheduler-later");
         var scopes = new FailingFeedScopes(factory.Services.GetRequiredService<IServiceScopeFactory>(), failingFeed);
-        var service = new ConnectorScheduleService(scopes, TimeProvider.System, NullLogger<ConnectorScheduleService>.Instance);
+        var service = new ConnectorScheduleService(scopes, TimeProvider.System, TestOutage.Quiet(), NullLogger<ConnectorScheduleService>.Instance);
 
         try
         {
@@ -176,7 +176,7 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         var amsterdam = BankZones.ZoneFor("NL18MOCK0123456789");
         // 2026-10-06 01:10Z is 03:10 in Amsterdam (summer time until the 25th)
         var clock = new ConnectorUnitTests.TestClock(new DateTimeOffset(2026, 10, 6, 1, 10, 0, TimeSpan.Zero));
-        var service = new ConnectorScheduleService(factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, NullLogger<ConnectorScheduleService>.Instance);
+        var service = new ConnectorScheduleService(factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, TestOutage.Quiet(), NullLogger<ConnectorScheduleService>.Instance);
         var row = new ConnectorSession { Id = "ses_catchup", Provider = MockStore, ConnectionId = "c", State = "active", LastScheduledSyncAt = clock.GetUtcNow().AddDays(-1) };
 
         Assert.True(service.IsDue(row, manifest, amsterdam));          // the preferred hour, as ever

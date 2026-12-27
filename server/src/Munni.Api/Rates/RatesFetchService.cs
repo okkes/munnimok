@@ -8,7 +8,7 @@ public sealed record RateCycle(bool Failed, int Written, DateOnly? Newest);
 /// <summary>Keeps the rates table filled: the full history into an empty table, the last 90 days once after a start or
 /// after a skipped day, then each day's fixing once the ECB publishes it. The requests never wait for it.</summary>
 public sealed class RatesFetchService(
-    IServiceScopeFactory scopes, IHttpClientFactory http, TimeProvider time, ILogger<RatesFetchService> logger) : BackgroundService
+    IServiceScopeFactory scopes, IHttpClientFactory http, TimeProvider time, DatabaseOutage outage, ILogger<RatesFetchService> logger) : BackgroundService
 {
     internal static readonly TimeSpan Retry = TimeSpan.FromMinutes(30);
 
@@ -46,6 +46,7 @@ public sealed class RatesFetchService(
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             newest = await RateBook.NewestDayAsync(db, ct);
+            outage.Answered();
             var file = FileFor(newest);
             if (await ReadAndWriteAsync(db, file, ct) is not { } written) return new RateCycle(true, 0, newest);
             var after = await RateBook.NewestDayAsync(db, ct);
@@ -59,7 +60,7 @@ public sealed class RatesFetchService(
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
-            logger.LogWarning(ex, "rates: the fixings could not be stored, tried again later");
+            if (!outage.Note(ex, "rates")) logger.LogWarning(ex, "rates: the fixings could not be stored, tried again later");
             return new RateCycle(true, 0, newest);
         }
     }

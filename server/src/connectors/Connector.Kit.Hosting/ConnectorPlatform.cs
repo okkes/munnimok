@@ -48,6 +48,7 @@ public static class ConnectorPlatform
         services.AddSingleton(Options.Create(options));
 
         services.TryAddDefaults();
+        services.AddDatabaseOutage("connector-api");
 
         // the OpenAPI document only outside production; the transformer publishes the normalised records, since a fetch
         // declares JsonArray and the reference would otherwise say nothing about the rows

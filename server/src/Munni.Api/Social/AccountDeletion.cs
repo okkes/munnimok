@@ -83,7 +83,7 @@ public sealed class AccountDeletion(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             // what was not saved is dropped; what was saved stays done, and the next run finds only the rest
-            logger.LogError(ex, "account deletion: the data step failed and is tried again later");
+            logger.Log(DatabaseOutage.KindOf(ex) is null ? LogLevel.Error : LogLevel.Warning, ex, "account deletion: the data step failed and is tried again later");
             db.ChangeTracker.Clear();
             return false;
         }

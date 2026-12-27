@@ -21,6 +21,7 @@ public sealed class CanaryScheduler(
     IServiceScopeFactory scopes,
     IOptions<ConnectorOptions> options,
     TimeProvider time,
+    DatabaseOutage outage,
     ILogger<CanaryScheduler> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -33,6 +34,7 @@ public sealed class CanaryScheduler(
             try
             {
                 await SweepAsync(stoppingToken);
+                outage.Answered();
             }
             // a timed-out call is an OperationCanceledException too: only the host's own stop ends the sweeps
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -42,7 +44,7 @@ public sealed class CanaryScheduler(
             catch (Exception ex)
             {
                 // Never takes the host down. The next tick finds the same rows.
-                logger.LogError(ex, "canary sweep failed");
+                if (!outage.Note(ex, "canary-sweep")) logger.LogError(ex, "canary sweep failed");
             }
 
             if (!await timer.WaitForNextTickAsync(stoppingToken)) return;

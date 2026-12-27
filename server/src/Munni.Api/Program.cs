@@ -31,6 +31,8 @@ builder.WebHost.UseSentry((SentryAspNetCoreOptions options) => SentryNoise.Confi
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Db")));
 
+builder.Services.AddDatabaseOutage("munni-api");
+
 builder.Services.AddMemoryCache();
 builder.Services.AddValidatorsFromAssemblyContaining<Program>(ServiceLifetime.Singleton);
 builder.Services.AddSingleton<SpaceEventBroadcaster>();

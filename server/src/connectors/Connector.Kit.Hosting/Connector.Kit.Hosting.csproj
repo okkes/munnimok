@@ -3,6 +3,7 @@
   <PropertyGroup>
     <RootNamespace>Connector.Kit.Hosting</RootNamespace>
     <AssemblyName>Connector.Kit.Hosting</AssemblyName>
+    <DefineConstants>$(DefineConstants);CONNECTOR_HOST</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,6 +37,8 @@
   <ItemGroup>
     <!-- one rule for whose forwarded address is believed, compiled into the munni API too -->
     <Compile Include="..\..\Shared\TrustedProxies.cs" Link="Shared\TrustedProxies.cs" />
+    <!-- one test for a database out of reach, and one way to tell it; the constant names its namespace here -->
+    <Compile Include="..\..\Shared\DatabaseOutage.cs" Link="Shared\DatabaseOutage.cs" />
   </ItemGroup>
 
   <ItemGroup>

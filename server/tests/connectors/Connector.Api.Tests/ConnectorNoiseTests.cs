@@ -53,6 +53,15 @@ public class ConnectorNoiseTests
     }
 
     [Fact]
+    public void Efs_line_for_a_query_an_outage_cut_short_is_dropped_and_the_outages_own_report_leaves()
+    {
+        SentryEvent By(string logger, Exception ex) => new(ex) { Logger = logger };
+        Assert.Null(ConnectorNoise.Quiet(By("Microsoft.EntityFrameworkCore.Query", TestOutage.Refused)));
+        Assert.NotNull(ConnectorNoise.Quiet(By("Connector.Kit.Hosting.Data.DatabaseOutage", TestOutage.Refused)));
+        Assert.NotNull(ConnectorNoise.Quiet(By("Microsoft.EntityFrameworkCore.Query", new InvalidOperationException("a wrong query"))));
+    }
+
+    [Fact]
     public void Everything_else_leaves_as_itself_with_the_role_it_came_from()
     {
         var refused = ConnectorNoise.Quiet(Thrown(("Npgsql.PostgresException", "42703: column \"Nope\" does not exist")))!;

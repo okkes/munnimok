@@ -5,7 +5,7 @@ namespace Munni.Api.Connectors;
 
 // follows the runs over older receipts to their end, with no device around: which connection has one is on its row, so a
 // restart goes on where the last cycle was
-public sealed class ConnectorHistoryService(IServiceScopeFactory scopes, ILogger<ConnectorHistoryService> logger) : BackgroundService
+public sealed class ConnectorHistoryService(IServiceScopeFactory scopes, DatabaseOutage outage, ILogger<ConnectorHistoryService> logger) : BackgroundService
 {
     /// <summary>Between two looks at a run that goes on.</summary>
     internal TimeSpan Pace { get; set; } = TimeSpan.FromSeconds(10);
@@ -28,17 +28,19 @@ public sealed class ConnectorHistoryService(IServiceScopeFactory scopes, ILogger
     {
         while (!stoppingToken.IsCancellationRequested)
         {
-            var open = 0;
+            var again = false;
             try
             {
-                open = await RunOnceAsync(stoppingToken);
+                again = await RunOnceAsync(stoppingToken) > 0;
             }
             // only the host's own stop may leave the loop: an exception out of it stops the whole api
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                logger.LogWarning(ex, "the runs over older receipts could not be looked at; they are at the next cycle");
+                // which runs go on was not learnt: the long rest is for when there are none
+                again = outage.Note(ex, "receipt-history");
+                if (!again) logger.LogWarning(ex, "the runs over older receipts could not be looked at; they are at the next cycle");
             }
-            await _wake.WaitAsync(open > 0 ? Pace : Rest, stoppingToken);
+            await _wake.WaitAsync(again ? Pace : Rest, stoppingToken);
         }
     }
 
@@ -57,6 +59,7 @@ public sealed class ConnectorHistoryService(IServiceScopeFactory scopes, ILogger
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             followed = await db.ConnectorSessions.Where(s => s.HistoryJobId != null).Select(s => s.Id).ToListAsync(ct);
         }
+        outage.Answered();
 
         var open = 0;
         foreach (var sessionId in followed)
@@ -76,6 +79,7 @@ public sealed class ConnectorHistoryService(IServiceScopeFactory scopes, ILogger
         }
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
+            if (outage.Note(ex, "receipt-history")) return true;
             // a control plane that is away for a deploy would say this at every look
             var level = ConnectorScheduleService.IsTransport(ex) ? LogLevel.Debug : LogLevel.Warning;
             if (logger.IsEnabled(level)) logger.Log(level, ex, "a run over older receipts could not be followed; it is looked at again");

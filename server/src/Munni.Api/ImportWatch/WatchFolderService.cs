@@ -10,7 +10,7 @@ namespace Munni.Api.ImportWatch;
 
 // CAMT.053 files dropped in the folder ingest as raw feed rows for the configured owner.
 // ids match the device import, so both dedupe
-public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfiguration config, ILogger<WatchFolderService> logger) : BackgroundService
+public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfiguration config, DatabaseOutage outage, ILogger<WatchFolderService> logger) : BackgroundService
 {
     /// <summary>poll cadence; tests shrink it</summary>
     internal TimeSpan PollInterval { get; set; } = TimeSpan.FromSeconds(30);
@@ -32,7 +32,7 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "watch-folder cycle failed");
+                if (!outage.Note(ex, "watch-folder")) logger.LogError(ex, "watch-folder cycle failed");
             }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
@@ -59,7 +59,8 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
                     foreach (var feedId in feedIds) events.Publish(feedId);
                 }
             }
-            catch (Exception ex)
+            // a database out of reach says nothing about the file: it stays in the folder for the next cycle
+            catch (Exception ex) when (DatabaseOutage.KindOf(ex) is null)
             {
                 logger.LogWarning(ex, "watch-folder: {File} failed — moved to failed/", Path.GetFileName(file));
                 Move(file, Path.Combine(path, "failed"));

@@ -35,7 +35,7 @@ public class RatesApiFactory : MunniApiFactory
         if (!Fills) return;
         var fetch = new RatesFetchService(
             Services.GetRequiredService<IServiceScopeFactory>(), Services.GetRequiredService<IHttpClientFactory>(),
-            TimeProvider.System, new LineLogger<RatesFetchService>());
+            TimeProvider.System, TestOutage.Quiet(), new LineLogger<RatesFetchService>());
         await fetch.RunOnceAsync(CancellationToken.None);
         Ecb.Unreachable = true;
     }

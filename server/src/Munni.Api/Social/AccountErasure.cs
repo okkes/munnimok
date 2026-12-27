@@ -32,7 +32,7 @@ public sealed class AccountErasure
     public bool Done => DataDone && ControlPlaneDone && IdentityDone;
 }
 
-public sealed class AccountErasureService(IServiceScopeFactory scopes, TimeProvider time, ILogger<AccountErasureService> logger) : BackgroundService
+public sealed class AccountErasureService(IServiceScopeFactory scopes, TimeProvider time, DatabaseOutage outage, ILogger<AccountErasureService> logger) : BackgroundService
 {
     internal static readonly TimeSpan Poll = TimeSpan.FromMinutes(1);
 
@@ -43,11 +43,12 @@ public sealed class AccountErasureService(IServiceScopeFactory scopes, TimeProvi
             try
             {
                 await RunOnceAsync(stoppingToken);
+                outage.Answered();
             }
             // only the host's own stop may leave the loop: anything else is tried again next cycle
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
-                logger.LogError(ex, "account erasure: cycle failed");
+                if (!outage.Note(ex, "account-erasure")) logger.LogError(ex, "account erasure: cycle failed");
             }
             await Task.Delay(Poll, time, stoppingToken);
         }

@@ -389,7 +389,7 @@ public class WatchFolderServiceTests
 
             var config = new ConfigurationBuilder().Build();
             var service = new WatchFolderService(
-                provider.GetRequiredService<IServiceScopeFactory>(), config, NullLogger<WatchFolderService>.Instance);
+                provider.GetRequiredService<IServiceScopeFactory>(), config, TestOutage.Quiet(), NullLogger<WatchFolderService>.Instance);
             await service.ProcessOnceAsync(dir, "watch-owner", CancellationToken.None);
 
             Assert.True(File.Exists(Path.Combine(dir, "processed", "statement.xml")));
@@ -398,6 +398,29 @@ public class WatchFolderServiceTests
 
             using var db = Db(dbName);
             Assert.True(await db.EntityRows.AnyAsync(r => r.Entity == "transaction"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_file_waits_in_the_folder_while_the_database_is_out_of_reach()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"munni-watch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir, "statement.xml"), Fixture);
+            await using var provider = new ServiceCollection().AddAwayDatabase().BuildServiceProvider();
+            var service = new WatchFolderService(
+                provider.GetRequiredService<IServiceScopeFactory>(), new ConfigurationBuilder().Build(), TestOutage.Quiet(), NullLogger<WatchFolderService>.Instance);
+
+            var ex = await Assert.ThrowsAnyAsync<Exception>(() => service.ProcessOnceAsync(dir, "watch-owner", CancellationToken.None));
+
+            Assert.Equal(DatabaseOutage.Connect, DatabaseOutage.KindOf(ex));
+            Assert.True(File.Exists(Path.Combine(dir, "statement.xml")));
         }
         finally
         {

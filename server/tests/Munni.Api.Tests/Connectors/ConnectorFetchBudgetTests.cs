@@ -210,7 +210,7 @@ public class ConnectorFetchBudgetTests(BankBudgetApiFactory factory) : IClassFix
     }
 
     private ConnectorScheduleService Scheduler(TimeProvider clock, ILogger<ConnectorScheduleService>? log = null) =>
-        new(factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, log ?? NullLogger<ConnectorScheduleService>.Instance);
+        new(factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, TestOutage.Quiet(), log ?? NullLogger<ConnectorScheduleService>.Instance);
 
     private void Alone() => factory.Write(db =>
     {

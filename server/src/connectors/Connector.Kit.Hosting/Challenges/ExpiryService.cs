@@ -25,6 +25,7 @@ public sealed class ExpiryService(
     LiveChannel live,
     IOptions<ConnectorOptions> options,
     TimeProvider time,
+    DatabaseOutage outage,
     ILogger<ExpiryService> logger) : BackgroundService
 {
     private readonly ConnectorOptions _options = options.Value;
@@ -39,6 +40,7 @@ public sealed class ExpiryService(
             try
             {
                 await SweepAsync(stoppingToken);
+                outage.Answered();
             }
             // A call that timed out is an OperationCanceledException too: only
             // the host's own stop ends the sweeps.
@@ -49,7 +51,7 @@ public sealed class ExpiryService(
             catch (Exception ex)
             {
                 // a failed sweep must not stop the service: the next one finds the same rows
-                logger.LogError(ex, "expiry sweep failed");
+                if (!outage.Note(ex, "expiry-sweep")) logger.LogError(ex, "expiry sweep failed");
             }
 
             if (!await timer.WaitForNextTickAsync(stoppingToken)) return;
