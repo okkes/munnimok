@@ -41,6 +41,7 @@ case "$*" in
     [ -f "$D/live.$db.counts.next" ] && mv "$D/live.$db.counts.next" "$D/live.$db.counts"
     [ "$db" = "$FAKE_DUMP_FAILS" ] && exit 1 ;;
   *" pg_restore "*) cat > /dev/null; [ -n "$FAKE_RESTORE_FAILS" ] && exit 1 ;;
+  "exec -i munni-"*"-drill-"*" psql -U munni -d postgres -q") cat > "$D/drill.roles" ;;
   *" ps -q "*|*" ps -a -q "*) echo c-1 ;;
   inspect*) echo postgres:18.6-alpine ;;
   *"tar -czf - -C /data"*) cat "$D/vault.tar.gz" ;;
@@ -114,6 +115,7 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
   };
 }
 const said = (status, pattern) => status.lines.some((l) => pattern.test(l));
+const DRILL_WAITS_FOR_NO_DISK = /^run -d --name munni-(backup|restore)-drill-.* postgres:18\.6-alpine -c fsync=off -c synchronous_commit=off -c full_page_writes=off$/;
 
 test('backup.sh: every database is dumped, restored into a throwaway server without a network and counted against the live counts; the night holds encrypted files only, a manifest and nothing readable; the status carries the verdict and a file the key opens', () => {
   const n = nas({ vault: true });
@@ -137,6 +139,7 @@ test('backup.sh: every database is dumped, restored into a throwaway server with
   assert.equal(canaryOpens(s.canary, OTHER.key), false, 'another key does not');
   const calls = n.calls();
   assert.ok(calls.some((c) => /^run -d --name munni-backup-drill-.* --network none /.test(c)), 'the throwaway server has no network');
+  assert.ok(calls.some((c) => DRILL_WAITS_FOR_NO_DISK.test(c)), 'and waits for no disk, so very many tables fit the limit');
   assert.ok(calls.some((c) => /^rm -f -v munni-backup-drill-/.test(c)), 'and is removed with its volume');
   assert.ok(!calls.some((c) => / (stop|restart|down|up) /.test(` ${c} `)), 'the live services are only read');
   assert.ok(!existsSync(join(n.dir, '.backup-work')), 'nothing readable stays behind');
@@ -221,6 +224,7 @@ test('restore.sh check: the night is opened with the key, restored into a throwa
   assert.equal(n.backup(), 0);
   const night = n.status().result.night;
   n.clear();
+  rmSync(join(n.fake, 'drill.roles'));
   assert.equal(n.restore({ id: 'chk001' }), 0);
   const r = n.restored();
   assert.deepEqual({ verdict: r.result.verdict, id: r.result.id, mode: r.result.mode }, { verdict: 'ok', id: 'chk001', mode: 'check' });
@@ -229,6 +233,10 @@ test('restore.sh check: the night is opened with the key, restored into a throwa
   assert.ok(said(r, new RegExp(`RESTORE DONE \\(check\\): night ${night}`)));
   const calls = n.calls();
   assert.ok(calls.some((c) => /^run -d --name munni-restore-drill-.* --network none /.test(c)));
+  assert.ok(calls.some((c) => DRILL_WAITS_FOR_NO_DISK.test(c)));
+  assert.equal(readFileSync(join(n.fake, 'drill.roles'), 'utf8'), 'CREATE ROLE munni;\n', 'the throwaway server gets the roles kept with the night');
+  const rolesAt = calls.findIndex((c) => /^exec -i munni-restore-drill-\S+ psql -U munni -d postgres -q$/.test(c));
+  assert.ok(rolesAt >= 0 && rolesAt < calls.findIndex((c) => / pg_restore /.test(c)), 'before a dump that names them is restored into it');
   assert.ok(!calls.some((c) => /alter database|drop database|create database "?munni__| stop | up -d/.test(c)), 'the live server is not written to');
   assert.ok(!existsSync(join(n.dir, '.restore-work')), 'what was opened does not stay behind');
 
@@ -244,6 +252,9 @@ test('restore.sh check: the night is opened with the key, restored into a throwa
   writeFileSync(join(n.fake, 'drill.munni.counts'), 'public.accounts 3\npublic."Odd Name" 2\npublic.payments 12\n');
   assert.equal(n.restore({ id: 'cnt002', database: 'munni' }), 1);
   assert.ok(said(n.restored(), /munni: RESTORED BUT ITS COUNTS ARE NOT THOSE KEPT WITH THE NIGHT/));
+  writeFileSync(join(n.night(night), 'postgres-prod.roles.sql.cms'), 'changed on the disk');
+  assert.equal(n.restore({ id: 'rol001', database: 'munni' }), 1);
+  assert.ok(said(n.restored(), /postgres-prod: the file with its roles IS NOT THE FILE THAT WAS WRITTEN/));
   n.cleanup();
 });
 

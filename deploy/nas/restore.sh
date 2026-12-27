@@ -158,6 +158,9 @@ wanted() { # wanted SERVICE DATABASE
   [ "$WANTED" = all ] || [ "$WANTED" = "$2" ] || [ "$WANTED" = "$1/$2" ]
 }
 
+# a server that is thrown away waits for no disk: with that wait on every statement, a restore of a thousand tables
+# takes the NAS longer than its limit
+DRILL_SETTINGS="-c fsync=off -c synchronous_commit=off -c full_page_writes=off"
 drill_start() { # drill_start SERVICE
   id="$(compose ps -q "$1" 2>>"$LOG" | head -n 1)"
   image="$(docker inspect -f '{{ .Config.Image }}' "$id" 2>>"$LOG")"
@@ -165,7 +168,7 @@ drill_start() { # drill_start SERVICE
   [ -n "$image" ] || image="$(awk -v want="$1:" '/^  [a-z0-9-]+:[[:space:]]*$/ { name = $1 } name == want && /^    image:/ { print $2; exit }' "$COMPOSE_FILE")"
   [ -n "$image" ] || return 1
   docker rm -f -v "$DRILL" >/dev/null 2>&1 || true
-  bounded "$CALL_LIMIT" docker run -d --name "$DRILL" --network none -e POSTGRES_USER=munni -e POSTGRES_PASSWORD="drill-$ID" "$image" >/dev/null 2>>"$LOG" || return 1
+  bounded "$CALL_LIMIT" docker run -d --name "$DRILL" --network none -e POSTGRES_USER=munni -e POSTGRES_PASSWORD="drill-$ID" -e POSTGRES_INITDB_ARGS=--no-sync "$image" $DRILL_SETTINGS >/dev/null 2>>"$LOG" || return 1
   answers=0
   tries=0
   while [ "$answers" -lt 3 ] && [ "$tries" -lt 90 ]; do
@@ -306,11 +309,20 @@ fi
 if [ "$FAILED" -eq 0 ] && [ "$MODE" = check ]; then
   for svc in $PG_SERVICES; do
     echo "$TODO" | grep -q " $svc/" || continue
+    rc=0
+    open "$svc.roles.sql" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      say "$svc: the file with its roles $(why "$rc")"
+      FAILED=1
+      continue
+    fi
     if ! drill_start "$svc"; then
       say "$svc: the throwaway postgres did not start"
       FAILED=1
       continue
     fi
+    # what a dump grants or allows names roles of the server it came from: the throwaway one gets them first
+    bounded_from "$WORK/$svc.roles.sql" "$CALL_LIMIT" docker exec -i "$DRILL" psql -U munni -d postgres -q >>"$LOG" 2>&1 || true
     for entry in $TODO; do
       [ "${entry%%/*}" = "$svc" ] || continue
       check_database "$svc" "${entry#*/}" || FAILED=1
