@@ -7,6 +7,7 @@ import { EventPickList } from '@/features/events/EventPickList';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
+import { isOwnMint } from '@/domain/feedIds';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { withManualBalance, writeTxTransform, type SpaceAccount } from '@/db/joined';
 import { useCounterAccounts } from '@/application/accounts';
@@ -27,8 +28,9 @@ import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
-import { legInOtherCurrency, mintOn, planMirrorChange } from '@/application/mirrorMint';
-import type { MirrorSource } from '@/application/mirrorMint';
+import { legInOtherCurrency, mintOn } from '@/application/mirrorMint';
+import { settleCounterEntry } from '@/application/counterEntry';
+import { txAsStored } from '@/application/txRecord';
 import type { RateBook } from '@/domain/fx';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
@@ -65,7 +67,8 @@ import type { TxFormTouched, TxFormValues } from './txFormSave';
 interface TxFormSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  tx?: TransactionRow;
+  /** the stored payment as this space reads it: its record may be another space's */
+  tx?: SpaceTx;
   /** the debt detail's "add payment" door: the form opens as a transfer onto this counterparty */
   prefill?: { linkedAccountId: string; merchant?: string };
 }
@@ -75,30 +78,17 @@ interface TxFormSheetProps {
 async function followCounterLeg(
   set: Repo,
   saved: SpaceTx,
-  before: TransactionRow | undefined,
+  before: SpaceTx | undefined,
   leg: { rates: RateBook; typed: { on: string; cents: number } | undefined },
 ): Promise<void> {
-  const prev = before?.linkedAccountId ?? undefined;
-  const next = saved.linkedAccountId ?? undefined;
-  if (!prev && !next) return;
-  const source: MirrorSource = {
-    id: saved.id,
-    spaceId: saved.spaceId,
-    accountId: saved.accountId,
-    amountCents: saved.amountCents,
-    date: saved.date,
-    currency: saved.currency,
-    merchant: saved.merchant,
-    ...(before?.loanCounted === 1 ? { loanCounted: 1 as const } : {}),
-    rates: leg.rates,
-    ...(leg.typed && leg.typed.on === next ? { counterCents: leg.typed.cents } : {}),
-  };
-  const plan = await planMirrorChange(set.store, source, prev, next, before?.transferPeerId, undefined);
-  if (Object.hasOwn(plan.sourceFields, 'transferPeerId')) {
-    await set.upsert('transaction', saved.spaceId, saved.id, { transferPeerId: (plan.sourceFields.transferPeerId ?? null) as never });
-  }
-  await plan.execute(set);
+  const from = before?.linkedAccountId ?? undefined;
+  if (!from && !saved.linkedAccountId) return;
+  const typed = leg.typed && leg.typed.on === saved.linkedAccountId ? leg.typed.cents : undefined;
+  await settleCounterEntry(set, saved, { from, make: typed === undefined ? 'linked' : 'asked', rates: leg.rates, cents: typed });
 }
+
+/** a payment that names a counterparty and no entry of it: the entry may never have been made */
+const lacksEntry = (saved: SpaceTx): boolean => !!saved.linkedAccountId && !saved.transferPeerId;
 
 function CounterAdjustRows({
   counterName,
@@ -510,7 +500,7 @@ function RecurringLinkRow({
 
 interface TxFormHost {
   open: boolean;
-  tx?: TransactionRow;
+  tx?: SpaceTx;
   prefill?: NonNullable<TxFormSheetProps['prefill']>;
   extended?: boolean;
   onClose: () => void;
@@ -722,11 +712,27 @@ function typedLegNow(text: string | null, currency: string, lang: Lang): { inval
   };
 }
 
-/** a hand-kept account on the other side kept in another currency: its leg is sized in that currency, by the estimate
- *  at the payment's date or by what the person types here; with neither there is no leg until the amount is known */
+/** the account whose side of the payment is typed in its own currency: never one the space only names, a pot, or a
+ *  bank account on a day it cannot take an entry for */
+function legAccountFor(account: SpaceAccount | undefined, currency: string, date: string): SpaceAccount | undefined {
+  if (!account || account.outside || account.type === 'funding' || !legInOtherCurrency(account, currency)) return undefined;
+  return account.source === 'manual' || date <= localToday() ? account : undefined;
+}
+
+/** the payment's entry on that account, and whether another row (one somebody picked, the bank's own) is its other side:
+ *  that one states its own amount */
+async function legStanding(store: StorageBackend, tx: SpaceTx, accountId: string): Promise<{ leg: TransactionRow | undefined; otherRow: boolean }> {
+  const peerId = tx.transferPeerId ?? undefined;
+  const otherRow = !!peerId && !isOwnMint(peerId, tx.id, accountId) && !isOwnMint(peerId, tx.id, tx.linkedAccountId) && (await store.get('transaction', peerId))?.deleted !== 1;
+  return { leg: (await mintOn(store, tx.id, { id: accountId })) ?? undefined, otherRow };
+}
+
+/** an account on the other side kept in another currency: a hand-kept one's leg is sized in that currency, by the
+ *  estimate at the payment's date or by what the person types here; with neither there is no leg until the amount is
+ *  known. One a bank or a statement fills gets an entry only by what is typed: its own row is on its way */
 function useLegCounter(args: {
   form: FormFill;
-  tx: TransactionRow | undefined;
+  tx: SpaceTx | undefined;
   account: SpaceAccount | undefined;
   adjustment: boolean;
   cents: number | null;
@@ -737,15 +743,17 @@ function useLegCounter(args: {
   const { store } = useData();
   const rates = useRateBook();
   const [typed, setTyped, touched] = useFormField<{ on: string; text: string } | null>(args.form, null);
-  const { account } = args;
-  const legAccount = !args.adjustment && account?.source === 'manual' && account.type !== 'funding' && legInOtherCurrency(account, args.currency) ? account : undefined;
-  const txId = args.tx?.id;
+  const { tx } = args;
+  const legAccount = args.adjustment ? undefined : legAccountFor(args.account, args.currency, args.date);
   const legOn = legAccount?.id;
-  const leg = useQuery(store, async () => (txId && legOn ? ((await mintOn(store, txId, { id: legOn })) ?? undefined) : undefined), [txId, legOn]);
-  if (!legAccount) return { rates, typed: undefined, touched, invalid: false, field: null };
+  const standing = useQuery(store, async () => (tx && legOn ? legStanding(store, tx, legOn) : undefined), [tx?.id, tx?.transferPeerId, tx?.linkedAccountId, legOn]);
+  const leg = standing?.leg;
+  if (!legAccount || standing?.otherRow) return { rates, typed: undefined, touched, invalid: false, field: null };
   const text = typed?.on === legAccount.id ? typed.text : null;
   const typedBefore = typedBeforeOn(leg, legAccount);
-  const suggestion = args.cents ? suggestCounter({ cents: args.cents, currency: args.currency }, legAccount.currency, args.date, rates) : null;
+  // an entry is made on a bank account only when its amount is typed: an estimate in the field would promise one
+  const byHand = legAccount.source !== 'manual' && !leg;
+  const suggestion = args.cents && !byHand ? suggestCounter({ cents: args.cents, currency: args.currency }, legAccount.currency, args.date, rates) : null;
   const { invalid, cents: typedCents } = typedLegNow(text, legAccount.currency, lang);
   // a figure typed for the other side stays when the payment's amount changes: it is shown to be checked
   const recheck = text === null && typedBefore !== undefined && !!args.tx && args.cents !== null && args.cents !== Math.abs(args.tx.amountCents);
@@ -759,9 +767,14 @@ function useLegCounter(args: {
         value={text ?? legShownText(typedBefore, suggestion, legAccount.currency, lang)}
         onValue={(next) => setTyped({ on: legAccount.id, text: next })}
         estimate={estimate}
-        noRate={!suggestion && typedCents === undefined && typedBefore === undefined}
+        noRate={!byHand && !suggestion && typedCents === undefined && typedBefore === undefined}
         invalid={invalid}
       />
+      {byHand && (
+        <p className="text-[11px] leading-snug text-ink-3" data-testid="txform-counter-bank">
+          {t('txform.bankNote')}
+        </p>
+      )}
       {recheck && (
         <p className="text-[11px] leading-snug text-warning" data-testid="txform-counter-recheck">
           {t('txform.counterRecheck', { name: legAccount.name })}
@@ -882,7 +895,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
 
   /** the fields for the stored payment, or null where what the person changed no longer makes a sound one beside what
    *  another device wrote: the form then shows that row and says what is wrong with it */
-  const editOf = async (store: StorageBackend, row: TransactionRow | undefined): Promise<Partial<TransactionRow> | null> => {
+  const editOf = async (store: StorageBackend, row: SpaceTx | undefined): Promise<Partial<TransactionRow> | null> => {
     if (row?.deleted !== 0) return null;
     const now = valuesOnRow(values, touched, row, lang);
     // the balance a correction lands on is the account's at this very moment
@@ -896,7 +909,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
 
   const writeEntry = async (set: Repo, rowId: string, bank: { link?: BankRowRef; apart?: string } | undefined): Promise<boolean> => {
     if (!effectiveAccount) return false;
-    const row = tx ? await set.store.get('transaction', rowId) : undefined;
+    const row = tx ? await txAsStored(set.store, spaceId, rowId) : undefined;
     const edit = tx ? await editOf(set.store, row) : newTxFields(values, { ...reading, accountId: effectiveAccount });
     if (!edit) return false;
     // saving the editor confirms the payment: one that waits for its review is marked seen whatever was changed
@@ -911,7 +924,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const resized = resizeSplits(row?.splits, Math.abs(saved.amountCents));
     if (resized) await writeTxTransform(set, { id: rowId, spaceId, feedSpaceId: undefined, needsReview: 0 }, { splits: resized });
     // the leg first: a link to the bank's row then retires the entry's leg and mints the bank row's, never both
-    if (legCounter.typed || movesTheLeg(fields)) await followCounterLeg(set, saved, row, legCounter);
+    if (legCounter.typed || movesTheLeg(fields) || lacksEntry(saved)) await followCounterLeg(set, saved, row, legCounter);
     // before the bank link, so the links move onto the bank's row with the rest of the entry's story
     await reimb.write(set, saved);
     await linkSavedEntry(set.store, set, spaceId, rowId, bank?.link);

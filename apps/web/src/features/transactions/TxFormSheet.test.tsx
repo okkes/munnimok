@@ -1109,7 +1109,8 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('txform-link-yes', {}, { timeout: 5000 }));
 
     const entry = await waitFor(async () => {
-      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Coffee to the pot');
+      // the leg it had for a moment carries its name too
+      const row = (await db.transactions.toArray()).find((r) => r.merchant === 'Coffee to the pot' && r.accountId !== 'demo_save');
       expect(row).toMatchObject({ bankTxId: 'dm102', deleted: 0 });
       return row!;
     }, { timeout: 5000 });
@@ -1730,6 +1731,42 @@ describe('a hand-entered payment edited here while another device writes it', ()
     type('txform-counter-cents', '112,50');
     expect(await savedFields()).toEqual([]);
     expect(await stored(leg)).toMatchObject({ amountCents: 11_250, currency: 'USD' });
+  }, 30_000);
+
+  it('a figure typed for a counterparty whose entry was never made makes it; typed again it changes that one', async () => {
+    await openEditor({ catId: 'savingDeposit', linkedAccountId: 'usd-pot' }, (repo) =>
+      repo.upsert('account', 'demo_space', 'usd-pot', { name: 'Dollar pot', type: 'savings', source: 'manual', currency: 'USD', balanceCents: 0, openingCents: 0 }),
+    );
+    const leg = mintId(ID, 'usd-pot');
+    await screen.findByTestId('txform-counter-cents');
+    type('txform-counter-cents', '112,50');
+    expect(await savedFields()).toEqual(['transferPeerId']);
+    expect(await stored(leg)).toMatchObject({ accountId: 'usd-pot', amountCents: 11_250, currency: 'USD', transferPeerId: ID });
+    await closed();
+
+    fireEvent.click(screen.getByTestId('tx-detail-edit'));
+    await waitFor(() => expect(shown('txform-counter-cents')).toBe('112.50'));
+    type('txform-counter-cents', '113,00');
+    expect(await savedFields()).toEqual([]);
+    expect((await db.transactions.toArray()).filter((row) => row.accountId === 'usd-pot').map((row) => [row.id, row.amountCents, row.deleted])).toEqual([[leg, 11_300, 0]]);
+  }, 30_000);
+
+  it('a figure typed for a bank account on the other side makes your entry there; untouched, nothing is made', async () => {
+    await openEditor({ catId: 'transferOut', linkedAccountId: 'usd-bank' }, (repo) =>
+      repo.upsert('account', 'demo_space', 'usd-bank', { name: 'Dollar account', type: 'checking', source: 'connector', currency: 'USD', balanceCents: 0, balanceAsOf: localToday() }),
+    );
+    expect(await screen.findByTestId('txform-counter-bank')).toBeTruthy();
+    expect(shown('txform-counter-cents')).toBe('');
+    type('txform-merchant', 'To the dollar account');
+    expect(await savedFields()).toEqual(['merchant']);
+    expect(await stored(mintId(ID, 'usd-bank'))).toBeUndefined();
+    await closed();
+
+    fireEvent.click(screen.getByTestId('tx-detail-edit'));
+    await screen.findByTestId('txform-counter-bank');
+    type('txform-counter-cents', '112,50');
+    expect(await savedFields()).toEqual(['transferPeerId']);
+    expect(await stored(mintId(ID, 'usd-bank'))).toMatchObject({ amountCents: 11_250, currency: 'USD', enteredAt: expect.any(String), inBalance: 1, transferPeerId: ID });
   }, 30_000);
 
   it('a save without a change writes nothing of the payment and no history line', async () => {

@@ -73,11 +73,13 @@ import { clearCounterPayments, clearCounterRow, showsFundedPurchases } from '@/d
 import { CatSaid } from '@/features/categories/CatSaid';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
-import { legInOtherCurrency, setTypedLeg } from '@/application/mirrorMint';
+import { settleCounterEntry } from '@/application/counterEntry';
+import { legInOtherCurrency } from '@/application/mirrorMint';
+import { txAsStored } from '@/application/txRecord';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
 import type { RateBook } from '@/domain/fx';
-import { isOwnMint, txMetaId } from '@/domain/feedIds';
+import { isOwnMint } from '@/domain/feedIds';
 import { CounterAmountField } from '@/ui/CounterAmountField';
 import { cleanBankText, orDefaultLabel, txTitle } from '@/lib/text';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -720,12 +722,9 @@ function loanOverNote(
 /** the amount the person typed on the card for a hand-kept account kept in another currency: the leg the confirm made
  *  by a rate takes it, or is made with it when no rate was known */
 async function typeLegOnConfirm(set: Repo, tx: SpaceTx, linkedId: string, rates: RateBook, typed: number): Promise<void> {
-  const stored = await set.store.get('transaction', tx.id);
-  if (stored?.deleted !== 0) return;
-  const meta = tx.feedSpaceId ? await set.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
-  const peer = (tx.feedSpaceId ? meta?.transferPeerId : stored.transferPeerId) ?? undefined;
-  const mid = await setTypedLeg(set.store, set, { ...stored, spaceId: tx.spaceId, rates, counterCents: typed }, linkedId, peer);
-  if (mid && mid !== peer) await writeTxTransform(set, tx, { transferPeerId: mid });
+  const stored = await txAsStored(set.store, tx.spaceId, tx.id);
+  if (stored?.deleted !== 0 || stored.linkedAccountId !== linkedId) return;
+  await settleCounterEntry(set, stored, { from: linkedId, make: 'asked', rates, cents: typed });
 }
 
 // a row picked for the other side, or the bank's own there, states its own amount: nothing is typed for it

@@ -11,6 +11,10 @@ import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
 import type { AccountRow, AccountType } from '@/db/types';
 import { reconcileSpaceLinks } from './accountAttach';
+import { settleCounterEntry } from './counterEntry';
+import { linkEntries } from './entryLink';
+import { NO_RATES } from './mirrorMint';
+import { txAsStored } from './txRecord';
 import { repairDanglingCounterparties } from './accountRelease';
 import {
   GIVE_UP_DAYS,
@@ -191,6 +195,37 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     await repairDanglingCounterparties(store, repo);
     expect(await store.get('transaction', 'R1')).toMatchObject({ linkedAccountId: 'BA', needsReview: 0 });
     expect(await store.get('txMeta', txMetaId(SPACE, 'MI3'))).toMatchObject({ linkedAccountId: 'SAV', needsReview: 0 });
+  });
+
+  it('an entry made by hand on the old account stays its payment’s other side, and meets the bank’s row on the staying one', async () => {
+    const { store, repo } = await sameFeed();
+    const payment = (await txAsStored(store, SPACE, 'R1'))!;
+    await settleCounterEntry(repo, payment, { from: 'IA', make: 'asked', rates: NO_RATES });
+    const entry = mintId('R1', 'IA');
+    await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: true });
+    expect(await store.get('transaction', 'R1')).toMatchObject({ linkedAccountId: 'BA', transferPeerId: entry });
+    expect(await store.get('transaction', entry)).toMatchObject({ deleted: 0, accountId: 'BA', amountCents: 2000, transferPeerId: 'R1' });
+
+    await repo.upsert('transaction', FEED, 'ML8', { accountId: 'BA', currency: 'EUR', needsReview: 1, date: '2026-06-11', amountCents: 2000, merchant: 'Storting', importRef: 'REF-M8' });
+    expect(await linkEntries(store, repo)).toBe(1);
+    expect((await store.get('transaction', 'R1'))?.transferPeerId).toBe('ML8');
+    expect(await store.get('txMeta', txMetaId(SPACE, 'ML8'))).toMatchObject({ linkedAccountId: 'WAL', transferPeerId: 'R1' });
+  });
+
+  it('munni’s entry on a hand-kept account merged into the bank’s: the matched one pairs its payment with the bank’s row, the other keeps its payment', async () => {
+    const { store, repo } = await sameFeed();
+    const pot = { accountId: 'WAL', currency: 'EUR', needsReview: 0 as const, catId: 'savingDeposit' };
+    for (const [id, date, amountCents] of [['P1', '2026-06-15', -7000], ['P2', '2026-06-16', -8000]] as const) {
+      await repo.upsert('transaction', SPACE, id, { ...pot, date, amountCents, merchant: 'Sparen' });
+      await writeTxTransform(repo, { id, spaceId: SPACE, needsReview: 0 }, { linkedAccountId: 'SAV' });
+    }
+    await repo.upsert('transaction', FEED, 'ML8', { accountId: 'BA', currency: 'EUR', needsReview: 1, date: '2026-06-15', amountCents: 7000, merchant: 'Sparen', importRef: 'REF-M8' });
+    await applyAccountMerge(store, repo, { oldAccountId: 'SAV', stayAccountId: 'BA', from: '2026-06-15' }, { syncing: false });
+
+    expect(await store.get('transaction', 'P1')).toMatchObject({ linkedAccountId: 'BA', transferPeerId: 'ML8' });
+    expect(await store.get('txMeta', txMetaId(SPACE, 'ML8'))).toMatchObject({ linkedAccountId: 'WAL', transferPeerId: 'P1' });
+    expect(await store.get('transaction', 'P2')).toMatchObject({ linkedAccountId: 'BA', transferPeerId: mintId('P2', 'SAV') });
+    expect(await store.get('transaction', mintId('P2', 'SAV'))).toMatchObject({ deleted: 0, amountCents: 8000, transferPeerId: 'P2' });
   });
 
   it('one pair taken apart gives everything back — the row, its work, its receipt and the refund naming it; the others stay', async () => {

@@ -3,18 +3,20 @@ import { isOwnMint, legacyMintId, mintId } from '@/domain/feedIds';
 import { accountStamp, movementCatFor } from '@/domain/txType';
 import { suggestCounter } from '@/domain/counterAmount';
 import { convertMinor, namedCurrency } from '@/domain/currency';
+import { canCountInBalance } from '@/domain/entryMatch';
 import type { RateBook } from '@/domain/fx';
 import { localIsoDay } from '@/domain/periods';
-import { asSpaceAccount } from '@/db/joined';
+import { FOLD_DEPTH, asSpaceAccount } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { AccountRow, ReimbursementFx, TransactionRow } from '@/db/types';
 import { storedRateBook } from './storedRates';
 
 // mint-on-link: linking a MANUAL account as counterparty mints the mirror row on it; the account's balance reads the
-// leg like any of its rows, so nothing else is written. Bank-fed counterparts mint nothing: their real row arrives and
-// the pair matcher links it. The entry's id is derived from the payment and the account (mintId), so devices converge on
-// one entry via LWW and two spaces that name different accounts never share one.
+// leg like any of its rows, so nothing else is written. A bank-fed counterpart gets one only when the person asks for it:
+// its real row arrives and the pair matcher links it, or it merges with the entry made by hand (entryLink.ts). The
+// entry's id is derived from the payment and the account (mintId), so devices converge on one entry via LWW and two
+// spaces that name different accounts never share one.
 
 export interface MirrorSource {
   id: string;
@@ -42,6 +44,10 @@ export const legRates = (store: Pick<StorageBackend, 'metaGet' | 'metaPut'>): Pr
 /** an account that names no currency takes every row as its own, as its balance does */
 export const legInOtherCurrency = (account: { currency?: string | null }, paymentCurrency: string): boolean =>
   !!namedCurrency(account.currency) && !!namedCurrency(paymentCurrency) && namedCurrency(account.currency) !== namedCurrency(paymentCurrency);
+
+/** the currency an entry on that account is in */
+export const legCurrency = (source: Pick<MirrorSource, 'currency'>, account: { currency: string }): string =>
+  legInOtherCurrency(account, source.currency) ? account.currency : source.currency;
 
 /** the leg's amount, and the mark when a rate worked it out */
 export interface LegFigure {
@@ -90,18 +96,18 @@ const sameMark = (a: ReimbursementFx | null | undefined, b: ReimbursementFx | nu
   return a.rate === b.rate && a.on === b.on && a.source === b.source;
 };
 
-// the space's own MANUAL account, never a funding pot (#152: funding shows no transactions, a leg would be invisible)
-async function mintableCounter(store: StorageBackend, accountId: string | undefined): Promise<AccountRow | null> {
+// never a funding pot (#152: funding shows no transactions, a leg would be invisible)
+async function counterAccount(store: StorageBackend, accountId: string | undefined): Promise<AccountRow | null> {
   if (!accountId) return null;
   const account = await store.get('account', accountId);
-  if (account?.deleted !== 0 || account.source !== 'manual' || account.type === 'funding') return null;
-  return account;
+  return account?.deleted !== 0 || account.type === 'funding' ? null : account;
 }
 
-// #815: an account outside the payment's space is only named as the other side: nothing is booked on it from there
-async function bookableCounter(store: StorageBackend, spaceId: string, accountId: string): Promise<AccountRow | null> {
-  const named = await mintableCounter(store, accountId);
-  if (!named) return null;
+/** The account a payment's entry may be made on: a hand-kept one, and one a bank or a statement fills when the person
+ *  asked for the entry. #815: an account outside the payment's space is only named, nothing is booked on it from there */
+export async function bookableCounter(store: StorageBackend, spaceId: string, accountId: string, asked: boolean): Promise<AccountRow | null> {
+  const named = await counterAccount(store, accountId);
+  if (!named || (named.source !== 'manual' && !asked)) return null;
   return (await asSpaceAccount(store, spaceId, named))?.outside ? null : named;
 }
 
@@ -116,16 +122,24 @@ async function mintedCatId(store: StorageBackend, account: AccountRow, source: M
   );
 }
 
-// the leg is the payment seen from the other account: what the payment's edit changed, the leg takes over
-async function planResizeStep(
+/** what an entry on a bank or statement account carries besides (#547): when it was typed, and whether it counts on top
+ *  of the bank's balance */
+const bankEntryFields = (account: AccountRow, date: string) => ({
+  enteredAt: new Date().toISOString(),
+  inBalance: canCountInBalance(date, account) ? (1 as const) : (0 as const),
+});
+
+/** the leg is the payment seen from the other account: what the payment's edit changed, the leg takes over */
+export async function planResizeStep(
   store: StorageBackend,
   source: MirrorSource,
   linkedId: string,
   mid: string,
 ): Promise<((repo: Repo) => Promise<void>) | null> {
-  const account = await mintableCounter(store, linkedId);
+  const account = await counterAccount(store, linkedId);
   const mirror = await store.get('transaction', mid);
-  if (!account || mirror?.deleted !== 0 || mirror.accountId !== account.id) return null;
+  // behind a bank's own row the entry is history: that row is the other side now
+  if (!account || mirror?.deleted !== 0 || mirror.accountId !== account.id || mirror.bankTxId) return null;
   const figure = resizedFigure(source, account, mirror);
   const mirrorAmount = figure.amountCents;
   const turned = mirror.amountCents * mirrorAmount < 0;
@@ -139,10 +153,12 @@ async function planResizeStep(
     ...(mirror.merchant === source.merchant ? {} : { merchant: source.merchant }),
     ...(mirror.linkedAccountId === source.accountId ? {} : { linkedAccountId: source.accountId }),
     ...(bornCat ? { catId: await mintedCatId(store, account, source, mirrorAmount) } : {}),
+    // the bank's balance holds a payment of an earlier day already
+    ...(mirror.inBalance === 1 && !canCountInBalance(source.date, account) ? { inBalance: 0 as const } : {}),
   };
   if (Object.keys(fields).length === 0) return null;
   return async (repo) => {
-    await repo.upsert('transaction', account.spaceId, mid, fields);
+    await repo.upsert('transaction', mirror.spaceId, mid, fields);
   };
 }
 
@@ -165,10 +181,13 @@ interface MintStep {
   write: (repo: Repo) => Promise<void>;
 }
 
-// a new link: the other account gets its leg, unless it takes none or the figure for its side is unknown
-async function planMintStep(store: StorageBackend, source: MirrorSource, linkedId: string): Promise<MintStep | null> {
-  const account = await bookableCounter(store, source.spaceId, linkedId);
+/** the other account gets its leg, unless it takes none or the figure for its side is unknown */
+export async function planMintStep(store: StorageBackend, source: MirrorSource, linkedId: string, asked: boolean): Promise<MintStep | null> {
+  const account = await bookableCounter(store, source.spaceId, linkedId, asked);
   if (!account) return null;
+  const onBank = account.source !== 'manual';
+  // as on the form: an entry on a bank account cannot lie in the future
+  if (onBank && source.date > localIsoDay()) return null;
   // an account kept in another currency gets no leg while the figure for its side is unknown
   const figure = legFigure(source, account);
   if (!figure) return null;
@@ -179,13 +198,16 @@ async function planMintStep(store: StorageBackend, source: MirrorSource, linkedI
   const mid = mintId(source.id, account.id);
   const mirrorAmount = figure.amountCents;
   const catId = await mintedCatId(store, account, source, mirrorAmount);
+  // a bank account's feed holds what the bank says: an entry typed on it lives in the space it was typed in (#547)
+  const home = onBank ? source.spaceId : account.spaceId;
   const write = async (repo: Repo) => {
-    await repo.upsert('transaction', account.spaceId, mid, {
+    await repo.upsert('transaction', home, mid, {
+      ...(onBank ? bankEntryFields(account, source.date) : {}),
       accountId: account.id,
       date: source.date,
       ...(source.time ? { time: source.time } : {}),
       amountCents: mirrorAmount,
-      currency: legInOtherCurrency(account, source.currency) ? account.currency : source.currency,
+      currency: legCurrency(source, account),
       ...(figure.fx ? { fx: figure.fx } : {}),
       merchant: source.merchant,
       catId,
@@ -201,9 +223,56 @@ async function planMintStep(store: StorageBackend, source: MirrorSource, linkedI
   return { id: mid, write };
 }
 
+/** the account's merges lead to the other one: what is on it is that one's history now */
+async function foldedInto(store: StorageBackend, account: AccountRow, stayId: string): Promise<boolean> {
+  let next = account.mergedInto ?? undefined;
+  for (let step = 0; next && step < FOLD_DEPTH; step++) {
+    if (next === stayId) return true;
+    next = (await store.get('account', next))?.mergedInto ?? undefined;
+  }
+  return false;
+}
+
+/** munni's own entry for the payment, on the account it named, the one it names now, or one merged into that */
+async function ownPeer(store: StorageBackend, sourceId: string, peerId: string | undefined, linked: readonly (string | undefined)[], nextId: string | undefined): Promise<string | undefined> {
+  if (!peerId) return undefined;
+  if (linked.some((accountId) => isOwnMint(peerId, sourceId, accountId))) return peerId;
+  const merged = nextId ? (await store.allRows('account')).filter((account) => !!account.mergedInto && isOwnMint(peerId, sourceId, account.id)) : [];
+  for (const account of merged) if (await foldedInto(store, account, nextId!)) return peerId;
+  return undefined;
+}
+
 export interface MirrorPlan {
   sourceFields: { transferPeerId?: string | null };
   execute: (repo: Repo) => Promise<void>;
+}
+
+const planOf = (sourceFields: MirrorPlan['sourceFields'], steps: readonly ((repo: Repo) => Promise<void>)[]): MirrorPlan => ({
+  sourceFields,
+  execute: async (repo) => {
+    for (const step of steps) await step(repo);
+  },
+});
+
+/** what becomes of munni's own entry on the account a payment no longer names: it goes, unless that account was merged
+ *  into the one named now. `null`: it was no entry of that account */
+async function planLeaveStep(
+  store: StorageBackend,
+  prevLinkedId: string,
+  nextLinkedId: string | undefined,
+  ours: string,
+): Promise<{ keeps: boolean; step?: (repo: Repo) => Promise<void> } | null> {
+  const prevAccount = await counterAccount(store, prevLinkedId);
+  const mirror = await store.get('transaction', ours);
+  if (!prevAccount) return null;
+  const stands = mirror?.deleted === 0 && !mirror.bankTxId;
+  if (nextLinkedId && (await foldedInto(store, prevAccount, nextLinkedId))) {
+    // one that waits for the bank's own row waits on the staying account from here on
+    const waits = stands && !!mirror.enteredAt;
+    return { keeps: true, ...(waits ? { step: (repo) => repo.upsert('transaction', mirror.spaceId, ours, { accountId: nextLinkedId }) } : {}) };
+  }
+  if (!stands || mirror.accountId !== prevAccount.id) return null;
+  return { keeps: false, step: (repo) => repo.remove('transaction', mirror.spaceId, ours) };
 }
 
 // reads fresh state, never the caller's snapshot (stale-peer lesson); `incomingPeer` = the caller pairs an existing row
@@ -217,19 +286,14 @@ export async function planMirrorChange(
 ): Promise<MirrorPlan> {
   const steps: Array<(repo: Repo) => Promise<void>> = [];
   const sourceFields: MirrorPlan['sourceFields'] = {};
-  // the payment's other side when it is munni's own entry for it, on the account it named or the one it names now
-  const ours = [prevLinkedId, nextLinkedId].some((accountId) => isOwnMint(currentPeerId, source.id, accountId)) ? currentPeerId : undefined;
+  const ours = await ownPeer(store, source.id, currentPeerId, [prevLinkedId, nextLinkedId], nextLinkedId);
 
   // the old link loses OUR mint only: unpairing a picked/bank row is the unpair button's job
   if (prevLinkedId && prevLinkedId !== nextLinkedId && ours) {
-    const prevAccount = await mintableCounter(store, prevLinkedId);
-    const mirror = await store.get('transaction', ours);
-    if (prevAccount && mirror?.deleted === 0 && mirror.accountId === prevAccount.id) {
-      steps.push(async (repo) => {
-        await repo.remove('transaction', prevAccount.spaceId, ours);
-      });
-      sourceFields.transferPeerId = null;
-    }
+    const leave = await planLeaveStep(store, prevLinkedId, nextLinkedId, ours);
+    if (leave?.step) steps.push(leave.step);
+    if (leave?.keeps) return planOf(sourceFields, steps);
+    if (leave) sourceFields.transferPeerId = null;
   }
 
   // same link, new money: only OUR mint moves; a picked/bank peer is a real row
@@ -242,19 +306,14 @@ export async function planMirrorChange(
   // A pointer that was cleared is stored as null, and that side is as free as one that never named a row
   const freeForMint = !currentPeerId || !!ours || sourceFields.transferPeerId === null;
   if (nextLinkedId && nextLinkedId !== prevLinkedId && !incomingPeer && freeForMint) {
-    const mint = await planMintStep(store, source, nextLinkedId);
+    const mint = await planMintStep(store, source, nextLinkedId, false);
     if (mint) {
       steps.push(mint.write);
       sourceFields.transferPeerId = mint.id;
     }
   }
 
-  return {
-    sourceFields,
-    execute: async (repo) => {
-      for (const step of steps) await step(repo);
-    },
-  };
+  return planOf(sourceFields, steps);
 }
 
 // heal for rows linked before the mint engine existed, or whose mirror was deleted
@@ -273,22 +332,6 @@ export async function mintMirrorForExistingLink(
   return peer;
 }
 
-/** the amount the person typed for the other side: munni's own leg takes it, or is made with it when the figure was
- *  missing. The leg's id when it stands, for the payment to name */
-export async function setTypedLeg(
-  store: StorageBackend,
-  repo: Repo,
-  source: MirrorSource & { counterCents: number },
-  linkedAccountId: string | undefined,
-  currentPeerId: string | undefined,
-): Promise<string | null> {
-  if (!linkedAccountId || !currentPeerId || !isOwnMint(currentPeerId, source.id, linkedAccountId)) {
-    return mintMirrorForExistingLink(store, repo, source, linkedAccountId, currentPeerId);
-  }
-  await (await planMirrorChange(store, source, linkedAccountId, linkedAccountId, currentPeerId, undefined)).execute(repo);
-  return currentPeerId;
-}
-
 // call BEFORE removing the source: the merged row must still be readable
 export async function removeMirrorForDeletedSource(
   store: StorageBackend,
@@ -296,7 +339,7 @@ export async function removeMirrorForDeletedSource(
   source: Omit<MirrorSource, 'spaceId' | 'rates' | 'counterCents'>,
   linkedAccountId: string | undefined,
 ): Promise<void> {
-  const account = await mintableCounter(store, linkedAccountId);
+  const account = await counterAccount(store, linkedAccountId);
   const held = account ? await mintOn(store, source.id, account) : null;
   if (!held) return;
   // taking a leg away mints nothing, so no space is asked: a leg an earlier build made outside its space goes as well

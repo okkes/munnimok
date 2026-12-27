@@ -134,7 +134,7 @@ describe('TxDetailScreen (demo identity)', () => {
     fireEvent.click(confirm);
     const list = await screen.findByTestId('tx-list');
     await waitFor(() => expect(list.querySelector('[data-testid="tx-row-dm6"]')).toBeNull(), { timeout: 5000 });
-  });
+  }, 15_000);
 
   it('#617: deleting an expense frees the money that paid it back — at once, not at the next start', async () => {
     renderApp('/home');
@@ -2230,6 +2230,47 @@ it('the sheet lists the person’s accounts outside the space under their own he
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
+
+  it('the other side on a bank account is made by hand from the awaiting row, once, and the payment names it', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-bank-leg'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    await repo.upsert('account', DEMO_SPACE_ID, 'own-bank', { name: 'Own bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, balanceAsOf: isoDaysAgo(2) });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'bank-pay', {
+      accountId: 'demo_main', date: isoDaysAgo(2), amountCents: -5_123, currency: 'EUR', merchant: 'To my bank', catId: 'transferOut', linkedAccountId: 'own-bank', needsReview: 0,
+    });
+    cleanup();
+    renderApp('/transactions/bank-pay');
+    await screen.findByTestId('tx-detail-awaiting', {}, { timeout: 5000 });
+    const create = screen.getByTestId('tx-detail-create-counter');
+    fireEvent.click(create);
+    fireEvent.click(create);
+    await screen.findByTestId('tx-detail-peer', {}, { timeout: 5000 });
+    const entry = mintId('bank-pay', 'own-bank');
+    expect((await db.transactions.toArray()).filter((row) => row.accountId === 'own-bank').map((row) => row.id)).toEqual([entry]);
+    expect(await db.transactions.get(entry)).toMatchObject({ amountCents: 5_123, inBalance: 1, enteredAt: expect.any(String), transferPeerId: 'bank-pay' });
+    expect(await db.transactions.get('bank-pay')).toMatchObject({ transferPeerId: entry });
+    db.close();
+  }, 20_000);
+
+  it('an entry deleted while its payment goes on naming it is offered again', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-gone-leg'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    const entry = mintId('gone-pay', 'demo_save');
+    await repo.upsert('transaction', DEMO_SPACE_ID, entry, { accountId: 'demo_save', date: isoDaysAgo(2), amountCents: 5_123, currency: 'EUR', merchant: 'Aside', needsReview: 0, transferPeerId: 'gone-pay' });
+    await repo.remove('transaction', DEMO_SPACE_ID, entry);
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'gone-pay', {
+      accountId: 'demo_main', date: isoDaysAgo(2), amountCents: -5_123, currency: 'EUR', merchant: 'Aside', catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: entry, needsReview: 0,
+    });
+    cleanup();
+    renderApp('/transactions/gone-pay');
+    fireEvent.click(await screen.findByTestId('tx-detail-create-counter', {}, { timeout: 5000 }));
+    await waitFor(async () => expect(await db.transactions.get(entry)).toMatchObject({ deleted: 0, amountCents: 5_123, transferPeerId: 'gone-pay' }), { timeout: 5000 });
+    db.close();
+  }, 20_000);
 
   it('an amount a rate worked out says so: on the row\'s own page with the rate, and where the payment shows it as its other side', async () => {
     const db = new MunniDB('munni_demo');

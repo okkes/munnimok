@@ -11,7 +11,7 @@ import { markEstimated } from '@/features/currency/NotCountedNote';
 import { RecurringFormSheet, formFromTx } from '@/features/recurring/RecurringFormSheet';
 import { EventFormSheet } from '@/features/events/EventsScreen';
 import { EventPickList } from '@/features/events/EventPickList';
-import { useRecurringOps, useRecurrings } from '@/application/recurring';
+import { localToday, useRecurringOps, useRecurrings } from '@/application/recurring';
 import { canBeRecurringCost, recurringCurrency } from '@/domain/recurring';
 import { useEvents, useEventsHolding } from '@/application/events';
 import { setUnitEvent } from '@/application/eventAttach';
@@ -60,7 +60,9 @@ import { BulkCounterQueue, CounterMatchSheet, CounterpartySheet } from './TxKind
 import { TxFormSheet } from './TxFormSheet';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { kindOf } from '@/domain/txKind';
-import { legInOtherCurrency, mintMirrorForExistingLink, removeMirrorForDeletedSource, setTypedLeg } from '@/application/mirrorMint';
+import { settleCounterEntry } from '@/application/counterEntry';
+import { legInOtherCurrency, removeMirrorForDeletedSource } from '@/application/mirrorMint';
+import { txAsStored } from '@/application/txRecord';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
 import type { RateBook } from '@/domain/fx';
@@ -324,26 +326,15 @@ async function deleteManualTxRow(
   void logActivity(store, repo, spaceId, 'txDelete', txTitle(tx));
 }
 
-// heals a pre-engine link's missing leg; an already-minted but unpaired leg gets its reciprocal back too (#237).
-// `typed` is the amount the person gave the other side when that account is kept in another currency
-async function healMissingMirror(
-  store: ReturnType<typeof useData>['store'],
-  repo: ReturnType<typeof useData>['repo'],
-  tx: SpaceTx,
-  rates: RateBook,
-  typed: number | undefined,
-): Promise<void> {
-  const source = { ...tx, rates };
-  const mid =
-    typed === undefined
-      ? await mintMirrorForExistingLink(store, repo, source, tx.linkedAccountId, tx.transferPeerId)
-      : await setTypedLeg(store, repo, { ...source, counterCents: typed }, tx.linkedAccountId, tx.transferPeerId);
-  if (!mid) return;
-  await writeTxTransform(repo, tx, { transferPeerId: mid });
-  const mirror = await store.get('transaction', mid);
-  if (mirror?.deleted === 0 && !mirror.transferPeerId) {
-    await writeTxTransform(repo, mirror, { transferPeerId: tx.id });
-  }
+// the person asks for the counterparty's entry the payment lacks (#237); `typed` is the amount they gave the other side
+// when that account is kept in another currency
+async function askForEntry(repo: ReturnType<typeof useData>['repo'], tx: SpaceTx, rates: RateBook, typed: number | undefined): Promise<void> {
+  await repo.atomic(async (set) => {
+    const stored = await txAsStored(set.store, tx.spaceId, tx.id);
+    if (stored?.deleted !== 0 || !stored.linkedAccountId) return;
+    await settleCounterEntry(set, stored, { from: stored.linkedAccountId, make: 'asked', rates, cents: typed });
+    await logActivity(set.store, set, tx.spaceId, 'txLink', txTitle(tx));
+  });
 }
 
 // any peered row shows its pair: the wallet story's purchase leg keeps its own category and type (#237)
@@ -1701,8 +1692,11 @@ function DetailAccountBlock({
   };
   // #775: somebody else may have paid the loan for the person, so the leg can be put back, and an older one taken off
   const paidBack = accountStamp(booked?.type) === 'debtPayment' && cameBackInFull(tx);
+  const legFailure = useWriteFailure('tx-counter-entry');
   const createLeg = (typed: number | undefined) =>
-    void oncePerRow(`mirror:${tx.id}`, () => healMissingMirror(store, repo, tx, rates, typed)).catch(() => undefined);
+    void oncePerRow(`mirror:${tx.id}`, async () => {
+      await legFailure.run(() => askForEntry(repo, tx, rates, typed));
+    });
   // #696: with an account on the other side this is a movement, and it is drawn as one
   const movement = account && linkedAccount ? { own: account, other: linkedAccount } : null;
   return (
@@ -1832,6 +1826,15 @@ function DetailAccountBlock({
               {t('tx.pickCounterpart', { name: linkedAccount?.name ?? '' })}
             </button>
           )}
+          {/* the person may note the other side before the bank or a statement brings it; the two merge later */}
+          {!readOnly && linkedAccount && tx.date <= localToday() && (
+            <div className="mt-2">
+              <CreateLegDoor tx={tx} account={linkedAccount} rates={rates} onCreate={createLeg} />
+              <p className="mt-1 text-[11px] leading-snug text-ink-3" data-testid="tx-detail-create-bank-note">
+                {t('txform.bankNote')}
+              </p>
+            </div>
+          )}
         </div>
       )}
       {pairState === 'offerCreate' && paidBack && (
@@ -1841,17 +1844,7 @@ function DetailAccountBlock({
       )}
       {pairState === 'offerCreate' && !readOnly && (
         <div className="px-4 pb-3">
-          {linkedAccount && legInOtherCurrency(linkedAccount, tx.currency) ? (
-            <LegAmountOffer tx={tx} account={linkedAccount} rates={rates} onCreate={createLeg} />
-          ) : (
-            <button
-              data-testid="tx-detail-create-counter"
-              onClick={() => createLeg(undefined)}
-              className="m-tap block w-full border-none bg-transparent p-0 text-left text-[13px] font-medium text-accent-deep"
-            >
-              {t('tx.createCounterpart', { name: linkedAccount?.name ?? '' })}
-            </button>
-          )}
+          {linkedAccount && <CreateLegDoor tx={tx} account={linkedAccount} rates={rates} onCreate={createLeg} />}
           {onPickCounterpart && (
             <button
               data-testid="tx-detail-pick-counter"
@@ -1863,8 +1856,25 @@ function DetailAccountBlock({
           )}
         </div>
       )}
+      <WriteFailedNote show={legFailure.failed} testId="tx-detail-leg-failed" className="px-4 pb-3" />
     </div>
     </>
+  );
+}
+
+/** the door that makes the counterparty's entry: with its amount asked where that account is kept in another currency */
+function CreateLegDoor(props: Readonly<{ tx: SpaceTx; account: SpaceAccount; rates: RateBook; onCreate: (typed: number | undefined) => void }>) {
+  const { t } = useLang();
+  const { tx, account, onCreate } = props;
+  if (legInOtherCurrency(account, tx.currency)) return <LegAmountOffer {...props} />;
+  return (
+    <button
+      data-testid="tx-detail-create-counter"
+      onClick={() => onCreate(undefined)}
+      className="m-tap block w-full border-none bg-transparent p-0 text-left text-[13px] font-medium text-accent-deep"
+    >
+      {t('tx.createCounterpart', { name: account.name })}
+    </button>
   );
 }
 
@@ -2048,6 +2058,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     () => (tx ? resolvePairPeer(tx.id, effectivePeerId, allTxs) : null),
     [tx, effectivePeerId, allTxs],
   );
+  const peerGone = useQuery(store, async () => !!effectivePeerId && (await store.get('transaction', effectivePeerId))?.deleted === 1, [effectivePeerId]);
   const peerAccount = useSpaceAccount(resolvedPeer?.row.accountId);
   // heals the missing reciprocal once per pairing; the key latch keeps the heal from re-arming a pair mid-unpair
   const healedPairRef = useRef<string | null>(null);
@@ -2103,7 +2114,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const parent = cat.parentId ? cats.byId(cat.parentId) : undefined;
   const color = cat.color ?? parent?.color ?? 'var(--m-ink-3)';
   const ownStamp = accountStamp(account?.type);
-  const pairState = transferPairState(tx, effectivePeerId, linkedAccount);
+  // the entry was taken away while the payment went on naming it: there is no other side, and one may be made again
+  const pairState = transferPairState(tx, peerGone ? undefined : effectivePeerId, linkedAccount);
   // the peer is fetched from the STORE when the live snapshot hasn't emitted it (CI-only flake)
   // letting a pair go is one set: neither row is left naming a peer that no longer names it back
   const letPairGo = (release: (set: Repo) => Promise<void>): Promise<void> =>
