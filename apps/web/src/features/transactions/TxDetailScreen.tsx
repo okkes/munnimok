@@ -38,7 +38,7 @@ import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet, hasOpenSheet } from '@/ui/Sheet';
 import { catsAroundSettled, currencyIndex, givenCents, linkCreditCents, netCentsOf, partNetCents, reimbursedCentsOf, reimbursedInCats, rowNetCents, totalReimbursedCents } from '@/domain/reimbursement';
-import { EXPECTED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType, stampMovementSub } from '@/domain/categories';
+import { EXPECTED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
 import { cashWalletId, defaultFamilyFor } from '@/domain/defaultAccounts';
 import { isEventMoney } from '@/domain/events';
 import { primaryCatId } from '@/domain/splits';
@@ -72,7 +72,7 @@ import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application
 import { asSpaceAccount, writeTxTransform, type SpaceAccount, type TxTransformFields } from '@/db/joined';
 import { useAccountUnread, useCounterAccounts } from '@/application/accounts';
 import type { Repo } from '@/db/repo';
-import { accountStamp, counterTypesFor, movementCatFor } from '@/domain/txType';
+import { accountStamp, counterTypesFor, movementCatFor, movementCatOn } from '@/domain/txType';
 import {
   catBulkTargets,
   catsBulkTargets,
@@ -1492,7 +1492,7 @@ function PartDetailBody({
         excludeAccountId={tx.accountId}
         currentLinkedId={part.linkedAccountId}
         defaultFamily={specialCatType(part.catId) ? (defaultFamilyFor(part.catId) ?? undefined) : undefined}
-        counterTypes={specialCatType(part.catId) ? counterTypesFor(part.catId) : undefined}
+        counterTypes={counterTypesFor(part.catId, accounts?.find((a) => a.id === tx.accountId)?.type)}
         anchor={{ id: tx.id, amountCents: partSigned, date: tx.date }}
         onChoose={(picked, peer) => applyPartCounter(picked, peer)}
         onDetach={part.linkedAccountId ? removePartCounter : undefined}
@@ -2266,7 +2266,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   // a stamped row forces its movement sub (#228)
   const applyCounterPick = (picked: { id: string; type: AccountRow['type'] }, peer?: { txId: string }) =>
     applySingleEntry({
-      catId: (ownStamp ? stampMovementSub(ownStamp, tx.amountCents) : undefined) ?? movementCatFor(picked.type, tx.amountCents),
+      catId: movementCatOn(account?.type, picked.type, tx.amountCents),
       amountCents: Math.abs(tx.amountCents),
       linkedAccountId: picked.id,
       ...(peer ? { transferPeerId: peer.txId } : {}),
@@ -2689,7 +2689,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         excludeAccountId={tx.accountId}
         currentLinkedId={tx.linkedAccountId}
         defaultFamily={!ownStamp && tx.catId && specialCatType(tx.catId) ? (defaultFamilyFor(tx.catId) ?? undefined) : undefined}
-        counterTypes={tx.catId && specialCatType(tx.catId) ? counterTypesFor(tx.catId) : undefined}
+        counterTypes={counterTypesFor(tx.catId, account?.type)}
         anchor={{ id: tx.id, amountCents: tx.amountCents, date: tx.date }}
         onChoose={(picked, peer) => applyCounterPick(picked, peer)}
         onDetach={tx.linkedAccountId ? removeCounter : undefined}

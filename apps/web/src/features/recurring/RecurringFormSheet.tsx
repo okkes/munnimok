@@ -263,7 +263,8 @@ function counterChoicesFor<T extends { type: import('@/db/types').AccountType }>
   accounts: readonly T[] | undefined,
 ): T[] {
   if (!catId || !specialCatType(catId)) return [];
-  const allowed = counterTypesFor(catId);
+  // a recurring cost names no ledger of its own: it is paid from a regular account
+  const allowed = counterTypesFor(catId, undefined);
   return (accounts ?? []).filter((acct) => !allowed || allowed.includes(acct.type));
 }
 
@@ -680,7 +681,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
       <AddAccountChooser
         open={counterChooserOpen}
         onOpenChange={setCounterChooserOpen}
-        manualTypes={form?.catId ? (counterTypesFor(form.catId) ?? undefined) : undefined}
+        manualTypes={counterTypesFor(form?.catId, undefined)}
         onCreated={(account) => {
           change({ linkedAccountId: account.id });
           setCounterChooserOpen(false);

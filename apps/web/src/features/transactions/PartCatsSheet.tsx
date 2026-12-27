@@ -39,12 +39,12 @@ export interface CatsApplyEntry extends TxSplitCat {
 
 // the ATM pair's ask pins the cash wallet (#546); every ask lists only the account types its category can mean
 // Transfer's ask is mandatory: dismissing rolls back, a bare transfer is unrepresentable
-function counterAskFor(catId: string): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[]; mandatory: boolean } | null {
+function counterAskFor(catId: string, ledger: AccountType | undefined): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[]; mandatory: boolean } | null {
   const family = specialCatType(catId);
   if (!family) return null;
   return {
     defaultFamily: defaultFamilyFor(catId) ?? undefined,
-    counterTypes: counterTypesFor(catId),
+    counterTypes: counterTypesFor(catId, ledger),
     mandatory: family === 'transfer',
   };
 }
@@ -56,23 +56,18 @@ const entryLink = (entry: Pick<CatEntry, 'linkedAccountId' | 'transferPeerId'>):
 
 // a pick the linked counter can also mean keeps the link (credit card: transfer or debt payment);
 // the peer rides (#218, #228)
-function keepLinkPatch(
-  prev: CatEntry | undefined,
-  catId: string,
-  accounts: readonly { id: string; type: AccountType }[] | undefined,
-): Partial<CatEntry> | null {
-  const counterType = accounts?.find((a) => a.id === prev?.linkedAccountId)?.type;
-  if (!prev?.linkedAccountId || !counterType || !counterTypesFor(catId)?.includes(counterType)) return null;
-  return { catId };
+function keepLinkPatch(catId: string, counterMeans: readonly string[] | undefined): Partial<CatEntry> | null {
+  return counterMeans?.includes(catId) ? { catId } : null;
 }
 
 function counterNarrowFor(
   accounts: readonly { id: string; type: AccountType }[] | undefined,
   entry: CatEntry | undefined,
   direction: 'debit' | 'credit',
+  ledger: AccountType | undefined,
 ): string[] | undefined {
   const type = accounts?.find((a) => a.id === entry?.linkedAccountId)?.type;
-  return type ? [...movementCatsForCounter(type, direction)] : undefined;
+  return type ? [...movementCatsForCounter(type, direction, ledger)] : undefined;
 }
 
 // an unstamped subject's derived transfer type must not gate the picker;
@@ -236,6 +231,7 @@ export function CatsSheet({
   const cats = useCategories();
   // #815: with the person's accounts outside the space, so a link to one of them is kept and narrowed like any other
   const accounts = useCounterAccounts();
+  const sourceType = accounts?.find((a) => a.id === excludeAccountId)?.type;
   const [entries, setEntries] = useState<CatEntry[]>([]);
   const [mode, setMode] = useState<'amount' | 'pct'>('amount');
   const [pickerFor, setPickerFor] = useState<number | null>(null);
@@ -267,14 +263,14 @@ export function CatsSheet({
     if (pickerFor === null) return;
     const prev = entries[pickerFor];
     if (prev?.catId === catId) return;
-    const kept = keepLinkPatch(prev, catId, accounts);
+    const kept = keepLinkPatch(catId, counterNarrowFor(accounts, prev, direction, sourceType));
     if (kept) {
       patchEntry(pickerFor, kept);
       return;
     }
     // a NEW category starts a fresh story: the old entry's link never rides along
     patchEntry(pickerFor, { catId, linkedAccountId: undefined, transferPeerId: undefined });
-    const ask = askDisabled || entries.length > 1 ? null : counterAskFor(catId);
+    const ask = askDisabled || entries.length > 1 ? null : counterAskFor(catId, sourceType);
     if (ask) {
       // dismissing a Transfer ask rolls the pick back; families and funding may stay bare
       rollbackRef.current = ask.mandatory
@@ -283,14 +279,9 @@ export function CatsSheet({
       setCounterFor(pickerFor);
     }
   };
-  // a pick through a counter chip already names the counterparty and links at once (#339);
-  // a stamped row's chips only narrow
+  // a pick through a counter chip already names the counterparty and links at once (#339)
   const applyPickWithCounter = (catId: string, accountId: string) => {
     if (pickerFor === null) return;
-    if (askDisabled) {
-      applyPick(catId);
-      return;
-    }
     patchEntry(pickerFor, { catId, linkedAccountId: accountId, transferPeerId: undefined });
   };
   const valueOf = (entry: CatEntry) => (mode === 'pct' ? parsePct(entry.amount) : (parseCents(entry.amount, currency, lang) ?? 0));
@@ -431,12 +422,11 @@ export function CatsSheet({
 
   const shownRemainder = mode === 'pct' ? `${remainder}%` : fmtCents(Math.abs(remainder), currency, lang);
   const pill = remainderPill(remainder);
-  const sourceType = (accounts ?? []).find((a) => a.id === excludeAccountId)?.type;
   const pickerEntry = pickerFor === null ? undefined : entries[pickerFor];
   const pickedCatId = pickerEntry?.catId;
   // with a counterparty on the entry the picker narrows to what that counter can mean;
   // anything else needs the detach door (#218)
-  const counterNarrowedIds = counterNarrowFor(accounts, pickerEntry, direction);
+  const counterNarrowedIds = counterNarrowFor(accounts, pickerEntry, direction, sourceType);
   const pickerTxType = pickerTxTypeFor(askDisabled, txType);
   const excluded = entries
     .filter((_, i) => i !== pickerFor)
@@ -601,6 +591,7 @@ export function CatsSheet({
         rollbackRef={rollbackRef}
         askDisabled={askDisabled}
         excludeAccountId={excludeAccountId}
+        sourceType={sourceType}
         direction={direction}
         anchor={anchor}
         centsOf={centsOf}
@@ -619,6 +610,7 @@ function EntryCounterAsk({
   rollbackRef,
   askDisabled,
   excludeAccountId,
+  sourceType,
   direction,
   anchor,
   centsOf,
@@ -630,12 +622,13 @@ function EntryCounterAsk({
   rollbackRef: { current: { index: number; catId: string; linkedAccountId?: string; transferPeerId?: string } | null };
   askDisabled: boolean;
   excludeAccountId: string;
+  sourceType: AccountType | undefined;
   direction: 'debit' | 'credit';
   anchor?: { id: string; date: string };
   centsOf: (entry: CatEntry) => number;
 }>) {
   const counterEntry = counterFor === null ? undefined : entries[counterFor];
-  const counterAsk = counterEntry && !askDisabled ? counterAskFor(counterEntry.catId) : null;
+  const counterAsk = counterEntry && !askDisabled ? counterAskFor(counterEntry.catId, sourceType) : null;
   return (
     <CounterpartySheet
       open={counterFor !== null}

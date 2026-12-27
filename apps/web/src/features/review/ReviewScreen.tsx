@@ -646,9 +646,9 @@ function partCounterTxFaceOf(
   return counterTxFaceFor(peer, (counterAcct.source ?? 'manual') !== 'manual', currency, lang, t);
 }
 
-function partCounterAsk(part: TxSplit | undefined): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[] } {
+function partCounterAsk(part: TxSplit | undefined, ledger: AccountType | undefined): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[] } {
   if (!part || !specialCatType(part.catId)) return {};
-  return { defaultFamily: defaultFamilyFor(part.catId) ?? undefined, counterTypes: counterTypesFor(part.catId) };
+  return { defaultFamily: defaultFamilyFor(part.catId) ?? undefined, counterTypes: counterTypesFor(part.catId, ledger) };
 }
 
 function playDeckFlip(
@@ -990,7 +990,7 @@ export function ReviewPartDeck({
     onSplits(slices.map((s) => (s === target ? { ...s, ...patch } : s)));
   };
   const counterPart = counterForIdx === null ? undefined : parts[counterForIdx];
-  const counterAsk = partCounterAsk(counterPart);
+  const counterAsk = partCounterAsk(counterPart, accounts?.find((a) => a.id === tx.accountId)?.type);
   const partLabel = (slice: TxSplit, i: number) =>
     orDefaultLabel(slice.label, `${txTitle(tx)} – ${t('split.partN', { n: i + 1 })}`);
   const swapTo = (i: number) => {
@@ -1688,13 +1688,9 @@ function RecurringPickSheet({
 const loanCounterOf = (counter: { type: string; name: string } | undefined): { name: string } | undefined =>
   counter && ['loan', 'mortgage'].includes(counter.type) ? { name: counter.name } : undefined;
 
-/** every ask pins its default (the ATM pair pins the cash wallet, not the default bank account) and narrows to the
- *  account types the category can mean (#133, #221) */
+/** every ask pins its default: the ATM pair the cash wallet, not the default bank account (#221) */
 const askDefaultFamily = (catId: string | null): DefaultFamily | undefined =>
   catId ? (defaultFamilyFor(catId) ?? undefined) : undefined;
-const askCounterTypes = (catId: string | null): readonly AccountType[] | undefined =>
-  (catId ? counterTypesFor(catId) : undefined) ?? undefined;
-
 type Cats = ReturnType<typeof useCategories>;
 
 const familyColor = (cats: Cats, cat: ReturnType<Cats['byId']>) => (cat.parentId ? cats.byId(cat.parentId).color : cat.color);
@@ -2874,7 +2870,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         currentLinkedId={draft.linkedAccountId}
         amountCents={tx.amountCents}
         defaultFamily={askDefaultFamily(counterAskCat)}
-        counterTypes={askCounterTypes(counterAskCat)}
+        counterTypes={counterTypesFor(counterAskCat ?? undefined, cardAccount?.type)}
         // ONE tap, no fork sheet after the pick: the Counter-transaction row owns the leg question (#237)
         onChoose={(account) => {
           counterChosen.current = true;

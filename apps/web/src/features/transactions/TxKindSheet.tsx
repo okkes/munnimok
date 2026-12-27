@@ -14,7 +14,7 @@ import { typeDef } from '@/features/accounts/accountTypes';
 import { AddAccountChooser } from '@/features/accounts/AddAccountChooser';
 import { TX_KINDS, kindOf } from '@/domain/txKind';
 import type { TxKind } from '@/domain/txKind';
-import { accountStamp, typeForLinkedAccount } from '@/domain/txType';
+import { accountStamp, familyForCounter } from '@/domain/txType';
 import { counterDuplicates, counterOpenRows, counterSameSignCandidates } from '@/domain/counterMatch';
 import { cashWalletId, ensureCashWallet } from '@/application/defaultAccounts';
 import type { DefaultFamily } from '@/application/defaultAccounts';
@@ -137,13 +137,18 @@ export function CounterpartySheet({
   const [forkFor, setForkFor] = useState<CounterForkTarget | null>(null);
 
   const pinsWallet = defaultFamily === 'cash';
+  const ledger = allAccounts?.find((a) => a.id === excludeAccountId)?.type;
   const candidates = useMemo(
-    // the cash wallet never lists as an ordinary row: the pinned entry is its one face
+    // the cash wallet lists as an ordinary row only where the ask takes cash among other kinds: pinned, that is its one face
     () =>
       (allAccounts ?? []).filter(
-        (a) => a.id !== excludeAccountId && !a.archived && !a.defaultFor && (!counterTypes || counterTypes.includes(a.type)),
+        (a) =>
+          a.id !== excludeAccountId &&
+          !a.archived &&
+          (!a.defaultFor || (a.defaultFor === 'cash' && !pinsWallet && !!counterTypes?.includes('cash'))) &&
+          (!counterTypes || counterTypes.includes(a.type)),
       ),
-    [allAccounts, excludeAccountId, counterTypes],
+    [allAccounts, excludeAccountId, counterTypes, pinsWallet],
   );
   // #815: the person's accounts this space does not show: one of them is only named, so it asks no question after the tap
   const outside = useMemo(
@@ -218,9 +223,9 @@ export function CounterpartySheet({
               <Icon name={typeDef(account.type).icon} size={18} color="var(--m-ink-2)" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] text-ink">{account.name}</span>
-                {/* what the counter ledger will record: a funding pot records funding, not transfer (#152) */}
+                {/* what the counter ledger will record: a pot its own story, a regular account what THIS ledger means to it (#152) */}
                 <span className="block text-[11px] text-ink-3">
-                  {t(`tx.type.${accountStamp(account.type) ?? typeForLinkedAccount(account.type)}`)}
+                  {t(`tx.type.${counterRecords(account.type, ledger)}`)}
                   {accountTail(account) && <span data-testid={`counter-tail-${account.id}`}> · •••• {accountTail(account)}</span>}
                 </span>
                 {plan && (
@@ -307,6 +312,8 @@ export function CounterpartySheet({
     <AddAccountChooser
       open={chooserOpen}
       onOpenChange={setChooserOpen}
+      // on a regular account another kind refiles the row; a pot's row keeps its story, so only what it may name is made
+      manualTypes={accountStamp(ledger) ? counterTypes : undefined}
       onCreated={(account) => choose(account)}
     />
     {anchor && (
@@ -328,6 +335,12 @@ export function CounterpartySheet({
     </>
   );
 }
+
+/** the story the picked account's own row will tell */
+const counterRecords = (picked: AccountType, ledger: AccountType | undefined): TxType => {
+  const own = familyForCounter(picked);
+  return own === 'transfer' && ledger ? familyForCounter(ledger) : own;
+};
 
 function counterHintKey(counterTypes: readonly AccountType[] | undefined, withOutside: boolean) {
   if (counterTypes?.length === 1 && counterTypes[0] === 'funding') return 'tx.counterFundingHint' as const;

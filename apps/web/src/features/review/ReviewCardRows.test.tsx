@@ -12,6 +12,7 @@ import { saveEvent } from '@/application/eventStore';
 import { receiptLinkId } from '@/domain/feedIds';
 import { lineMark } from '@/domain/receiptLineCats';
 import { shownBalance } from '@/test/balances';
+import { offeredIn, seedEveryKind } from '@/test/ledgers';
 
 describe('the review card: prepared suggestions and every row standing', () => {
   beforeEach(() => {
@@ -327,6 +328,29 @@ describe('the review card: prepared suggestions and every row standing', () => {
     fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
     await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('demo_save'));
     expect(screen.queryByTestId('counter-accounts')).toBeNull();
+  }, 30_000);
+
+  it('#857: a savings account’s own card offers the accounts money can come from, in the ask and as chips of the picker', async () => {
+    await land(async (repo) => {
+      await seedEveryKind(repo, DEMO_SPACE_ID);
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'pot-in', { ...flagged, accountId: 'demo_save', date: '2026-01-01', amountCents: 2500, merchant: 'Made up arrival', catId: 'savingDeposit' });
+    });
+    await openReview('Made up arrival');
+    fireEvent.click(screen.getByTestId('review-counter-row'));
+    const offered = ['defaultacct_cash_demo_space', 'demo_main', 'k-brokerage', 'k-cash', 'k-credit', 'k-savings', 'out-checking'];
+    await waitFor(() => expect(offeredIn(document)).toEqual(offered));
+    fireEvent.click(screen.getByTestId('counter-pick-demo_main'));
+    await waitFor(() => expect(screen.getByTestId('review-counter-row').textContent).toContain('Demo Checking'));
+    expect(screen.getByTestId('review-category-chip').textContent).toContain('Set aside');
+
+    fireEvent.click(screen.getByTestId('review-category-chip'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-clear-counter'));
+    expect(await screen.findByTestId('catpicker-counter-demo_main')).toBeTruthy();
+    expect(screen.queryByTestId('catpicker-counter-k-loan')).toBeNull();
+    fireEvent.click(screen.getByTestId('catpicker-counter-k-cash'));
+    fireEvent.click(await screen.findByTestId('catpicker-savingDeposit'));
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('k-cash'));
   }, 30_000);
 
   it('#506: the title is one tap from a web search for it', async () => {

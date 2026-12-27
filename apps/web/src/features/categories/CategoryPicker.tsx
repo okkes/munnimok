@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { directionAllows } from '@/domain/categoryRules';
 import { REIMBURSED_ID, isIncomeFamily, isSpecialCategory, mainCatOf, specialCatType } from '@/domain/categories';
-import { allowedSpecialCats, counterTypesFor } from '@/domain/txType';
+import { allowedSpecialCats, movementCatsForCounter, counterTypesFor } from '@/domain/txType';
 import { kindOf } from '@/domain/txKind';
 import { useLang } from '@/i18n';
 import { Highlight } from '@/ui/Highlight';
@@ -71,7 +71,12 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
   const [query, setQuery] = useState('');
   const [specialOnly, setSpecialOnly] = useState(false);
   const [counterAcct, setCounterAcct] = useState<string | null>(null);
-  const counterAcctType = counterAccounts?.find((a) => a.id === counterAcct)?.type;
+  // on a pot's or a loan's own ledger the table names the accounts, so an account it leaves out is no chip either
+  const counterChips = useMemo(() => {
+    const offered = counterTypesFor(undefined, sourceAccountType);
+    return (counterAccounts ?? []).filter((a) => !offered || offered.includes(a.type));
+  }, [counterAccounts, sourceAccountType]);
+  const counterAcctType = counterChips.find((a) => a.id === counterAcct)?.type;
 
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -79,6 +84,7 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
     // #133 r5: with row context, movement-family subs narrow to the
     // matrix cell (source account type × money side); null = no context
     const allowedMovement = sourceAccountType && direction ? allowedSpecialCats(sourceAccountType, direction) : null;
+    const counterMeans = counterAcctType && direction ? movementCatsForCounter(counterAcctType, direction, sourceAccountType) : null;
     // #664: a savings account is paid a bonus or a gift too; such a row is income that landed in the pot
     const incomeOnPot = sourceAccountType === 'savings' && direction === 'credit';
     return cats.parents
@@ -105,7 +111,7 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
           .filter((c) => !allowedMovement || specialCatType(c.id) === undefined || allowedMovement.has(c.id))
           .filter((c) => !noSpecials || specialCatType(c.id) === undefined)
           .filter((c) => !specialOnly || isSpecialCategory(c))
-          .filter((c) => !counterAcctType || (counterTypesFor(c.id)?.includes(counterAcctType) ?? false))
+          .filter((c) => !counterMeans || counterMeans.has(c.id))
           .filter((c) => !excludeIds?.includes(c.id))
           .filter((c) => !onlyIds || onlyIds.includes(c.id))
           .filter((c) => !q || parentMatch || hits(c)),
@@ -149,7 +155,7 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
             </Chip>
           </div>
         )}
-        {!counterLinked && counterAccounts && counterAccounts.length > 0 && (
+        {!counterLinked && counterChips.length > 0 && (
           <div className="mt-2" data-testid="catpicker-counter-filter">
             <div className="flex items-center gap-1.5 px-1 text-[11px] font-semibold text-ink-3">
               {t('cats.counterFilter')}
@@ -158,7 +164,7 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
               </span>
             </div>
             <ScrollRow className="mt-1">
-              {counterAccounts.map((a) => (
+              {counterChips.map((a) => (
                 <Chip
                   key={a.id}
                   testId={`catpicker-counter-${a.id}`}

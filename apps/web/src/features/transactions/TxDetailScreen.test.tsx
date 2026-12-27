@@ -12,6 +12,7 @@ import { MunniDB } from '@/db/schema';
 import { normalizeReimbursements } from '@/application/catalogMaintenance';
 import { shownBalance } from '@/test/balances';
 import { fromAnotherDevice } from '@/test/lateData';
+import { offeredIn, seedEveryKind } from '@/test/ledgers';
 import { settingsArrived } from '@/lib/settingsBus';
 
 /** #348: the add screen asks the category first; Set aside names its pot (the demo savings) */
@@ -3742,3 +3743,85 @@ describe('a split of a linked payment: the pot holds what the parts say', () => 
     expect((await db.transactions.get('dm6'))?.notes).toBe('from the train again');
     db.close();
   }, 20_000);
+
+describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#857)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+  const DAY = '2026-02-03';
+  const openOn = async (accountId: string, amountCents: number, catId: string) => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    await fromAnotherDevice('munni_demo', async (repo) => {
+      await seedEveryKind(repo, DEMO_SPACE_ID);
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'own', { accountId, date: DAY, amountCents, currency: 'EUR', merchant: 'Made up move', catId, needsReview: 0 });
+    });
+    cleanup();
+    renderApp('/transactions/own');
+    fireEvent.click(await screen.findByTestId('tx-detail-counter-row'));
+    await screen.findByTestId('counter-accounts');
+  };
+  const POTS = ['defaultacct_cash_demo_space', 'demo_main', 'k-brokerage', 'k-cash', 'k-credit', 'out-checking'];
+
+  it.each([
+    ['money set aside on a savings account', 'demo_save', 5_000, 'savingDeposit', [...POTS, 'k-savings']],
+    ['money taken out of a savings account', 'demo_save', -5_000, 'savingWithdraw', [...POTS, 'k-savings']],
+    ['interest filed on a savings account', 'demo_save', 5_000, 'savingInterest', [...POTS, 'k-savings']],
+    ['a savings account’s row nobody filed', 'demo_save', 5_000, 'uncategorized', [...POTS, 'k-savings']],
+    ['money invested, on the brokerage account', 'k-brokerage', 5_000, 'investContribution', ['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-cash', 'k-credit', 'k-savings', 'out-checking']],
+    ['a repayment on the loan itself', 'k-loan', 5_000, 'loanRepayment', [...POTS, 'demo_save', 'k-mortgage', 'k-savings', 'out-loan']],
+  ])('%s: the accounts offered', async (_name, accountId, cents, catId, offered) => {
+    await openOn(accountId, cents, catId);
+    await waitFor(() => expect(offeredIn(document)).toEqual([...offered].sort((a, b) => a.localeCompare(b))));
+  }, 20_000);
+
+  it.each([
+    ['set aside from a regular account', 'demo_save', 5_000, 'savingDeposit', 'demo_main', 'savingDeposit', 'savingDeposit'],
+    ['taken out to a regular account', 'demo_save', -5_000, 'savingWithdraw', 'demo_main', 'savingWithdraw', 'savingWithdraw'],
+    ['set aside from another savings account', 'demo_save', 5_000, 'savingDeposit', 'k-savings', 'savingDeposit', 'savingWithdraw'],
+    ['taken out to be invested', 'demo_save', -5_000, 'savingWithdraw', 'k-brokerage', 'savingWithdraw', 'investContribution'],
+    ['a loan repaid from a regular account', 'k-loan', 5_000, 'loanRepayment', 'demo_main', 'loanRepayment', 'loanRepayment'],
+    ['money borrowed onto a savings account', 'k-loan', -5_000, 'debtBorrowed', 'demo_save', 'debtBorrowed', 'savingDeposit'],
+  ])('%s: the pick keeps the row’s category and makes the other side with its own', async (_name, accountId, cents, catId, counterId, ownCat, legCat) => {
+    await openOn(accountId, cents, catId);
+    const db = new MunniDB('munni_demo');
+    const before = [await shownBalance(db, accountId), await shownBalance(db, counterId)];
+    fireEvent.click(await screen.findByTestId(`counter-pick-${counterId}`));
+    fireEvent.click(await screen.findByTestId('counter-fork-create'));
+    const legId = mintId('own', counterId);
+    await waitFor(async () => expect((await db.transactions.get('own'))?.transferPeerId).toBe(legId), { timeout: 5000 });
+    expect(await db.transactions.get('own')).toMatchObject({ catId: ownCat, linkedAccountId: counterId });
+    expect(await db.transactions.get(legId)).toMatchObject({ accountId: counterId, amountCents: -cents, catId: legCat, linkedAccountId: accountId, transferPeerId: 'own' });
+    expect([await shownBalance(db, accountId), await shownBalance(db, counterId)]).toEqual([before[0], before[1]! - cents]);
+    db.close();
+  }, 20_000);
+
+  it('an account outside the space is named on a savings account’s row and gets no row of its own', async () => {
+    await openOn('demo_save', 5_000, 'savingDeposit');
+    const db = new MunniDB('munni_demo');
+    fireEvent.click(await screen.findByTestId('counter-pick-out-checking'));
+    await waitFor(async () => expect((await db.transactions.get('own'))?.linkedAccountId).toBe('out-checking'), { timeout: 5000 });
+    expect((await db.transactions.get('own'))?.catId).toBe('savingDeposit');
+    expect(await db.transactions.filter((row) => row.accountId === 'out-checking').count()).toBe(0);
+    db.close();
+  }, 20_000);
+
+  it('with a counterparty standing, a savings account’s row is offered its own movement in the category picker', async () => {
+    await openOn('demo_save', 5_000, 'savingDeposit');
+    fireEvent.click(await screen.findByTestId('counter-pick-out-checking'));
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-account').textContent).toContain('out-checking'));
+    fireEvent.click(screen.getByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    await screen.findByTestId('catpicker-clear-counter');
+    expect(await screen.findByTestId('catpicker-savingDeposit')).toBeTruthy();
+    expect(screen.queryByTestId('catpicker-savingInterest')).toBeNull();
+  }, 20_000);
+
+  it('money set aside on a regular account still names a savings account and nothing else', async () => {
+    await openOn('demo_main', -5_000, 'savingDeposit');
+    await waitFor(() => expect(offeredIn(document)).toEqual(['demo_save', 'k-savings']));
+  }, 20_000);
+});
