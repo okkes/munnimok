@@ -20,11 +20,11 @@ export function Line({
   testId?: string;
 }>) {
   const color = useUserInk()(picked);
-  const [boxRef, width] = useChartWidth();
+  const [boxRef, width, page] = useChartWidth();
   const n = values.length;
   if (n === 0) return null;
   const height = chartHeight(phoneHeight, width);
-  const fontSize = wordSize(AXIS_WORD, width);
+  const fontSize = wordSize(AXIS_WORD, page);
   const zone = labels ? labelZone(fontSize) : 0;
   const min = Math.min(...values, 0);
   const max = Math.max(...values, 0);

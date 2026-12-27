@@ -1,5 +1,6 @@
 /** What every chart shares to draw at its box's own width (#822): a viewBox stretched to the window scaled its words
- *  and lines with it. The sizes written in the charts are the phone sizes: lines and dots stay, words grow a little. */
+ *  and lines with it. The sizes written in the charts are the phone sizes: lines and dots stay, words grow a little
+ *  with the window. */
 import { useCallback, useState } from 'react';
 
 /** the frame the charts were drawn in on a phone; a chart draws at it until its box is measured */
@@ -12,8 +13,9 @@ export const WORD_INK = 'var(--m-ink-3)';
 export const AXIS_WORD = 8.5;
 export const SCALE_WORD = 8;
 
-/** words keep their phone size up to the widest phone, then grow with the chart until it fills a desktop window; past
- *  that they stop, so a word never again outgrows the page around it */
+/** words keep their phone size up to the widest phone, then grow with the window until it is a desktop's; past that
+ *  they stop, so a word never again outgrows the page around it. The window and not the chart's own width: a desktop
+ *  screen is read from further off, also where the chart stands in a narrow column */
 const WORDS_GROW_FROM = 400;
 const WORDS_GROW_TO = 1100;
 const WORDS_GROW_MAX = 1.375;
@@ -37,21 +39,31 @@ export interface PlacedWord {
 /**
  * The box's width, measured: its layout width at once (a sheet scaling in still reports its final width there) and then
  * every resize. A box that measures nothing (hidden, not laid out, no observer as in the unit tests) keeps the last width.
+ * The third is the width of the window the box stands in, which its words are sized by (`wordSize`).
  */
-export function useChartWidth(): readonly [(node: HTMLElement | null) => (() => void) | undefined, number] {
+export function useChartWidth(): readonly [(node: HTMLElement | null) => (() => void) | undefined, number, number] {
   const [width, setWidth] = useState(FRAME_W);
+  const [page, setPage] = useState(0);
   const ref = useCallback((node: HTMLElement | null) => {
     if (!node) return undefined;
+    const view = node.ownerDocument.defaultView;
     const take = (measured: number) => {
       if (measured > 0) setWidth(Math.round(measured));
+      const around = node.ownerDocument.documentElement.clientWidth;
+      if (around > 0) setPage(Math.round(around));
     };
-    take(node.clientWidth);
-    if (typeof ResizeObserver !== 'function') return undefined;
-    const observer = new ResizeObserver(([entry]) => take(entry.contentRect.width));
-    observer.observe(node);
-    return () => observer.disconnect();
+    const resized = () => take(node.clientWidth);
+    resized();
+    // a chart in a column of a fixed width is not resized with its window
+    view?.addEventListener('resize', resized);
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(([entry]) => take(entry.contentRect.width)) : null;
+    observer?.observe(node);
+    return () => {
+      observer?.disconnect();
+      view?.removeEventListener('resize', resized);
+    };
   }, []);
-  return [ref, width] as const;
+  return [ref, width, Math.max(width, page)] as const;
 }
 
 /** a chart three times as wide is not three times as tall, nor a strip; under the phone frame it shrinks with its width */
@@ -61,10 +73,11 @@ export function chartHeight(base: number, width: number): number {
   return Math.round(base * grow);
 }
 
-/** the size a chart of this width writes a word at, from its phone size; whatever is measured from a word takes this one */
-export function wordSize(base: number, width: number): number {
-  const share = Math.min(1, Math.max(0, (width - WORDS_GROW_FROM) / (WORDS_GROW_TO - WORDS_GROW_FROM)));
-  // half pixels, rounded down: charts of about one width read alike, and none passes the limit
+/** the size a chart writes a word at in a window this wide, from its phone size; whatever is measured from a word takes
+ *  this one */
+export function wordSize(base: number, page: number): number {
+  const share = Math.min(1, Math.max(0, (page - WORDS_GROW_FROM) / (WORDS_GROW_TO - WORDS_GROW_FROM)));
+  // half pixels, rounded down: windows of about one width read alike, and none passes the limit
   return Math.max(base, Math.floor(base * (1 + share * (WORDS_GROW_MAX - 1)) * 2) / 2);
 }
 

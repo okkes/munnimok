@@ -176,12 +176,12 @@ export function Bars({
   /** a sparkline inside a door (Home): no focus stops, hidden from readers — the door's text carries the numbers */
   decorative?: boolean;
 }>) {
-  const [boxRef, width] = useChartWidth();
+  const [boxRef, width, page] = useChartWidth();
   const n = values.length;
   if (n === 0) return null;
   const height = chartHeight(phoneHeight, width);
-  const fontSize = wordSize(AXIS_WORD, width);
-  const averageSize = wordSize(AVERAGE_WORD, width);
+  const fontSize = wordSize(AXIS_WORD, page);
+  const averageSize = wordSize(AVERAGE_WORD, page);
   const zone = labels ? labelZone(fontSize) : 0;
   const slots = barSlots(n, width);
   const centre = (slot: BarSlot) => slot.x + slot.width / 2;

@@ -127,6 +127,7 @@ function ScrubLayer({
   ceiling,
   height,
   width,
+  page,
   color,
   dateText,
   name,
@@ -138,6 +139,8 @@ function ScrubLayer({
   ceiling: number;
   height: number;
   width: number;
+  /** the window's width: the words are sized by it */
+  page: number;
   color: string;
   dateText: string;
   /** whose income the day holds, if any */
@@ -145,8 +148,8 @@ function ScrubLayer({
   valueText: string;
   testId?: string;
 }>) {
-  const daySize = wordSize(AXIS_WORD, width);
-  const valueSize = wordSize(TIP_VALUE_WORD, width);
+  const daySize = wordSize(AXIS_WORD, page);
+  const valueSize = wordSize(TIP_VALUE_WORD, page);
   const grown = daySize / AXIS_WORD;
   const shownName = name && cutToFit(name, daySize, Math.min(width, TIP_NAME_MAX * grown) - 2 * TIP_PAD);
   const nameLine = shownName ? TIP_NAME_LINE : 0;
@@ -262,7 +265,7 @@ export function AreaLine({
   testId?: string;
 }>) {
   const color = useUserInk()(picked);
-  const [boxRef, width] = useChartWidth();
+  const [boxRef, width, page] = useChartWidth();
   const height = chartHeight(phoneHeight, width);
   const [scrub, setScrub] = useState<number | null>(null);
   // a landing finger glides the bead in from Today (#500); a drag follows directly
@@ -293,7 +296,7 @@ export function AreaLine({
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
-  const fontSize = wordSize(AXIS_WORD, width);
+  const fontSize = wordSize(AXIS_WORD, page);
   const grown = fontSize / AXIS_WORD;
   const ceiling = Math.round(CEILING * grown);
   const bottom = height - PAD;
@@ -400,6 +403,7 @@ export function AreaLine({
             ceiling={ceiling}
             height={height}
             width={width}
+            page={page}
             color={bead.y > zeroY ? NEGATIVE : color}
             dateText={dayText(scrubbed)}
             name={nameOn(scrubbed.date)}

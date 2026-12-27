@@ -162,6 +162,7 @@ function ScrubLayer({
   tip,
   height,
   width,
+  page,
   x,
   y,
   testId,
@@ -171,6 +172,8 @@ function ScrubLayer({
   tip: ChartScrubTip;
   height: number;
   width: number;
+  /** the window's width: the words are sized by it */
+  page: number;
   x: (i: number) => number;
   y: (value: number) => number;
   testId?: string;
@@ -180,8 +183,8 @@ function ScrubLayer({
     const point = runPoint(s.values, at, x, y);
     return point ? [{ key: si, point, color: s.color }] : [];
   });
-  const titleSize = wordSize(AXIS_WORD, width);
-  const rowSize = wordSize(TIP_WORD, width);
+  const titleSize = wordSize(AXIS_WORD, page);
+  const rowSize = wordSize(TIP_WORD, page);
   const grown = rowSize / TIP_WORD;
   const line = TIP_LINE * grown;
   const top = TIP_TOP * grown;
@@ -344,7 +347,7 @@ export function MultiLine({
 }>) {
   const ink = useUserInk();
   const series = useMemo(() => given.map((s) => ({ ...s, color: ink(s.color) })), [given, ink]);
-  const [boxRef, width] = useChartWidth();
+  const [boxRef, width, page] = useChartWidth();
   const height = chartHeight(phoneHeight, width);
   const [scrubbed, setScrubbed] = useState<number | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -355,8 +358,8 @@ export function MultiLine({
   const all = series.flatMap((s) => s.values.filter((v): v is number => v !== null));
   const min = Math.min(...all, 0);
   const max = Math.max(...all, 0);
-  const fontSize = wordSize(AXIS_WORD, width);
-  const scaleSize = wordSize(SCALE_WORD, width);
+  const fontSize = wordSize(AXIS_WORD, page);
+  const scaleSize = wordSize(SCALE_WORD, page);
   const { figures, zone: axisZone } = writtenScale(scaleTicks(min, max), scale, scaleSize);
   const plotWidth = width - axisZone;
   const pickScrub = (index: number | null, follow: boolean) => {
@@ -502,7 +505,7 @@ export function MultiLine({
         />
       )}
       {scrub && scrubbed !== null && scrubAt !== null && (
-        <ScrubLayer series={series} at={scrubAt} tip={scrub.tip(scrubbed)} height={height} width={width} x={x} y={y} testId={testId} />
+        <ScrubLayer series={series} at={scrubAt} tip={scrub.tip(scrubbed)} height={height} width={width} page={page} x={x} y={y} testId={testId} />
       )}
       {pointWords(labels ?? [], n, x, fontSize, narrowLabels).map((word) => (
         <text key={word.index} x={word.at} y={height + zone - 4} textAnchor={word.anchor} fontSize={fontSize} fill={WORD_INK}>

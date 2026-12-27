@@ -26,6 +26,22 @@ function Probe() {
   );
 }
 
+function PageProbe() {
+  const [ref, width, page] = useChartWidth();
+  return (
+    <div ref={ref} data-testid="probe">
+      {`${width} in ${page}`}
+    </div>
+  );
+}
+
+/** a chart's box of one width in a window of another */
+function boxInWindow(box: number, page: () => number) {
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this === document.documentElement ? page() : box;
+  });
+}
+
 /** a ResizeObserver the test drives: `resize(w)` reports the box at that width */
 function drivenObserver() {
   let notify: ((entries: { contentRect: { width: number } }[]) => void) | null = null;
@@ -106,6 +122,65 @@ describe('the measured chart frame (#822)', () => {
     expect(screen.getByTestId('probe').textContent).toBe('700');
   });
 
+  it('names the window beside the box: a narrow chart in a wide window, followed as the window is resized, never under the box itself (#837)', () => {
+    let page = 1440;
+    boxInWindow(480, () => page);
+    vi.stubGlobal('ResizeObserver', undefined);
+    const { unmount } = render(<PageProbe />);
+    expect(screen.getByTestId('probe').textContent).toBe('480 in 1440');
+    page = 900;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(screen.getByTestId('probe').textContent).toBe('480 in 900');
+    // a window that measures nothing, or less than the chart in it, never makes the words smaller than the chart's own
+    page = 0;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(screen.getByTestId('probe').textContent).toBe('480 in 900');
+    page = 300;
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(screen.getByTestId('probe').textContent).toBe('480 in 480');
+    const off = vi.spyOn(window, 'removeEventListener');
+    unmount();
+    expect(off).toHaveBeenCalledWith('resize', expect.any(Function));
+  });
+
+  it('a narrow chart in a desktop window writes its words at the desktop size, the same chart on a phone at the phone size (#837)', () => {
+    const sizes = (box: number, page: number) => {
+      boxInWindow(box, () => page);
+      const view = render(
+        <>
+          <Line values={[-100, 300]} labels={['Jan', 'Feb']} />
+          <Bars values={[100, 300]} labels={['Jan', 'Feb']} valueLabels={['€1', '€3']} average={200} averageLabel="Budget" />
+          <MultiLine series={[{ values: [100, 300], color: 'var(--m-accent)' }]} labels={['Jan', 'Feb']} scale={String} />
+          <AreaLine
+            points={[{ date: '2026-06-01', cents: 100 }, { date: '2026-06-20', cents: 300 }]}
+            labels={[{ date: '2026-06-01', text: '1 Jun' }]}
+            todayLabel="Today"
+            projectedLabel="expected"
+            formatValue={String}
+            formatDate={String}
+          />
+        </>,
+      );
+      const found = [...view.container.querySelectorAll('svg')].map((svg) => Math.min(...[...svg.querySelectorAll('text')].map((el) => Number(el.getAttribute('font-size')))));
+      view.unmount();
+      vi.restoreAllMocks();
+      return found;
+    };
+    const phone = sizes(361, 393);
+    expect(phone.length).toBe(4);
+    expect(Math.min(...phone)).toBe(8);
+    expect(Math.max(...phone)).toBe(8.5);
+    // every chart's smallest word, a scale figure too, is 11 px or more beside a desktop page's 11 px text
+    expect(Math.min(...sizes(480, 1440))).toBe(11);
+    expect(sizes(480, 1440)).toEqual(sizes(1100, 1440));
+  });
+
   it('a wide chart grows a little taller, never in step with its width; a narrow one shrinks with it like the stretched frame did', () => {
     expect(chartHeight(140, FRAME_W)).toBe(140);
     expect(chartHeight(140, 640)).toBeGreaterThan(140);
@@ -115,7 +190,7 @@ describe('the measured chart frame (#822)', () => {
     expect(chartHeight(36, 96)).toBe(11);
   });
 
-  it('a word keeps its phone size on every phone, grows slowly with a wider chart and stops at a little over a third more', () => {
+  it('a word keeps its phone size on every phone, grows slowly with a wider window and stops at a little over a third more', () => {
     for (const base of [8, 8.5, 9, 10.5]) {
       for (const width of [96, 240, FRAME_W, 393, 400]) expect(wordSize(base, width)).toBe(base);
       let before = base;
@@ -123,7 +198,7 @@ describe('the measured chart frame (#822)', () => {
         const size = wordSize(base, width);
         expect(size).toBeGreaterThanOrEqual(before);
         expect(size).toBeLessThanOrEqual(base * 1.375);
-        // half pixels only: two charts of about the same width read alike
+        // half pixels only: two windows of about the same width read alike
         expect(Number.isInteger(size * 2)).toBe(true);
         before = size;
       }

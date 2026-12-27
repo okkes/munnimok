@@ -51,15 +51,15 @@ export function PayoffChart({
   scale?: (cents: number) => string;
 }>) {
   const ink = useUserInk();
-  const [boxRef, width] = useChartWidth();
+  const [boxRef, width, page] = useChartWidth();
   const series = given.map((s) => ({ ...s, color: ink(s.color) }));
   if (!series.some((s) => s.points.length > 1)) return null;
   const height = chartHeight(phoneHeight, width);
   // balances never go below zero: the scale runs from the zero line to the biggest opening balance
   const top = Math.max(1, ...series.flatMap((s) => s.points.map((point) => point.value)));
-  const yearSize = wordSize(YEAR_WORD, width);
+  const yearSize = wordSize(YEAR_WORD, page);
   const zone = labelZone(yearSize);
-  const scaleSize = wordSize(SCALE_WORD, width);
+  const scaleSize = wordSize(SCALE_WORD, page);
   const { figures, zone: left } = writtenScale(scaleTicks(0, top), scale, scaleSize);
   const plot = width - left - 2 * PAD_X;
   const x = (month: number) => left + PAD_X + axisFraction(axis, month) * plot;
