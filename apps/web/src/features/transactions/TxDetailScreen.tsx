@@ -30,6 +30,7 @@ import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { cleanBankText, humanizeBankKeys, orDefaultLabel, txTitle } from '@/lib/text';
 import { SearchableTitle } from './TitleSearch';
 import { AppBar, IconButton } from '@/ui/AppBar';
+import { EmptyState } from '@/ui/EmptyState';
 import { Button } from '@/ui/Button';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
@@ -1924,6 +1925,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const readOnlyRegion = canEdit ? undefined : true;
   const { txId } = useParams({ strict: false }) as { txId: string };
   const [editOpen, setEditOpen] = useState(false);
+  // deleting it here leaves the page right after: nothing is said about a payment the person just removed
+  const [leaving, setLeaving] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [titleBulk, setTitleBulk] = useState<{ title: string } | null>(null);
   const [titleSelected, setTitleSelected] = useState<ReadonlySet<string>>(new Set());
@@ -2079,7 +2082,17 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const categoryFailure = useWriteFailure('tx-category');
 
   if (!tx)
-    return <div className="h-full" data-testid="screen-tx-detail" />;
+    return (
+      <div className="flex h-full flex-col" data-testid="screen-tx-detail">
+        {/* read and not found: deleted here or on another device while this page stood open. A phone has no other way off an empty page */}
+        {allTxs && !leaving && (
+          <>
+            <AppBar title="" leading={<DetailBackButton panes={panes} onClose={() => void navigate({ to: backTo, replace: true })} t={t} />} />
+            <EmptyState testId="tx-detail-gone" icon="receipt-text-outline" text={t('tx.detailGone')} />
+          </>
+        )}
+      </div>
+    );
 
   const netCents = tx.amountCents > 0 ? rowNetCents(tx, givenOut) : netCentsOf(tx, currencyOf);
   const headlineAmount = fmt(netCents, tx.currency, { sign: true, date: tx.date });
@@ -2363,6 +2376,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   };
 
   const deleteManualTx = async () => {
+    setLeaving(true);
     await oncePerRow(`delete:${tx.id}`, () => deleteManualTxRow(store, repo, spaceId, tx));
     void navigate({ to: backTo });
   };

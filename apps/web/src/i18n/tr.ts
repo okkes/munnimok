@@ -37,6 +37,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'tx.inSplit': '“{name}” bölüşmesine eklendi',
   'tx.actionsSection': 'İşlemler',
   'tx.detailsSection': 'Detaylar',
+  'tx.detailGone': 'Bu işlem artık burada değil.',
   'tx.originalAmount': 'Orijinal tutar',
   'tx.originalTitle': 'Orijinal başlık',
   'tx.renameTitle': 'Başlığı düzenle',

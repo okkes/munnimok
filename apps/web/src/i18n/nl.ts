@@ -37,6 +37,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'tx.inSplit': 'Toegevoegd aan de split “{name}”',
   'tx.actionsSection': 'Acties',
   'tx.detailsSection': 'Details',
+  'tx.detailGone': 'Deze transactie is er niet meer.',
   'tx.originalAmount': 'Oorspronkelijk bedrag',
   'tx.originalTitle': 'Oorspronkelijke titel',
   'tx.renameTitle': 'Titel bewerken',

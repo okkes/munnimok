@@ -35,6 +35,7 @@ export const en = {
   'tx.inSplit': 'Added to the split “{name}”',
   'tx.actionsSection': 'Actions',
   'tx.detailsSection': 'Details',
+  'tx.detailGone': 'This transaction is no longer here.',
   'tx.originalAmount': 'Original amount',
   'tx.originalTitle': 'Original title',
   'tx.renameTitle': 'Edit title',

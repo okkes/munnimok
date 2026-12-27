@@ -33,6 +33,16 @@ describe('TxDetailScreen (demo identity)', () => {
     indexedDB.deleteDatabase('munni_demo');
   });
 
+  it('a payment deleted on another device while its page stands open says so and keeps the way back, instead of a blank page', async () => {
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-amount');
+    expect(screen.queryByTestId('tx-detail-gone')).toBeNull();
+    await fromAnotherDevice('munni_demo', (repo) => repo.remove('transaction', DEMO_SPACE_ID, 'dm6'));
+    expect((await screen.findByTestId('tx-detail-gone', {}, { timeout: 5000 })).textContent).toBe('This transaction is no longer here.');
+    expect(screen.getByTestId('tx-detail-back')).toBeTruthy();
+    expect(screen.queryByTestId('tx-detail-amount')).toBeNull();
+  }, 15_000);
+
   it('quick-adds a recurring from the detail: form prefilled from the tx, created row auto-links', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');
