@@ -7,12 +7,25 @@ import type { ChartPt } from './monotone';
 // the distances below are a phone's; they grow with the word (`scaled`)
 /** from the middle of a mark's dot to the word's base line, as far as the word stands when nothing is in its way */
 const DOT_AIR = 7;
+/** half the width of what stands right over and right under a dot: a word that reaches in there reads as that dot's */
+const DOT_KEEP = 4.5;
 /** a word further from its dot than this no longer reads as the dot's own: the dot stands without it */
 const MAX_SHIFT = 26;
 /** a word turned to one side, or put under its dot, has to win at least this much nearness per step to be chosen */
 const TURN_COST = 3;
 
 const scaled = (distance: number, fontSize: number): number => distance * (fontSize / AXIS_WORD);
+
+type Box = readonly [left: number, right: number, top: number, bottom: number];
+
+const boxOf = (word: MarkWord, fontSize: number): Box => [...wordSpan(word, fontSize), ...wordReach(word.y, fontSize)];
+
+const crosses = ([aLeft, aRight, aTop, aBottom]: Box, [bLeft, bRight, bTop, bBottom]: Box): boolean =>
+  aLeft < bRight && bLeft < aRight && aTop < bBottom && bTop < aBottom;
+
+/** from the nearest edge of a word's box to the middle of a dot */
+const farFrom = ([left, right, top, bottom]: Box, dot: ChartPt): number =>
+  Math.hypot(Math.max(left - dot.x, 0, dot.x - right), Math.max(top - dot.y, 0, dot.y - bottom));
 
 export interface LineMark extends ChartPt {
   text: string;
@@ -59,12 +72,17 @@ function lineRange(curves: Room['curves'], from: number, to: number): readonly [
   return ys.length === 0 ? null : [Math.min(...ys), Math.max(...ys)];
 }
 
-function overlaps(a: MarkWord, b: MarkWord, fontSize: number): boolean {
-  const [aLeft, aRight] = wordSpan(a, fontSize);
-  const [bLeft, bRight] = wordSpan(b, fontSize);
-  const [aTop, aBottom] = wordReach(a.y, fontSize);
-  const [bTop, bBottom] = wordReach(b.y, fontSize);
-  return aLeft < bRight && bLeft < aRight && aTop < bBottom && bTop < aBottom;
+/** the place over and under a dot, as far as that dot's own word would reach */
+function keptBy(dot: ChartPt, fontSize: number): Box {
+  const wide = scaled(DOT_KEEP, fontSize);
+  const high = scaled(DOT_AIR, fontSize) + fontSize;
+  return [dot.x - wide, dot.x + wide, dot.y - high, dot.y + high];
+}
+
+/** a word reads as its own dot's: it is nearest that dot, and stands in no other dot's place */
+function readsAsOwn(box: Box, mark: LineMark, marks: readonly LineMark[], fontSize: number): boolean {
+  const own = farFrom(box, mark);
+  return marks.every((other) => other === mark || (own < farFrom(box, other) && !crosses(box, keptBy(other, fontSize))));
 }
 
 /** a side of its dot a word stands at; `aside` moves it off the dot, away from a line that climbs right beside it */
@@ -86,9 +104,9 @@ function wordAt(mark: LineMark, side: Side, above: boolean, room: Room): MarkWor
     ? Math.min(mark.y - dotAir, baseAbove(high - air, fontSize))
     : baseUnder(Math.max(mark.y + dotAir, low + air), fontSize);
   const word = { ...flat, y };
-  const [top, bottom] = wordReach(word.y, fontSize);
-  const outside = top < 0 || bottom > floor;
-  return outside || taken.some((other) => overlaps(word, other, fontSize)) ? null : word;
+  const box = boxOf(word, fontSize);
+  const outside = box[2] < 0 || box[3] > floor;
+  return outside || taken.some((other) => crosses(box, boxOf(other, fontSize))) ? null : word;
 }
 
 function sides(mark: LineMark, room: Room): Side[] {
@@ -99,7 +117,7 @@ function sides(mark: LineMark, room: Room): Side[] {
 }
 
 /** the places a word may take, the usual one first: over its dot, turned to a side, under it */
-function places(mark: LineMark, room: Room): MarkWord[] {
+function places(mark: LineMark, marks: readonly LineMark[], room: Room): MarkWord[] {
   const { fontSize } = room;
   const turns = sides(mark, room);
   const dotAir = scaled(DOT_AIR, fontSize);
@@ -107,7 +125,7 @@ function places(mark: LineMark, room: Room): MarkWord[] {
   [true, false].forEach((above, under) => {
     turns.forEach((side, turn) => {
       const word = wordAt(mark, side, above, room);
-      if (!word) return;
+      if (!word || !readsAsOwn(boxOf(word, fontSize), mark, marks, fontSize)) return;
       const usualY = above ? mark.y - dotAir : baseUnder(mark.y + dotAir, fontSize);
       const shift = Math.abs(word.y - usualY);
       if (shift <= scaled(MAX_SHIFT, fontSize)) found.push({ word, cost: shift + scaled(TURN_COST, fontSize) * (turn + under * turns.length) });
@@ -122,7 +140,7 @@ export function markWords(marks: readonly LineMark[], room: Room): (MarkWord | n
   let last: MarkWord | null = null;
   return marks.map((mark) => {
     const before = last;
-    const word = places(mark, room).find((place) => before === null || wordsClear([before, place], room.fontSize)) ?? null;
+    const word = places(mark, marks, room).find((place) => before === null || wordsClear([before, place], room.fontSize)) ?? null;
     last = word ?? before;
     return word;
   });

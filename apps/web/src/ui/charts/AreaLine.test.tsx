@@ -56,8 +56,8 @@ describe('AreaLine (user 2026-10-08: the filled balance line)', () => {
     expect(screen.queryByTestId('al-tip')).toBeNull();
   });
 
-  it('two paydays close together keep both dots but only the first word (the words printed on top of each other)', () => {
-    // ten days on 320 units: a day is ~36 units, under the 48 a word needs
+  it('two paydays close together keep both dots but only one word: the first’s would run over the second’s dot and read as its own', () => {
+    // ten days on 320 units: a day is ~36 units, under the 48 a word needs, and the first stands at the edge
     const dense = Array.from({ length: 10 }, (_, i) => ({ date: `2026-06-${String(i + 1).padStart(2, '0')}`, cents: 100_000 + i * 1_000 }));
     render(
       <AreaLine
@@ -74,9 +74,9 @@ describe('AreaLine (user 2026-10-08: the filled balance line)', () => {
         formatDate={(date) => date}
       />,
     );
-    expect(screen.getByTestId('al2-marker-0').textContent).toBe('Demo Corp');
-    expect(screen.getByTestId('al2-marker-1').querySelector('circle')).toBeTruthy();
-    expect(screen.getByTestId('al2-marker-1').textContent).toBe('');
+    expect(screen.getByTestId('al2-marker-0').querySelector('circle')).toBeTruthy();
+    expect(screen.getByTestId('al2-marker-0').textContent).toBe('');
+    expect(screen.getByTestId('al2-marker-1').textContent).toBe('Demo Corp');
     expect(screen.getByTestId('al2-marker-2').textContent).toBe('Side job');
   });
 
@@ -327,6 +327,30 @@ describe('the payday words on the balance line', () => {
       // half of the 2 px stroke, then the white; the path is written in tenths
       const air = 1 + 4 * (size / 8.5) - 0.1;
       for (const word of words) expect(Math.min(...line.map((spot) => gapTo(boxOf(word, size), spot)))).toBeGreaterThanOrEqual(air);
+    }
+  });
+
+  it.each([
+    ['two days apart', { 23: 120_000, 25: 160_000, 54: 120_000, 56: 160_000, 84: 160_000, 86: 120_000 }],
+    ['one to three days apart', TWO_IN_A_ROW],
+    ['a few days apart', { 20: 200_000, 28: 60_000, 60: 60_000, 66: 200_000 }],
+  ])('read as their own dot’s word only: none stands over or under another payday’s dot, each is nearest its own: %s', (_, paydays) => {
+    for (const width of [270, 327, 393, 700, 1100]) {
+      const { marks, size } = drawn(width, 100, paydays);
+      const grown = size / 8.5;
+      expect(marks.some((mark) => mark.word)).toBe(true);
+      for (const { word, dot } of marks) {
+        if (!word) continue;
+        const box = boxOf(word, size);
+        for (const other of marks.filter((mark) => mark.dot !== dot)) {
+          const [x, y] = other.dot;
+          const beside = box[1] <= x - 4 * grown || box[0] >= x + 4 * grown;
+          // past the height the other dot's own word would take, the word no longer stands at that dot
+          const clear = box[3] <= y - 15 * grown || box[2] >= y + 15 * grown;
+          expect(beside || clear, `${width}: ${word.at} at ${x}`).toBe(true);
+          expect(gapTo(box, dot)).toBeLessThan(gapTo(box, other.dot));
+        }
+      }
     }
   });
 
