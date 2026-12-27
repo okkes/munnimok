@@ -30,6 +30,9 @@ public sealed class FleetReadiness(IServiceScopeFactory scopes, IOptions<Connect
         }
     }
 
+    // a catch filter decides with this and cannot wait any other way (DatabaseOutage)
+    public bool DatabaseAnswers(DateTimeOffset now) => AskAsync(now, CancellationToken.None).GetAwaiter().GetResult() is not null;
+
     private async Task<bool> OnItsOwnAsync(DateTimeOffset now)
     {
         await using var scope = scopes.CreateAsyncScope();

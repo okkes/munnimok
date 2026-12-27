@@ -102,6 +102,7 @@ public sealed class AgentListingTests(ShopApiFactory factory)
         var readiness = new FleetReadiness(nowhere.GetRequiredService<IServiceScopeFactory>(), Microsoft.Extensions.Options.Options.Create(new ConnectorOptions()));
 
         Assert.Null(await readiness.AskAsync(DateTimeOffset.UtcNow, CancellationToken.None));
+        Assert.False(readiness.DatabaseAnswers(DateTimeOffset.UtcNow));
     }
 
     /// a heartbeat interval whose three beats exceed the 90s window refuses start-up: healthy agents would be judged

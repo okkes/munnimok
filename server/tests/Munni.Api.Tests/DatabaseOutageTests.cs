@@ -21,7 +21,20 @@ internal static class TestOutage
 {
     public static readonly Exception Refused = new NpgsqlException("Failed to connect to 192.0.2.1:5432", new SocketException((int)SocketError.ConnectionRefused));
 
+    /// <summary>The driver's words for a statement that was sent and not answered within its time.</summary>
+    public static readonly Exception Unanswered = new NpgsqlException("Exception while reading from stream", new TimeoutException("Timeout during reading attempt"));
+
     public static DatabaseOutage Quiet() => new("test", TimeProvider.System, NullLogger<DatabaseOutage>.Instance);
+
+    /// <summary>An outage that asks a server which answers, or one that says nothing.</summary>
+    public static DatabaseOutage Asking(bool answers) => new("test", TimeProvider.System, NullLogger<DatabaseOutage>.Instance, () => answers);
+
+    /// <summary>Every save is sent and never answered.</summary>
+    public sealed class NoAnswer : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+            throw Unanswered;
+    }
 
     /// <summary>A port that was free a moment ago: whoever connects is refused.</summary>
     public static int ClosedPort()
@@ -184,6 +197,116 @@ public class DatabaseOutageTests
         Assert.Contains("10 times since", Assert.Single(_log.At(LogLevel.Error)));
     }
 
+    private sealed class Server(bool answers)
+    {
+        public bool Answers { get; set; } = answers;
+
+        public int Asked { get; private set; }
+
+        public bool Ask()
+        {
+            Asked++;
+            return Answers;
+        }
+    }
+
+    private DatabaseOutage Outage(Server server) => new("munni-api", _clock, _log, server.Ask);
+
+    [Fact]
+    public void Only_the_drivers_words_for_no_answer_in_time_are_an_unanswered_statement()
+    {
+        Assert.True(DatabaseOutage.IsUnanswered(TestOutage.Unanswered));
+        Assert.True(DatabaseOutage.IsUnanswered(new DbUpdateException("save failed", TestOutage.Unanswered)));
+        Assert.False(DatabaseOutage.IsUnanswered(TestOutage.Refused));
+        Assert.False(DatabaseOutage.IsUnanswered(new NpgsqlException("The connection pool has been exhausted, either raise 'Max Pool Size'", new TimeoutException())));
+        Assert.False(DatabaseOutage.IsUnanswered(new TimeoutException("Timeout during reading attempt")));
+        Assert.False(DatabaseOutage.IsUnanswered(null));
+    }
+
+    [Fact]
+    public void A_statement_left_unanswered_by_a_server_that_says_nothing_else_either_is_the_outage()
+    {
+        var outage = Outage(new Server(answers: false));
+
+        Assert.True(outage.Note(TestOutage.Unanswered, "device-grants"));
+
+        Assert.Contains("kind=silent work=device-grants", Assert.Single(_log.At(LogLevel.Warning)));
+        Assert.Empty(_log.At(LogLevel.Error));
+    }
+
+    [Fact]
+    public void A_slow_statement_on_a_server_that_answers_stays_the_callers_to_report()
+    {
+        var outage = Outage(new Server(answers: true));
+
+        Assert.False(outage.Note(TestOutage.Unanswered, "device-grants"));
+        Assert.False(outage.IsAway(new DbUpdateException("save failed", TestOutage.Unanswered)));
+        // and where there is nobody to ask
+        Assert.False(Outage().Note(TestOutage.Unanswered, "device-grants"));
+
+        Assert.Empty(_log.At(LogLevel.Warning));
+    }
+
+    [Fact]
+    public void The_server_is_asked_once_for_statements_that_run_out_together_and_not_at_all_while_an_outage_goes_on()
+    {
+        var server = new Server(answers: true);
+        var outage = Outage(server);
+        for (var i = 0; i < 5; i++) Assert.False(outage.IsAway(TestOutage.Unanswered));
+        Assert.Equal(1, server.Asked);
+
+        _clock.Now += TimeSpan.FromSeconds(11);
+        server.Answers = false;
+        Assert.True(outage.Note(TestOutage.Unanswered, "rates"));
+        Assert.Equal(2, server.Asked);
+
+        _clock.Now += TimeSpan.FromSeconds(11);
+        server.Answers = true;
+        Assert.True(outage.Note(TestOutage.Unanswered, "rates"));
+        Assert.Equal(2, server.Asked);
+
+        // a refusal and a fault of ours are told apart without asking anybody
+        Assert.True(outage.IsAway(TestOutage.Refused));
+        Assert.False(outage.IsAway(new InvalidOperationException("ours")));
+        Assert.Equal(2, server.Asked);
+    }
+
+    [Theory]
+    [InlineData(true, HttpStatusCode.ServiceUnavailable)]
+    [InlineData(false, HttpStatusCode.InternalServerError)]
+    public async Task A_save_left_unanswered_is_told_later_only_beside_a_server_gone_silent(bool silent, HttpStatusCode answered)
+    {
+        await using var factory = new AwayApiFactory { Silent = silent };
+        var client = factory.Person();
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var push = new PushRequest("dev1", [new SyncOpDto(
+            Guid.NewGuid().ToString(), spaceId, "category", "c1", new() { ["name"] = JsonSerializer.SerializeToElement("Food") }, "000000100-0000-devA")]);
+        factory.Cut.Fault = TestOutage.Unanswered;
+        factory.Cut.At = CutOff.Moment.BeforeSave;
+
+        var first = await client.PostAsJsonAsync($"/sync/{spaceId}/push", push);
+
+        Assert.Equal(answered, first.StatusCode);
+        Assert.Equal(silent ? 1 : 0, factory.Lines.At(LogLevel.Warning).Count(line => line.Contains("kind=silent work=POST:/sync/{spaceId}/push")));
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync($"/sync/{spaceId}/push", push)).StatusCode);
+        Assert.Equal(1, factory.OpsOf(spaceId));
+    }
+
+    [Fact]
+    public async Task Health_answers_without_what_the_database_adds_beside_a_server_that_accepts_and_says_nothing()
+    {
+        await using var factory = new AwayApiFactory { Silent = true };
+        // far under the two minutes the driver would wait for this server, far over what health may take
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(40));
+
+        var health = await factory.CreateClient().GetAsync("/health", patience.Token);
+
+        Assert.Equal(HttpStatusCode.OK, health.StatusCode);
+        var said = await health.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(ApiProtocol.Version, said.GetProperty("protocol").GetInt32());
+        Assert.Equal(JsonValueKind.Null, said.GetProperty("ratesDay").ValueKind);
+    }
+
     [Fact]
     public async Task A_round_that_finds_it_away_is_quiet_and_runs_again()
     {
@@ -271,6 +394,8 @@ public class DatabaseOutageTests
 
         public Moment At { get; set; }
 
+        public Exception Fault { get; set; } = TestOutage.Refused;
+
         private bool Takes(DbContextEventData data, Moment moment)
         {
             if (At != moment) return false;
@@ -281,10 +406,10 @@ public class DatabaseOutageTests
         }
 
         public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
-            Takes(eventData, Moment.BeforeSave) ? throw TestOutage.Refused : ValueTask.FromResult(result);
+            Takes(eventData, Moment.BeforeSave) ? throw Fault : ValueTask.FromResult(result);
 
         public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default) =>
-            Takes(eventData, Moment.AfterSave) ? throw TestOutage.Refused : ValueTask.FromResult(result);
+            Takes(eventData, Moment.AfterSave) ? throw Fault : ValueTask.FromResult(result);
     }
 
     private sealed class AwayApiFactory : SyncApiFactory
@@ -292,6 +417,12 @@ public class DatabaseOutageTests
         private readonly string _name = $"away-{Guid.NewGuid():N}";
 
         public bool Away { get; set; }
+
+        /// <summary>The server readiness asks accepts and then says nothing, as one that froze does; the data stays in memory.</summary>
+        public bool Silent { get; init; }
+
+        private TcpListener? _silent;
+        private ServiceProvider? _elsewhere;
 
         public CutOff Cut { get; } = new();
 
@@ -324,7 +455,23 @@ public class DatabaseOutageTests
                     else o.UseInMemoryDatabase(_name).AddInterceptors(Cut);
                 });
                 services.AddSingleton<ILogger<DatabaseOutage>>(Lines);
+                if (!Silent) return;
+                _silent = new TcpListener(IPAddress.Loopback, 0);
+                _silent.Start();
+                var port = ((IPEndPoint)_silent.LocalEndpoint).Port;
+                _elsewhere = new ServiceCollection()
+                    .AddDbContext<AppDbContext>(o => o.UseNpgsql($"Host=127.0.0.1;Port={port};Username=u;Password=p;Database=d;Timeout=120"))
+                    .BuildServiceProvider();
+                services.AddSingleton(new DatabaseReadiness(_elsewhere.GetRequiredService<IServiceScopeFactory>(), TimeSpan.FromMilliseconds(300)));
             });
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            if (!disposing) return;
+            _silent?.Dispose();
+            _elsewhere?.Dispose();
         }
     }
 }

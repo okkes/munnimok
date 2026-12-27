@@ -146,17 +146,22 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         }
     }
 
-    [Fact]
-    public async Task A_run_cut_short_by_a_database_out_of_reach_leaves_no_error_on_the_connection()
+    // refused at the door, or frozen with its connections open: a save that is sent and never answered
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_run_cut_short_by_a_database_out_of_reach_leaves_no_error_on_the_connection(bool silent)
     {
-        var (sessionId, bundle) = await LoginAsync("scheduler-away", "conn-away");
+        var who = silent ? "scheduler-silent" : "scheduler-away";
+        var connection = silent ? "conn-silent" : "conn-away";
+        var (sessionId, bundle) = await LoginAsync(who, connection);
         await PatchAsync(sessionId, s => { s.KeptBundle = bundle; s.LastScheduledSyncAt = DateTimeOffset.UtcNow.AddDays(-40); });
-        var feed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-away"), "scheduler-away");
+        var feed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef(connection), who);
         var told = new LevelLines<DatabaseOutage>();
         var lines = new LevelLines<ConnectorScheduleService>();
         var service = new ConnectorScheduleService(
-            new FailingFeedScopes(factory.Services.GetRequiredService<IServiceScopeFactory>(), feed, TestOutage.Refused),
-            TimeProvider.System, new DatabaseOutage("munni-api", TimeProvider.System, told), lines);
+            new FailingFeedScopes(factory.Services.GetRequiredService<IServiceScopeFactory>(), feed, silent ? TestOutage.Unanswered : TestOutage.Refused),
+            TimeProvider.System, new DatabaseOutage("munni-api", TimeProvider.System, told, silent ? () => false : null), lines);
 
         try
         {

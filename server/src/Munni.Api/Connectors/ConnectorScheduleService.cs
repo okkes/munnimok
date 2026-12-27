@@ -302,7 +302,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         }
         // a database out of reach ends the cycle instead, and leaves no error on a connection that is not at fault. The next
         // run asks from a day before this one, as after any run that failed: the party was asked, so not sooner
-        catch (Exception ex) when (!ct.IsCancellationRequested && DatabaseOutage.KindOf(ex) is null)
+        catch (Exception ex) when (!ct.IsCancellationRequested && !outage.IsAway(ex))
         {
             logger.LogError(ex, "scheduled connector sync of {Provider} failed", row.Provider);
             DropUnsavedWrites(cycle.Relay.Db);

@@ -60,7 +60,7 @@ public sealed class WatchFolderService(IServiceScopeFactory scopeFactory, IConfi
                 }
             }
             // a database out of reach says nothing about the file: it stays in the folder for the next cycle
-            catch (Exception ex) when (DatabaseOutage.KindOf(ex) is null)
+            catch (Exception ex) when (!outage.IsAway(ex))
             {
                 logger.LogWarning(ex, "watch-folder: {File} failed — moved to failed/", Path.GetFileName(file));
                 Move(file, Path.Combine(path, "failed"));

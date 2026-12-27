@@ -19,7 +19,8 @@ namespace Munni.Api.Data;
 /// A miss is a warning line and nothing more: the round or the caller comes again. Only an outage that lasts is an
 /// error, once, and the first answer after it ends it.
 /// </summary>
-public sealed class DatabaseOutage(string service, TimeProvider time, ILogger<DatabaseOutage> logger)
+/// <param name="answers">asks the server one short question on a connection of its own; none where nothing can be asked</param>
+public sealed class DatabaseOutage(string service, TimeProvider time, ILogger<DatabaseOutage> logger, Func<bool>? answers = null)
 {
     /// <summary>The word a refused request carries, in the shape of the API's other outage answers.</summary>
     public const string ErrorCode = "database-unreachable";
@@ -41,6 +42,14 @@ public sealed class DatabaseOutage(string service, TimeProvider time, ILogger<Da
     public const string Connect = "connect";
     public const string Timeout = "timeout";
     public const string Lost = "lost";
+    public const string Silent = "silent";
+
+    // the statements a server leaves unanswered run out of time together: one question settles them all
+    private static readonly TimeSpan AskedHolds = TimeSpan.FromSeconds(10);
+
+    private readonly Lock _asking = new();
+    private DateTimeOffset? _asked;
+    private bool _answered;
 
     private readonly Lock _gate = new();
     private readonly Queue<DateTimeOffset> _starts = new();
@@ -84,12 +93,49 @@ public sealed class DatabaseOutage(string service, TimeProvider time, ILogger<Da
     private const string SlowStatement = "Timeout during reading attempt";
     private const string PoolExhausted = "The connection pool has been exhausted";
 
+    /// <summary>A statement that was sent and not answered within its time: by itself it does not say whether the
+    /// statement was slow or the server has stopped talking.</summary>
+    public static bool IsUnanswered(Exception? exception)
+    {
+        for (var ex = exception; ex is not null; ex = ex.InnerException)
+        {
+            if (ex is PostgresException) return false;
+            if (ex is NpgsqlException driver)
+                return driver.InnerException is TimeoutException slow && slow.Message.StartsWith(SlowStatement, StringComparison.Ordinal);
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// <see cref="KindOf(Exception?)"/>, and the case only this process's memory can tell: an unanswered statement is the
+    /// outage when one is already going on, or when the server answers nothing else either. A server that froze keeps its
+    /// connections open, so every statement on them ends this way and none on a refusal.
+    /// </summary>
+    public string? KindNow(Exception? exception) =>
+        KindOf(exception) ?? (IsUnanswered(exception) && (Volatile.Read(ref _misses) > 0 || !Answers()) ? Silent : null);
+
+    /// <summary>True when <paramref name="exception"/> is the outage, for a caller that decides what a failure means
+    /// before the round's own catch tells it (<see cref="Note"/>).</summary>
+    public bool IsAway(Exception? exception) => KindNow(exception) is not null;
+
+    private bool Answers()
+    {
+        if (answers is null) return true;
+        lock (_asking)
+        {
+            if (_asked is { } at && time.GetUtcNow() - at < AskedHolds) return _answered;
+            _answered = answers();
+            _asked = time.GetUtcNow();
+            return _answered;
+        }
+    }
+
     /// <summary>True when <paramref name="exception"/> is the outage: it is told here and the caller has nothing to report.</summary>
     /// <param name="exception">what the work ended on</param>
     /// <param name="work">what was being done, one word per round or a route's pattern: never an id</param>
     public bool Note(Exception exception, string work)
     {
-        if (KindOf(exception) is not { } kind) return false;
+        if (KindNow(exception) is not { } kind) return false;
 
         lock (_gate)
         {
@@ -159,10 +205,14 @@ public sealed class DatabaseOutage(string service, TimeProvider time, ILogger<Da
 public static class DatabaseOutageSetup
 {
     /// <summary>One memory per process: whichever round or request notices, it is the same database that is away.</summary>
-    public static IServiceCollection AddDatabaseOutage(this IServiceCollection services, string service)
+    /// <param name="services">the host's services</param>
+    /// <param name="service">the name this process goes by in the outage's lines</param>
+    /// <param name="answers">how this host asks its database one short question</param>
+    public static IServiceCollection AddDatabaseOutage(
+        this IServiceCollection services, string service, Func<IServiceProvider, Func<bool>>? answers = null)
     {
         services.TryAddSingleton(TimeProvider.System);
         return services.AddSingleton(sp => new DatabaseOutage(
-            service, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<DatabaseOutage>>()));
+            service, sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<DatabaseOutage>>(), answers?.Invoke(sp)));
     }
 }

@@ -427,4 +427,34 @@ public class WatchFolderServiceTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Theory]
+    [InlineData(false, "statement.xml")]
+    [InlineData(true, "failed/statement.xml")]
+    public async Task A_save_left_unanswered_keeps_the_file_waiting_only_beside_a_server_gone_silent(bool serverAnswers, string found)
+    {
+        var dir = Path.Combine(Path.GetTempPath(), $"munni-watch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(dir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir, "statement.xml"), Fixture);
+            var name = $"watch-{Guid.NewGuid():N}";
+            await using var provider = new ServiceCollection()
+                .AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(name).AddInterceptors(new TestOutage.NoAnswer()))
+                .AddSingleton<SpaceEventBroadcaster>()
+                .BuildServiceProvider();
+            var service = new WatchFolderService(
+                provider.GetRequiredService<IServiceScopeFactory>(), new ConfigurationBuilder().Build(), TestOutage.Asking(serverAnswers), NullLogger<WatchFolderService>.Instance);
+
+            var left = await Record.ExceptionAsync(() => service.ProcessOnceAsync(dir, "watch-owner", CancellationToken.None));
+
+            // a slow statement is the file's failure as before; a silent server ends the cycle and the file is tried again
+            Assert.Equal(serverAnswers, left is null);
+            Assert.True(File.Exists(Path.Combine(dir, found)));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
 }

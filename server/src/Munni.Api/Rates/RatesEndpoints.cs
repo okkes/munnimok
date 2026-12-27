@@ -47,7 +47,8 @@ public static class RatesEndpoints
         {
             return await RateBook.NewestDayAsync(db, ct) is { } day ? Iso(day) : null;
         }
-        catch (Exception ex) when (DatabaseOutage.KindOf(ex) is not null)
+        // slow or silent, the day is left unsaid alike: the statement's own line tells a slow one
+        catch (Exception ex) when (DatabaseOutage.KindOf(ex) is not null || DatabaseOutage.IsUnanswered(ex))
         {
             return null;
         }

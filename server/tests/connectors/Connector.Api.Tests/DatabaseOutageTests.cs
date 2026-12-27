@@ -23,6 +23,9 @@ internal static class TestOutage
 {
     public static readonly Exception Refused = new NpgsqlException("Failed to connect to 192.0.2.1:5432", new SocketException((int)SocketError.ConnectionRefused));
 
+    /// <summary>The driver's words for a statement that was sent and not answered within its time.</summary>
+    public static readonly Exception Unanswered = new NpgsqlException("Exception while reading from stream", new TimeoutException("Timeout during reading attempt"));
+
     public static DatabaseOutage Quiet() => new("test", TimeProvider.System, NullLogger<DatabaseOutage>.Instance);
 
     /// <summary>A port that was free a moment ago: whoever connects is refused.</summary>
@@ -93,6 +96,36 @@ public class DatabaseOutageTests
     [Theory]
     [MemberData(nameof(NotAway))]
     public void A_database_that_answered_and_every_other_fault_are_not_it(Exception ex) => Assert.Null(DatabaseOutage.KindOf(ex));
+
+    [Fact]
+    public void A_statement_left_unanswered_is_the_outage_only_beside_a_server_that_says_nothing_else_either()
+    {
+        var clock = new HandClock();
+        var told = new LevelLines<DatabaseOutage>();
+        var asked = 0;
+        var answers = true;
+        var outage = new DatabaseOutage("connector-api", clock, told, () => { asked++; return answers; });
+
+        // a slow statement on a server that answers stays the caller's to report, and a burst of them asks once
+        Assert.False(outage.Note(TestOutage.Unanswered, "expiry-sweep"));
+        Assert.False(outage.IsAway(new DbUpdateException("save failed", TestOutage.Unanswered)));
+        Assert.Equal(1, asked);
+        Assert.Empty(told.At(LogLevel.Warning));
+
+        clock.Now += TimeSpan.FromSeconds(11);
+        answers = false;
+        Assert.True(outage.Note(TestOutage.Unanswered, "expiry-sweep"));
+        Assert.Contains("service=connector-api kind=silent work=expiry-sweep", Assert.Single(told.At(LogLevel.Warning)));
+
+        // while it goes on nobody is asked again, and a refusal never is a question
+        clock.Now += TimeSpan.FromSeconds(11);
+        Assert.True(outage.IsAway(TestOutage.Unanswered));
+        Assert.True(outage.IsAway(TestOutage.Refused));
+        Assert.Equal(2, asked);
+        Assert.False(TestOutage.Quiet().Note(TestOutage.Unanswered, "expiry-sweep"));
+        Assert.False(DatabaseOutage.IsUnanswered(TestOutage.Refused));
+        Assert.False(DatabaseOutage.IsUnanswered(new PostgresException("column does not exist", "ERROR", "ERROR", "42703")));
+    }
 
     /// <summary>Every scope finds the database gone, until it is told to stop doing so.</summary>
     private sealed class AwayScopes : IServiceScopeFactory
