@@ -2,7 +2,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AreaLine } from './AreaLine';
-import { wordSpan, wordsClear } from './frame';
+import { wordSize, wordSpan, wordsClear } from './frame';
 import type { PlacedWord } from './frame';
 import { SCRUB_HOLD_MS } from './scrub';
 // harness registers RTL cleanup between tests
@@ -218,10 +218,13 @@ const written = (el: Element): Written => ({
   text: el.textContent ?? '',
   anchor: (el.getAttribute('text-anchor') ?? 'middle') as PlacedWord['anchor'],
 });
-const boxOf = (word: Written): Box => {
-  const [left, right] = wordSpan(word, 8.5);
-  return [left, right, word.y - 8.5 * 0.73, word.y + 8.5 * 0.2];
+const boxOf = (word: Written, size: number): Box => {
+  const [left, right] = wordSpan(word, size);
+  return [left, right, word.y - size * 0.73, word.y + size * 0.2];
 };
+/** from a word's box to a spot of the picture; 0 where the spot lies in it */
+const gapTo = ([left, right, top, bottom]: Box, [x, y]: readonly [number, number]): number =>
+  Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
 
 /** the drawn path itself, walked in small steps */
 function walked(path: Element | null): [number, number][] {
@@ -272,13 +275,17 @@ describe('the payday words on the balance line', () => {
       />,
     );
     const svg = screen.getByTestId('pay');
-    const words = [...svg.querySelectorAll('[data-testid^="pay-marker-"] text')].map(written);
+    const size = wordSize(8.5, width);
+    const marks = [...svg.querySelectorAll('[data-testid^="pay-marker-"]')].map((mark) => {
+      const [circle, text] = [mark.querySelector('circle'), mark.querySelector('text')];
+      return { dot: [Number(circle?.getAttribute('cx')), Number(circle?.getAttribute('cy'))] as const, word: text && written(text) };
+    });
+    const words = marks.flatMap((mark) => mark.word ?? []);
     const today = written([...svg.querySelectorAll('text')].find((el) => el.textContent === 'Today')!);
     const line = [...walked(svg.querySelector('[data-testid="pay-line"]')), ...walked(svg.querySelector('[data-testid="pay-projection"]'))];
-    const dots = svg.querySelectorAll('[data-testid^="pay-marker-"] circle').length;
     const height = Number(svg.getAttribute('height'));
     view.unmount();
-    return { words, today, line, dots, height };
+    return { words, marks, today, line, dots: marks.length, height, size };
   }
 
   const MONTHLY = { 23: 220_000, 54: 220_000, 84: 220_000 };
@@ -292,21 +299,34 @@ describe('the payday words on the balance line', () => {
     ['one right before today', LAST_DAYS],
   ])('stand clear of the line, of each other and of the Today word at every width: %s', (_, paydays) => {
     for (const width of [270, 326, 700, 1100]) {
-      const { words, today, line, dots, height } = drawn(width, 100, paydays);
+      const { words, today, line, dots, height, size } = drawn(width, 100, paydays);
       expect(dots).toBe(Object.keys(paydays).length);
       expect(words.length).toBeGreaterThan(0);
-      expect(wordsClear(words, 8.5)).toBe(true);
+      expect(wordsClear(words, size)).toBe(true);
       for (const word of words) {
-        const [left, right, top, bottom] = boxOf(word);
+        const [left, right, top, bottom] = boxOf(word, size);
         expect(left).toBeGreaterThanOrEqual(0);
         expect(right).toBeLessThanOrEqual(width);
         expect(top).toBeGreaterThanOrEqual(0);
         expect(bottom).toBeLessThanOrEqual(height);
         // half the stroke belongs to the line
         expect(line.filter(([x, y]) => x >= left && x <= right && y >= top - 1 && y <= bottom + 1)).toEqual([]);
-        const [tLeft, tRight, tTop, tBottom] = boxOf(today);
+        const [tLeft, tRight, tTop, tBottom] = boxOf(today, size);
         expect(left < tRight && tLeft < right && top < tBottom && tTop < bottom).toBe(false);
       }
+    }
+  });
+
+  it.each([
+    ['one a month', MONTHLY],
+    ['two close together', TWO_IN_A_ROW],
+    ['one right before today', LAST_DAYS],
+  ])('leave clear air between their letters and the drawn line, more of it under bigger words: %s', (_, paydays) => {
+    for (const width of [270, 327, 393, 700, 1100]) {
+      const { words, line, size } = drawn(width, 100, paydays);
+      // half of the 2 px stroke, then the white; the path is written in tenths
+      const air = 1 + 4 * (size / 8.5) - 0.1;
+      for (const word of words) expect(Math.min(...line.map((spot) => gapTo(boxOf(word, size), spot)))).toBeGreaterThanOrEqual(air);
     }
   });
 

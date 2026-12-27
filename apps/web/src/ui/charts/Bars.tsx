@@ -1,5 +1,5 @@
 import type { KeyboardEvent } from 'react';
-import { AXIS_WORD, WORD_INK, baseAbove, baseUnder, chartHeight, fittingWords, labelZone, useChartWidth, wordReach, wordSize } from './frame';
+import { AXIS_WORD, WORD_INK, baseAbove, baseUnder, chartHeight, fittingWords, labelZone, lineAir, useChartWidth, wordReach, wordSize } from './frame';
 import { HaloText } from './HaloText';
 
 /** the phone size of the reference line's own name */
@@ -39,22 +39,25 @@ const barPaint = (hollow: boolean, color: string) =>
 
 const suffixed = (testId: string | undefined, suffix: string | undefined): string | undefined => (testId && suffix ? `${testId}-${suffix}` : undefined);
 
-/** from the reference line to the nearest letter of a value word */
-const LINE_AIR = 1.5;
+const AVERAGE_STROKE = 1;
+/** from a bar's top to the base line of its value, on a phone */
+const BAR_AIR = 4;
 
-/** a value stands right over its bar; one the reference line would run through is written just above that line */
+/** a value stands right over its bar; one the reference line would run through or close by is written just above that line */
 function valueWordY(barTop: number, lineY: number | null, fontSize: number): number {
-  const y = barTop - 4;
+  const y = barTop - BAR_AIR * (fontSize / AXIS_WORD);
   if (lineY === null) return y;
   const [top, bottom] = wordReach(y, fontSize);
-  const struck = top - LINE_AIR < lineY && bottom + LINE_AIR > lineY;
-  return struck ? baseAbove(lineY - LINE_AIR, fontSize) : y;
+  const air = lineAir(AVERAGE_STROKE, fontSize);
+  const crowded = top - air < lineY && bottom + air > lineY;
+  return crowded ? baseAbove(lineY - air, fontSize) : y;
 }
 
 /** the reference line's name stands on it, or under it when the line runs along the top */
 function averageWordY(lineY: number, fontSize: number): number {
-  const above = lineY - 3;
-  return wordReach(above, fontSize)[0] < 0 ? baseUnder(lineY + 3, fontSize) : above;
+  const air = lineAir(AVERAGE_STROKE, fontSize);
+  const above = baseAbove(lineY - air, fontSize);
+  return wordReach(above, fontSize)[0] < 0 ? baseUnder(lineY + air, fontSize) : above;
 }
 
 /** text wears ink, never the series colour; the selected bar's number reads stronger */
@@ -248,7 +251,7 @@ export function Bars({
             y1={averageY}
             y2={averageY}
             stroke="var(--m-ink-4)"
-            strokeWidth={1}
+            strokeWidth={AVERAGE_STROKE}
             strokeDasharray="4 3"
             data-testid={suffixed(testId, 'average')}
           />

@@ -99,6 +99,11 @@ export const wordReach = (y: number, fontSize: number): readonly [number, number
 export const baseAbove = (edge: number, fontSize: number): number => edge - DESCENT_EM * fontSize;
 export const baseUnder = (edge: number, fontSize: number): number => edge + ASCENT_EM * fontSize;
 
+/** the white between a line's edge and the nearest letter, at the axis words' phone size: less reads as touching */
+const LINE_AIR = 4;
+/** from the middle of a line's stroke to the nearest letter of a word beside it */
+export const lineAir = (stroke: number, fontSize: number): number => stroke / 2 + LINE_AIR * (fontSize / AXIS_WORD);
+
 /** the strip under a plot its axis words stand in: the word's own height and the air over it */
 const LABEL_AIR = 7.5;
 export const labelZone = (fontSize: number): number => Math.floor(fontSize + LABEL_AIR);

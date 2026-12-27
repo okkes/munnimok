@@ -38,6 +38,8 @@ const TIP_DAY_Y = 12;
 const TIP_VALUE_Y = 24;
 const TIP_PAD = 8;
 const TIP_VALUE_WORD = 10.5;
+/** how thick the record and the expectation are drawn */
+const STROKE = 2;
 const NEGATIVE = 'var(--m-negative)';
 /** the base line of the Today word on a phone, over the plot */
 const TODAY_Y = 10;
@@ -142,7 +144,7 @@ function Markers({
     const point = points.find((candidate) => candidate.date === marker.date);
     return point ? [{ index, x: x(point.date), y: y(point.cents), text: marker.text, color: colorOf(point.cents) }] : [];
   });
-  const words = markWords(marks, { curves, width, floor, fontSize, taken: [today] });
+  const words = markWords(marks, { curves, stroke: STROKE, width, floor, fontSize, taken: [today] });
   return (
     <>
       {marks.map((mark, i) => {
@@ -295,14 +297,14 @@ export function AreaLine({
         )}
         {areaPath && <path d={areaPath} fill={paint} fillOpacity={0.12} stroke="none" data-testid={suffixed(testId, 'area')} />}
         {linePath && (
-          <path d={linePath} fill="none" stroke={paint} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" data-testid={suffixed(testId, 'line')} />
+          <path d={linePath} fill="none" stroke={paint} strokeWidth={STROKE} strokeLinejoin="round" strokeLinecap="round" data-testid={suffixed(testId, 'line')} />
         )}
         {projPath && (
           <path
             d={projPath}
             fill="none"
             stroke={paint}
-            strokeWidth={2}
+            strokeWidth={STROKE}
             strokeLinecap="round"
             strokeDasharray="4 3"
             opacity={0.85}

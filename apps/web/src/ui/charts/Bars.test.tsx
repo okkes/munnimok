@@ -52,7 +52,7 @@ describe('Bars (user 2026-10-08: numbers on top, a pick with a ring)', () => {
     const label = screen.getByTestId('lim-average-label');
     expect(label.textContent).toBe('Budget €10.00');
     expect(label.getAttribute('text-anchor')).toBe('end');
-    expect(Number(label.getAttribute('y'))).toBeLessThan(Number(line.getAttribute('y1')));
+    expect(Number(line.getAttribute('y1')) - Number(label.getAttribute('y')) - 9 * 0.2).toBeGreaterThanOrEqual(4.5);
     render(<Bars testId="top" values={[100, 200]} average={1000} averageLabel="Budget €10.00" />);
     expect(Number(screen.getByTestId('top-average-label').getAttribute('y'))).toBeGreaterThan(Number(screen.getByTestId('top-average').getAttribute('y1')));
   });
@@ -80,10 +80,12 @@ describe('Bars (user 2026-10-08: numbers on top, a pick with a ring)', () => {
         const bar = screen.getByTestId(`avg-bar-${i}`);
         const y = Number(bar.querySelector('text')?.getAttribute('y'));
         const [top, bottom] = [y - size * 0.73, y + size * 0.2];
-        expect(top > lineY || bottom < lineY).toBe(true);
+        // half of the line's own 1 px, then the white between it and the letters
+        const air = 0.5 + 4 * (size / 8.5);
+        expect(top - lineY >= air || lineY - bottom >= air).toBe(true);
         const barTop = Number(bar.querySelector('rect:not([fill="none"])')?.getAttribute('y'));
         expect(barTop - y).toBeGreaterThanOrEqual(3.9);
-        expect(barTop - y).toBeLessThan(size * 2);
+        expect(barTop - y).toBeLessThan(size * 2.6);
         expect(top).toBeGreaterThanOrEqual(0);
       });
       unmount();
