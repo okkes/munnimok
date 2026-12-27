@@ -63,6 +63,22 @@ stack's folder and runs `update.sh` there (`docker compose pull` + `up
 the stamp last applied (or `removed`), `deploy.log` is the poller's own
 log (read by every bootstrap and by `nas-diag.yml`).
 
+**What the NAS is doing.** The NAS does one thing at a time: a deploy, a
+seed, a backup or a restore. `operation.txt` in the live dir says which,
+for whoever waits on it:
+
+    NOW backup munni-nas-dev - 1798254000
+    DONE deploy munni-nas-prod 0a1b2c3d4e.967 ok 1798250000 1798250330
+
+`NOW` names the operation that runs (kind, stack, the deploy's stamp or
+the restore's id, since when), or `idle` with the time of the poller's
+last look, which is also how a reader knows the poller runs at all. The
+`DONE` lines are the last twenty operations that ended, each with its
+verdict and its two times. The file is written beside and moved into
+place, so a reader never meets half of it. `infra/modules/nasOps.mjs`
+reads it for the deploy job and for a backup or restore somebody asked
+for: all three are followed the same way.
+
 Seeds (`deploy/update.sh`): an environment's first deploy inserts the
 minted Logto machine credentials into Logto's database (`infra` with the
 Management API role, and the admin-tenant credential that claims the
@@ -74,15 +90,44 @@ workflow until the marker matches and the services answer with the
 seeded credentials, then the Bootstrap runs once more and writes the app
 ids and DSNs back.
 
+**The three parts of a deploy.** After the upload the deploy job follows
+the NAS in three steps, each with a limit of its own:
+
+| Step | What it waits for | Limit (minutes) |
+| --- | --- | --- |
+| Wait for the NAS to be free | its turn: the NAS may be inside a backup, a restore or another stack's deploy | `DEPLOY_WAIT_MINUTES`, 75 |
+| The NAS applies the release | the marker of this stamp, counted from the moment the NAS starts on it | `DEPLOY_APPLY_MINUTES`, 25 |
+| The services answer | the api's readiness question through the public host | `DEPLOY_VERIFY_MINUTES`, 5 |
+
+Each limit is a repository or environment variable of that name; without
+one the default applies. A deploy behind a backup stays queued and its
+step says what it waits behind; none of that time counts against the
+limit for applying. A deploy that fails on the NAS is tried again at
+every look, and the step says how often it failed. A free NAS that has
+not looked for a quarter of an hour ends the wait at once: its poller is
+not running. While the NAS applies a stack, the job asks the api of
+every environment each half minute and lists how often each answered: a
+deploy of one stack should leave the others alone, and this is where it
+shows when it does not.
+
+**Starting a job again.** The stamp is `<sha>.<run number>`, the same in
+every attempt of a run. A job that is started again first asks the NAS
+what it has: a deploy it has applied, or is applying right now, is not
+sent a second time, and the job only follows it. So a run that turned red
+because its wait ran out can be started again to keep watching; the NAS
+never gets one deploy twice. A deploy that failed on the NAS and waits for
+its next try is sent again, because the bundle may be the corrected one.
+
 When a deploy counts as applied: `update.sh` starts the containers and
 then waits (ten minutes at most) until every service whose check is
 written in the stack's own file says it is well: the database, the api
 (its readiness question, which the migrations at its start come before),
 the web app and the control plane. Only then does the poller write the
 marker. A start that fails leaves no marker, the poller tries again each
-cycle, and the workflow turns red with the poller's log. After the marker
-`after-apply.mjs` asks the api's readiness question once more through the
-public host and turns the run red when no good answer comes.
+cycle, and the workflow turns red with the poller's log once the limit
+for applying has passed. After the marker `after-apply.mjs` asks the
+api's readiness question once more through the public host and turns the
+run red when no good answer comes.
 
 DSM starts no new run of the task while one is still running, so nothing
 a cycle starts may wait for ever. Every seed call has a limit (a minute,
@@ -149,7 +194,9 @@ stack it reads the verdict and is red when the night was not verified or
 none was made in thirty hours. It also opens one small file of the night
 with `BACKUP_KEY`: proof that the key GitHub holds fits what the NAS
 encrypts. With `run_now` it asks the NAS for a backup at once (a
-`BACKUP_<STACK>` stamp) and waits for the verdict. A stack's verify (a
+`BACKUP_<STACK>` stamp) and follows it like a deploy: it says what the
+NAS is busy with while the request waits its turn, and the limit for the
+backup itself counts from the moment the NAS starts on it. A stack's verify (a
 push that touches `infra/`, or the Bootstrap with `verify_only`) tries
 the key the same way and says so in one line: a warning when it does not
 fit, never a red run, because that is this workflow's part.

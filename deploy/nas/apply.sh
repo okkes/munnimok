@@ -69,6 +69,27 @@ if command -v flock >/dev/null 2>&1; then
   date +%s >"$LIVE/.apply.started"
 fi
 
+# What this cycle is doing, for whoever waits on it (a deploy job, a backup or restore somebody asked for): one NOW
+# line and the last operations that ended (infra/modules/nasOps.mjs reads it). Written beside and moved into place,
+# so a reader never meets half a file; "idle" with the time of this look is how a reader knows the poller runs
+OPS="$LIVE/operation.txt"
+op_write() { # op_write NOW-LINE [DONE-LINE]
+  {
+    echo "$1"
+    grep '^DONE ' "$OPS" 2>/dev/null | tail -n 19
+    if [ -n "${2:-}" ]; then echo "$2"; fi
+  } >"$OPS.new" 2>/dev/null && mv -f "$OPS.new" "$OPS"
+}
+op_begin() { # op_begin KIND STACK [REF]
+  OP_KIND="$1"; OP_STACK="$2"; OP_AT="$(date +%s)"
+  OP_REF="$(printf '%s' "${3:-}" | tr -cd 'A-Za-z0-9._-')"
+  op_write "NOW $OP_KIND $OP_STACK ${OP_REF:--} $OP_AT"
+}
+op_end() { # op_end ok|failed
+  op_write "NOW idle - - $(date +%s)" "DONE $OP_KIND $OP_STACK ${OP_REF:--} $1 $OP_AT $(date +%s)"
+}
+op_write "NOW idle - - $(date +%s)"
+
 stack_of() { echo "$1" | sed 's/^VERSION_//' | tr 'A-Z_' 'a-z-' | sed 's/^/munni-/'; }
 key_of() { echo "$1" | sed 's/^munni-//' | tr 'a-z-' 'A-Z_'; }
 compose_of() { ls "$1"/docker-compose.*.yml 2>/dev/null | head -n 1; }
@@ -89,6 +110,7 @@ apply_stack() { # apply_stack STACK
   if [ "$new" = "remove" ]; then
     [ "$old" = "removed" ] && return 0
     deployed=1
+    op_begin remove "$stack"
     if [ -d "$target" ]; then
       log "removal requested for $stack — stopping its containers and deleting $target"
       (cd "$target" && limited docker compose --env-file .env -f "$compose" down -v --remove-orphans) >>"$LOG" 2>&1 || log "compose down failed for $stack (continuing with the folder)"
@@ -97,14 +119,17 @@ apply_stack() { # apply_stack STACK
     rm -f "$PUBLISHED/$bundle" "$PUBLISHED/$stamp"
     echo removed >"$LIVE/$marker"
     log "$stack removed"
+    op_end ok
     return 0
   fi
   [ "$new" = "$old" ] && return 0
   deployed=1
+  op_begin deploy "$stack" "$new"
   mkdir -p "$target"
   log "new deploy $stamp=$new (was $old) — unpacking $bundle into $target"
   if ! tar -xzf "$PUBLISHED/$bundle" -C "$target"; then
     log "unpack of $bundle FAILED — leaving $stack untouched"
+    op_end failed
     return 1
   fi
   log "updating $stack"
@@ -112,10 +137,13 @@ apply_stack() { # apply_stack STACK
   limited sh "$target/update.sh" "$compose" >>"$LOG" 2>&1 || done_rc=$?
   if [ "$done_rc" -eq 0 ]; then
     log "$stack ok"
+    # the marker first: whoever reads that the deploy ended well finds it applied
     echo "$new" >"$LIVE/$marker"
+    op_end ok
   else
     [ "$done_rc" -eq 124 ] && log "$stack: its update was still running after ${STEP_LIMIT}s and was stopped"
     log "$stack FAILED (see above) — what had already started may run the new version; retried next cycle"
+    op_end failed
     return 1
   fi
 }
@@ -138,7 +166,13 @@ for d in "$(dirname "$LIVE")"/munni-*; do
   if { [ -f "$d/.logto-seed-pending" ] || [ -f "$d/.glitchtip-seed-pending" ]; } && [ -f "$d/update.sh" ]; then
     compose="$(ls "$d"/docker-compose.*.yml 2>/dev/null | head -n 1)"
     log "seed pending in $(basename "$d") — retrying"
-    (cd "$d" && limited sh ./update.sh --seed "$(basename "$compose")") >>"$LOG" 2>&1 || log "seed retry in $(basename "$d") failed — next cycle"
+    op_begin seed "$(basename "$d")"
+    if (cd "$d" && limited sh ./update.sh --seed "$(basename "$compose")") >>"$LOG" 2>&1; then
+      op_end ok
+    else
+      log "seed retry in $(basename "$d") failed — next cycle"
+      op_end failed
+    fi
   fi
 done
 
@@ -149,19 +183,28 @@ done
 export MUNNI_LIVE_DIR="$LIVE"
 run_backup() { # run_backup DIR STACK
   log "backup of $2 started"
+  op_begin backup "$2"
   backup_rc=0
   (cd "$1" && limited sh ./backup.sh "$(basename "$(compose_of "$1")")") >>"$LOG" 2>&1 || backup_rc=$?
   if [ "$backup_rc" -eq 124 ]; then
     log "backup of $2: still running after ${STEP_LIMIT}s and was stopped"
     echo "RESULT failed $(date +%s) $2 - 0 0" >"$LIVE/backup-status_$2.txt"
   fi
-  if [ "$backup_rc" -eq 0 ]; then log "backup of $2 verified"; else log "backup of $2 NOT verified (backup-status_$2.txt says why)"; fi
+  if [ "$backup_rc" -eq 0 ]; then
+    log "backup of $2 verified"
+    op_end ok
+  else
+    log "backup of $2 NOT verified (backup-status_$2.txt says why)"
+    op_end failed
+  fi
   return "$backup_rc"
 }
 answer_restore() { # answer_restore DIR STACK KEY ASKED
   request="$1/.restore-request"
   sent="$PUBLISHED/restore-$2.key"
   log "restore request $4 for $2"
+  op_begin restore "$2" "$4"
+  restore_rc=1
   rm -rf "$request"
   ( umask 077; mkdir -p "$request" && cp "$PUBLISHED/RESTORE_$3" "$request/request.conf" && cp "$sent" "$request/key.pem" ) 2>>"$LOG"
   # the request carries the key that opens the nights: it leaves the shared folder before anything else happens
@@ -181,6 +224,7 @@ answer_restore() { # answer_restore DIR STACK KEY ASKED
   rm -rf "$request"
   rm -f "$PUBLISHED/RESTORE_$3"
   echo "$4" >"$LIVE/.restore-done_$2"
+  if [ "$restore_rc" -eq 0 ]; then op_end ok; else op_end failed; fi
 }
 if [ "$deployed" -eq 0 ]; then
   today="$(date '+%Y-%m-%d')"

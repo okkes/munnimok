@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // run: node infra/ci/backup.mjs check   --stack munni-nas-prod [--max-age-hours 30]
-//      node infra/ci/backup.mjs request --stack munni-nas-prod [--wait-minutes 60]
+//      node infra/ci/backup.mjs request --stack munni-nas-prod [--wait-minutes 75] [--run-minutes 70]
 //      node infra/ci/backup.mjs pair    --stack munni-nas-prod
 //      node infra/ci/backup.mjs restore --stack munni-nas-prod --mode check|swap [--night latest] [--database all] [--confirm munni-nas-prod] [--devices recover|rollback]
 // The NAS makes and reads the backups (deploy/nas/backup.sh, restore.sh); this only asks through the published
 // folder and reads the verdict the scripts leave in the live dir. Red when the verdict is not a good one.
+// A request is followed like a deploy (modules/nasOps.mjs): --wait-minutes for its turn, --run-minutes for the work
+// itself, counted from the moment the NAS starts on it.
 import { appendFileSync } from 'node:fs';
-import { publishFiles, readLiveFile } from '../modules/dsm.mjs';
+import { publishFiles, readLiveFile, readLiveFiles } from '../modules/dsm.mjs';
+import { OPERATIONS_FILE, followOperation, minutes, parseOperations, waitingBehind } from '../modules/nasOps.mjs';
 import { backupProblems, backupStatusFile, canaryOpens, pairVerdict, parseBackupStatus, parseRestoreStatus, requestId, restoreRequest, restoreStatusFile, stampKey } from '../modules/backup.mjs';
 
 const [command, ...args] = process.argv.slice(2);
@@ -22,15 +25,31 @@ const creds = { url: SYNOLOGY_URL, user: SYNOLOGY_USER, pass: SYNOLOGY_PASS };
 const live = async (file) => {
   try { return (await readLiveFile(creds, { publishedPath: SYNOLOGY_PATH, file })).text; } catch { return null; }
 };
-// the poller notes the stamp it answered: the wait ends on that note, never on a clock two machines must agree on
-const answered = async (file, stamp, minutes) => {
-  const until = Date.now() + minutes * 60000;
-  do {
-    if ((await live(file))?.trim() === stamp) return true;
-    await sleep(pollMs);
-  } while (Date.now() < until);
-  return false;
-};
+// the poller notes the stamp it answered: the wait ends on that note, never on a clock two machines must agree on.
+// Until then the NAS says what it is doing, so a request behind a deploy or another backup waits its turn and says so
+async function answered(note, stamp, mine, { waitMinutes, runMinutes }) {
+  let held = {};
+  const r = await followOperation({
+    read: async () => parseOperations(held[OPERATIONS_FILE] ?? null),
+    ended: async () => {
+      try { held = await readLiveFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [note, OPERATIONS_FILE] }); } catch { held = {}; }
+      return (held[note] ?? '').trim() === stamp;
+    },
+    mine,
+    waitMs: waitMinutes * 60000,
+    runMs: runMinutes * 60000,
+    pollMs,
+    sleep,
+    say: (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`),
+  });
+  if (r.outcome === 'ended') {
+    console.log(`waited ${minutes(r.waitedMs)} for its turn, then the NAS worked on it for ${minutes(r.ranMs)}`);
+    return null;
+  }
+  if (r.outcome === 'run-timeout') return `the NAS started on it and had not ended it after ${minutes(r.ranMs)} (the limit, --run-minutes); it may still be running`;
+  if (r.outcome === 'silent') return `nothing on the NAS looked at the published folder for ${minutes(r.waitedMs)}: is the poller running?`;
+  return `after ${minutes(r.waitedMs)} (the limit, --wait-minutes) its turn had not come: ${waitingBehind(parseOperations(held[OPERATIONS_FILE] ?? null))}`;
+}
 
 async function check() {
   const raw = await live(backupStatusFile(stack));
@@ -65,8 +84,9 @@ async function request() {
   const stamp = `${requestId()}.${process.env.GITHUB_RUN_ID ?? 'hand'}`;
   await publishFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [{ name: `BACKUP_${stampKey(stack)}`, content: `${stamp}\n` }] });
   console.log(`asked the NAS for a backup of ${stack} (${stamp}); the poller runs every five minutes, one backup a cycle`);
-  if (!(await answered(`.backup-asked_${stack}`, stamp, Number(arg('wait-minutes', '60'))))) {
-    fail(`Backup of ${stack}`, 'the poller did not answer the request in time — is the stack deployed with its certificate (BACKUP_CERT), and is the poller running?');
+  const late = await answered(`.backup-asked_${stack}`, stamp, (now) => now.kind === 'backup' && now.stack === stack, { waitMinutes: Number(arg('wait-minutes', '75')), runMinutes: Number(arg('run-minutes', '70')) });
+  if (late) {
+    fail(`Backup of ${stack}`, `${late} — a free NAS that never takes the request has no certificate for this stack: is it deployed with BACKUP_CERT?`);
     return;
   }
   await check();
@@ -92,8 +112,9 @@ async function restore() {
   ] });
   if (mode === 'swap') console.log(`the apps will ${devices} once the stack runs on the night`);
   console.log(`sent restore request ${id} (${mode}) for ${stack}; the poller takes it within five minutes and removes the key from the shared folder first`);
-  if (!(await answered(`.restore-done_${stack}`, id, Number(arg('wait-minutes', '90'))))) {
-    fail(`Restore of ${stack}`, 'the poller did not answer the request in time — it may still be running; read restore-status and the poller log before sending another');
+  const late = await answered(`.restore-done_${stack}`, id, (now) => now.kind === 'restore' && now.stack === stack && now.ref === id, { waitMinutes: Number(arg('wait-minutes', '75')), runMinutes: Number(arg('run-minutes', '70')) });
+  if (late) {
+    fail(`Restore of ${stack}`, `${late} — read restore-status and the poller log before sending another`);
     return;
   }
   const status = parseRestoreStatus(await live(restoreStatusFile(stack)));

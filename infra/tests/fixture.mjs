@@ -1,4 +1,5 @@
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -83,4 +84,36 @@ export function fakeGh() {
       rmSync(dir, { recursive: true, force: true });
     },
   };
+}
+
+/** The NAS as a script meets it through File Station, on a real port: `files()` is what the live dir holds at this
+ *  moment, by name; what is published lands in `sent` as name → content */
+export async function nasStub(files) {
+  const asked = [];
+  const sent = {};
+  const server = createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks).toString('utf8');
+      const json = (value) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+      if ((req.headers['content-type'] ?? '').startsWith('multipart/form-data')) {
+        const file = /filename="([^"]+)"\r\n(?:[^\r]+\r\n)*\r\n([\s\S]*?)\r\n--/.exec(body);
+        if (file) sent[file[1]] = file[2];
+        return json({ success: true, data: {} });
+      }
+      const p = { ...Object.fromEntries(new URL(req.url, 'http://stub').searchParams), ...Object.fromEntries(new URLSearchParams(body)) };
+      if (p.api === 'SYNO.API.Auth') return json({ success: true, data: { sid: 'SID', synotoken: 'TOK' } });
+      if (p.api === 'SYNO.FileStation.Info') return json({ success: true, data: { hostname: 'nas' } });
+      if (p.api !== 'SYNO.FileStation.Download') return json({ success: false, error: { code: 102 } });
+      const name = JSON.parse(p.path)[0].split('/').pop();
+      asked.push(name);
+      const text = files(sent)[name];
+      if (text === undefined) { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<!DOCTYPE html><html><body>Not found</body></html>'); }
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      return res.end(text);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { url: `http://127.0.0.1:${server.address().port}`, asked, sent, close: () => new Promise((resolve) => server.close(resolve)) };
 }

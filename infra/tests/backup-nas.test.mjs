@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { backupPair } from '../modules/secrets.mjs';
 import { canaryOpens, parseBackupStatus, parseRestoreStatus, restoreRequest } from '../modules/backup.mjs';
+import { parseOperations } from '../modules/nasOps.mjs';
 
 const BACKUP = new URL('../../deploy/nas/backup.sh', import.meta.url);
 const RESTORE = new URL('../../deploy/nas/restore.sh', import.meta.url);
@@ -473,5 +474,72 @@ test('apply.sh: a restore request is taken out of the shared folder with its key
   assert.deepEqual(keyless.ran, []);
   assert.match(readFileSync(join(p.live, 'restore-status_munni-nas-prod.txt'), 'utf8'), /^RESULT failed \d+ munni-nas-prod 20261226130000 -$/m);
   assert.equal(readFileSync(join(p.live, '.restore-done_munni-nas-prod'), 'utf8').trim(), '20261226130000');
+  p.cleanup();
+});
+
+// ---- the poller says what it is doing (#851): operation.txt, read by whoever waits for the NAS
+
+// each stand-in notes the line the poller shows while it runs
+const NOTES_NOW = 'head -n 1 "$MUNNI_LIVE_DIR/operation.txt" >> "$MUNNI_LIVE_DIR/../seen.txt"\n';
+const bundle = (p, stack, { fails = false } = {}) => {
+  const stage = join(p.root, `stage-${stack}`);
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage);
+  writeFileSync(join(stage, 'update.sh'), `#!/bin/sh\n${NOTES_NOW}exit ${fails ? 1 : 0}\n`);
+  writeFileSync(join(stage, `docker-compose.${stack}.yml`), 'services: {}\n');
+  execFileSync('tar', ['-czf', `../munni-nas/published/${stack}.tgz`, '.'], { cwd: stage, env: { ...process.env, TAR_OPTIONS: '--force-local' } });
+};
+
+test('apply.sh: every look leaves what the NAS is doing — free with the time of the look, the deploy while it is applied, and how it ended; a deploy that fails is tried again and both tries stay listed', () => {
+  const p = poller(['munni-nas-prod']);
+  const ops = () => parseOperations(readFileSync(join(p.live, 'operation.txt'), 'utf8'));
+  const seen = () => readFileSync(join(p.root, 'seen.txt'), 'utf8').trim().split('\n');
+  p.clock.FAKE_HOUR = '01';
+  assert.equal(p.cycle().rc, 0);
+  assert.deepEqual(ops(), { now: { kind: 'idle', stack: null, ref: null, at: 1798254000 }, done: [] }, 'nothing to do: the time of this look');
+
+  bundle(p, 'munni-nas-prod', { fails: true });
+  p.publish('VERSION_NAS_PROD', 'abc123.7\n');
+  assert.equal(p.cycle().rc, 1);
+  assert.deepEqual(seen(), ['NOW deploy munni-nas-prod abc123.7 1798254000'], 'while its update runs the NAS names the deploy by its stamp');
+  assert.deepEqual(ops().done.map((d) => `${d.kind} ${d.stack} ${d.ref} ${d.verdict}`), ['deploy munni-nas-prod abc123.7 failed']);
+  assert.equal(ops().now.kind, 'idle');
+  assert.ok(!existsSync(join(p.live, '.applied_munni-nas-prod')), 'a failed deploy is not applied');
+
+  bundle(p, 'munni-nas-prod');
+  p.clock.FAKE_NOW = '1798254300';
+  assert.equal(p.cycle().rc, 0);
+  assert.deepEqual(ops().done.map((d) => `${d.ref} ${d.verdict} ${d.from}`), ['abc123.7 failed 1798254000', 'abc123.7 ok 1798254300']);
+  assert.equal(readFileSync(join(p.live, '.applied_munni-nas-prod'), 'utf8').trim(), 'abc123.7');
+  assert.equal(p.cycle().rc, 0);
+  assert.equal(ops().done.length, 2, 'a look that finds the deploy applied does not apply it again');
+  p.cleanup();
+});
+
+test('apply.sh: a backup and a restore are named the same way while they run, and the list of what ended keeps the last twenty', () => {
+  const p = poller(['munni-nas-prod']);
+  const ops = () => parseOperations(readFileSync(join(p.live, 'operation.txt'), 'utf8'));
+  const seen = () => readFileSync(join(p.root, 'seen.txt'), 'utf8').trim().split('\n');
+  writeFileSync(join(p.dir('munni-nas-prod'), 'backup.sh'), `#!/bin/sh\n${NOTES_NOW}[ -f "$(dirname "$0")/.fails" ] && exit 1\nexit 0\n`);
+  writeFileSync(join(p.dir('munni-nas-prod'), 'restore.sh'), `#!/bin/sh\n${NOTES_NOW}exit 0\n`);
+  assert.equal(p.cycle().rc, 0);
+  assert.deepEqual(seen(), ['NOW backup munni-nas-prod - 1798254000']);
+  assert.deepEqual(ops().done.map((d) => `${d.kind} ${d.stack} ${d.ref} ${d.verdict}`), ['backup munni-nas-prod null ok']);
+
+  p.publish('restore-munni-nas-prod.key', 'KEY-PEM');
+  p.publish('RESTORE_NAS_PROD', restoreRequest({ id: '20261226120000' }));
+  assert.equal(p.cycle().rc, 0);
+  assert.equal(seen()[1], 'NOW restore munni-nas-prod 20261226120000 1798254000', 'a restore carries the id of its request');
+  assert.equal(ops().done.at(-1).verdict, 'ok');
+  p.publish('RESTORE_NAS_PROD', restoreRequest({ id: '20261226130000' }));
+  p.cycle();
+  assert.deepEqual([ops().done.at(-1).ref, ops().done.at(-1).verdict], ['20261226130000', 'failed'], 'a request without its key ended badly');
+
+  writeFileSync(join(p.live, 'operation.txt'), `NOW idle - - 1\n${Array.from({ length: 25 }, (_, i) => `DONE seed munni-nas-prod - ok ${i} ${i}`).join('\n')}\n`);
+  writeFileSync(join(p.dir('munni-nas-prod'), '.fails'), '');
+  p.publish('BACKUP_NAS_PROD', 'ask.1\n');
+  assert.equal(p.cycle().rc, 1);
+  assert.equal(ops().done.length, 20);
+  assert.deepEqual([ops().done[0].from, ops().done.at(-1).kind, ops().done.at(-1).verdict], [6, 'backup', 'failed'], 'the oldest lines made room for the newest');
   p.cleanup();
 });

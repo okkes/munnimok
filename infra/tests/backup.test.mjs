@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { scratchPlatforms, fakeGh, PLATFORMS } from './fixture.mjs';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { scratchPlatforms, fakeGh, nasStub, PLATFORMS } from './fixture.mjs';
 
 const fx = scratchPlatforms();
 const gh = fakeGh();
@@ -168,4 +171,54 @@ test('the workflows: every deploy carries both scripts and the certificate, the 
     assert.deepEqual([...new Set([...wf.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]))].sort(), ['BACKUP_KEY', 'SYNOLOGY_PASS', 'SYNOLOGY_PATH', 'SYNOLOGY_URL', 'SYNOLOGY_USER']);
     assert.match(wf, /^permissions:\n {2}contents: read$/m);
   }
+});
+
+// ---- a request is followed like a deploy (#851): the NAS says what it is doing, and each part has its own limit
+
+async function ask(command, files, flags = []) {
+  const nas = await nasStub(files);
+  try {
+    const done = await promisify(execFile)('node', [fileURLToPath(new URL('../ci/backup.mjs', import.meta.url)), command, '--stack', 'munni-nas-prod', '--poll-seconds', '0.05', ...flags], {
+      encoding: 'utf8',
+      env: { ...process.env, SYNOLOGY_URL: nas.url, SYNOLOGY_USER: 'deploy', SYNOLOGY_PASS: 'pw', SYNOLOGY_PATH: '/docker/munni-nas/published', GITHUB_RUN_ID: '77', GITHUB_STEP_SUMMARY: '', BACKUP_KEY: 'KEY' },
+    });
+    return { status: 0, log: `${done.stdout}\n${done.stderr}`, sent: nas.sent };
+  } catch (e) {
+    return { status: e.code, log: `${e.stdout}\n${e.stderr}`, sent: nas.sent };
+  } finally {
+    await nas.close();
+  }
+}
+
+test('a backup asked for while the NAS deploys waits its turn and says so, is followed while the NAS works on it, and ends on the note the NAS leaves; then the verdict is read', async () => {
+  let looks = 0;
+  const r = await ask('request', (sent) => {
+    looks += 1;
+    const stamp = (sent.BACKUP_NAS_PROD ?? '').trim();
+    if (looks < 6) return { 'operation.txt': 'NOW deploy munni-nas-dev abc.1 1798254000\n' };
+    if (looks < 12) return { 'operation.txt': 'NOW backup munni-nas-prod - 1798254300\n' };
+    return { 'operation.txt': 'NOW idle - - 1798254500\n', '.backup-asked_munni-nas-prod': `${stamp}\n`, 'backup-status_munni-nas-prod.txt': 'RESULT failed 1798254500 munni-nas-prod - 0 0\n' };
+  });
+  assert.match(r.sent.BACKUP_NAS_PROD, /^\d{14}\.77\n$/, 'the request is a stamp of its own');
+  assert.match(r.log, /the NAS is busy with the deploy of munni-nas-dev: this waits its turn/);
+  assert.match(r.log, /the NAS is working on it/);
+  assert.match(r.log, /waited \d+ s for its turn, then the NAS worked on it for \d+ s/);
+  assert.match(r.log, /::error title=Backup of munni-nas-prod::the last backup was NOT verified/, 'the verdict the NAS left is what counts');
+  assert.equal(r.status, 1);
+});
+
+test('a request whose turn does not come is red with what the NAS was doing; one the NAS never ends is red after the limit of the work, which starts when the NAS does', async () => {
+  const queued = await ask('request', () => ({ 'operation.txt': 'NOW restore munni-nas-shared 20261227081340 1798254000\n' }), ['--wait-minutes', '0.005']);
+  assert.equal(queued.status, 1);
+  assert.match(queued.log, /::error title=Backup of munni-nas-prod::after \d+ s \(the limit, --wait-minutes\) its turn had not come: the NAS is busy with the restore of munni-nas-shared/);
+
+  let looks = 0;
+  const stuck = await ask('restore', (sent) => {
+    looks += 1;
+    const id = /^ID=(\w+)$/m.exec(sent.RESTORE_NAS_PROD ?? '')?.[1];
+    return { 'operation.txt': looks < 5 ? 'NOW idle - - 1798254000\n' : `NOW restore munni-nas-prod ${id} 1798254300\n` };
+  }, ['--mode', 'check', '--run-minutes', '0.005']);
+  assert.equal(stuck.status, 1);
+  assert.match(stuck.sent['restore-munni-nas-prod.key'], /^KEY\n$/);
+  assert.match(stuck.log, /::error title=Restore of munni-nas-prod::the NAS started on it and had not ended it after \d+ s \(the limit, --run-minutes\); it may still be running — read restore-status and the poller log before sending another/);
 });
