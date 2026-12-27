@@ -316,7 +316,7 @@ describe('the payday words on the balance line', () => {
     });
   }
 
-  function drawn(width: number, days: number, paydays: Readonly<Record<number, number>>, text = 'Demo Corp…') {
+  function drawn(width: number, days: number, paydays: Readonly<Record<number, number>>, text = 'Demo Corp…', ahead = 150_000) {
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
     const record = balance(days, paydays);
     const last = record.at(-1)!;
@@ -324,7 +324,7 @@ describe('the payday words on the balance line', () => {
       <AreaLine
         testId="pay"
         points={record}
-        projection={[last, { date: dayAt(days + 3), cents: last.cents - 30_000 }, { date: dayAt(days + 5), cents: last.cents + 150_000 }]}
+        projection={[last, { date: dayAt(days + 3), cents: last.cents - 30_000 }, { date: dayAt(days + 5), cents: last.cents + ahead }]}
         markers={Object.keys(paydays).map((day) => ({ date: dayAt(Number(day)), text, name: text }))}
         todayLabel="Today"
         projectedLabel="expected"
@@ -350,6 +350,10 @@ describe('the payday words on the balance line', () => {
   // a second income a day or a few after the first: the line climbs on beside the first dot
   const TWO_IN_A_ROW = { 23: 120_000, 25: 160_000, 54: 120_000, 57: 160_000, 84: 90_000, 85: 200_000 };
   const LAST_DAYS = { 40: 200_000, 97: 260_000 };
+  // a salary a month with a smaller income some days after it, and two on following days
+  const MIXED = { 2: 220_000, 23: 220_000, 32: 80_000, 54: 220_000, 62: 80_000, 84: 220_000, 85: 300_000 };
+  const THREE_IN_A_ROW = { 40: 120_000, 41: 140_000, 42: 160_000, 70: 100_000, 72: 100_000 };
+  const FOLLOWING_DAYS = { 60: 200_000, 96: 260_000, 97: 100_000 };
 
   it.each([
     ['one a month', MONTHLY],
@@ -410,6 +414,55 @@ describe('the payday words on the balance line', () => {
         }
       }
     }
+  });
+
+  it.each([
+    ['one a month', MONTHLY],
+    ['two close together', TWO_IN_A_ROW],
+    ['a smaller income some days after each salary', MIXED],
+    ['three on following days', THREE_IN_A_ROW],
+    ['two on following days right before today', FOLLOWING_DAYS],
+  ])('stand by their own dot or not at all: within a word and a half of it, and twice as near as any other payday’s dot: %s', (_, paydays) => {
+    for (const width of [270, 319, 361, 393, 700, 1100, 1376]) {
+      const { marks, size } = drawn(width, 100, paydays);
+      const grown = size / 8.5;
+      for (const { word, dot } of marks) {
+        if (!word) continue;
+        const box = boxOf(word, size);
+        const own = gapTo(box, dot);
+        // 12.5 px at the phone size; the picture is written in tenths
+        expect(own, `${width}: the word at ${word.at}`).toBeLessThanOrEqual(12.8 * grown);
+        for (const other of marks.filter((mark) => mark.dot !== dot)) expect(gapTo(box, other.dot), `${width}: the word at ${word.at}`).toBeGreaterThanOrEqual(2 * own - 0.5 * grown);
+      }
+    }
+  });
+
+  it('a payday whose only free place is far off stays a ring, and leaves the next payday its place right by its dot', () => {
+    const { marks, size } = drawn(319, 100, MIXED);
+    expect(marks.length).toBe(7);
+    const near = marks.filter((mark) => mark.word).map((mark) => gapTo(boxOf(mark.word!, size), mark.dot));
+    expect(near.length).toBeGreaterThanOrEqual(3);
+    for (const gap of near) expect(gap).toBeLessThan(13);
+  });
+
+  it('keep half a word of air to the Today word: a payday right before today at the top of the chart is not written as its second line', () => {
+    let seen = 0;
+    for (const width of [319, 393, 700, 1100, 1376]) {
+      for (const day of [93, 95, 96, 97]) {
+        // an income larger than all that was spent before it: its dot is the chart's highest, right under the Today word
+        const { words, today, size } = drawn(width, 100, { 40: 300_000, [day]: 1_200_000 }, 'Demo Corp…', -40_000);
+        const [tLeft, tRight, tTop, tBottom] = boxOf(today, size);
+        const air = size / 2 - 0.3;
+        for (const word of words) {
+          const [left, right, top, bottom] = boxOf(word, size);
+          const beside = left >= tRight + air || right <= tLeft - air;
+          const apart = top >= tBottom + air || bottom <= tTop - air;
+          expect(beside || apart, `${width}, day ${day}: the word at ${word.at}`).toBe(true);
+          seen += 1;
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(20);
   });
 
   it('a word with nothing in its way stands centred right over its dot, and every monthly payday keeps its word on a phone', () => {

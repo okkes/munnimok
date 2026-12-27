@@ -9,8 +9,13 @@ import type { ChartPt } from './monotone';
 const DOT_AIR = 7;
 /** half the width of what stands right over and right under a dot: a word that reaches in there reads as that dot's */
 const DOT_KEEP = 4.5;
-/** a word further from its dot than this no longer reads as the dot's own: the dot stands without it */
-const MAX_SHIFT = 26;
+/** from a dot to the nearest edge of its word: further off the word no longer reads as the dot's own, and the dot stands
+ *  without it */
+const OWN_REACH = 12.5;
+/** a word is its dot's only where every other dot is this many times as far from it */
+const CLEARLY = 2;
+/** the white a word keeps to one that already stands, in its own height: less reads as that word's second line */
+const WORD_AIR_EM = 0.5;
 /** a word turned to one side, or put under its dot, has to win at least this much nearness per step to be chosen */
 const TURN_COST = 3;
 
@@ -20,8 +25,8 @@ type Box = readonly [left: number, right: number, top: number, bottom: number];
 
 const boxOf = (word: MarkWord, fontSize: number): Box => [...wordSpan(word, fontSize), ...wordReach(word.y, fontSize)];
 
-const crosses = ([aLeft, aRight, aTop, aBottom]: Box, [bLeft, bRight, bTop, bBottom]: Box): boolean =>
-  aLeft < bRight && bLeft < aRight && aTop < bBottom && bTop < aBottom;
+const crosses = ([aLeft, aRight, aTop, aBottom]: Box, [bLeft, bRight, bTop, bBottom]: Box, air = 0): boolean =>
+  aLeft < bRight + air && bLeft < aRight + air && aTop < bBottom + air && bTop < aBottom + air;
 
 /** from the nearest edge of a word's box to the middle of a dot */
 const farFrom = ([left, right, top, bottom]: Box, dot: ChartPt): number =>
@@ -79,10 +84,11 @@ function keptBy(dot: ChartPt, fontSize: number): Box {
   return [dot.x - wide, dot.x + wide, dot.y - high, dot.y + high];
 }
 
-/** a word reads as its own dot's: it is nearest that dot, and stands in no other dot's place */
+/** a word reads as its own dot's: it stands close by that dot, clearly nearer than any other, and in no other dot's place */
 function readsAsOwn(box: Box, mark: LineMark, marks: readonly LineMark[], fontSize: number): boolean {
   const own = farFrom(box, mark);
-  return marks.every((other) => other === mark || (own < farFrom(box, other) && !crosses(box, keptBy(other, fontSize))));
+  if (own > scaled(OWN_REACH, fontSize)) return false;
+  return marks.every((other) => other === mark || (own * CLEARLY <= farFrom(box, other) && !crosses(box, keptBy(other, fontSize))));
 }
 
 /** a side of its dot a word stands at; `aside` moves it off the dot, away from a line that climbs right beside it */
@@ -106,7 +112,7 @@ function wordAt(mark: LineMark, side: Side, above: boolean, room: Room): MarkWor
   const word = { ...flat, y };
   const box = boxOf(word, fontSize);
   const outside = box[2] < 0 || box[3] > floor;
-  return outside || taken.some((other) => crosses(box, boxOf(other, fontSize))) ? null : word;
+  return outside || taken.some((other) => crosses(box, boxOf(other, fontSize), WORD_AIR_EM * fontSize)) ? null : word;
 }
 
 function sides(mark: LineMark, room: Room): Side[] {
@@ -127,8 +133,7 @@ function places(mark: LineMark, marks: readonly LineMark[], room: Room): MarkWor
       const word = wordAt(mark, side, above, room);
       if (!word || !readsAsOwn(boxOf(word, fontSize), mark, marks, fontSize)) return;
       const usualY = above ? mark.y - dotAir : baseUnder(mark.y + dotAir, fontSize);
-      const shift = Math.abs(word.y - usualY);
-      if (shift <= scaled(MAX_SHIFT, fontSize)) found.push({ word, cost: shift + scaled(TURN_COST, fontSize) * (turn + under * turns.length) });
+      found.push({ word, cost: Math.abs(word.y - usualY) + scaled(TURN_COST, fontSize) * (turn + under * turns.length) });
     });
   });
   found.sort((a, b) => a.cost - b.cost);
