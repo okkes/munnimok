@@ -69,7 +69,7 @@ import { loanOwedOf, overpaidByPayment, wouldOverpayCents } from '@/application/
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
-import { linkWalkTargets } from '@/features/transactions/similarRows';
+import { linkWalkTargets, takesMovement } from '@/features/transactions/similarRows';
 import { clearCounterPayments, clearCounterRow, showsFundedPurchases } from '@/domain/counterMatch';
 import { CatSaid } from '@/features/categories/CatSaid';
 import { catParts, useCategories } from '@/features/categories/useCategories';
@@ -2254,6 +2254,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   // absolute partitions only fit exact twins (same amount); percentage ones scale to any amount (#211)
   const draftSplits = draft.splits;
   const draftCats = draft.cats;
+  const draftCatId = draft.catId;
+  const draftCounterId = draft.linkedAccountId;
   const similar = useMemo(() => {
     // a filing made from this card's receipt is this payment's alone: similar payments have receipts of their own
     if (!queue || filed) return [] as SpaceTx[];
@@ -2271,9 +2273,10 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         // decisions are sign-bound: a -€1000 sibling must never inherit a "received reimbursement" decision made on +€1000
         Math.sign(item.amountCents) === Math.sign(tx.amountCents) &&
         merchantKey(item.merchant) === key &&
+        takesMovement(item, tx, { catId: draftCatId, linkedAccountId: draftCounterId }, spaceAccounts) &&
         (!mustMatchAmount || item.amountCents === tx.amountCents),
     );
-  }, [tx, queue, draftSplits, draftCats, skipped, filed]);
+  }, [tx, queue, draftSplits, draftCats, draftCatId, draftCounterId, spaceAccounts, skipped, filed]);
 
   // the pick is bound to ITS counter account: re-picking or detaching the counterparty drops it
   useEffect(() => {

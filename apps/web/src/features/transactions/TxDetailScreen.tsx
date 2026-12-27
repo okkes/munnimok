@@ -76,7 +76,6 @@ import { accountStamp, counterTypesFor, movementCatFor, movementCatOn } from '@/
 import {
   catBulkTargets,
   catsBulkTargets,
-  isMultiPartRow,
   linkWalkTargets,
   similarTo,
   splitBulkTargets,
@@ -748,6 +747,7 @@ interface RowEntryDeps {
   repo: ReturnType<typeof useData>['repo'];
   spaceId: string;
   allTxs: SpaceTx[] | undefined;
+  spaceAccounts: readonly AccountRow[] | undefined;
   reimbNow: number;
   bulkArmedReimbRef: { current: number };
   singleCatFields: (catId: string) => Partial<{ cats: never; splits: never }>;
@@ -797,10 +797,9 @@ async function writeRowSingleEntry(deps: RowEntryDeps, entry: CatsApplyEntry): P
   });
   void logActivity(deps.store, deps.repo, deps.spaceId, 'txCategory', txTitle(tx));
   // reaches EVERYTHING of this merchant, reviewed included; never the settlement category nor the Uncategorized placeholder
+  const link = entry.linkedAccountId ? { accountId: entry.linkedAccountId, viaPeer: !!foreignPeer } : undefined;
   const similar =
-    entry.catId === REIMBURSED_ID || entry.catId === UNCATEGORIZED_ID
-      ? []
-      : similarTo(deps.allTxs, tx, (item) => !isMultiPartRow(item) && !item.cats?.length && item.catId !== entry.catId);
+    entry.catId === REIMBURSED_ID || entry.catId === UNCATEGORIZED_ID ? [] : catBulkTargets(deps.allTxs, tx, { catId: entry.catId, link }, deps.spaceAccounts);
   deps.bulkArmedReimbRef.current = deps.reimbNow;
   deps.setSplitBulk(null);
   deps.setCatsBulk(null);
@@ -809,7 +808,7 @@ async function writeRowSingleEntry(deps: RowEntryDeps, entry: CatsApplyEntry): P
       ? {
           catId: entry.catId,
           count: similar.length,
-          link: entry.linkedAccountId ? { accountId: entry.linkedAccountId, viaPeer: !!foreignPeer } : undefined,
+          link,
         }
       : null,
   );
@@ -2255,7 +2254,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     void categoryFailure.run(() =>
       writeRowSingleEntry(
         {
-          tx, cats, store, repo, spaceId, allTxs, reimbNow, bulkArmedReimbRef, singleCatFields,
+          tx, cats, store, repo, spaceId, allTxs, spaceAccounts, reimbNow, bulkArmedReimbRef, singleCatFields,
           setSplitBulk, setCatsBulk, setBulkOffer, setBulkSelected,
         },
         entry,
@@ -2310,7 +2309,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     if (walk.length > 0) setReceiptBulk(walk);
   };
 
-  const bulkTargets = catBulkTargets(allTxs, tx, bulkOffer);
+  const bulkTargets = catBulkTargets(allTxs, tx, bulkOffer, spaceAccounts);
 
   /** rename: '' clears the override (LWW needs the explicit value) */
   const renameTitle = (raw: string) => {

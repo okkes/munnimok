@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SpaceTx } from '@/application/transactions';
-import { linkWalkTargets, writeCatsBulk } from './similarRows';
+import { catBulkTargets, linkWalkTargets, writeCatsBulk } from './similarRows';
 
 const row = (id: string, over: Partial<SpaceTx> = {}): SpaceTx =>
   ({
@@ -52,6 +52,23 @@ describe('#814: the rows a link made on money that came in is offered for', () =
     const anchor = row('pay-1', { amountCents: -2_000, txType: 'expense', merchant: 'Example Webshop' });
     const rows = [anchor, row('pay-2', { amountCents: -3_000, txType: 'expense', merchant: 'Example Webshop' })];
     expect(linkWalkTargets(rows, anchor)).toEqual([]);
+  });
+});
+
+describe('a movement repeated on similar rows', () => {
+  it('reaches rows on the same kind of ledger only, never one on the account it names', () => {
+    const accounts = [
+      { id: 'pot', type: 'savings' as const },
+      { id: 'pot2', type: 'savings' as const },
+      { id: 'chk', type: 'checking' as const },
+      { id: 'owed', type: 'loan' as const },
+    ];
+    const anchor = row('anchor', { accountId: 'pot' });
+    const rows = [anchor, ...accounts.map((account) => row(`on-${account.id}`, { accountId: account.id }))];
+    const ids = (offer: Parameters<typeof catBulkTargets>[2]) => catBulkTargets(rows, anchor, offer, accounts).map((item) => item.id);
+    expect(ids({ catId: 'savingDeposit', link: { accountId: 'chk' } })).toEqual(['on-pot', 'on-pot2']);
+    expect(ids({ catId: 'savingDeposit', link: { accountId: 'pot2' } })).toEqual(['on-pot']);
+    expect(ids({ catId: 'giftReceived' })).toEqual(['on-pot', 'on-pot2', 'on-chk', 'on-owed']);
   });
 });
 

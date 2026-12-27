@@ -1,9 +1,10 @@
 import type { SpaceTx, useTxTransform } from '@/application/transactions';
-import type { TxSplit, TxSplitCat } from '@/db/types';
-import { REIMBURSED_ID } from '@/domain/categories';
+import type { AccountRow, TxSplit, TxSplitCat } from '@/db/types';
+import { REIMBURSED_ID, specialCatType } from '@/domain/categories';
 import { merchantKey } from '@/domain/merchantKey';
 import { primaryCatId } from '@/domain/splits';
 import { scaleCatsTo, scaleSplitsTo } from '@/domain/txSlices';
+import { accountStamp } from '@/domain/txType';
 import { txTitle } from '@/lib/text';
 
 // a decision is sign-bound, as in the review deck: what was chosen for a refund is no answer for a purchase at the
@@ -19,13 +20,35 @@ export const similarTo = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, differs: (
 
 export const isMultiPartRow = (item: Pick<SpaceTx, 'splits'>): boolean =>
   (item.splits ?? []).filter((s) => s.catId !== REIMBURSED_ID).length > 1;
+
+type Ledgers = readonly Pick<AccountRow, 'id' | 'type'>[] | undefined;
+
+/** a movement reads from its own ledger: "Set aside from checking" on a pot says nothing about a row on the checking
+ *  account itself, nor about one on a loan */
+export const takesMovement = (item: SpaceTx, tx: SpaceTx, filed: { catId?: string; linkedAccountId?: string }, accounts: Ledgers): boolean => {
+  if (!filed.linkedAccountId && !specialCatType(filed.catId)) return true;
+  const stampOf = (accountId: string) => accountStamp(accounts?.find((a) => a.id === accountId)?.type);
+  return item.accountId !== filed.linkedAccountId && stampOf(item.accountId) === stampOf(tx.accountId);
+};
+
 export const catBulkTargets = (
   allTxs: SpaceTx[] | undefined,
   tx: SpaceTx,
-  offer: { catId: string } | null,
+  offer: { catId: string; link?: { accountId: string } } | null,
+  accounts: Ledgers,
 ): SpaceTx[] =>
   // a sibling with its own category spread made a deliberate decision: single-category bulk never overwrites it (#211)
-  (offer ? similarTo(allTxs, tx, (item) => !isMultiPartRow(item) && !item.cats?.length && item.catId !== offer.catId) : []);
+  offer
+    ? similarTo(
+        allTxs,
+        tx,
+        (item) =>
+          !isMultiPartRow(item) &&
+          !item.cats?.length &&
+          item.catId !== offer.catId &&
+          takesMovement(item, tx, { catId: offer.catId, linkedAccountId: offer.link?.accountId }, accounts),
+      )
+    : [];
 // a fresh split copies onto same-merchant splitless siblings; exact euros reach only the same amount,
 // a percentage split scales to any (#141)
 export const splitBulkTargets = (allTxs: SpaceTx[] | undefined, tx: SpaceTx, source: readonly TxSplit[]): SpaceTx[] => {
