@@ -33,7 +33,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
     /// <summary>A rate-limited refusal without a retry-after: the party's day, as the api's fetch service stood down.</summary>
     internal static readonly TimeSpan RateLimitStandDown = TimeSpan.FromHours(12);
 
-    private static readonly HashSet<string> SignInCodes = new(StringComparer.Ordinal)
+    internal static readonly IReadOnlySet<string> SignInCodes = new HashSet<string>(StringComparer.Ordinal)
     {
         "session_expired", "invalid_credentials", "mfa_failed", "consent_expired", "unsupported_resource", "agent_revoked",
     };
@@ -171,6 +171,12 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
     {
         if (!IsDue(row, manifest, zone)) return false;
         await RunAsync(cycle, row, null, ct);
+        // one pass over older history per run, after a run that went through (#460); a shop's goes on in a run of its own
+        if (row is { BackfillUntil: not null, State: "active", KeptBundle: not null, LastScheduleError: null } && !ConnectorHistory.Serves(manifest))
+        {
+            await BackfillAsync(cycle, row, cycle.Relay.Minter.For(row.UserId), ct);
+            await cycle.Relay.Db.SaveChangesAsync(ct);
+        }
         return true;
     }
 
@@ -257,11 +263,6 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         if (day is { } counted)
         {
             await BankFetchBudget.CountAsync(cycle.Relay.Db, row, counted, ct);
-        }
-        // one pass over older history per run, after a run that went through (#460)
-        else if (row is { BackfillUntil: not null, State: "active", KeptBundle: not null, LastScheduleError: null })
-        {
-            await BackfillAsync(cycle, row, subject, ct);
         }
         await cycle.Relay.Db.SaveChangesAsync(ct);
     }

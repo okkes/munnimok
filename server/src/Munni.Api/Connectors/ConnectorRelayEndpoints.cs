@@ -50,7 +50,9 @@ public sealed record ConnectorSessionDto(
     // the party asked for a pause: the scheduler holds off until then
     DateTimeOffset? ScheduleNotBefore = null,
     // a scheduled run failed and left a picture waiting on the person's answer (#441 L1)
-    string? ArtifactsJobId = null);
+    string? ArtifactsJobId = null,
+    // a shop's older receipts, which follow its first fetch; null when nothing is to be said of them
+    ConnectorHistoryDto? History = null);
 
 public sealed record ConnectorEnrollmentDto(string Code, DateTimeOffset ExpiresAt, string? ControlPlaneUrl, string? ComposeCommand);
 
@@ -196,7 +198,8 @@ public static partial class ConnectorRelayEndpoints
             .OrderBy(s => s.CreatedAt)
             .Select(s => new ConnectorSessionDto(
                 s.Id, s.Provider, s.ConnectionId, s.State, s.Label, s.CreatedAt, s.LastSeenAt,
-                s.KeptBundle != null, s.LastScheduledSyncAt, s.LastScheduleError, s.ScheduleNotBefore, s.PendingArtifactsJobId));
+                s.KeptBundle != null, s.LastScheduledSyncAt, s.LastScheduleError, s.ScheduleNotBefore, s.PendingArtifactsJobId,
+                ConnectorHistory.ViewOf(s, relay.Time.GetUtcNow())));
         return Results.Ok(listed);
     }
 
@@ -525,6 +528,7 @@ public static partial class ConnectorRelayEndpoints
                 LastSeenAt = now,
                 ReplacesSessionId = replaces,
             };
+            TakeOverHistory(row, stale);
             db.ConnectorSessions.Add(row);
         }
         else
@@ -536,6 +540,17 @@ public static partial class ConnectorRelayEndpoints
 
         await db.SaveChangesAsync(ct);
         return row;
+    }
+
+    // how far a shop's receipts are in is the connection's, not the sign-in's: a new one goes on where the last one was
+    private static void TakeOverHistory(ConnectorSession row, List<ConnectorSession> earlier)
+    {
+        if (earlier.Find(s => s.FetchedTo is not null) is not { } known) return;
+        row.FetchedTo = known.FetchedTo;
+        row.BackfillSince = known.BackfillSince;
+        row.BackfillUntil = known.BackfillUntil;
+        row.HistoryJobId = known.HistoryJobId;
+        row.HistoryDoneAt = known.HistoryDoneAt;
     }
 
     // household-agent and server-custody bundles hold no secret (§5.5, §15), so the relay keeps them for the scheduler.

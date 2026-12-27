@@ -49,6 +49,27 @@ what the field is:
 A unit is stated only when quantity × unit price gives the line's total
 within a cent, so the quantity is the weight itself.
 
+### Reading a window
+
+Every shop's list runs newest first and none can be asked for a date range, so a
+window is a filter: the reader pages from the newest row, keeps the rows inside
+`since` and `until`, and stops at the first page wholly older than `since`. What
+a window saves is the expensive part, the page or call per receipt. An older
+window pages past everything newer again, so a history run doubles its windows
+(`HistoryWalk`) instead of using equal ones. A record's id is the shop's own and
+does not depend on the window.
+
+| Provider | The list | Per receipt in the window |
+| --- | --- | --- |
+| Albert Heijn | 50 a call, by offset | a detail call |
+| Lidl Plus | a page at a time, at most `MaxPages` | a detail call |
+| Jumbo | orders and till receipts each by their own cursor | a detail call |
+| bol.com | five a page, at most `MaxPages` | none; a details page and a download with invoices, up to a ceiling |
+| Coolblue | a page at a time, at most `MaxPages` | the order's page (600 KB) |
+| Amazon.nl | a list per year, ten a page: an older window starts at its own year | the invoice page |
+| MediaMarkt | ten a call, a second apart | none; the order's page with invoices |
+| Mock | all at once | none |
+
 ### An amount that cannot be read
 
 A receipt is worth importing for its merchant, its day and its lines even

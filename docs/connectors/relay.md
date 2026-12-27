@@ -149,6 +149,9 @@ them the way the api's own open-banking service once did:
   session. For client and agent custody the app does the same right away
   while the person is there (attended: up to ten passes a sync, see
   client.md);
+- a shop's older receipts are not a pass of the schedule but a run of the
+  control plane ("A shop's older receipts" below); for a shop whose bundle the
+  relay keeps, each of these runs starts it again where it stopped;
 - a server-custody party (#238: Enable Banking, GoCardless — their banks
   allow as few as four fetches per account a day, and GoCardless counts
   every endpoint) is fetched by this scheduler alone and within a budget:
@@ -172,6 +175,42 @@ them the way the api's own open-banking service once did:
   every other refusal is kept as `lastScheduleError` and retried next tick;
 - `GET /connectors/sessions` reports `scheduled`, `lastScheduledSyncAt` and
   `lastScheduleError` per binding.
+
+## A shop's older receipts (#838)
+
+A shop's first fetch asks the last thirty days alone, and the connection is of
+use at once. The older receipts follow without the app:
+
+1. **The first fetch.** A sync at a `store` without a `since` is asked from
+   thirty days back (`ConnectorHistory.WindowFor`), or, for a connection
+   fetched before, from the day before `ConnectorSession.FetchedTo`. It answers
+   `complete: true`: what is left is the relay's, not the app's.
+2. **The run.** The relay asks the control plane for a history run
+   (contract.md, "A history run") down to the party's floor while it still has
+   the ticket of that sync. The steps go on in the control plane, newest to
+   oldest, whether or not a device is there.
+3. **Following it.** `ConnectorHistoryService` looks at every connection with a
+   `HistoryJobId` (ten seconds apart while one runs), lands each settled step
+   through the ingest, moves `BackfillUntil` down and wakes the spaces it
+   touched, so receipts are matched as they land. It reads the jobs under the
+   person's subject and with `keep_bundle`: **it never holds the sign-in**, and
+   the rotated bundle waits at the control plane for the device's next sync.
+4. **A stop.** A step that fails, or a run that used its ten steps, leaves
+   `BackfillUntil` where it is. The next sync that brings the sign-in starts a
+   run from there, not sooner than the party's `min_interval_seconds`. A step
+   refused for its sign-in marks the session `needs_reauth`; the next sign-in
+   of the connection takes the progress over (`TakeOverHistory`).
+5. **The end.** `BackfillUntil` null and `HistoryDoneAt` set: no run starts
+   again.
+
+`GET /connectors/sessions` carries `history { state, until }` for such a
+connection: `filling` while a run goes on, `waiting` until the next sync starts
+one, `done` for a day after the last step. A row from before this was kept has no
+`FetchedTo`: its first fetch read the whole history, so nothing is read again.
+
+Every shop is client custody, so the relay cannot start a run by itself at
+night: that would need the person's sign-in kept here, which "What the relay
+guarantees" excludes.
 
 ## Bank rows (#414)
 

@@ -27,6 +27,7 @@ public sealed class ConnectorSyncService(
     ConnectorIngest ingest,
     SpaceEventBroadcaster events,
     ConnectorDisconnector disconnector,
+    ConnectorHistory history,
     ILogger<ConnectorSyncService> logger,
     Munni.Api.Push.PushNotifier? notifier = null)
 {
@@ -53,13 +54,15 @@ public sealed class ConnectorSyncService(
         if (manifest is null) return UnknownProvider();
 
         var resumed = await ResumeAsync(subject, provider, request.Bundle, ct);
-        var run = new SyncRun(userId, subject, provider, request, deviceClass, manifest)
+        var row = await ConnectorRelayEndpoints.BindAsync(relay.Db, userId, provider, request.ConnectionId, resumed, relay.Time, ct);
+        var asked = ConnectorHistory.WindowFor(row, manifest, request, relay.Time.GetUtcNow());
+        var run = new SyncRun(userId, subject, provider, asked, deviceClass, manifest)
         {
-            SessionId = resumed.Text(ConnectorRelayEndpoints.SessionIdField) ?? throw new InvalidOperationException("resume answered without a session id"),
+            SessionId = row.Id,
             Ticket = resumed.Text("ticket") ?? throw new InvalidOperationException(NoTicket),
             Trigger = trigger,
+            Windowed = asked != request,
         };
-        var row = await ConnectorRelayEndpoints.BindAsync(relay.Db, userId, provider, request.ConnectionId, resumed, relay.Time, ct);
 
         foreach (var resource in PassResources(manifest, request.Until))
         {
@@ -74,6 +77,7 @@ public sealed class ConnectorSyncService(
         if (row.KeptBundle is not null) row.KeptBundle = run.Bundle;
         await relay.Db.SaveChangesAsync(ct);
         await disconnector.EndRenewedAsync(row, ct);
+        await OlderReceiptsAsync(run, row, ct);
         Wake(run.Touched);
         await NotifyAsync(run.Trigger, run.NewBySpace, ct);
 
@@ -89,6 +93,21 @@ public sealed class ConnectorSyncService(
         StampOldest(body, run);
         if (run.Rotated) body[SessionField] = Session(run.Bundle);
         return new ConnectorOutcome(StatusCodes.Status200OK, body);
+    }
+
+    // a shop's older receipts are the relay's to follow, so the first pass is no partial one for the app to go on with
+    private async Task OlderReceiptsAsync(SyncRun run, ConnectorSession row, CancellationToken ct)
+    {
+        if (run.Request.Until is not null || !ConnectorHistory.Serves(run.Manifest) || Day(run.Request.Since) is not { } since) return;
+        var first = row.FetchedTo is null;
+        // a pass from a first day the app named is no first fetch: that connection was read whole before this was kept
+        if (!first || run.Windowed)
+        {
+            ConnectorHistory.NotePass(row, since, run.Partial ? run.Oldest : null, relay.Time.GetUtcNow());
+            if (first) run.Partial = false;
+            await relay.Db.SaveChangesAsync(ct);
+        }
+        await history.StartAsync(row, run.Manifest, run.Subject, run.Ticket, ct);
     }
 
     private static void StampOldest(JsonObject body, SyncRun run)
@@ -229,6 +248,8 @@ public sealed class ConnectorSyncService(
 
         // the bundle the job itself rotated wins over the one the app sent
         var rotated = job[SessionField] is JsonObject;
+        var request = new ConnectorSyncRequest(row?.ConnectionId ?? sessionId, string.Empty, call.Request.Since, call.Request.Until);
+        var asked = ConnectorHistory.WindowFor(row, manifest, request, relay.Time.GetUtcNow());
         var bundle = (job[SessionField] as JsonObject)?.Text("bundle") ?? call.Request.Bundle;
         var ticket = await AckJobAsync(subject, provider, job, bundle, ct);
 
@@ -236,7 +257,7 @@ public sealed class ConnectorSyncService(
         // the transactions were never asked for: the balance moved, the list did not)
         var run = new SyncRun(
             userId, subject, provider,
-            new ConnectorSyncRequest(row?.ConnectionId ?? sessionId, bundle, call.Request.Since, call.Request.Until),
+            asked with { Bundle = bundle },
             call.DeviceClass, manifest ?? new JsonObject())
         {
             SessionId = sessionId,
@@ -245,6 +266,7 @@ public sealed class ConnectorSyncService(
             Landed = landed?.Counts ?? ConnectorIngestCounts.None,
             Partial = job[CompleteField]?.GetValue<bool>() == false,
             Rotated = rotated,
+            Windowed = asked != request,
         };
         if (run.Partial) run.NoteOldest(OldestOf(job["data"] as JsonArray, Day(call.Request.Until)));
         if (landed is not null) run.NoteNew(landed.NewBySpace);
@@ -309,6 +331,7 @@ public sealed class ConnectorSyncService(
             if (row.KeptBundle is not null) row.KeptBundle = run.Bundle;
             await relay.Db.SaveChangesAsync(ct);
             await disconnector.EndRenewedAsync(row, ct);
+            await OlderReceiptsAsync(run, row, ct);
         }
         Wake(run.Touched);
         await NotifyAsync(run.Trigger, run.NewBySpace, ct);
@@ -544,6 +567,9 @@ public sealed class ConnectorSyncService(
         public required string Ticket { get; set; }
 
         public bool Partial { get; set; }
+
+        /// <summary>The caller named no first day and the relay chose one.</summary>
+        public bool Windowed { get; init; }
 
         /// <summary>The day down to which an incomplete pass is whole: the next older pass asks up to it.</summary>
         public DateOnly? Oldest { get; private set; }

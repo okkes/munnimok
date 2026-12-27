@@ -315,6 +315,18 @@ namespace Munni.Api.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateOnly?>("FetchedTo")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset?>("HistoryDoneAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("HistoryJobId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("HistoryTriedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("KeptBundle")
                         .HasColumnType("text");
 
