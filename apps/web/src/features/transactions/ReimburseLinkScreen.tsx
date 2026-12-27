@@ -29,6 +29,7 @@ import { linkWalkStep, offerLinkWalk } from './linkWalk';
 import { useReimburseLinks } from './useReimburseLinks';
 import type { LinkEntry } from './useReimburseLinks';
 import { AmountInput } from '@/ui/AmountInput';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { CounterAmountField } from '@/ui/CounterAmountField';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -519,7 +520,7 @@ export function ReimburseLinkPicker({
             onClick={() => toggle(row, part)}
             className="m-tap flex w-9 shrink-0 items-center justify-center border-none bg-transparent"
           >
-            <Icon name={picked ? 'check-circle' : 'checkbox-blank-circle-outline'} size={20} color={picked ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
+            <ChoiceMark of="several" on={picked} />
           </button>
           <div className="min-w-0 flex-1">{face}</div>
         </div>

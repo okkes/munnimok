@@ -2029,7 +2029,11 @@ describe('#814: a received reimbursement, in bulk and one by one', () => {
     const first = await screen.findByTestId('reimb-walk', {}, { timeout: 5000 });
     expect(first.textContent).toContain('1 of 2');
     expect(screen.getByTestId('reimb-link-anchor').textContent).toContain('€30.00');
-    fireEvent.click(await screen.findByTestId('reimb-pick-paid-taxi-check'));
+    const taxi = await screen.findByTestId('reimb-pick-paid-taxi-check');
+    // several rows can be linked at once, so each wears a square
+    expect(taxi.querySelector<HTMLElement>('[data-mark]')?.dataset).toMatchObject({ mark: 'several', tick: 'off' });
+    fireEvent.click(taxi);
+    await waitFor(() => expect(screen.getByTestId('reimb-pick-paid-taxi-check').querySelector<HTMLElement>('[data-mark]')?.dataset.tick).toBe('checked'));
     fireEvent.click(screen.getByTestId('reimb-save'));
 
     await waitFor(() => expect(screen.getByTestId('reimb-walk').textContent).toContain('2 of 2'), { timeout: 5000 });
