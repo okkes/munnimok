@@ -9,6 +9,8 @@ const now = () => new Date();
 const iso = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const daysAgo = (n: number): string => iso(new Date(Date.now() - n * 86_400_000));
+/** the Monday of the week `n` days back: the demo space's weeks start there */
+const weekStartAgo = (n: number): string => daysAgo(n + ((new Date(Date.now() - n * 86_400_000).getDay() + 6) % 7));
 const daysAhead = (n: number): string => iso(new Date(Date.now() + n * 86_400_000));
 const monthStartIso = (): string => iso(new Date(now().getFullYear(), now().getMonth(), 1));
 const monthDay = (offset: number, day: number): string => {
@@ -238,7 +240,7 @@ async function seedBudgets(repo: Repo): Promise<void> {
   // eating out: small cap so the demo shows an OVER-budget state
   await up('demo_bud_eatout', { name: 'Eating out', icon: 'silverware-fork-knife', amountCents: 8_000, every: 'month', anchor: monthStartIso(), catIds: ['restaurants', 'takeout'], active: 1 });
   await up('demo_bud_fun', { name: 'Fun money', icon: 'party-popper', amountCents: 12_000, every: 'month', anchor: monthStartIso(), catIds: ['entertainment'], active: 1 });
-  await up('demo_bud_coffee', { name: 'Coffee', icon: 'coffee-outline', amountCents: 1_500, every: 'week', anchor: daysAgo(7), catIds: ['coffee'], active: 1 });
+  await up('demo_bud_coffee', { name: 'Coffee', icon: 'coffee-outline', amountCents: 1_500, every: 'week', anchor: weekStartAgo(7), catIds: ['coffee'], active: 1 });
 
   const spend = (id: string, cat: string, cents: number, merchant: string, day: number) =>
     repo.upsert('transaction', DEMO_SPACE_ID, id, {

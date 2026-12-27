@@ -208,6 +208,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         fields["storeRef"] = Json($"{provider}:{externalId}");
         fields["instanceId"] = Json(connectionId);
         if (total is not null && Derived(receipt)) fields[TotalSureField] = Json(Estimated);
+        if (OpenState(receipt.Text("order_state")) is { } state) fields[OrderStateField] = Json(state);
         if (receipt["merchant"] is JsonObject merchant && merchant.Text(NameField) is { } merchantName)
         {
             fields["merchant"] = Json(merchantName);
@@ -282,6 +283,15 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         if (total is null) drawn[TotalCentsField] = null;
         return drawn;
     }
+
+    /// <summary>Where an order stands when it is no completed purchase; a word munni does not know is never read as one.
+    /// Null for a confirmed order and for a shop that states nothing: the row then carries no state.</summary>
+    private static string? OpenState(string? stated) => stated switch
+    {
+        null or "" or "confirmed" => null,
+        "pending" or "cancelled" or "refunded" => stated,
+        _ => "unknown",
+    };
 
     private static bool Derived(JsonObject record) => record["total_is_derived"]?.GetValue<bool>() == true;
 
@@ -1142,9 +1152,9 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         return stored;
     }
 
-    // a mark the record no longer states is cleared: a total the party now states is no estimate any more. Written only
-    // to a row that holds one, so a row that never did is not written again for it
-    private static readonly string[] Marks = [TotalSureField];
+    // a mark the record no longer states is cleared: a total the party now states is no estimate any more, an order that
+    // is confirmed has no state left. Written only to a row that holds one, so a row that never did is not written again
+    private static readonly string[] Marks = [TotalSureField, OrderStateField];
 
     private static bool HeldValue(Dictionary<string, JsonElement> held, string field) =>
         held.TryGetValue(field, out var value) && value.ValueKind != JsonValueKind.Null;
@@ -1231,6 +1241,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
 
     private const string TotalCentsField = "totalCents";
     private const string TotalSureField = "totalSure";
+    private const string OrderStateField = "orderState";
     /// the mark on a figure that was worked out, not stated (the app's FigureSure)
     private const string Estimated = "est";
     private static readonly JsonElement Missing = JsonSerializer.SerializeToElement<object?>(null);

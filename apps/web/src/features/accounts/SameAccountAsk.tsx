@@ -94,7 +94,7 @@ function Evidence({ question }: Readonly<{ question: SameAccountQuestion }>) {
       {payments ? (
         <Fact text={t('same.payments', { pairs: payments.pairs, n: Math.min(payments.here, payments.there), from: payments.from, to: payments.to })} testId="same-payments" />
       ) : (
-        <li className="px-4 py-2 text-[12px] text-ink-4" data-testid="same-payments-none">
+        <li className="px-4 py-2 text-[12px] text-ink-3" data-testid="same-payments-none">
           {t('same.paymentsNone')}
         </li>
       )}

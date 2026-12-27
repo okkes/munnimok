@@ -24,6 +24,7 @@ import { Button } from '@/ui/Button';
 import { useEvicted } from './evicted';
 import { StoreNotices } from './StoreNotices';
 import { UnsavedNotice } from './UnsavedNotice';
+import { RestoredNotice } from './RestoredNotice';
 import { MinaTutorial } from '@/features/mina/MinaTutorial';
 import { Icon } from '@/ui/Icon';
 import { Logo } from '@/ui/Logo';
@@ -281,6 +282,7 @@ export function AppLayout() {
             <MobileTabBar pathname={pathname} hidden={hideNav || keyboardOpen} />
             <EvictedNotice />
             <UnsavedNotice />
+            <RestoredNotice />
             <StoreNotices />
             <RecurringReminders />
             <StoreKeepAlive />

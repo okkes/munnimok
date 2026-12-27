@@ -145,6 +145,11 @@ with — a different code on purpose, because a slot must serve nobody until
 the operator binds it (the control plane refuses to start when the two are
 equal). Every Bootstrap files both in the environment's vault folder under
 their own names; GitHub never hands a secret back.
+Every nas stack also mints a backup pair, both or neither: `BACKUP_CERT`,
+the certificate its nightly backup encrypts to, which travels into the
+stack's env file, and `BACKUP_KEY`, the key that opens the nights, which
+never reaches the NAS outside a restore and is filed in the stack's vault
+folder as a note by every Bootstrap (`deploy/nas/README.md`, Backups).
 Repository-level secrets and variables are not used, except what the wizard
 sets at Connect: the first-boot latch `MUNNI_INITIALIZED` and the `GH_PAT`
 secret.
@@ -191,6 +196,12 @@ their Settings.
   `latest`-channel ones.
 - Rotate a generated secret: dispatch Bootstrap with `rotate=<NAME>`
   (a Logto machine credential re-seeds on the next deploy).
+- Backups (`deploy/nas/README.md`): the NAS backs every stack up each
+  night, encrypted, the last seven days kept; `backup.yml` reads the
+  verdict every morning and `restore.yml` reads a night back, by hand.
+  The platform config's `backup` (`folder`, `hour`, `keep`) moves the
+  folder, the hour and the number of days; a stack starts being backed
+  up with the first deploy after the Bootstrap that minted its pair.
 - `nas-diag.yml` fetches the poller's log; every Bootstrap summary prints
   its last lines and what the NAS holds (certificate, task, bindings).
 - `node infra/bootstrap.mjs --stack <name> --verify` probes reality (nas:

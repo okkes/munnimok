@@ -22,7 +22,7 @@ export function TickBox({ state }: Readonly<{ state: TickState }>) {
       aria-hidden
       data-tick={state}
       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-        state === 'off' ? 'border-line bg-surface' : 'border-accent bg-accent text-white'
+        state === 'off' ? 'border-line bg-surface' : 'border-accent bg-accent text-on-brand'
       }`}
     >
       {state === 'checked' && <Icon name="check" size={12} />}

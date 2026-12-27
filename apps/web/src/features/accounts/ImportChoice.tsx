@@ -24,7 +24,7 @@ function ChoiceButton({
       onClick={onClick}
       className={`m-tap flex w-full items-start gap-3 rounded-card border bg-surface px-4 py-3 text-left ${selected ? 'border-accent' : 'border-line'}`}
     >
-      <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
+      <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-[13px] font-medium text-ink">{title}</span>
         <span className="text-[11px] leading-snug text-ink-3">{sub}</span>
@@ -85,7 +85,7 @@ export function ImportChoice({
         onClick={() => onChoose('apart')}
       />
       {route.preselect && (
-        <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid={`import-ask-remembered-${index}`}>
+        <p className="px-1 text-[11px] leading-snug text-ink-3" data-testid={`import-ask-remembered-${index}`}>
           {t(route.preselect === 'older' ? 'import.askRememberedOlder' : 'import.askRememberedApart')}
         </p>
       )}

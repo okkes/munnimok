@@ -157,7 +157,7 @@ export function IconPicker({ value, onChange, featured, query, onQuery, testIdPr
         style={fillHeight === null ? undefined : { height: fillHeight }}
       >
         {rows.length === 0 ? (
-          <p className="py-2 text-center text-[12px] text-ink-4" data-testid={`${testIdPrefix}-none`}>
+          <p className="py-2 text-center text-[12px] text-ink-3" data-testid={`${testIdPrefix}-none`}>
             {t('cats.iconNone')}
           </p>
         ) : (

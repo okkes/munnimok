@@ -24,7 +24,7 @@ export function SearchField({
   return (
     <div className={`relative ${className}`}>
       <span className={`pointer-events-none absolute top-0 left-3 flex ${height} items-center`}>
-        <Icon name="magnify" size={17} color="var(--m-ink-4)" />
+        <Icon name="magnify" size={17} color="var(--m-ink-3)" />
       </span>
       <input
         data-testid={testId}
@@ -34,7 +34,7 @@ export function SearchField({
         onFocus={onFocus}
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
-        className={`${height} w-full rounded-input border border-line bg-surface pr-10 pl-10 ${textSize} text-ink outline-none placeholder:text-ink-4`}
+        className={`${height} w-full rounded-input border border-line bg-surface pr-10 pl-10 ${textSize} text-ink outline-none placeholder:text-ink-3`}
       />
       {value.length > 0 && (
         <button
@@ -43,7 +43,7 @@ export function SearchField({
           onClick={() => onChange('')}
           className={`m-tap absolute top-0 right-1 flex ${height} w-9 items-center justify-center border-none bg-transparent`}
         >
-          <Icon name="close-circle" size={16} color="var(--m-ink-4)" />
+          <Icon name="close-circle" size={16} color="var(--m-ink-3)" />
         </button>
       )}
     </div>

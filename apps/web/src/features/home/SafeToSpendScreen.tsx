@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { parseLocalDate } from '@/application/planningModel';
@@ -16,6 +16,7 @@ import type { TranslationKey } from '@/i18n';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill, useFormTicks } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { HeroCard, Row, Tile } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
@@ -248,7 +249,7 @@ function Section({ caption, hint, dot, action, children }: Readonly<{ caption: s
         {action}
       </div>
       <div className="overflow-hidden rounded-card border border-line bg-surface">{children}</div>
-      {hint && <p className="mt-1 px-1 text-[11px] leading-snug text-ink-4">{hint}</p>}
+      {hint && <p className="mt-1 px-1 text-[11px] leading-snug text-ink-3">{hint}</p>}
     </>
   );
 }
@@ -295,7 +296,7 @@ function Switch({ on, label, testId, onToggle }: Readonly<{ on: boolean; label: 
       aria-label={label}
       data-testid={testId}
       onClick={onToggle}
-      className={`flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-none p-0.5 transition-colors ${on ? 'justify-end bg-accent' : 'justify-start bg-bg-2'}`}
+      className={`flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-none p-0.5 transition-colors ${on ? 'justify-end bg-accent' : 'justify-start bg-ink-4'}`}
     >
       <span className="h-4 w-4 rounded-full bg-surface shadow" />
     </button>
@@ -319,25 +320,9 @@ function SpendAccountsSheet({
   const { t } = useLang();
   const { fmtSensitive } = useDisplayMoney();
   const candidates = accounts.filter(isSpendCandidate);
-  const pickedKey = candidates
-    .filter((a) => isSpendAccount(a, space))
-    .map((a) => a.id)
-    .sort((a, b) => a.localeCompare(b))
-    .join(',');
-  const [ticks, setTicks] = useState<ReadonlySet<string>>(new Set());
-  const [attempted, setAttempted] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    setTicks(new Set(pickedKey ? pickedKey.split(',') : []));
-    setAttempted(false);
-  }, [open, pickedKey]);
-  const toggle = (id: string) =>
-    setTicks((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  const fill = useFormFill(open ? 'spend' : null);
+  const [ticks, toggle] = useFormTicks(fill, new Set(candidates.filter((a) => isSpendAccount(a, space)).map((a) => a.id)));
+  const [attempted, setAttempted] = useFormField(fill, false);
   const save = async () => {
     if (ticks.size === 0) {
       setAttempted(true);

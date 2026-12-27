@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
-import { fromMinor, minorOfMajor, roundToMajor } from '@/domain/currency';
+import { minorOfMajor, roundToMajor } from '@/domain/currency';
 import { localDate } from '@/domain/periods';
-import { fieldCents } from '@/lib/money';
+import { centsToInput, fieldCents } from '@/lib/money';
 import type { Dispatch, ReactNode, SetStateAction } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
@@ -64,6 +64,8 @@ import { MonthField } from '@/ui/MonthField';
 import { Switch } from '@/ui/Switch';
 
 type Translate = ReturnType<typeof useLang>['t'];
+/** the texts that count months; each has a singular beside it */
+type MonthsKey = 'debtplan.monthsInterest' | 'debtplan.vsMinimum' | 'debtplan.numbers.months' | 'debtplan.numbers.earlier' | 'debtplan.ladderGain';
 type Money = (cents: number) => string;
 /** "Mar 2030" for the month `n` months from today */
 type MonthName = (months: number) => string;
@@ -140,20 +142,21 @@ const CADENCE_COPY: Record<RecurringEvery, { one: TranslationKey; many: Translat
   year: { one: 'recurring.everyYear', many: 'recurring.everyNYears' },
 };
 
-const parseEuros = (text: string, currency: string): number => {
-  const cents = fieldCents(text, currency);
+const parseEuros = (text: string, currency: string, lang: Lang): number => {
+  const cents = fieldCents(text, currency, lang);
   return cents !== null && cents >= 0 ? cents : 0;
 };
-/** the extra fields take whole units of the plan's currency */
-const wholeText = (amount: number, currency: string): string => (amount ? fromMinor(roundToMajor(amount, currency), currency).split('.')[0] : '');
+/** the extra fields take whole units of the plan's currency, written as every amount field writes one */
+const wholeText = (amount: number, currency: string, lang: Lang): string => (amount ? centsToInput(roundToMajor(amount, currency), currency, lang) : '');
 
 /** the space row arrives after the first render: a kept amount is written again once its currency is known */
 function useWholeText(amount: number, currency: string): [string, Dispatch<SetStateAction<string>>] {
-  const [text, setText] = useState(() => wholeText(amount, currency));
+  const { lang } = useLang();
+  const [text, setText] = useState(() => wholeText(amount, currency, lang));
   const [shownIn, setShownIn] = useState(currency);
   if (shownIn !== currency) {
     setShownIn(currency);
-    setText(wholeText(amount, currency));
+    setText(wholeText(amount, currency, lang));
   }
   return [text, setText];
 }
@@ -191,12 +194,15 @@ function chartModel(planWalk: readonly number[], planEnd: number | null, baseWal
   };
 }
 
+const monthsText = (t: Translate, key: MonthsKey, months: number, vars?: Record<string, string>): string =>
+  months === 1 ? t(`${key}One`, vars) : t(key, { months, ...vars });
+
 function savings(t: Translate, plan: PlanResult, baseline: PlanResult, money: Money, gainKey: 'debtplan.vsMinimum' | 'debtplan.ladderGain'): string {
   const months = plan.months !== null && baseline.months !== null ? baseline.months - plan.months : null;
   const interest = baseline.totalInterestCents - plan.totalInterestCents;
   if (months === null) return t('debtplan.vsMinimumUnknown');
   if (months <= 0 && interest <= 0) return t('debtplan.vsMinimumSame');
-  return t(gainKey, { months, interest: money(Math.max(0, interest)) });
+  return monthsText(t, gainKey, months, { interest: money(Math.max(0, interest)) });
 }
 
 function ChartLegend({ plan, base, testId }: Readonly<{ plan: string; base: string; testId?: string }>) {
@@ -223,14 +229,14 @@ function Fact({ label, value, sub, testId }: Readonly<{ label: string; value: st
       <div className="m-num truncate text-[13px] font-semibold text-ink" title={value}>
         {value}
       </div>
-      <div className="m-num truncate text-[11px] text-ink-4" title={sub}>
+      <div className="m-num truncate text-[11px] text-ink-3" title={sub}>
         {sub ?? <>&nbsp;</>}
       </div>
     </div>
   );
 }
 
-const INPUT_CLASS = 'h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4';
+const INPUT_CLASS = 'h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3';
 
 function aloneEnd(t: Translate, debt: PlanDebt, r: AloneResult, date: MonthName): string {
   if (r.stuck) return t('debtplan.neverPaid');
@@ -257,7 +263,7 @@ function vsMinimum(t: Translate, alone: AloneResult, minimum: AloneResult, extra
   if (alone.months === null) return { value: t('debtplan.numbers.never') };
   if (minimum.months === null) return { value: t('debtplan.ladderUnstuck', { date: date(alone.months) }) };
   return {
-    value: t('debtplan.numbers.earlier', { months: minimum.months - alone.months }),
+    value: monthsText(t, 'debtplan.numbers.earlier', minimum.months - alone.months),
     sub: t('debtplan.numbers.lessInterest', { interest: money(Math.max(0, minimum.interestCents - alone.interestCents)) }),
   };
 }
@@ -282,7 +288,7 @@ function DebtNumbers({ debt, alone, minimum, extraCents, money, date, testId }: 
   const perMonth = whenever ? t('debts.noFixedPayment') : money(alone.monthlyCents);
   const never = whenever ? t('debts.upToYou') : t('debtplan.numbers.never');
   const paidOff = alone.months === null ? never : date(alone.months);
-  const paidOffSub = alone.months === null ? undefined : t('debtplan.numbers.months', { months: alone.months });
+  const paidOffSub = alone.months === null ? undefined : monthsText(t, 'debtplan.numbers.months', alone.months);
   const gain = vsMinimum(t, alone, minimum, extraCents, money, date);
   // #539: two columns — a phone's third of a card wrapped "45 months earlier · €596 less interest" over three lines
   return (
@@ -318,7 +324,7 @@ function EndMonthRow({ label, value, today, note, onPick, testId }: Readonly<{ l
     <div className="mt-3">
       <span className="block text-[12px] text-ink-3">{label}</span>
       <MonthField testId={testId} label={label} min={monthAfter(today, 1)} value={value} onPick={onPick} />
-      <p className="mt-1 min-h-[30px] text-[11px] leading-snug text-ink-4" data-testid={`${testId}-note`}>
+      <p className="mt-1 min-h-[30px] text-[11px] leading-snug text-ink-3" data-testid={`${testId}-note`}>
         {note}
       </p>
     </div>
@@ -372,7 +378,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
   const sliderMax = Math.max(minorOfMajor(DEBT_SLIDER_REACH, currency), debt.minMonthlyCents * 2);
   const [byDate, setByDate] = useState<ByDate | null>(null);
   const setAmount = (amount: number) => {
-    setText(wholeText(amount, currency));
+    setText(wholeText(amount, currency, lang));
     onExtra(amount);
   };
   // an amount picked by hand is no longer the end month's answer
@@ -408,7 +414,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
   return (
     <div className="rounded-card border border-line bg-surface p-3" data-testid={`debtplan-order-${outcome.id}`}>
       <div className="flex items-center gap-3">
-        <span className="m-num w-5 shrink-0 text-center text-[12px] font-semibold text-ink-4">{outcome.order}</span>
+        <span className="m-num w-5 shrink-0 text-center text-[12px] font-semibold text-ink-3">{outcome.order}</span>
         <LoanTile account={account} />
         <span className="min-w-0 flex-1">
           <span className="flex items-baseline justify-between gap-2">
@@ -416,7 +422,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
             <span className="m-num shrink-0 text-[13px] text-ink">{owed(debt.balanceCents)}</span>
           </span>
           {/* one line whatever it says (#539) */}
-          <span className="block truncate text-[11px] text-ink-4" data-testid={`debtplan-debt-end-${outcome.id}`}>
+          <span className="block truncate text-[11px] text-ink-3" data-testid={`debtplan-debt-end-${outcome.id}`}>
             {rate} · {aloneEnd(t, debt, alone, date)}
           </span>
         </span>
@@ -435,7 +441,7 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
         />
       </div>
       <ChartLegend plan={t('debtplan.legendOwn')} base={minimumLegend} testId={`debtplan-debt-legend-${outcome.id}`} />
-      <p className="mt-1 text-[11px] text-ink-4" data-testid={`debtplan-debt-alone-${outcome.id}`}>
+      <p className="mt-1 text-[11px] text-ink-3" data-testid={`debtplan-debt-alone-${outcome.id}`}>
         {t('debtplan.alone')}
       </p>
       <DebtNumbers debt={debt} alone={alone} minimum={minimum} extraCents={extraCents} money={money} date={date} testId={`debtplan-debt-numbers-${outcome.id}`} />
@@ -463,9 +469,8 @@ function DebtCard({ outcome, account, debt, extraCents, onExtra, onApply, today,
           onValue={(typed) => {
             setByDate(null);
             setText(typed);
-            onExtra(parseEuros(typed, currency));
+            onExtra(parseEuros(typed, currency, lang));
           }}
-          placeholder="0"
           wrapClassName="mt-1"
           className={INPUT_CLASS}
         />
@@ -534,7 +539,7 @@ function PayoffOrder({ plan, debts, statuses, strategy, extraByDebt, onExtra, on
   const { t } = useLang();
   const stressChips = (account: AccountRow, open: boolean) => (
     <div className="mt-3 flex items-center gap-1.5" inert={onStress && open ? undefined : true}>
-      <span className="mr-1 text-[11px] text-ink-4">{t('debtplan.stress')}</span>
+      <span className="mr-1 text-[11px] text-ink-3">{t('debtplan.stress')}</span>
       {STRESS_LEVELS.map((level) => (
         <Chip
           key={level}
@@ -649,7 +654,7 @@ function OverallCard({ chart, plan, baseline, budget, rollover, onRollover, mone
         <span className="text-[12px] text-ink-2">{t('debtplan.rollover')}</span>
         <Switch on={rollover} label={t('debtplan.rollover')} testId="debtplan-rollover" onToggle={onRollover} />
       </div>
-      <p className="mt-2 text-[11px] text-ink-4" data-testid="debtplan-rollover-hint">
+      <p className="mt-2 text-[11px] text-ink-3" data-testid="debtplan-rollover-hint">
         {rollover ? t('debtplan.rolloverHint', { amount: money(budget) }) : t('debtplan.rolloverOff')}
       </p>
     </div>
@@ -686,7 +691,7 @@ export function DebtPlanScreen() {
   const [freeBy, setFreeBy] = useState<ByDate | null>(null);
   const applyExtra = (amount: number) => {
     update({ extraCents: amount });
-    setExtraText(wholeText(amount, currency));
+    setExtraText(wholeText(amount, currency, lang));
   };
   // an amount picked by hand is no longer the end month's answer
   const setExtra = (amount: number) => {
@@ -727,7 +732,7 @@ export function DebtPlanScreen() {
   const ladderGain = (earlier: number | null, less: number, months: number | null): string => {
     if (earlier === null) return months === null ? t('debtplan.ladderNone') : t('debtplan.ladderUnstuck', { date: date(months) });
     if (earlier <= 0 && less <= 0) return t('debtplan.ladderNone');
-    return t('debtplan.ladderGain', { months: earlier, interest: money(Math.max(0, less)) });
+    return monthsText(t, 'debtplan.ladderGain', earlier, { interest: money(Math.max(0, less)) });
   };
   const sliderMax = Math.max(minorOfMajor(PLAN_SLIDER_REACH, currency), plan.minimumsCents * 2);
   const budget = plan.minimumsCents + inputs.extraCents + sumExtras(inputs.extraByDebt, debts);
@@ -784,8 +789,8 @@ export function DebtPlanScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
         <ReadOnlyNote className="mb-3" testId="debtplan-readonly-note" />
-        <NotCountedNote count={planned.missing.length} testId="debtplan-not-counted" className="mb-3" />
-        {statuses && debts.length === 0 && (
+        <NotCountedNote count={space ? planned.missing.length : 0} testId="debtplan-not-counted" className="mb-3" />
+        {space && statuses && debts.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="debtplan-empty">
             <Icon name="hand-coin-outline" size={34} color="var(--m-ink-4)" />
             <p className="text-[13px] text-ink-3">{t('debtplan.empty')}</p>
@@ -794,7 +799,8 @@ export function DebtPlanScreen() {
             </button>
           </div>
         )}
-        {debts.length > 0 && (
+        {/* every amount asked for here is in the space's currency: nothing can be typed before that is read */}
+        {space && debts.length > 0 && (
           <>
             <HeroCard
               testId="debtplan-hero"
@@ -803,7 +809,7 @@ export function DebtPlanScreen() {
               sub={
                 plan.months === null
                   ? t(neverHintKey(plan, debts))
-                  : t('debtplan.monthsInterest', { months: plan.months, interest: money(plan.totalInterestCents) })
+                  : monthsText(t, 'debtplan.monthsInterest', plan.months, { interest: money(plan.totalInterestCents) })
               }
               meta={
                 <span className="text-[12px] text-ink-3" data-testid="debtplan-vs">
@@ -850,9 +856,8 @@ export function DebtPlanScreen() {
                     onValue={(typed) => {
                       setFreeBy(null);
                       setExtraText(typed);
-                      update({ extraCents: parseEuros(typed, currency) });
+                      update({ extraCents: parseEuros(typed, currency, lang) });
                     }}
-                    placeholder="0"
                     wrapClassName="mt-1"
                     className={INPUT_CLASS}
                   />
@@ -869,9 +874,8 @@ export function DebtPlanScreen() {
                     onValue={(typed) => {
                       setFreeBy(null);
                       setLumpText(typed);
-                      update({ lumpCents: parseEuros(typed, currency) });
+                      update({ lumpCents: parseEuros(typed, currency, lang) });
                     }}
-                    placeholder="0"
                     wrapClassName="mt-1"
                     className={INPUT_CLASS}
                   />
@@ -903,7 +907,7 @@ export function DebtPlanScreen() {
                 onPick={pickFreeBy}
                 testId="debtplan-free-by"
               />
-              <p className="text-[11px] text-ink-4" data-testid="debtplan-budget">
+              <p className="text-[11px] text-ink-3" data-testid="debtplan-budget">
                 {t('debtplan.minimums', { amount: money(plan.minimumsCents) })} · {t('debtplan.budget', { amount: money(budget) })}
               </p>
             </div>

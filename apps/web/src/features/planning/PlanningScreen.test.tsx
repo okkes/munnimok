@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -9,6 +9,7 @@ import { DEMO_SPACE_ID } from '@/db/seed';
 import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
+import { fromAnotherDevice } from '@/test/lateData';
 import { saveEvent } from '@/application/eventStore';
 import { localToday } from '@/application/recurring';
 
@@ -727,5 +728,124 @@ describe('Planning with an account in another currency (#804)', () => {
     await waitFor(() => expect(screen.getByTestId('plan-toallocate').textContent).toMatch(/€[1-9]/));
     expect(screen.getByTestId('plan-toallocate').textContent).not.toMatch(/≈/);
     expect(screen.queryByTestId('plan-not-counted')).toBeNull();
+  }, 20_000);
+});
+
+describe('a change made elsewhere while a plan’s sheet is open', () => {
+  const PLAN = planId(DEMO_SPACE_ID, 'actual', monthStart(0));
+
+  /** this month's plan with three subjects, opened; `elsewhere` writes from another device */
+  async function openPlan() {
+    await seedDemo(async (repo) => {
+      await repo.upsert('plan', DEMO_SPACE_ID, PLAN, { kind: 'actual', periodStart: monthStart(0) });
+      for (const [order, name] of ['Rent', 'Food', 'Fun'].entries()) {
+        await repo.upsert('planSubject', DEMO_SPACE_ID, `sub-${name}`, { planId: PLAN, segment: 'expenses', order, name, catIds: [], fundedCents: 0 });
+      }
+    });
+    renderApp('/planning');
+    await screen.findByTestId('plan-header');
+  }
+  const elsewhere = (write: (repo: Repo) => Promise<void>) => fromAnotherDevice('munni_demo', write);
+  const menu = async (item: string) => {
+    fireEvent.click(screen.getByTestId('plan-menu'));
+    fireEvent.click(await screen.findByTestId(`plan-menu-${item}`));
+  };
+  const pressed = (id: string) => screen.getByTestId(id).getAttribute('aria-pressed');
+  const stored = async <T,>(read: (db: MunniDB) => Promise<T>): Promise<T> => {
+    const db = new MunniDB('munni_demo');
+    try {
+      return await read(db);
+    } finally {
+      db.close();
+    }
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('keeps each pool account the person ticked or cleared, follows the space in every other one, and saves both', async () => {
+    await openPlan();
+    await menu('pool');
+    await screen.findByTestId('plan-pool');
+    expect(pressed('plan-pool-demo_save')).toBe('false');
+    await elsewhere(async (repo) => {
+      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { planPoolAccountIds: ['demo_main', 'demo_save'] });
+    });
+    await waitFor(() => expect(pressed('plan-pool-demo_save')).toBe('true'));
+
+    fireEvent.click(screen.getByTestId('plan-pool-demo_main'));
+    expect(pressed('plan-pool-demo_main')).toBe('false');
+    await elsewhere(async (repo) => {
+      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { planPoolAccountIds: ['demo_main', 'jar'] });
+      // last, so that its row on show says the change above is in as well
+      await repo.upsert('account', DEMO_SPACE_ID, 'jar', { name: 'Jar', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 1_000 });
+    });
+    await screen.findByTestId('plan-pool-jar');
+    // whatever that drawing still sets off has had its turn
+    await act(async () => undefined);
+    // theirs stays cleared; the two they never touched are as the other device left them
+    expect(['demo_main', 'demo_save', 'jar'].map((id) => pressed(`plan-pool-${id}`))).toEqual(['false', 'false', 'true']);
+
+    fireEvent.click(screen.getByTestId('plan-pool-save'));
+    await waitFor(async () => expect((await stored((db) => db.spaces.get(DEMO_SPACE_ID)))?.planPoolAccountIds).toEqual(['jar']));
+  }, 20_000);
+
+  it('keeps a segment another device hid hidden when one is switched off here and saved', async () => {
+    await openPlan();
+    await menu('segments');
+    await screen.findByTestId('plan-segments');
+    const toggle = (kind: string) => screen.getByTestId(`plan-segments-toggle-${kind}`);
+    const eventsShown = toggle('events').outerHTML;
+    fireEvent.click(toggle('goals'));
+    await elsewhere(async (repo) => {
+      await repo.upsert('plan', DEMO_SPACE_ID, PLAN, { segments: [{ kind: 'events', hidden: 1 }] });
+    });
+    await waitFor(() => expect(toggle('events').outerHTML).not.toBe(eventsShown));
+
+    fireEvent.click(screen.getByTestId('plan-segments-save'));
+    await waitFor(async () => {
+      const hidden = ((await stored((db) => db.plans.get(PLAN)))?.segments ?? []).filter((s) => s.hidden === 1).map((s) => s.kind);
+      expect([...hidden].sort()).toEqual(['events', 'goals']);
+    });
+  }, 20_000);
+
+  it('leaves a segment switched off, also when the plan is written meanwhile', async () => {
+    await openPlan();
+    await menu('segments');
+    await screen.findByTestId('plan-segments');
+    const goals = () => screen.getByTestId('plan-segments-toggle-goals');
+    const before = goals().outerHTML;
+    fireEvent.click(goals());
+    const off = goals().outerHTML;
+    expect(off).not.toBe(before);
+    await elsewhere(async (repo) => {
+      await repo.upsert('planSubject', DEMO_SPACE_ID, 'sub-Food', { name: 'Dog biscuits' });
+    });
+    await screen.findByText('Dog biscuits');
+    expect(goals().outerHTML).toBe(off);
+  }, 20_000);
+
+  it('leaves the subjects in the order they were dragged to, and puts one that joined meanwhile last', async () => {
+    await openPlan();
+    await menu('reorder');
+    fireEvent.click(await screen.findByTestId('plan-reorder-expenses'));
+    await screen.findByTestId('plan-reorder');
+    const rows = () => screen.getAllByTestId(/^plan-reorder-row-/).map((row) => row.getAttribute('data-testid')!.replace('plan-reorder-row-sub-', ''));
+    expect(rows()).toEqual(['Rent', 'Food', 'Fun']);
+    for (const [i, row] of screen.getAllByTestId(/^plan-reorder-row-/).entries()) {
+      row.getBoundingClientRect = () => ({ top: i * 40, bottom: i * 40 + 40, left: 0, width: 300, height: 40 }) as DOMRect;
+    }
+    const handle = screen.getByTestId('plan-reorder-drag-sub-Rent');
+    fireEvent.pointerDown(handle, { pointerId: 1, clientY: 10 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientY: 90 });
+    fireEvent.pointerUp(handle, { pointerId: 1 });
+    await waitFor(() => expect(rows()).toEqual(['Food', 'Fun', 'Rent']));
+    await elsewhere(async (repo) => {
+      await repo.upsert('planSubject', DEMO_SPACE_ID, 'sub-Aid', { planId: PLAN, segment: 'expenses', order: 0, name: 'Aid', catIds: [], fundedCents: 0 });
+    });
+    await waitFor(() => expect(rows()).toEqual(['Food', 'Fun', 'Rent', 'Aid']));
   }, 20_000);
 });

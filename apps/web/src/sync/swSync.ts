@@ -3,9 +3,10 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import type { OutboxRow } from '@/db/types';
 import { HlcClock, compareHlc } from './hlc';
-import { ApiSyncBackend, SPACE_UNBORN, SyncHttpError } from './backend';
+import { ApiSyncBackend, GenerationMovedError, SPACE_UNBORN, SyncHttpError } from './backend';
 import type { SyncBackend } from './backend';
 import { drainPull } from './drain';
+import { heldGeneration, readAwaiting, readRecovery } from './generation';
 import { evictedKey, pushChunks } from './push';
 import { scopesLast } from './scopes';
 import { readSpaceRoles } from './spaceAccess';
@@ -63,17 +64,34 @@ export async function backgroundPull(spaceId?: string, deps: SwSyncDeps = {}): P
   const deadline = now() + (deps.budgetMs ?? SW_PULL_BUDGET_MS);
   let applied = 0;
   try {
-    const spaces = spaceId ? [spaceId] : await backend.listSpaces();
+    const waits = await leftToApp(store, backend);
+    if (waits === null) return 0;
+    const spaces = (spaceId ? [spaceId] : await backend.listSpaces()).filter((id) => !waits.has(id));
     for (const id of spaces) {
       applied += await drainPull(store, repo, backend, id, { deadline, now });
       if (now() >= deadline) break;
     }
     // read after the space's own pull, which may have brought a new link
-    if (spaceId && now() < deadline) applied += await pullFeeds(store, repo, backend, await feedsOf(store, spaceId), { deadline, now });
+    if (spaceId && now() < deadline) {
+      const feeds = (await feedsOf(store, spaceId)).filter((id) => !waits.has(id));
+      applied += await pullFeeds(store, repo, backend, feeds, { deadline, now });
+    }
+  } catch (err) {
+    if (!(err instanceof GenerationMovedError)) throw err;
   } finally {
     store.close();
   }
   return applied;
+}
+
+// #829: a server that was put back from a backup is the app's to settle: it holds this device's rows against the
+// server's before anything is taken or sent. The worker names the database the device is in step with, so the server
+// refuses it once that is another; null while the app is settling, otherwise the spaces the device keeps untouched
+// until the server lists them again
+async function leftToApp(store: DexieBackend, backend: SyncBackend): Promise<ReadonlySet<string> | null> {
+  backend.expect?.(await heldGeneration(store));
+  if (await readRecovery(store)) return null;
+  return new Set((await readAwaiting(store)).map((held) => held.spaceId));
 }
 
 // a space holds only its view of bank rows and receipts: the rows themselves live in the feeds it reads, and the alerts
@@ -113,7 +131,9 @@ export async function flushOutbox(deps: SwSyncDeps = {}): Promise<number> {
   const store = new DexieBackend(new MunniDB(identityDbName(session.identityKey)));
   let pushed = 0;
   try {
-    const outbox = await store.outboxAll();
+    const waits = await leftToApp(store, backend);
+    if (waits === null) return 0;
+    const outbox = (await store.outboxAll()).filter((op) => !waits.has(op.spaceId));
     const roles = await readSpaceRoles(store);
     const bySpace = new Map<string, typeof outbox>();
     for (const op of outbox) {
@@ -127,6 +147,8 @@ export async function flushOutbox(deps: SwSyncDeps = {}): Promise<number> {
       // undoes those ops itself and tells the person
       if (roles[spaceId] !== 'reader') pushed += await flushSpace(store, backend, spaceId, bySpace.get(spaceId) ?? []);
     }
+  } catch (err) {
+    if (!(err instanceof GenerationMovedError)) throw err;
   } finally {
     store.close();
   }

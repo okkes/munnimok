@@ -124,7 +124,7 @@ test('shared stack on nas: the same services behind DSM\'s reverse proxy — eve
   assert.match(env, /^POSTGRES_PASSWORD=\$\{POSTGRES_PASSWORD\}$/m);
   assert.match(env, /^TAG=latest$/m);
   assert.match(env, /^GLITCHTIP_SEED_EMAIL=admin@munni\.nas$/m);
-  assert.deepEqual(templatePlaceholders(stack), ['GHCR_PAT', 'POSTGRES_PASSWORD', 'GLITCHTIP_SECRET_KEY', 'GLITCHTIP_EMAIL_URL', 'PGADMIN_PASSWORD', 'GLITCHTIP_ADMIN_PASSWORD', 'GLITCHTIP_API_TOKEN', 'VAULT_SIGNUPS_ALLOWED', 'CONTROL_LOGTO_APP_ID']);
+  assert.deepEqual(templatePlaceholders(stack), ['GHCR_PAT', 'POSTGRES_PASSWORD', 'GLITCHTIP_SECRET_KEY', 'GLITCHTIP_EMAIL_URL', 'PGADMIN_PASSWORD', 'GLITCHTIP_ADMIN_PASSWORD', 'GLITCHTIP_API_TOKEN', 'VAULT_SIGNUPS_ALLOWED', 'CONTROL_LOGTO_APP_ID', 'BACKUP_CERT']);
   // the control environment named by platform.json wins over the lowest slot
   const cfg = loadPlatform('nas');
   savePlatform({ ...cfg, controlEnv: 'staging' });

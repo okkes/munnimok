@@ -2,7 +2,7 @@ import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { receiptLinkId } from '@/domain/feedIds';
 import { deleteReceipt } from './receiptFiles';
-import { isLinkedTo, isSpaceOwn, linkedReceipts, linkedTxIds, naming, shownReceipt } from './receiptLinkRows';
+import { isLinkedTo, isSpaceOwn, linkedReceipts, linkedTxIds, naming, proposedFor, shownReceipt } from './receiptLinkRows';
 import type { ReceiptRef } from './receiptLinkRows';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
@@ -16,6 +16,7 @@ export {
   joinReceipt,
   linkedReceipts,
   linkedTxIds,
+  proposedFor,
   receiptsInSpace,
   shownReceipt,
   writeReceiptLink,
@@ -100,7 +101,7 @@ export async function rejectProposal(repo: Repo, spaceId: string, link: ReceiptL
 
 export function useProposedMatches(): LinkedReceipt[] | undefined {
   const { store, spaceId } = useData();
-  return useQuery(store, async () => (await spaceReceipts(store, spaceId)).filter((l) => !!l.proposedTxId && !l.txId), [spaceId]);
+  return useQuery(store, async () => (await spaceReceipts(store, spaceId)).filter((l) => !!proposedFor(l)), [spaceId]);
 }
 
 export async function spaceReceipts(store: StorageBackend, spaceId: string): Promise<LinkedReceipt[]> {

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { listStacks, loadStack, platformEnvStacks, removeEnv, sharedOf } from './modules/stack.mjs';
 import { publishPlatform, writeApplied } from './modules/config.mjs';
-import { deleteEnvironment, ensureSecrets, foldFallbacks, satisfiedBy, setEnvSecret, setPlatformSecret, setPlatformVariable, standingCodeItems, verifySecrets } from './modules/secrets.mjs';
+import { backupKeyItem, deleteEnvironment, ensureSecrets, foldFallbacks, satisfiedBy, setEnvSecret, setPlatformSecret, setPlatformVariable, standingCodeItems, verifySecrets } from './modules/secrets.mjs';
 import { ensureLocalSecrets, stackValues, loadLocalValues, saveLocalValues, stackManifestEntries } from './modules/localstore.mjs';
 import { applyApps, applyBranding, applySignUpPolicy, applySocialConnectors, applyLockout, applyTokenClaims, applyTwoStep, claimConsole, ensureAdminRole, ensureConnectorAccess, ensureLabReader, ensureManagementAccess, logtoAnswers, removeApps, writeBack, writeBackConnector, LAB_READER_ITEM, LAB_READ_SCOPE } from './modules/logto.mjs';
 import { vaultPlatformValues, vaultReplaceFolder } from './modules/vault.mjs';
@@ -89,6 +89,7 @@ async function keepInVault(values, fresh = []) {
     // the item the operator looks for first, with no password: the admin portal takes the operator's own app account
     add({ name: 'Admin portal + lab (no password)', kind: 'note', notes: `${stack.urls.admin}\n${stack.urls.lab}\n\nNo account of its own: sign in with the account you use in the app (${stack.urls.web}) — Google, Apple or e-mail. Then, in the setup wizard, environment "${stack.env}" → Access → switch admin on for that account (a session opened before that signs out and in again). The "Logto console" item is Logto's own console at ${stack.urls.logtoAdmin}, not the admin portal.` });
   }
+  if (values.BACKUP_KEY) add(backupKeyItem(stack.stack, values.BACKUP_KEY));
   for (const item of fresh) add(item);
   const items = [...byName.values()];
   if (!items.length) return 'no-account';

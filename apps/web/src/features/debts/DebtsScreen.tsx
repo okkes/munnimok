@@ -81,7 +81,7 @@ function UnassignedPaymentsCard({
             <span className="truncate text-[15px] font-semibold text-ink">{t('debts.unassigned')}</span>
             <span className="m-num shrink-0 text-[14px] font-semibold text-ink">{markEstimated(fmt(total.cents, currency), total.estimated)}</span>
           </span>
-          <span className="block text-[11px] text-ink-4">{t('debts.unassignedSub', { n: bare.length })}</span>
+          <span className="block text-[11px] text-ink-3">{bare.length === 1 ? t('debts.unassignedSubOne') : t('debts.unassignedSub', { n: bare.length })}</span>
           <NotCountedNote count={total.missing.length} testId="debts-unassigned-not-counted" />
         </span>
       </button>
@@ -110,7 +110,7 @@ function UnassignedPaymentsCard({
               <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{account.name}</span>
             </button>
           ))}
-          {targets.length === 0 && <p className="px-4 py-3 text-[13px] text-ink-4">{t('debts.assignNone')}</p>}
+          {targets.length === 0 && <p className="px-4 py-3 text-[13px] text-ink-3">{t('debts.assignNone')}</p>}
         </div>
       </Sheet>
     </>
@@ -231,7 +231,7 @@ export function DebtsScreen() {
                 {fmtSensitive(remainingCents, account.currency)}
               </span>
             </span>
-            {subParts.length > 0 && <span className="block text-[11px] text-ink-4">{subParts.join(' · ')}</span>}
+            {subParts.length > 0 && <span className="block text-[11px] text-ink-3">{subParts.join(' · ')}</span>}
             {overpaidCents > 0 && (
               <span className="block text-[11px] font-medium text-warning" data-testid={`debt-overpaid-${account.id}`}>
                 {t('debts.overpaidTitle', { amount: fmtSensitive(overpaidCents, account.currency) })}
@@ -316,13 +316,13 @@ export function DebtsScreen() {
         {active.length > 0 && (
           <div className="grid grid-cols-2 gap-3 rounded-card border border-line bg-surface p-4" data-testid="debts-overview">
             <div>
-              <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t('debts.totalOwed')}</div>
+              <div className="text-[10px] font-semibold tracking-wide text-ink-3 uppercase">{t('debts.totalOwed')}</div>
               <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink" data-testid="debts-total-owed">
                 {markEstimated(owed(totals.owed.cents), totals.owed.estimated)}
               </div>
             </div>
             <div>
-              <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t('debts.totalMonthly')}</div>
+              <div className="text-[10px] font-semibold tracking-wide text-ink-3 uppercase">{t('debts.totalMonthly')}</div>
               <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{markEstimated(money(totals.monthly.cents), totals.monthly.estimated)}</div>
             </div>
             {/* loans in several currencies: each one's own sums beside the totals they were converted into */}
@@ -383,7 +383,7 @@ export function DebtsScreen() {
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="debts-empty">
             <Icon name="hand-coin-outline" size={34} color="var(--m-ink-4)" />
             <p className="text-[14px] font-medium text-ink-2">{t('debts.emptyTitle')}</p>
-            <p className="text-[12px] text-ink-4">{t('debts.emptyBody')}</p>
+            <p className="text-[12px] text-ink-3">{t('debts.emptyBody')}</p>
           </div>
         )}
       </div>

@@ -156,7 +156,7 @@ function MatchRow({
         </span>
       </div>
       {/* post-anchor rows always deduct: their switch shows ON and disabled, never absent (no layout jump) */}
-      <div className="flex w-12 shrink-0 flex-col items-center justify-center gap-1 border-l border-line-2 pl-2 text-center text-[10px] font-medium text-ink-4">
+      <div className="flex w-12 shrink-0 flex-col items-center justify-center gap-1 border-l border-line-2 pl-2 text-center text-[10px] font-medium text-ink-3">
         <Switch
           on={deducts}
           disabled={!preAnchor}
@@ -247,7 +247,7 @@ function MatchFooter({
         </span>
       </div>
       <Button className="mt-1 w-full" data-testid="loanmatch-apply" disabled={busy || count === 0} onClick={onApply}>
-        {t('debts.matchApply', { n: count })}
+        {count === 1 ? t('debts.matchApplyOne') : t('debts.matchApply', { n: count })}
       </Button>
     </div>
   );
@@ -338,12 +338,12 @@ export function LoanMatchSheet({ accountId, onClose }: Readonly<{ accountId: str
         </p>
       )}
       {empty && (
-        <p className="px-1 py-6 text-center text-[13px] text-ink-4" data-testid="loanmatch-empty">
+        <p className="px-1 py-6 text-center text-[13px] text-ink-3" data-testid="loanmatch-empty">
           {t('debts.matchNone')}
         </p>
       )}
       {candidates.some((c) => c.preAnchor) && (
-        <p className="pb-2 text-[11px] leading-snug text-ink-4" data-testid="loanmatch-old-caption">
+        <p className="pb-2 text-[11px] leading-snug text-ink-3" data-testid="loanmatch-old-caption">
           {t('debts.matchDeductCaption')}
         </p>
       )}

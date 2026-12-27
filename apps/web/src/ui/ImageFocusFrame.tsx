@@ -138,12 +138,12 @@ export function ImageFocusFrame({
       </div>
       {/* the hint stands under the picture: on it, it hid the face being framed */}
       <p className="flex items-center justify-center gap-1 px-1 text-center text-[11px] text-ink-3" data-testid={`${testId}-hint`}>
-        <Icon name="cursor-move" size={12} color="var(--m-ink-4)" />
+        <Icon name="cursor-move" size={12} color="var(--m-ink-3)" />
         {hint}
       </p>
       {zoom && (
         <label className="flex items-center gap-2 px-1 text-[11px] text-ink-3">
-          <Icon name="magnify-minus-outline" size={14} color="var(--m-ink-4)" />
+          <Icon name="magnify-minus-outline" size={14} color="var(--m-ink-3)" />
           <input
             type="range"
             min={SCALE_MIN}
@@ -155,7 +155,7 @@ export function ImageFocusFrame({
             onChange={(e) => onFocus({ ...current, scale: clampScale(Number(e.target.value)) })}
             className="min-w-0 flex-1 accent-[var(--m-accent)]"
           />
-          <Icon name="magnify-plus-outline" size={14} color="var(--m-ink-4)" />
+          <Icon name="magnify-plus-outline" size={14} color="var(--m-ink-3)" />
         </label>
       )}
     </div>

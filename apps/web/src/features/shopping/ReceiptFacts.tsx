@@ -4,9 +4,10 @@ import { localToday } from '@/application/recurring';
 import type { ReceiptRow } from '@/db/types';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Field } from '@/ui/primitives';
 
-const INPUT = 'h-11 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4';
+const INPUT = 'h-11 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3';
 
 /** #567: the amount is what the payment is recognised by, so a receipt without one waits unmatched */
 export function ReceiptFacts({
@@ -14,18 +15,20 @@ export function ReceiptFacts({
   currency,
   onSave,
 }: Readonly<{
-  receipt: Pick<ReceiptRow, 'date' | 'totalCents' | 'merchant'>;
+  receipt: Pick<ReceiptRow, 'id' | 'date' | 'totalCents' | 'merchant'>;
   /** the receipt's own, or the space's when it states none */
   currency: string;
   onSave: (facts: { date: string; totalCents: number; merchant: string }) => Promise<void>;
 }>) {
-  const { t } = useLang();
-  const [shop, setShop] = useState(receipt.merchant ?? '');
-  const [amount, setAmount] = useState(receipt.totalCents !== null && receipt.totalCents > 0 ? centsToInput(receipt.totalCents, ',', currency) : '');
-  const [date, setDate] = useState(receipt.date);
+  const { t, lang } = useLang();
+  // a reading that ends or a sync changes the receipt under the form: what was typed stays, the rest follows
+  const fill = useFormFill(receipt.id);
+  const [shop, setShop] = useFormField(fill, receipt.merchant ?? '');
+  const [amount, setAmount] = useFormField(fill, receipt.totalCents !== null && receipt.totalCents > 0 ? centsToInput(receipt.totalCents, currency, lang) : '');
+  const [date, setDate] = useFormField(fill, receipt.date);
   const [busy, setBusy] = useState(false);
 
-  const cents = parseCents(amount, currency);
+  const cents = parseCents(amount, currency, lang);
   const valid = cents !== null && cents > 0 && date !== '' && date <= localToday();
   const changed = cents !== receipt.totalCents || date !== receipt.date || shop.trim() !== (receipt.merchant ?? '');
 
@@ -34,6 +37,7 @@ export function ReceiptFacts({
     setBusy(true);
     try {
       await onSave({ date, totalCents: cents, merchant: shop.trim() });
+      fill.saved();
     } finally {
       setBusy(false);
     }
@@ -50,7 +54,7 @@ export function ReceiptFacts({
             id="receipt-facts-amount"
             data-testid="receipt-facts-amount"
             inputMode="decimal"
-            placeholder={amountPlaceholder(currency, ',')}
+            placeholder={amountPlaceholder(currency, lang)}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             className={`${INPUT} m-num`}
@@ -68,7 +72,7 @@ export function ReceiptFacts({
           />
         </Field>
       </div>
-      <p className="px-1 text-[11px] leading-snug text-ink-4">{t('receipt.facts.hint')}</p>
+      <p className="px-1 text-[11px] leading-snug text-ink-3">{t('receipt.facts.hint')}</p>
       <Button variant="outline" className="w-full" data-testid="receipt-facts-save" disabled={busy || !valid || !changed} onClick={() => void save()}>
         {t('action.save')}
       </Button>

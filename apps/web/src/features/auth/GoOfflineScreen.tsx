@@ -63,7 +63,7 @@ function ConversionSteps({ step }: { step: GoOfflineStep }) {
   return (
     <>
       <p className="pb-1 text-[12px] font-semibold tracking-wide text-ink-2 uppercase">{t('goOffline.progressTitle')}</p>
-      <p className="pb-2 text-[12px] text-ink-4">{t('goOffline.progressSub')}</p>
+      <p className="pb-2 text-[12px] text-ink-3">{t('goOffline.progressSub')}</p>
       <ol className="mb-4 overflow-hidden rounded-card border border-line bg-surface" data-testid={`gooffline-step-${step}`}>
         {STEPS.map(([id, key], i) => {
           const current = id === step;
@@ -203,7 +203,7 @@ export function GoOfflineScreen() {
         {!step && sharedSpaces.length > 0 && (
           <>
             <p className="pb-1 text-[12px] font-semibold tracking-wide text-ink-2 uppercase">{t('goOffline.sharedTitle')}</p>
-            <p className="pb-2 text-[12px] text-ink-4">{t('goOffline.sharedSub')}</p>
+            <p className="pb-2 text-[12px] text-ink-3">{t('goOffline.sharedSub')}</p>
             <div className="mb-4 overflow-hidden rounded-card border border-line bg-surface">
               {sharedSpaces.map((space) => (
                 <div key={space.id} className="flex items-center gap-3 border-b border-line-2 px-4 py-3 last:border-0" data-testid={`gooffline-space-${space.id}`}>

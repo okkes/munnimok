@@ -88,7 +88,7 @@ function SyncStatusRow({ onOpen }: Readonly<{ onOpen: () => void }>) {
         </span>
         <span
           className="block truncate text-[11px]"
-          style={{ color: offlineReason || refused > 0 ? 'var(--m-warning)' : 'var(--m-ink-4)' }}
+          style={{ color: offlineReason || refused > 0 ? 'var(--m-warning)' : 'var(--m-ink-3)' }}
           data-testid={subId}
         >
           {subLine}
@@ -295,7 +295,7 @@ export function SettingsScreen() {
           ] as const
         ).map((group, groupIndex) => (
           <div key={group.capKey}>
-            <p className={`px-1 pb-1 text-[10px] font-semibold tracking-wide text-ink-4 uppercase ${groupIndex === 0 ? '' : 'pt-3'}`}>
+            <p className={`px-1 pb-1 text-[10px] font-semibold tracking-wide text-ink-3 uppercase ${groupIndex === 0 ? '' : 'pt-3'}`}>
               {t(group.capKey)}
             </p>
             <div className="overflow-hidden rounded-card border border-line bg-surface">
@@ -350,7 +350,7 @@ export function SettingsScreen() {
           </button>
         </div>
 
-        <div className="pt-6 pb-6 text-center text-[11px] text-ink-4">
+        <div className="pt-6 pb-6 text-center text-[11px] text-ink-3">
           munni · v{__APP_VERSION__} · build {String(__BUILD_NUMBER__)}
           {config.channel !== 'production' && ` · ${config.channel || 'local'}`}
         </div>

@@ -6,6 +6,7 @@ import { execSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { assetFileName } from './src/lib/buildAssets';
+import { withContentPolicy } from './src/app/contentPolicy';
 
 export default defineConfig(({ mode }) => {
   let buildNumber: number | string = 'dev';
@@ -77,6 +78,23 @@ export default defineConfig(({ mode }) => {
           { tag: 'link', attrs: { rel: 'apple-touch-icon', sizes: '192x192', href: icon(192) }, injectTo: 'head' as const },
           { tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '192x192', href: icon(192) }, injectTo: 'head' as const },
         ],
+      },
+      {
+        // a phone shell serves this page itself, so no server sends it a content policy: a shell build (the one that
+        // bakes its deep-link scheme) writes its own into the page. The hosted web keeps the one nginx sends
+        name: 'munni:shell-content-policy',
+        transformIndexHtml: {
+          order: 'pre' as const,
+          handler: (html: string) =>
+            process.env.VITE_NATIVE_SCHEME
+              ? withContentPolicy(html, {
+                  apiUrl: process.env.VITE_API_URL,
+                  logtoEndpoint: process.env.VITE_LOGTO_ENDPOINT,
+                  glitchtipDsn: process.env.VITE_GLITCHTIP_DSN,
+                  publicOrigin: process.env.VITE_PUBLIC_ORIGIN,
+                })
+              : html,
+        },
       },
       {
         // the native shells poll this: the hosted web and the bundle inside a shell both carry this commit

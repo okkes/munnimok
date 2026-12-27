@@ -30,7 +30,6 @@ import {
   scopeIds,
   scopedBreakdown,
   scopedContribution,
-  trendLabels,
   windowTally,
 } from './trends';
 import { NO_RATES, datedBook } from '@/test/rateBooks';
@@ -574,25 +573,16 @@ describe('balanceProjection (the dashed expected path)', () => {
   });
 });
 
-describe('trendLabels (the period axis respects the period dates)', () => {
-  const twelve = Array.from({ length: 12 }, (_, i) => {
-    const month = String(i + 1).padStart(2, '0');
-    return { start: `2026-${month}-01`, end: `2026-${month}-28` };
-  });
+describe('periodLabel (the period axis respects the period dates)', () => {
+  const march = { start: '2026-03-01', end: '2026-03-28' };
 
-  it('periods on the 1st read as months — first, middle and last only', () => {
-    const labels = trendLabels(twelve, 'month', 1, 'en-GB');
-    expect(labels[0]).toBe('Jan');
-    expect(labels[6]).toBe('Jul');
-    expect(labels[11]).toBe('Dec');
-    expect(labels.filter(Boolean)).toHaveLength(3);
+  it('a period on the 1st reads as its month', () => {
+    expect(periodLabel(march, 'month', 1, 'en-GB')).toBe('Mar');
   });
 
   it('a period that starts mid-month is named by its start date; weekly rhythms too', () => {
-    const shifted = twelve.map((p) => ({ start: `${p.start.slice(0, 8)}21`, end: p.end }));
-    expect(trendLabels(shifted, 'month', 21, 'en-GB')[0]).toBe('21 Jan');
-    expect(trendLabels(twelve, 'week', 1, 'en-GB')[11]).toBe('1 Dec');
-    expect(periodLabel(twelve[2], 'month', 1, 'en-GB')).toBe('Mar');
-    expect(periodLabel(twelve[2], 'biweekly', 1, 'en-GB')).toBe('1 Mar');
+    expect(periodLabel({ start: '2026-01-21', end: '2026-02-20' }, 'month', 21, 'en-GB')).toBe('21 Jan');
+    expect(periodLabel({ start: '2026-12-01', end: '2026-12-07' }, 'week', 1, 'en-GB')).toBe('1 Dec');
+    expect(periodLabel(march, 'biweekly', 1, 'en-GB')).toBe('1 Mar');
   });
 });

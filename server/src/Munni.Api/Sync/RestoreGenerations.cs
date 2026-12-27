@@ -1,0 +1,61 @@
+using Microsoft.EntityFrameworkCore;
+using Munni.Api.Data;
+
+namespace Munni.Api.Sync;
+
+/// <summary>One time the database was put back from a backup: its name and what devices are to do about it.</summary>
+public sealed record ServerRestore(string Id, string Mode);
+
+/// <summary>What a device is told about the database it syncs with: the restore it stands at, and every restore on
+/// record, oldest first.</summary>
+public sealed record RestoreGenerationResponse(string Generation, IReadOnlyList<ServerRestore> Restores);
+
+// a device keeps a cursor per space and forgets a change once the server took it: both are only true for the database
+// that answered. A database put back from a backup is another one, so every restore leaves a row the restore procedure
+// writes (deploy/nas/restore.sh), and every sync answer names the newest: a device that held another name starts over
+public static class RestoreGenerations
+{
+    public const string Header = "X-Munni-Generation";
+
+    /// <summary>The name of a database that was never put back.</summary>
+    public const string None = "0";
+
+    /// <summary>The rows live in the settings table, which every backup holds: a restore needs no table of its own, so
+    /// the procedure can write its row into a database older than this code.</summary>
+    public const string KeyPrefix = "restore:";
+
+    /// <summary>The devices send back what they still hold and the server lost.</summary>
+    public const string Recover = "recover";
+
+    /// <summary>The newer state was put away on purpose: the devices take the server's and send nothing back.</summary>
+    public const string Rollback = "rollback";
+
+    /// <summary>The word of the 409 a request gets that names another database than the one that answers.</summary>
+    public const string Moved = "generation-moved";
+
+    private const int Listed = 50;
+
+    /// <summary>The restore the database stands at; <see cref="None"/> when it was never put back.</summary>
+    public static async Task<string> CurrentAsync(AppDbContext db, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var newest = await Rows(db).OrderByDescending(s => s.Key).Select(s => s.Key).FirstOrDefaultAsync(ct);
+        return newest is null ? None : newest[KeyPrefix.Length..];
+    }
+
+    /// <summary>The last restores on record, oldest first. A mode this code does not know reads as "recover": that one
+    /// discards nothing a device holds.</summary>
+    public static async Task<List<ServerRestore>> ListAsync(AppDbContext db, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var newest = await Rows(db).OrderByDescending(s => s.Key).Take(Listed).ToListAsync(ct);
+        newest.Reverse();
+        return newest.ConvertAll(s => new ServerRestore(s.Key[KeyPrefix.Length..], ModeOf(s.Value)));
+    }
+
+    internal static string ModeOf(string? value) =>
+        string.Equals(value?.Trim(), Rollback, StringComparison.OrdinalIgnoreCase) ? Rollback : Recover;
+
+    private static IQueryable<AppSetting> Rows(AppDbContext db) =>
+        db.AppSettings.AsNoTracking().Where(s => s.Key.StartsWith(KeyPrefix));
+}

@@ -42,6 +42,10 @@ public sealed class ConnectorOptions
     // reach them either way. The wizard turns it on everywhere but production
     public bool OfferFixtures { get; set; }
 
+    // off: the lab keeps what an operator runs and reads. A browser opened on any address and an adapter written from a
+    // recording are for building a connector: the wizard turns them on everywhere but production
+    public bool LabAuthoring { get; set; }
+
     // above the control plane's own 25 s window, after which a fetch answers 202
     public int TimeoutSeconds { get; set; } = 60;
 

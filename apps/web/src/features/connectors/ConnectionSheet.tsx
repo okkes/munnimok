@@ -94,7 +94,7 @@ export function ConnectionSheet({
             <Icon name="lock-reset" size={20} color="var(--m-ink-3)" />
             <span className="flex min-w-0 flex-1 flex-col">
               <span>{t('conn.relogin')}</span>
-              <span className="text-[11px] leading-snug text-ink-4">{t('conn.reloginSub')}</span>
+              <span className="text-[11px] leading-snug text-ink-3">{t('conn.reloginSub')}</span>
             </span>
             <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
           </button>
@@ -116,7 +116,7 @@ export function ConnectionSheet({
         {kind !== 'bank' && (
           <>
             <div className="m-cap px-1">{t('conn.sharedSpaces')}</div>
-            <p className="px-1 text-[11px] leading-snug text-ink-4">{t('conn.sharedSpacesSub')}</p>
+            <p className="px-1 text-[11px] leading-snug text-ink-3">{t('conn.sharedSpacesSub')}</p>
             {sharing.picker}
           </>
         )}
@@ -126,7 +126,7 @@ export function ConnectionSheet({
           <div className="flex items-center justify-between gap-3 rounded-input border border-line bg-surface px-3 py-2.5 text-[13px] text-ink">
             <span className="flex min-w-0 flex-col">
               <span>{t('conn.report.always')}</span>
-              <span className="text-[11px] leading-snug text-ink-4">{t('conn.report.alwaysSub')}</span>
+              <span className="text-[11px] leading-snug text-ink-3">{t('conn.report.alwaysSub')}</span>
             </span>
             <button
               type="button"
@@ -137,7 +137,7 @@ export function ConnectionSheet({
               disabled={busy}
               onClick={() => void ops.setReportFailures(view.meta.id, !view.device?.reportFailures)}
               className={`flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-none p-0.5 transition-colors ${
-                view.device.reportFailures ? 'justify-end bg-accent' : 'justify-start bg-bg-2'
+                view.device.reportFailures ? 'justify-end bg-accent' : 'justify-start bg-ink-4'
               }`}
             >
               <span className="h-4 w-4 rounded-full bg-surface shadow" />

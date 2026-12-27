@@ -13,7 +13,6 @@ import { useSpaceHistoryTransactions } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
 import { hasNoFixedPayment } from '@/domain/debts';
 import { loanPayoff } from '@/domain/debtPlan';
-import type { AccountRow } from '@/db/types';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { EditAccountSheet } from '@/features/accounts/EditAccountSheet';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -34,7 +33,7 @@ export function DebtDetailScreen() {
   const statuses = useLoanStatuses();
   // the full history: the match sheet links pre-start payments, and a list that hid them would look like the link vanished
   const txs = useSpaceHistoryTransactions();
-  const [editing, setEditing] = useState<AccountRow | null>(null);
+  const [editing, setEditing] = useState(false);
   const [matchOpen, setMatchOpen] = useState(false);
   const [wayOutFailed, setWayOutFailed] = useState(false);
   const canEdit = useCanEdit(); // #505
@@ -96,7 +95,7 @@ export function DebtDetailScreen() {
         }
         trailing={
           canEdit && (
-            <IconButton label={t('acct.editAccount')} testId="debtdetail-edit" onClick={() => setEditing(account)}>
+            <IconButton label={t('acct.editAccount')} testId="debtdetail-edit" onClick={() => setEditing(true)}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )
@@ -198,7 +197,7 @@ export function DebtDetailScreen() {
             ))}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="debtdetail-nopayments">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="debtdetail-nopayments">
             {t('debts.noPayments')}
           </p>
         )}
@@ -215,7 +214,7 @@ export function DebtDetailScreen() {
         )}
         {canEdit && !canChange && <OthersLoanNote account={account} testId="debtdetail-owner-note" className="mt-5 px-1 text-center" />}
       </div>
-      <EditAccountSheet account={editing} onClose={() => setEditing(null)} />
+      <EditAccountSheet account={editing ? account : null} onClose={() => setEditing(false)} />
       <LoanMatchSheet accountId={matchOpen ? account.id : null} onClose={() => setMatchOpen(false)} />
     </div>
   );

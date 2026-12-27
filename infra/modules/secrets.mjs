@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes, generateKeyPairSync } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { platformEnvStacks } from './stack.mjs';
@@ -21,12 +22,30 @@ export function vapidPair() {
   return { publicKey: b64url(pub), privateKey: jwk.d };
 }
 
+export const BACKUP_PAIR = ['BACKUP_KEY', 'BACKUP_CERT'];
+
+/** a stack's backup pair: the private key as PEM and a self-signed certificate (CMS encrypts to a certificate) as one line of base64 */
+export function backupPair(stack, run = execFileSync) {
+  const dir = mkdtempSync(join(tmpdir(), 'munni-backup-pair-'));
+  try {
+    const key = join(dir, 'key.pem');
+    const cert = join(dir, 'cert.pem');
+    // MSYS_NO_PATHCONV: Git Bash would rewrite the subject into a path
+    run('openssl', ['req', '-x509', '-newkey', 'rsa:3072', '-nodes', '-days', '36500', '-subj', `/CN=munni backup ${stack}`, '-keyout', key, '-out', cert], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+    const pem = readFileSync(cert, 'utf8');
+    return { key: readFileSync(key, 'utf8'), cert: pem.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, '') };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 function gh(args, input) {
   return execFileSync('gh', args, { encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'] });
 }
 
 export function generateValue(name) {
   if (name.startsWith('PUSH_VAPID_')) throw new Error('VAPID keys are generated as a pair — handled by ensureSecrets');
+  if (BACKUP_PAIR.includes(name)) throw new Error('the backup key and its certificate are generated as a pair — handled by ensureSecrets');
   // Logto machine credentials: an application id is 21 characters (Logto's column), a secret up to 64
   if (/^LOGTO_[A-Z]+_M2M_ID$/.test(name)) return `${name.includes('ADMIN') ? 'admin' : 'infra'}${randomBytes(8).toString('hex')}`;
   if (/^LOGTO_[A-Z]+_M2M_SECRET$/.test(name)) return randomBytes(24).toString('hex');
@@ -47,6 +66,15 @@ export function standingCodeItems(values) {
     password: values[name],
     notes: MANIFEST.secrets.find((s) => s.name === name)?.rotation ?? '',
   }));
+}
+
+/** the backup key as a vault note: GitHub never hands a secret back, and opening a night by hand needs the key */
+export function backupKeyItem(stack, key) {
+  return {
+    name: `Backup key (${stack})`,
+    kind: 'note',
+    notes: `Opens the nightly backups of ${stack}, the .cms files in its backup folder:\n  openssl cms -decrypt -binary -inform DER -inkey key.pem -in FILE.cms -out FILE\nThe Restore workflow uses the same key from GitHub. This vault runs on the machine the backups are made on, so a copy of this note elsewhere is what a lost machine leaves you.\n\n${key}`,
+  };
 }
 
 export function featureOn(stack, feature) {
@@ -147,7 +175,7 @@ export function setPlatformVariable(stack, name, value) {
 
 // mints missing generated secrets (platform-scoped ones from the shared stack, mirrored into every environment)
 // `rotate` re-mints named ones
-export function ensureSecrets(stack, { rotate = [] } = {}) {
+export function ensureSecrets(stack, { rotate = [], mintBackupPair = backupPair } = {}) {
   const env = stack.githubEnvironment;
   ensureEnvironment(env);
   const present = existingEnvSecrets(env);
@@ -175,8 +203,19 @@ export function ensureSecrets(stack, { rotate = [] } = {}) {
       if (!entry.optional && entry.owner !== 'module' && !present.has(entry.name)) waitingForShared.push(entry.name);
     }
   }
+  if (entriesFor(stack).some((e) => e.name === 'BACKUP_KEY')) {
+    // one without the other opens nothing: both are minted whenever either is asked for or missing
+    if (BACKUP_PAIR.some((n) => rotate.includes(n) || !present.has(n))) {
+      const pair = mintBackupPair(stack.stack);
+      setEnvSecret(env, 'BACKUP_KEY', pair.key);
+      setEnvSecret(env, 'BACKUP_CERT', pair.cert);
+      minted.push(...BACKUP_PAIR);
+      values.BACKUP_KEY = pair.key;
+      values.BACKUP_CERT = pair.cert;
+    }
+  }
   for (const entry of entriesFor(stack)) {
-    if (entry.name.startsWith('PUSH_VAPID_')) continue;
+    if (entry.name.startsWith('PUSH_VAPID_') || BACKUP_PAIR.includes(entry.name)) continue;
     // a platform-scoped generated value must also reach every environment of the platform — unless it is the shared stack's alone
     const envsLacking = entry.owner === 'generated' && entry.scope === 'platform' && !entry.sharedOnly
       ? platformEnvStacks(stack.platform).map((s) => s.githubEnvironment).filter((e) => { ensureEnvironment(e); return !existingEnvSecrets(e).has(entry.name); })

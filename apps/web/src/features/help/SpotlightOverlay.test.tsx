@@ -1,7 +1,10 @@
 // @vitest-environment happy-dom
-import { screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { Outlet, RouterProvider, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { renderWithProviders } from '@/test/harness';
+import { personHistory } from '@/test/personHistory';
 import { SpotlightOverlay } from './SpotlightOverlay';
 import { tourById } from './tours';
 
@@ -81,5 +84,46 @@ describe('the anchor a tour step points at', () => {
     renderWithProviders(<SpotlightOverlay tour={tour} step={step} onStep={noop} onEnd={noop} />);
     expect(await screen.findByTestId('spotlight-sample-note', {}, { timeout: 4000 })).toBeTruthy();
     expect(screen.queryByTestId('spotlight-target')).toBeNull();
+  });
+});
+
+describe('back during a tour (#825)', () => {
+  function Page() {
+    const [running, setRunning] = useState(true);
+    return (
+      <div data-testid="page">
+        {running && <SpotlightOverlay tour={tourById('install')} step={0} onStep={noop} onEnd={() => setRunning(false)} />}
+      </div>
+    );
+  }
+  const renderPage = () => {
+    localStorage.setItem('munni_lang', 'en');
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const before = createRoute({ getParentRoute: () => rootRoute, path: '/before', component: () => <p data-testid="before">before</p> });
+    const page = createRoute({ getParentRoute: () => rootRoute, path: '/page', component: Page });
+    const { history, personBack } = personHistory(['/before', '/page']);
+    const router = createRouter({ routeTree: rootRoute.addChildren([before, page]), history });
+    renderWithProviders(<RouterProvider router={router} />);
+    return { entry: () => router.history.location.state.__TSR_index, back: () => act(() => personBack()) };
+  };
+
+  it('ends the tour and keeps the screen it ran on; the next back leaves that screen', async () => {
+    const { entry, back } = renderPage();
+    await screen.findByTestId('spotlight-overlay');
+    await waitFor(() => expect(entry()).toBe(2));
+    back();
+    await waitFor(() => expect(screen.queryByTestId('spotlight-overlay')).toBeNull());
+    expect(screen.getByTestId('page')).toBeTruthy();
+    expect(entry()).toBe(1);
+    back();
+    expect(await screen.findByTestId('before')).toBeTruthy();
+  });
+
+  it('a tour ended by its own control takes its entry out again', async () => {
+    const { entry } = renderPage();
+    await waitFor(() => expect(entry()).toBe(2));
+    fireEvent.click(screen.getByTestId('spotlight-end'));
+    await waitFor(() => expect(entry()).toBe(1));
+    expect(screen.queryByTestId('spotlight-overlay')).toBeNull();
   });
 });

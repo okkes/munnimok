@@ -175,7 +175,7 @@ describe('#313: desktop columns follow what actually renders', () => {
     renderApp('/home');
     const banner = await screen.findByTestId('home-receipts-banner', {}, { timeout: 10_000 });
     expect(banner.textContent).toContain('Matches to check');
-    expect(banner.textContent).toContain('1');
+    expect(banner.textContent).toContain('1 receipt fits a transaction');
     expect(banner.textContent).not.toContain('2 receipts');
     fireEvent.click(banner);
     await screen.findByTestId('screen-receipts', {}, { timeout: 10_000 });

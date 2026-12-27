@@ -75,7 +75,8 @@ export function holdingPrice(holding: HoldingRow, quotes: ReadonlyMap<string, Qu
   const quote = key ? quotes.get(key) : undefined;
   const quoted = quote ? quotedPrice(quote) : null;
   if (quote && quoted) return { price: quoted, dayChangePct: quote.dayChangePct };
-  if (holding.manualPriceCents !== undefined) return { price: { cents: holding.manualPriceCents, currency: holding.currency } };
+  // a price taken off by hand is stored as null
+  if (holding.manualPriceCents != null) return { price: { cents: holding.manualPriceCents, currency: holding.currency } };
   return null;
 }
 

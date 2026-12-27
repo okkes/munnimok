@@ -30,9 +30,11 @@ public static class ApiProtocol
     // a payment's row on an account kept in another currency is in that account's
     // v19 (#820): the entry the app makes on a hand-kept account for a payment has an id of the payment and the account.
     // (#804) an account names one currency for good, and a payment its bank states none for is kept in its account's
-    public const int Version = 19;
-    /// <summary>oldest client protocol this server still speaks — v19: a v18
-    /// client makes a counter entry under the payment's id alone, where two
-    /// spaces that name accounts of their own overwrite each other</summary>
-    public const int MinClient = 19;
+    // v20 (#829): every sync answer names the database it comes from, and a database put back from a backup has a new
+    // name; GET /sync/generation lists the restores
+    public const int Version = 20;
+    /// <summary>oldest client protocol this server still speaks — v20: a v19
+    /// client keeps its place in a database that was put back from a backup,
+    /// passes over what arrives below it, and erases a space that database no longer holds</summary>
+    public const int MinClient = 20;
 }

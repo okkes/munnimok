@@ -173,6 +173,60 @@ public sealed class LiveViewSessionTests(ITestOutputHelper output) : IAsyncLifet
         await UntilAsync(
             async () => await ValueOfAsync(page, "#password") == "correct-horse",
             "the password box to hold what was typed");
+
+        // #833: a view that felt slow after a tap is read from these two: the page taking the input, and its picture leaving
+        await UntilAsync(() => control.Frames.Count >= 2, "a picture of the typing");
+        await session.DisposeAsync();
+
+        Assert.Matches(
+            @"^the page took a press, key or pointer step in \d+/\d+ ms and a typed character in \d+/\d+ ms \(median/slowest 5%\)$",
+            session.InputPaceSummary);
+        Assert.Matches(@"; after an input the next changed picture left \d+/\d+ ms later$", session.PaceSummary);
+    }
+
+    /// #833: a text goes in as slowly as the page takes each key; what the page shows meanwhile leaves at the quick pace
+    /// from the moment the input arrives, not once its last character is in
+    [Fact]
+    public async Task While_a_typed_text_is_still_going_in_the_page_s_pictures_leave_at_the_quick_pace()
+    {
+        var (page, control) = await OpenAsync();
+        var surface = new RecordingLiveSurface
+        {
+            HoldText = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
+
+        // the slow pace is seconds here, and the heartbeat and the burst that follows a replay are out of reach:
+        // only a replay still under way can let a picture leave at once
+        await using var session = Session(
+            page,
+            control,
+            o => o with
+            {
+                IdleInterval = TimeSpan.FromSeconds(4),
+                MaxSilence = TimeSpan.FromMinutes(1),
+                BurstWindow = TimeSpan.FromMilliseconds(1),
+                EmptyPollFloor = TimeSpan.FromMilliseconds(1),
+            },
+            surface: surface);
+
+        session.Start(CancellationToken.None);
+        await UntilAsync(() => control.Frames.Count >= 1, "the first frame");
+
+        control.SendLiveInput(new LiveInputBatch
+        {
+            Events = [new LiveInput { Kind = LiveInputKind.Text, Text = "made-up", Sequence = 1 }],
+        });
+        await surface.TextBegun.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+
+        var before = control.Frames.Count;
+        var changed = System.Diagnostics.Stopwatch.StartNew();
+        await ShowAnErrorAsync(page);
+        await UntilAsync(() => control.Frames.Count > before, "the changed picture, while the text is still going in");
+
+        // the slow pace would have held it for about four seconds from the first picture
+        Assert.True(changed.Elapsed < TimeSpan.FromSeconds(2), $"the picture left {changed.Elapsed.TotalMilliseconds:0} ms after the page changed");
+
+        surface.HoldText.SetResult();
     }
 
     /// #734: a mouse left its resting positions waiting ahead of a click; the run is thinned, the click and the typing land,
@@ -577,7 +631,8 @@ public sealed class LiveViewSessionTests(ITestOutputHelper output) : IAsyncLifet
         FakeControlPlane control,
         Func<LiveViewOptions, LiveViewOptions>? tune = null,
         bool log = false,
-        LiveFrameSequence? frames = null)
+        LiveFrameSequence? frames = null,
+        ILiveSurface? surface = null)
     {
         var options = new LiveViewOptions();
         if (tune is not null) options = tune(options);
@@ -589,7 +644,8 @@ public sealed class LiveViewSessionTests(ITestOutputHelper output) : IAsyncLifet
             frames ?? new LiveFrameSequence(),
             options,
             log ? new TestOutputLogger(output) : NullLogger.Instance,
-            TimeProvider.System);
+            TimeProvider.System,
+            surface);
     }
 
     /// SetContentAsync leaves the page on about:blank, which has no host: the origin latch would refuse to open

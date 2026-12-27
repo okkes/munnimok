@@ -125,8 +125,9 @@ internal static class MediaMarktManifest
             MinIntervalSeconds = 21_600,
             Concurrency = 1,
             MaxHistoryDays = 7_300,
-            // an electronics order stays dated on its day; nothing settles late like a card transaction
-            SettlementLagDays = 0,
+            // an order stays dated on the day it was placed while its state moves on: it is completed, called off or sent back
+            // within weeks (thirty days is chosen, not measured). Mostly the first page of ten holds them all
+            SettlementLagDays = 30,
             // a second between pages: a burst no shopper makes could make Cloudflare re-examine an accepted browser (a preference)
             MinRequestGapMs = 1_000,
         },

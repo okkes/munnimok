@@ -30,7 +30,9 @@ import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { cleanBankText, humanizeBankKeys, orDefaultLabel, txTitle } from '@/lib/text';
 import { SearchableTitle } from './TitleSearch';
 import { AppBar, IconButton } from '@/ui/AppBar';
+import { EmptyState } from '@/ui/EmptyState';
 import { Button } from '@/ui/Button';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet, hasOpenSheet } from '@/ui/Sheet';
@@ -175,7 +177,7 @@ function CategorySlices({
             <Icon name={rowCat.icon} size={20} color={rowColor ?? 'var(--m-ink-3)'} />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[15px] text-ink">{multi ? partLabel : said.name}</span>
-              <span className="block truncate text-[11px] text-ink-4">
+              <span className="block truncate text-[11px] text-ink-3">
                 {multi ? (spreadNames ?? said.name) : parentName}
                 {partType && (
                   <span className="text-accent-deep" data-testid={`tx-detail-part-type-${slice?.id ?? i}`}>
@@ -238,7 +240,7 @@ function DetailFacts({
             <span className="m-num min-w-0 flex-1 truncate text-right text-ink">
               <span className={counterAccountName ? 'text-accent-deep' : 'font-mono text-[12px]'}>{counterFace}</span>
               {counterAccountName && (
-                <span className="block truncate font-mono text-[11px] text-ink-4">{tx.counterIban}</span>
+                <span className="block truncate font-mono text-[11px] text-ink-3">{tx.counterIban}</span>
               )}
             </span>
             {counterAccountName && <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />}
@@ -383,7 +385,7 @@ function TransferPeerRow({
           {t('tx.pairedCounterpart')}
         </span>
         <span className="block truncate text-[14px] text-ink">{txTitle(peer)}</span>
-        <span className="block truncate text-[11px] text-ink-4">
+        <span className="block truncate text-[11px] text-ink-3">
           {localDate(peer.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' })}
           {accountName ? ` · ${accountName}` : ''}
         </span>
@@ -418,7 +420,7 @@ function TransferPeerRow({
             aria-label={t('tx.unpair')}
             data-testid="tx-detail-unpair"
             onClick={onUnpair}
-            className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-4"
+            className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-3"
           >
             <Icon name="link-off" size={16} />
           </button>
@@ -433,7 +435,7 @@ function EstimateLine({ t, lang, fx }: Readonly<{ t: TFunc; lang: ReturnType<typ
   const day = localDate(fx.on).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
   const source = fx.source === 'manual' ? t('reimb.sourceManual') : fx.source;
   return (
-    <div className="mt-0.5 text-[12px] text-ink-4" data-testid="tx-detail-estimate">
+    <div className="mt-0.5 text-[12px] text-ink-3" data-testid="tx-detail-estimate">
       {t('tx.estimateAt', { rate: fx.rate, source, day })}
     </div>
   );
@@ -505,7 +507,7 @@ function DetailBulkBar({
           data-testid="tx-detail-bulk-dismiss"
           aria-label={t('action.dismiss')}
           onClick={onDismiss}
-          className="m-tap border-none bg-transparent text-ink-4"
+          className="m-tap border-none bg-transparent text-ink-3"
         >
           <Icon name="close" size={16} />
         </button>
@@ -530,7 +532,7 @@ function DetailBulkBar({
                   aria-label={cleanBankText(item.merchant)}
                   onClick={() => toggleOne(item.id)}
                   className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-                    checked ? 'border-accent bg-accent text-white' : 'border-line bg-surface'
+                    checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
                   }`}
                 >
                   {checked && <Icon name="check" size={12} />}
@@ -549,7 +551,7 @@ function DetailBulkBar({
             onApply();
           }}
           disabled={selected.size === 0}
-          className="m-tap mt-3 w-full rounded-card border-none bg-accent py-3 text-[14px] font-semibold text-white disabled:opacity-40"
+          className="m-tap mt-3 w-full rounded-card border-none bg-accent py-3 text-[14px] font-semibold text-on-brand disabled:opacity-40"
         >
           {applyText}
         </button>
@@ -586,9 +588,9 @@ function RenameTitleSheet({
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         placeholder={original}
-        className="h-11 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4"
+        className="h-11 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3"
       />
-      <p className="mt-2 text-[12px] text-ink-4">{t('tx.renameOriginal', { name: original })}</p>
+      <p className="mt-2 text-[12px] text-ink-3">{t('tx.renameOriginal', { name: original })}</p>
       <div className="mt-4 flex gap-2">
         <Button
           variant="outline"
@@ -679,7 +681,7 @@ function DetailActionsCard({
                   ? (recurrings?.find((r) => r.id === tx.recurringId)?.name ?? t('recurring.linkTitle'))
                   : t('recurring.linkTitle')}
               </span>
-              {!tx.recurringId && <span className="text-xs text-ink-4">{t('recurring.linkNone')}</span>}
+              {!tx.recurringId && <span className="text-xs text-ink-3">{t('recurring.linkNone')}</span>}
               <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
             </button>
           </>
@@ -696,7 +698,7 @@ function DetailActionsCard({
               <span className="flex-1 truncate">
                 {tx.eventId ? (events?.find((e) => e.id === tx.eventId)?.name ?? t('events.linkTitle')) : t('events.linkTitle')}
               </span>
-              {!tx.eventId && <span className="text-xs text-ink-4">{t('events.linkNone')}</span>}
+              {!tx.eventId && <span className="text-xs text-ink-3">{t('events.linkNone')}</span>}
               <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
             </button>
           </>
@@ -1120,7 +1122,7 @@ function PartSiblingRows({
             <Icon name={sliceCat.icon} size={16} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">
               {orDefaultLabel(slice.label, `${txTitle(tx)} – ${t('split.partN', { n: i + 1 })}`)}
-              <span className="text-[11px] font-normal text-ink-4"> · {catParts(sliceCat, cats, t).name}</span>
+              <span className="text-[11px] font-normal text-ink-3"> · {catParts(sliceCat, cats, t).name}</span>
             </span>
             <span className="m-num text-[12px] text-ink-2">{fmtCents(partNetCents(slice), tx.currency, lang)}</span>
             {!self && <Icon name="chevron-right" size={14} color="var(--m-ink-4)" />}
@@ -1253,14 +1255,14 @@ function PartDetailBody({
           {fmtDay.format(localDate(tx.date))}
           {tx.time ? ` · ${tx.time}` : ''}
         </div>
-        <div className="mt-1 text-[12px] text-ink-4">{txTitle(tx)}</div>
+        <div className="mt-1 text-[12px] text-ink-3">{txTitle(tx)}</div>
       </div>
 
       <div className="overflow-hidden rounded-card border border-line bg-surface">
         <div className="flex items-center gap-3 px-4 py-3.5 text-[15px] text-ink" data-testid="tx-part-account-row">
           <Icon name="bank-outline" size={20} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1 truncate">{accountName ?? '—'}</span>
-          <span className="text-xs text-ink-4">{t('txform.account')}</span>
+          <span className="text-xs text-ink-3">{t('txform.account')}</span>
         </div>
         {/* the counterparty is the PART's own property: removal resets the part's category (#228) */}
         <div className="mx-4 h-px bg-line-2" />
@@ -1272,14 +1274,14 @@ function PartDetailBody({
         >
           <Icon name="bank-transfer" size={20} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1">
-            <span className={`block truncate ${partCounter ? '' : 'text-ink-4'}`}>{partCounter?.name ?? t('tx.counterNone')}</span>
+            <span className={`block truncate ${partCounter ? '' : 'text-ink-3'}`}>{partCounter?.name ?? t('tx.counterNone')}</span>
             {partCounter?.outside && (
-              <span className="block truncate text-[11px] text-ink-4" data-testid="tx-part-counter-outside">
+              <span className="block truncate text-[11px] text-ink-3" data-testid="tx-part-counter-outside">
                 {t('tx.counterOutsideMark')}
               </span>
             )}
           </span>
-          <span className="text-xs text-ink-4">{t('tx.counterAccount')}</span>
+          <span className="text-xs text-ink-3">{t('tx.counterAccount')}</span>
           {!ownStamp && <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />}
         </button>
         {/* a PAIRED row's tap travels to the other side, the pencil re-opens the match sheet; unpaired, the tap opens it (#255) */}
@@ -1300,7 +1302,7 @@ function PartDetailBody({
                   <>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14px] text-ink">{txTitle(partPeerFaceRow)}</span>
-                      <span className="block truncate text-[11px] text-ink-4">
+                      <span className="block truncate text-[11px] text-ink-3">
                         {partPeerFaceRow.date}
                         {partPeerAccountName ? ` · ${partPeerAccountName}` : ''}
                       </span>
@@ -1310,15 +1312,15 @@ function PartDetailBody({
                     </span>
                   </>
                 ) : (
-                  <span className="min-w-0 flex-1 truncate text-ink-4">{t('tx.awaitingCounterpart')}</span>
+                  <span className="min-w-0 flex-1 truncate text-ink-3">{t('tx.awaitingCounterpart')}</span>
                 )}
               </button>
-              <span className="shrink-0 text-xs text-ink-4">{t('tx.counterTxRow')}</span>
+              <span className="shrink-0 text-xs text-ink-3">{t('tx.counterTxRow')}</span>
               <button
                 aria-label={t('action.edit')}
                 data-testid="tx-part-countertx-edit"
                 onClick={() => setPartMatchOpen(true)}
-                className="m-tap flex h-8 w-8 shrink-0 items-center justify-center border-none bg-transparent p-0 text-ink-4"
+                className="m-tap flex h-8 w-8 shrink-0 items-center justify-center border-none bg-transparent p-0 text-ink-3"
               >
                 <Icon name="pencil-outline" size={14} />
               </button>
@@ -1344,7 +1346,7 @@ function PartDetailBody({
               <Icon name={rowCat.icon} size={20} color={rowColor ?? 'var(--m-ink-3)'} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[15px] text-ink">{said.name}</span>
-                {said.main && <span className="block truncate text-[11px] text-ink-4">{said.main}</span>}
+                {said.main && <span className="block truncate text-[11px] text-ink-3">{said.main}</span>}
               </span>
               <span className="m-num text-[13px] text-ink-2">
                 {fmtCents(entry ? entry.amountCents : partNetCents(part), tx.currency, lang)}
@@ -1377,7 +1379,7 @@ function PartDetailBody({
         <span className="min-w-0 flex-1 truncate">
           {activeRecs.find((rec) => rec.id === part.recurringId)?.name ?? t('recurring.linkNone')}
         </span>
-        <span className="text-[11px] text-ink-4">{t('recurring.linkTitle')}</span>
+        <span className="text-[11px] text-ink-3">{t('recurring.linkTitle')}</span>
         <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
       </button>
 
@@ -1388,7 +1390,7 @@ function PartDetailBody({
       >
         <Icon name="party-popper" size={18} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1 truncate">{partEvent?.name ?? t('events.linkNone')}</span>
-        <span className="text-[11px] text-ink-4">{t('events.linkTitle')}</span>
+        <span className="text-[11px] text-ink-3">{t('events.linkTitle')}</span>
         <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
       </button>
 
@@ -1402,7 +1404,7 @@ function PartDetailBody({
             const next = e.target.value.trim() || undefined;
             if (next !== part.notes) patchPart({ notes: next });
           }}
-          className="w-full resize-none bg-transparent px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
+          className="w-full resize-none bg-transparent px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
         />
       </div>
 
@@ -1434,7 +1436,7 @@ function PartDetailBody({
               <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-ink">{rowTitleOf(linkRow.txId)}</span>
-                <span className="block text-[11px] text-ink-4">{rowDayOf(linkRow.txId)}</span>
+                <span className="block text-[11px] text-ink-3">{rowDayOf(linkRow.txId)}</span>
               </span>
               <span className="m-num text-ink-2">{fmtCents(linkRow.amountCents, tx.currency, lang)}</span>
             </button>
@@ -1449,7 +1451,7 @@ function PartDetailBody({
               <Icon name="cash-refund" size={16} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-ink">{rowTitleOf(given.rowId)}</span>
-                <span className="block text-[11px] text-ink-4">{rowDayOf(given.rowId)}</span>
+                <span className="block text-[11px] text-ink-3">{rowDayOf(given.rowId)}</span>
               </span>
               <span className="m-num text-ink-2">{fmtCents(-given.amountCents, tx.currency, lang, { sign: true })}</span>
             </button>
@@ -1459,7 +1461,7 @@ function PartDetailBody({
 
       {/* a receipt is linked to the payment, never to a part: every part shows the one receipt, its lines file no part */}
       <ReceiptSection tx={tx} />
-      <p className="mt-1 px-1 text-[11px] leading-snug text-ink-4" data-testid="tx-part-receipt-note">
+      <p className="mt-1 px-1 text-[11px] leading-snug text-ink-3" data-testid="tx-part-receipt-note">
         {t('split.receiptWholeNote')}
       </p>
 
@@ -1542,7 +1544,7 @@ function PartDetailBody({
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
           >
-            <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+            <Icon name="close-circle-outline" size={18} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate">{t('recurring.linkNone')}</span>
           </button>
           {activeRecs.map((rec) => (
@@ -1589,7 +1591,7 @@ function PartDetailBody({
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
           >
-            <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+            <Icon name="close-circle-outline" size={18} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate">{t('events.linkNone')}</span>
           </button>
           <EventPickList
@@ -1617,7 +1619,7 @@ function PartDetailBody({
       {/* create-and-link: prefilled from the PART, the created id files onto this part alone (#251) */}
       {recCreating && (
         <RecurringFormSheet
-          initial={partRecurringPrefill(tx, part)}
+          initial={partRecurringPrefill(tx, part, lang)}
           onSaved={(id) => patchPart({ recurringId: id })}
           onClose={() => setRecCreating(false)}
         />
@@ -1746,7 +1748,7 @@ function DetailAccountBlock({
       <div className="flex items-center gap-3 px-4 py-3.5 text-[15px] text-ink" data-testid="tx-detail-account-row">
         <Icon name="bank-outline" size={20} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1 truncate">{account?.name ?? '—'}</span>
-        <span className="text-xs text-ink-4">{t('txform.account')}</span>
+        <span className="text-xs text-ink-3">{t('txform.account')}</span>
       </div>
       )}
       {/* sibling buttons, never nested (S6819) */}
@@ -1762,7 +1764,7 @@ function DetailAccountBlock({
                 disabled={!onEditCounter}
                 className="m-tap block w-full border-none bg-transparent p-0 text-left"
               >
-                <span className={`block truncate ${linkedAccount ? '' : 'text-ink-4'}`} data-testid="tx-detail-linked-account">
+                <span className={`block truncate ${linkedAccount ? '' : 'text-ink-3'}`} data-testid="tx-detail-linked-account">
                   {linkedAccount ? counterAccountFace(linkedAccount, spaceAccounts).name : t(noCounterKey)}
                 </span>
                 {linkedAccount?.outside && (
@@ -1772,7 +1774,7 @@ function DetailAccountBlock({
                 )}
                 {/* a renamed card read as its masked number here while the sheet called it by its name */}
                 {linkedAccount && counterAccountFace(linkedAccount, spaceAccounts).number && (
-                  <span className="block truncate font-mono text-[11px] text-ink-4" data-testid="tx-detail-linked-number">
+                  <span className="block truncate font-mono text-[11px] text-ink-3" data-testid="tx-detail-linked-number">
                     {counterAccountFace(linkedAccount, spaceAccounts).number}
                   </span>
                 )}
@@ -1794,7 +1796,7 @@ function DetailAccountBlock({
                 </button>
               )}
             </span>
-            <span className="text-xs text-ink-4">{t('tx.counterAccount')}</span>
+            <span className="text-xs text-ink-3">{t('tx.counterAccount')}</span>
             {onEditCounter && <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />}
           </div>
         </>
@@ -1874,12 +1876,12 @@ function LegAmountOffer({
   rates,
   onCreate,
 }: Readonly<{ tx: SpaceTx; account: SpaceAccount; rates: RateBook; onCreate: (typed: number | undefined) => void }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const [text, setText] = useState<string | null>(null);
   const suggestion = suggestCounter({ cents: Math.abs(tx.amountCents), currency: tx.currency }, account.currency, tx.date, rates);
-  const typed = text === null ? null : fieldCents(text, account.currency);
+  const typed = text === null ? null : fieldCents(text, account.currency, lang);
   const typedOk = typed !== null && typed > 0;
-  const shown = text ?? (suggestion ? centsToInput(suggestion.cents, ',', account.currency) : '');
+  const shown = text ?? (suggestion ? centsToInput(suggestion.cents, account.currency, lang) : '');
   return (
     <div className="flex flex-col gap-2" data-testid="tx-detail-leg-amount">
       {!suggestion && !typedOk && (
@@ -1923,6 +1925,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const readOnlyRegion = canEdit ? undefined : true;
   const { txId } = useParams({ strict: false }) as { txId: string };
   const [editOpen, setEditOpen] = useState(false);
+  // deleting it here leaves the page right after: nothing is said about a payment the person just removed
+  const [leaving, setLeaving] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
   const [titleBulk, setTitleBulk] = useState<{ title: string } | null>(null);
   const [titleSelected, setTitleSelected] = useState<ReadonlySet<string>>(new Set());
@@ -2078,7 +2082,17 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const categoryFailure = useWriteFailure('tx-category');
 
   if (!tx)
-    return <div className="h-full" data-testid="screen-tx-detail" />;
+    return (
+      <div className="flex h-full flex-col" data-testid="screen-tx-detail">
+        {/* read and not found: deleted here or on another device while this page stood open. A phone has no other way off an empty page */}
+        {allTxs && !leaving && (
+          <>
+            <AppBar title="" leading={<DetailBackButton panes={panes} onClose={() => void navigate({ to: backTo, replace: true })} t={t} />} />
+            <EmptyState testId="tx-detail-gone" icon="receipt-text-outline" text={t('tx.detailGone')} />
+          </>
+        )}
+      </div>
+    );
 
   const netCents = tx.amountCents > 0 ? rowNetCents(tx, givenOut) : netCentsOf(tx, currencyOf);
   const headlineAmount = fmt(netCents, tx.currency, { sign: true, date: tx.date });
@@ -2362,6 +2376,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   };
 
   const deleteManualTx = async () => {
+    setLeaving(true);
     await oncePerRow(`delete:${tx.id}`, () => deleteManualTxRow(store, repo, spaceId, tx));
     void navigate({ to: backTo });
   };
@@ -2424,7 +2439,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           </div>
           {/* the recorded truth stays one line below the converted headline: a detail screen must never hide it */}
           {lensConverted && (
-            <div className="m-num mt-0.5 text-[13px] text-ink-4" data-testid="tx-detail-recorded-amount">
+            <div className="m-num mt-0.5 text-[13px] text-ink-3" data-testid="tx-detail-recorded-amount">
               {markEstimated(fmtCents(netCents, tx.currency, lang, { sign: true }), !!tx.fx)}
             </div>
           )}
@@ -2585,10 +2600,11 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
                 <>
                   <div className="m-cap mt-5 mb-1 px-1">{t('tx.notes')}</div>
                   <NotesField
+                    txId={tx.id}
                     value={tx.notes ?? ''}
                     onSave={saveNotes}
                     placeholder={t('tx.notesPlaceholder')}
-                    className="w-full resize-none rounded-card border border-line bg-surface px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
+                    className="w-full resize-none rounded-card border border-line bg-surface px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
                   />
                 </>
               ) : null,
@@ -2818,7 +2834,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
           >
-            <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+            <Icon name="close-circle-outline" size={18} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate">{t('events.linkNone')}</span>
             {!tx.eventId && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
           </button>
@@ -2866,7 +2882,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
           >
-            <Icon name="close-circle-outline" size={18} color="var(--m-ink-4)" />
+            <Icon name="close-circle-outline" size={18} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1 truncate">{t('recurring.linkNone')}</span>
             {!tx.recurringId && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
           </button>
@@ -2884,7 +2900,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               >
                 <RecurringVisual rec={r} size={18} active={false} />
                 <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                <span className="m-num text-[12px] text-ink-4">{fmtCents(r.amountCents, recurringCurrency(r, space?.currency ?? 'EUR'), lang)}</span>
+                <span className="m-num text-[12px] text-ink-3">{fmtCents(r.amountCents, recurringCurrency(r, space?.currency ?? 'EUR'), lang)}</span>
                 {tx.recurringId === r.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
               </button>
             ))}
@@ -2903,7 +2919,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
       </Sheet>
       {recCreating && (
         <RecurringFormSheet
-          initial={formFromTx(tx)}
+          initial={formFromTx(tx, lang)}
           onSaved={(id) => void recurringOps.linkTx(tx, id)}
           onClose={() => setRecCreating(false)}
         />
@@ -2912,30 +2928,32 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   );
 }
 
-/** remote edits replace the draft whenever this user is not typing in the field (shared spaces) */
+/** a note another person or device writes shows here until this person types; leaving the field saves only what they typed */
 function NotesField({
+  txId,
   value,
   onSave,
   placeholder,
   className,
 }: Readonly<{
+  txId: string;
   value: string;
   onSave: (notes: string) => void;
   placeholder: string;
   className: string;
 }>) {
-  const [draft, setDraft] = useState(value);
-  const ref = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => {
-    if (document.activeElement !== ref.current) setDraft(value);
-  }, [value]);
+  const fill = useFormFill(txId);
+  const [draft, setDraft, typed] = useFormField(fill, value);
   return (
     <textarea
-      ref={ref}
       data-testid="tx-detail-notes"
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => onSave(draft)}
+      onBlur={() => {
+        if (!typed) return;
+        onSave(draft);
+        fill.saved();
+      }}
       placeholder={placeholder}
       rows={3}
       className={className}
@@ -2966,13 +2984,13 @@ function CategoriesHeader({
         {t(multiPart ? 'split.partsSection' : 'screen.categories')}
         {/* not a hard lock: Edit still opens the editor, whose picker offers only the recurring's category + expected reimb. */}
         {byRecurring && !locked && (
-          <span className="pl-2 font-normal text-ink-4" data-testid="tx-detail-cats-recurring">
+          <span className="pl-2 font-normal text-ink-3" data-testid="tx-detail-cats-recurring">
             {t('tx.setByRecurring')}
           </span>
         )}
       </span>
       {locked && (
-        <span className="flex items-center gap-1 text-[11px] text-ink-4" data-testid="tx-detail-cats-locked">
+        <span className="flex items-center gap-1 text-[11px] text-ink-3" data-testid="tx-detail-cats-locked">
           <Icon name="lock-outline" size={12} />
           {t('reimb.categoryLocked')}
         </span>

@@ -88,7 +88,7 @@ export function RecurringLinkSheet({ rec, onClose }: Readonly<{ rec: RecurringRo
             {t('recurring.linkAll')} · {found.length}
           </div>
           {found.length === 0 ? (
-            <p className="px-1 py-6 text-center text-[13px] text-ink-4" data-testid="reclink-all-empty">
+            <p className="px-1 py-6 text-center text-[13px] text-ink-3" data-testid="reclink-all-empty">
               {t('recurring.linkNoneFound')}
             </p>
           ) : (
@@ -99,7 +99,7 @@ export function RecurringLinkSheet({ rec, onClose }: Readonly<{ rec: RecurringRo
         <>
           <div className="m-cap mb-1 px-1">{t('recurring.linkNear', { days: NEAR_DUE_DAYS })}</div>
           {near.length === 0 ? (
-            <p className="px-1 py-6 text-center text-[13px] text-ink-4" data-testid="reclink-near-empty">
+            <p className="px-1 py-6 text-center text-[13px] text-ink-3" data-testid="reclink-near-empty">
               {t('recurring.linkNearEmpty')}
             </p>
           ) : (

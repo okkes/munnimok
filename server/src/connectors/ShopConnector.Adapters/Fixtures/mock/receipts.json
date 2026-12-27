@@ -52,6 +52,7 @@
       "external_id": "mock-2026-07-05-0002",
       "purchased_at": "2026-07-05T09:03:00+02:00",
       "store_name": "Mock Store Utrecht Noord",
+      "order_state": "pending",
       "total_minor": 957,
       "payment": {
         "method": "ideal",
@@ -83,6 +84,7 @@
       "external_id": "mock-2026-06-28-0003",
       "purchased_at": "2026-06-28T20:55:00+02:00",
       "store_name": "Mock Store Utrecht CS",
+      "order_state": "cancelled",
       "total_minor": 500,
       "payment": {
         "method": "cash",

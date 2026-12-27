@@ -8,6 +8,7 @@ import { SearchField } from '@/ui/SearchField';
 import type { ReceiptRow } from '@/db/types';
 import { knownTotal } from '@/domain/storeReceipts';
 import { ReceiptFigure } from './ReceiptFigure';
+import { ReceiptState } from './ReceiptState';
 import { itemCount, receiptFilter, receiptName, receiptParties } from './receiptPick';
 import { useReceiptCurrencyOf } from './useReceiptCurrency';
 
@@ -20,6 +21,31 @@ export interface ReceiptListItem {
   txIds?: readonly string[];
   /** #648: a space's list says where each receipt lives — in the space itself, or in a feed shared with it */
   scope?: 'space' | 'global';
+}
+
+const MARK_TONES = {
+  plain: 'text-ink-3',
+  warning: 'text-warning',
+  accent: 'text-accent-deep',
+} as const;
+
+// a word per mark left a Dutch shop's name a few letters on a phone: the icon shows it, the word stays for a screen
+// reader and for a pointer that rests on it
+function RowMark({
+  icon,
+  label,
+  tone = 'plain',
+  testId,
+  scope,
+  children,
+}: Readonly<{ icon: string; label: string; tone?: keyof typeof MARK_TONES; testId: string; scope?: string; children?: ReactNode }>) {
+  return (
+    <span className={`flex shrink-0 items-center gap-0.5 ${MARK_TONES[tone]}`} title={label} data-testid={testId} data-scope={scope}>
+      <Icon name={icon} size={16} />
+      {children}
+      <span className="sr-only">{label}</span>
+    </span>
+  );
 }
 
 const byDay = (items: readonly ReceiptListItem[]): [string, ReceiptListItem[]][] => {
@@ -76,53 +102,51 @@ export function ReceiptList({
     const shownIn = currencyOf(receipt);
     const photo = receipt.source === PHOTO_SOURCE;
     const holders = txIds?.length ?? 0;
-    const facts = [
-      receipt.items?.length ? itemCount(receipt.items.length, t) : '',
-      receipt.documents?.length ? t('receipts.invoice') : '',
-      photo && receipt.merchant ? t('receipts.scanned') : '',
-    ].filter(Boolean);
+    const facts = [receipt.items?.length ? itemCount(receipt.items.length, t) : '', photo && receipt.merchant ? t('receipts.scanned') : ''].filter(Boolean);
     return (
       <button
         key={receipt.id}
         data-testid={`receipt-row-${receipt.id}`}
         onClick={() => onOpen(receipt)}
-        className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-4 py-3 text-left last:border-0"
+        className="m-tap flex w-full flex-wrap items-center gap-x-3 gap-y-0.5 border-b border-line-2 px-4 py-3 text-left last:border-0"
       >
         <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={18} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-medium text-ink">{receiptName(receipt, t('receipt.sourcePhoto'))}</span>
-          {facts.length > 0 && <span className="block text-[11px] text-ink-4">{facts.join(' · ')}</span>}
+          {facts.length > 0 && <span className="block text-[11px] text-ink-3">{facts.join(' · ')}</span>}
         </span>
-        {!!receipt.documents?.length && <Icon name="file-pdf-box" size={16} color="var(--m-ink-4)" data-testid={`receipt-invoice-${receipt.id}`} />}
-        {scope && (
-          <span className="rounded-full bg-bg-2 px-2 py-0.5 text-[10px] font-semibold text-ink-3" data-testid={`receipt-scope-${receipt.id}`} data-scope={scope}>
-            {t(scope === 'space' ? 'receipts.markSpace' : 'receipts.markGlobal')}
-          </span>
-        )}
-        {linkState && holders === 0 && (
-          <span className="rounded-full bg-warning-soft px-2 py-0.5 text-[10px] font-semibold text-warning" data-testid={`receipt-unmatched-${receipt.id}`}>
-            {t('receipts.unmatched')}
-          </span>
-        )}
-        {holders > 1 && (
-          <span
-            className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-semibold text-accent-deep"
-            data-testid={`receipt-multi-${receipt.id}`}
-            title={t('receipt.attachedToN', { n: holders })}
-          >
-            {`× ${holders}`}
-          </span>
-        )}
-        {shownIn && (
-          <ReceiptFigure
-            cents={knownTotal(receipt)}
-            sure={receipt.totalSure}
-            currency={shownIn}
-            total
-            testId={`receipt-total-${receipt.id}`}
-            className="m-num text-[13px] font-semibold text-ink"
-          />
-        )}
+        <span className="flex shrink-0 items-center gap-1.5">
+          {!!receipt.documents?.length && <RowMark icon="file-pdf-box" label={t('receipts.invoice')} testId={`receipt-invoice-${receipt.id}`} />}
+          {scope && (
+            <RowMark
+              icon={scope === 'space' ? 'account-group-outline' : 'earth'}
+              label={t(scope === 'space' ? 'receipts.markSpace' : 'receipts.markGlobal')}
+              testId={`receipt-scope-${receipt.id}`}
+              scope={scope}
+            />
+          )}
+          {linkState && holders === 0 && <RowMark icon="link-off" label={t('receipts.unmatched')} tone="warning" testId={`receipt-unmatched-${receipt.id}`} />}
+          {holders > 1 && (
+            <RowMark icon="link-variant" label={t('receipt.attachedToN', { n: holders })} tone="accent" testId={`receipt-multi-${receipt.id}`}>
+              <span aria-hidden="true" className="m-num text-[11px] font-semibold">
+                {holders}
+              </span>
+            </RowMark>
+          )}
+        </span>
+        <span className="shrink-0 text-right">
+          {shownIn && (
+            <ReceiptFigure
+              cents={knownTotal(receipt)}
+              sure={receipt.totalSure}
+              currency={shownIn}
+              total
+              testId={`receipt-total-${receipt.id}`}
+              className="m-num text-[13px] font-semibold text-ink"
+            />
+          )}
+        </span>
+        <ReceiptState state={receipt.orderState} testId={`receipt-state-${receipt.id}`} ownLine />
       </button>
     );
   };
@@ -134,6 +158,8 @@ export function ReceiptList({
         <div className="mb-2 flex flex-wrap gap-1.5" data-testid="receipts-filters">
           {unlinkedCount > 0 && (
             <Chip testId="receipts-filter-unlinked" selected={unlinkedOnly} onClick={() => setUnlinkedOnly((v) => !v)}>
+              {/* the rows' own mark, beside the words it stands for */}
+              <Icon name="link-off" size={14} />
               {t('receipts.unlinkedOnly', { n: unlinkedCount })}
             </Chip>
           )}
@@ -156,7 +182,7 @@ export function ReceiptList({
           <div className="overflow-hidden rounded-card border border-line bg-surface">{rows.map(renderRow)}</div>
         </div>
       ))}
-      {items && days.length === 0 && (all.length === 0 ? empty : <p className="px-6 pt-10 text-center text-[13px] text-ink-4" data-testid="receipts-none-found">{t('receipts.noneFound')}</p>)}
+      {items && days.length === 0 && (all.length === 0 ? empty : <p className="px-6 pt-10 text-center text-[13px] text-ink-3" data-testid="receipts-none-found">{t('receipts.noneFound')}</p>)}
     </>
   );
 }

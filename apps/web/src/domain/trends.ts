@@ -480,13 +480,6 @@ export function balanceProjection(
 
 // a period not starting on the 1st (a periodDay, a weekly rhythm) is named by its START date ("21 Sep")
 // periods on the 1st read as a month
-export function trendLabels(periods: readonly Period[], periodType: SpacePeriodType, periodDay: number, locale: string): string[] {
-  const n = periods.length;
-  return periods.map((period, i) =>
-    i === 0 || i === n - 1 || i === Math.floor(n / 2) ? periodLabel(period, periodType, periodDay, locale) : '',
-  );
-}
-
 export function periodLabel(period: Period, periodType: SpacePeriodType, periodDay: number, locale: string): string {
   const byStart = periodType === 'week' || periodType === 'biweekly' || periodDay !== 1;
   return localDate(period.start).toLocaleDateString(locale, byStart ? { day: 'numeric', month: 'short' } : { month: 'short' });

@@ -161,7 +161,7 @@ function CashflowCard({
             color="var(--m-accent)"
             height={170}
             labels={window.map((period) => ({ date: period.start, text: labelOf(period) }))}
-            markers={spikes.map((spike) => ({ date: spike.date, text: truncateLabel(spike.merchant) }))}
+            markers={spikes.map((spike) => ({ date: spike.date, text: truncateLabel(spike.merchant), name: spike.merchant }))}
             todayLabel={t('trends.today')}
             projectedLabel={t('trends.expected')}
             formatValue={(cents) => fmt(cents)}
@@ -170,7 +170,7 @@ function CashflowCard({
             ariaLabel={t('trends.flowBalance')}
             sliderLabel={t('trends.scrubSlider')}
           />
-          <div className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-ink-4">
+          <div className="mt-2 flex items-baseline justify-between gap-3 text-[11px] text-ink-3">
             <span data-testid={tid('trends-flow-net')}>{t('trends.netThisPeriod', { amount: fmtFlow(net, { sign: true }) })}</span>
             <span className="m-num text-right font-semibold text-ink" data-testid={tid('trends-flow-scrub')}>
               {nowText}
@@ -194,7 +194,7 @@ function CashflowCard({
             onPointClick={(_series, index) => setRangeIndex(index)}
             selected={{ seriesIndex: 0, pointIndex: rangeIndex }}
           />
-          <div className="mt-1 flex items-center gap-4 text-[11px] text-ink-4">
+          <div className="mt-1 flex items-center gap-4 text-[11px] text-ink-3">
             <span className="flex items-center gap-1.5">
               <span className="h-2 w-2 rounded-sm bg-accent" /> {t('trends.high')}
             </span>
@@ -208,7 +208,7 @@ function CashflowCard({
             </p>
           )}
           {picked && (
-            <p className="mt-1 text-[11px] text-ink-4" data-testid={tid('trends-flow-range-sel')}>
+            <p className="mt-1 text-[11px] text-ink-3" data-testid={tid('trends-flow-range-sel')}>
               {labelOf(window[Math.min(rangeIndex, window.length - 1)])}: {t('trends.rangeLow', { amount: fmt(picked.low), date: fmtDay(picked.lowDate, lang) })} ·{' '}
               {t('trends.rangeHigh', { amount: fmt(picked.high), date: fmtDay(picked.highDate, lang) })}
             </p>
@@ -236,7 +236,7 @@ export function CashflowTab({ space, ...shared }: Readonly<CardShared & { space:
             <Icon name="cash-multiple" size={19} color="var(--m-accent)" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-semibold text-ink">{t('trends.flowAll')}</span>
-              <span className="block truncate text-[11px] text-ink-4">{t('trends.flowAllSub')}</span>
+              <span className="block truncate text-[11px] text-ink-3">{t('trends.flowAllSub')}</span>
             </span>
           </div>
         }
@@ -252,7 +252,7 @@ export function CashflowTab({ space, ...shared }: Readonly<CardShared & { space:
               <Icon name="chart-areaspline" size={19} color="var(--m-accent)" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] font-semibold text-ink">{graph.name}</span>
-                <span className="block truncate text-[11px] text-ink-4" data-testid={`trends-flow-accounts-${graph.id}`}>
+                <span className="block truncate text-[11px] text-ink-3" data-testid={`trends-flow-accounts-${graph.id}`}>
                   {accountsText(shared.accounts, graph.accountIds)}
                 </span>
               </span>

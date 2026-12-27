@@ -84,7 +84,7 @@ function reloadIntoCurrentBuild(): void {
 export function ScreenPending() {
   const { t } = useLang();
   return (
-    <output className="flex h-full items-center justify-center text-ink-4" data-testid="screen-pending" aria-label={t('pwa.screenLoading')}>
+    <output className="flex h-full items-center justify-center text-ink-3" data-testid="screen-pending" aria-label={t('pwa.screenLoading')}>
       <span className="inline-flex animate-spin">
         <Icon name="loading" size={22} />
       </span>

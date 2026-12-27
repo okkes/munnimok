@@ -75,8 +75,16 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
     private int _totalFailed;
     private long _totalBytes;
 
+    private readonly List<double> _leftAges = [];
+    private readonly List<double> _leftPosts = [];
+    private readonly List<double> _answers = [];
+    private TimeSpan? _firstLeftAfter;
+
     public void Posted(TimeSpan age, TimeSpan post, int bytes)
     {
+        _firstLeftAfter ??= time.GetElapsedTime(_openedAt);
+        _leftAges.Add(age.TotalMilliseconds);
+        _leftPosts.Add(post.TotalMilliseconds);
         _ages.Add(age.TotalMilliseconds);
         _posts.Add(post.TotalMilliseconds);
         _posted++;
@@ -84,6 +92,9 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
         _bytes += bytes;
         _totalBytes += bytes;
     }
+
+    /// <summary>The first changed picture after a person's input left this long after the input reached the agent.</summary>
+    public void Answered(TimeSpan sinceInput) => _answers.Add(sinceInput.TotalMilliseconds);
 
     public void Suppressed(TimeSpan age)
     {
@@ -133,6 +144,24 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
         $"{_totalPosted} picture(s) sent, {_totalSuppressed} unchanged and not sent, {_totalMissed} withheld while a page loaded, " +
         $"{_totalSuperseded} replaced by a newer one before leaving, {_totalFailed} the control plane did not take");
 
+    // for the run's notes: a view that felt slow is the agent's machine (age) or its link to the control plane (hand-over).
+    // The windows say which in the agent's log, which is not where the run's owner looks. Figures only
+    public string Pace() => _firstLeftAfter is not { } first
+        ? "no picture left"
+        : string.Create(
+            CultureInfo.InvariantCulture,
+            $"the first picture left after {first.TotalSeconds:0.0} s; a picture was " +
+            $"{Percentile(_leftAges, 0.5):0}/{Percentile(_leftAges, 0.95):0} ms old when it left and took " +
+            $"{Percentile(_leftPosts, 0.5):0}/{Percentile(_leftPosts, 0.95):0} ms to hand over (median/slowest 5%), " +
+            $"{_totalBytes / _totalPosted / 1024} KB each{Answers()}");
+
+    // the person's own wait on the agent's side: the page taking the input, drawing, and the picture leaving
+    private string Answers() => _answers.Count == 0
+        ? string.Empty
+        : string.Create(
+            CultureInfo.InvariantCulture,
+            $"; after an input the next changed picture left {Percentile(_answers, 0.5):0}/{Percentile(_answers, 0.95):0} ms later");
+
     private LiveViewWindow Close(TimeSpan elapsed)
     {
         var window = new LiveViewWindow
@@ -164,7 +193,7 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
     }
 
     // nearest-rank on a sorted copy: a window holds a couple of dozen samples, so exact beats an approximation
-    private static double Percentile(List<double> samples, double fraction)
+    internal static double Percentile(List<double> samples, double fraction)
     {
         if (samples.Count == 0) return 0;
 

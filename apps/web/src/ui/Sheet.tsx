@@ -9,6 +9,7 @@ import { isMinaSheetGuarded } from '@/features/mina/lock';
 import { useLgViewport as usePanelMode } from '@/lib/viewport';
 import { isIOS, isNativeApp } from '@/lib/platform';
 import { Button } from './Button';
+import { holdTab } from './sheetFocus';
 import { sheetHistory } from './sheetHistory';
 
 /** `full` is the whole screen bar the status bar (the streamed login needs every pixel); on desktop the dialog's ceiling */
@@ -177,48 +178,83 @@ export function closeAllSheets(): void {
 // covered parents recede, and grow back in step with a dragged top sheet, via styles written straight onto elements:
 // routing per-frame drag progress through React re-rendered every stacked sheet and stuttered
 const COVERED_SCALE = 0.92;
-const COVERED_OPACITY = 0.55;
-const SETTLE_TRANSITION = 'transform 300ms ease-out, opacity 300ms ease-out';
+const SETTLE_TRANSITION = 'transform 300ms ease-out';
+const VEIL_TRANSITION = 'opacity 300ms ease-out';
 const coveredEls = new Map<number, HTMLElement>();
+// a covered sheet stays opaque and dims under a veil of its own: at desktop width it is larger than the sheet on top,
+// and see-through it let the page run across its fields. Opacity on one empty layer is cheap per frame; a filter is not
+const veilEls = new Map<number, HTMLElement>();
 
 const isCoveredNow = (id: number) => visualStack.includes(id) && visualStack.at(-1) !== id;
 
 function syncCoveredStyles() {
   for (const [id, el] of coveredEls) {
+    const covered = isCoveredNow(id);
     el.style.transition = SETTLE_TRANSITION;
-    if (isCoveredNow(id)) {
-      el.style.transform = `scale(${COVERED_SCALE})`;
-      el.style.opacity = `${COVERED_OPACITY}`;
-    } else {
-      el.style.transform = '';
-      el.style.opacity = '';
-    }
+    el.style.transform = covered ? `scale(${COVERED_SCALE})` : '';
+    // only the top sheet answers: no tap, key, drag or Tab stop reaches one beneath, and a screen reader skips it
+    el.toggleAttribute('inert', covered);
+  }
+  for (const [id, veil] of veilEls) {
+    veil.style.transition = VEIL_TRANSITION;
+    veil.style.opacity = isCoveredNow(id) ? '1' : '0';
   }
 }
 
-function applyDragToCovered(pct: number) {
+/** the top sheet's drag progress (0 resting, 1 gone) on the sheet right under it; one covered twice stays covered when the top goes */
+export function applyDragToCovered(pct: number) {
   const clamped = Math.min(1, Math.max(0, pct));
-  for (const [id, el] of coveredEls) {
-    if (!isCoveredNow(id)) continue;
+  const under = visualStack.at(-2);
+  if (under === undefined) return;
+  const el = coveredEls.get(under);
+  if (el) {
     el.style.transition = 'none';
     el.style.transform = `scale(${COVERED_SCALE + (1 - COVERED_SCALE) * clamped})`;
-    el.style.opacity = `${COVERED_OPACITY + (1 - COVERED_OPACITY) * clamped}`;
+  }
+  const veil = veilEls.get(under);
+  if (veil) {
+    veil.style.transition = 'none';
+    veil.style.opacity = `${1 - clamped}`;
   }
 }
 
-function registerCoveredEl(id: number, el: HTMLElement | null) {
+/**
+ * The top sheet's own position (1 resting open, 0 gone) for the sheet under it. Its way up is no drag: the settle
+ * transition that began when it opened carries the sheet beneath, and following the rise too snapped that sheet back to
+ * bright for a frame and could leave it there
+ */
+export function followTopSheet(progress: number, hasOpened: boolean) {
+  if (!hasOpened) return;
+  if (progress >= 0.999) syncCoveredStyles();
+  else applyDragToCovered(1 - progress);
+}
+
+function registerIn(els: Map<number, HTMLElement>, id: number, el: HTMLElement | null) {
   if (el) {
-    coveredEls.set(id, el);
+    els.set(id, el);
     syncCoveredStyles();
   } else {
-    coveredEls.delete(id);
+    els.delete(id);
   }
+}
+
+/** the dim over a covered sheet's whole panel: never a target, never read out */
+function Veil({ id }: Readonly<{ id: number }>) {
+  return (
+    <div
+      ref={(el) => registerIn(veilEls, id, el)}
+      aria-hidden="true"
+      data-sheet-veil=""
+      className="pointer-events-none absolute inset-0 z-[100] bg-(--m-veil) opacity-0"
+    />
+  );
 }
 
 // #769: every sheet's layer is on the page from its mount, and a nested one that mounts in its parent's commit lands
 // before it: at one shared height it opened behind the parent. Ranked by the stack that outlives the exit, so a closing
 // sheet slides out over its parent
 const SHEET_Z = 50;
+const sheetZ = (rank: number): number => SHEET_Z + Math.max(0, rank);
 
 function useSheetStack(open: boolean): { id: number; isLocked: boolean; depth: number; zIndex: number } {
   const idRef = useRef(-1);
@@ -237,7 +273,7 @@ function useSheetStack(open: boolean): { id: number; isLocked: boolean; depth: n
     id: idRef.current,
     isLocked: open && top !== idRef.current,
     depth: Math.max(0, visualIndex),
-    zIndex: SHEET_Z + Math.max(0, rank),
+    zIndex: sheetZ(rank),
   };
 }
 
@@ -264,6 +300,23 @@ function popSheetSoon(id: number) {
       notifyStack();
     }, 500),
   );
+}
+
+/**
+ * While `open`, one entry in the router's history that back steps off by calling `close` (false: it stays, and keeps
+ * its entry). Every Sheet has one; an overlay that is no Sheet (a full-screen picture) takes its step here too, so back
+ * closes whatever is on top before the screen under it is left
+ */
+export function useHistoryEntry(open: boolean, close: () => boolean): void {
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  // outside a router (a component rendered alone) there is no history to own an entry in
+  const router: AnyRouter | undefined = useRouter({ warn: false });
+  const routerHistory = router?.history;
+  useEffect(() => {
+    if (!open || !routerHistory) return;
+    return sheetHistory(routerHistory).opened(() => closeRef.current());
+  }, [open, routerHistory]);
 }
 
 // the dialog grows out of where the user pressed and shrinks back into it; the last pointerdown is the best proxy for the source
@@ -455,8 +508,8 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAc
         className="absolute inset-0 cursor-default border-none bg-black/40"
         style={{ opacity: hidden ? 0 : 1, transition: `opacity ${PANEL_MS}ms ease-out` }}
       />
-      {/* the coming and going live on this wrapper: the dialog's own transform and opacity belong to the covered-parent
-          recede, which writes them straight onto the element and wiped an enter or exit written on the same one */}
+      {/* the coming and going live on this wrapper: the dialog's own transform belongs to the covered-parent recede,
+          which writes it straight onto the element and wiped an enter or exit written on the same one */}
       <div
         data-sheet-panel=""
         data-testid="sheet-panel"
@@ -474,7 +527,7 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAc
           data-sheet-body=""
           data-full={full ? '' : undefined}
           data-window={fitWindow ? '' : undefined}
-          ref={(el) => registerCoveredEl(id, el)}
+          ref={(el) => registerIn(coveredEls, id, el)}
           // #389/#390: overflow-hidden, or the pinned footer's rectangular background squares off the bottom corners
           className={`react-modal-sheet-container relative m-0 flex ${dialogWidthClass(wide, fitWindow)} flex-col overflow-hidden rounded-[20px] border-none bg-bg p-0 text-ink shadow-2xl outline-none`}
           style={{
@@ -496,6 +549,7 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAc
           {/* #290: the browser's native focus scroll reveals hidden fields here; scroll-padding gives them air */}
           <div className="min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pt-2 pb-5 [scroll-padding-block:16px]">{children}</div>
           {footer && <div className="shrink-0 border-t border-line-2 bg-bg px-5 pt-3 pb-5">{footer}</div>}
+          <Veil id={id} />
         </dialog>
       </div>
     </div>,
@@ -503,9 +557,21 @@ function DesktopDialog({ id, zIndex, open, isLocked, fixedHeight, title, titleAc
   );
 }
 
+/**
+ * What a sheet shows, as it stood when the sheet was last open. A host lets its record go the moment it closes, and the
+ * sheet is still sliding away: drawn from the host's new state it would turn into an empty form under another title.
+ * `live`: tests read a closed form through its still-mounted fields, so there the sheet follows its host.
+ */
+export function useFaceWhileOpen<T>(open: boolean, face: T, live: boolean = IS_TEST): T {
+  const last = useRef(face);
+  if (open || live) last.current = face;
+  return last.current;
+}
+
 // the one shared bottom sheet; never build inline overlays
 // react-modal-sheet replaced vaul: its gesture capture cancelled inputs mid-typing
-export function Sheet({ open, onOpenChange, title, titleAction, header, children, size, height, footer, dirty, busyNote, wide, fitWindow, steady, dragLock, historyEntry = true }: Readonly<SheetProps>) {
+export function Sheet({ open, onOpenChange, size, height, dirty, busyNote, wide, fitWindow, steady, dragLock, historyEntry = true, ...face }: Readonly<SheetProps>) {
+  const { title, titleAction, header, children, footer } = useFaceWhileOpen(open, face);
   const { t } = useLang();
   const full = size === 'full';
   const fillsPhone = full || size === 'long';
@@ -563,6 +629,15 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
     sheetClosers.set(id, () => onOpenChange(false));
     return () => void sheetClosers.delete(id);
   }, [open, id, onOpenChange]);
+  // the page under a sheet is still in the browser's Tab order: the keyboard goes round in the top sheet instead.
+  // The tutorial's own buttons stand outside every sheet, so while it runs the order is left alone
+  useEffect(() => {
+    if (!open) return;
+    return holdTab(() => {
+      const panel = visualStack.at(-1) === id && !isMinaSheetGuarded() ? coveredEls.get(id) : undefined;
+      return panel ? { panel, zIndex: sheetZ(sheetStack.indexOf(id)) } : null;
+    });
+  }, [open, id]);
   // stacked sheets step down in height (28px per level, floor 280) so the parent's receded edge stays visible
   const fixedHeight = requested === undefined ? undefined : Math.max(280, requested - depth * 28);
   const panel = usePanelMode();
@@ -585,17 +660,12 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
   useEffect(() => {
     isLockedRef.current = isLocked;
   }, [isLocked]);
+  const hasOpenedRef = useRef(false);
   // the lib does no keyboard dismissal: Escape closes the TOP sheet
   const requestRef = useRef(requestDismiss);
   requestRef.current = requestDismiss;
-  // back (the button, the mouse's, a gesture, the Android key) closes the top sheet through the backdrop's path;
-  // outside a router (a component rendered alone) there is no history to own an entry in
-  const router: AnyRouter | undefined = useRouter({ warn: false });
-  const routerHistory = router?.history;
-  useEffect(() => {
-    if (!open || !routerHistory || !historyEntry) return;
-    return sheetHistory(routerHistory).opened(() => requestRef.current());
-  }, [open, routerHistory, historyEntry]);
+  // back (the button, the mouse's, a gesture, the Android key) closes the top sheet through the backdrop's path
+  useHistoryEntry(open && historyEntry, () => requestRef.current());
   useEffect(() => {
     if (!open || panel || isLocked) return;
     const onKey = (e: KeyboardEvent) => {
@@ -613,8 +683,7 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
       if (!progress) return;
       unsubscribe = progress.on('change', (value) => {
         if (isLockedRef.current) return; // only the top sheet drives parents
-        if (value >= 0.999) syncCoveredStyles();
-        else applyDragToCovered(1 - value);
+        followTopSheet(value, hasOpenedRef.current);
       });
     });
     return () => {
@@ -706,9 +775,14 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
         onOpenChange(false);
       }}
       onOpenStart={() => {
+        hasOpenedRef.current = false;
         // #366: a body ghosted for a close animation answers taps again when the same element opens once more
         const body = coveredEls.get(id);
         if (body) body.style.pointerEvents = '';
+      }}
+      onOpenEnd={() => {
+        hasOpenedRef.current = true;
+        syncCoveredStyles();
       }}
       onCloseStart={() => {
         syncCoveredStyles();
@@ -733,6 +807,9 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
     >
       <ModalSheet.Backdrop
         className="bg-black/40"
+        // the library makes it a button: named for a screen reader, no stop for Tab
+        aria-label={t('action.close')}
+        tabIndex={-1}
         onTap={() => {
           if (!isLocked) requestDismiss();
         }}
@@ -748,7 +825,7 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
       >
         {/* WebKit: flex-1's basis 0% overrides height here and sheets open header-only; keep basis auto (flex-initial) */}
         <div
-          ref={(el) => registerCoveredEl(id, el)}
+          ref={(el) => registerIn(coveredEls, id, el)}
           data-sheet-body=""
           data-full={fillsPhone ? '' : undefined}
           className="flex min-h-0 flex-initial flex-col"
@@ -792,6 +869,8 @@ export function Sheet({ open, onOpenChange, title, titleAction, header, children
             </div>
           )}
         </div>
+        {/* on the container, which keeps its size while the body recedes inside it: the whole sheet dims, corners included */}
+        <Veil id={id} />
       </ModalSheet.Container>
     </ModalSheet>
     {discardConfirm}

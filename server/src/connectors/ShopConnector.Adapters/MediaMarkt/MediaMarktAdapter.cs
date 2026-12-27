@@ -175,6 +175,7 @@ public sealed class MediaMarktAdapter : IProviderAdapter
 
         var receipts = new List<Receipt>();
         var raw = new Dictionary<string, string>(StringComparer.Ordinal);
+        var kept = new List<MediaMarktOrder>();
 
         foreach (var order in orders
                      .Where(order => ReceiptFactory.InWindow(order.PurchasedAt, request))
@@ -194,17 +195,23 @@ public sealed class MediaMarktAdapter : IProviderAdapter
                 ctx.Note($"{ProviderId}: order '{order.Id}' states no readable total");
             }
 
-            receipts.Add(ReceiptFactory.Build(
+            var receipt = ReceiptFactory.Build(
                 ctx.SessionId,
                 order.Id,
                 Merchant(),
                 order.PurchasedAt,
                 new ReceiptAmount(ReceiptFactory.Worked(order.Total, items), order.Currency),
                 order.Payment,
-                items));
+                items);
+
+            // every order is kept, paid or not: the state is what tells a consumer it is no confirmed purchase
+            receipts.Add(ReceiptFactory.InState(receipt, _options.OrderState(order.State)));
+            kept.Add(order);
 
             if (order.Raw is { } payload) raw[order.Id] = payload;
         }
+
+        NoteStates(ctx, kept);
 
         if (request.WantsInvoice)
         {
@@ -228,6 +235,29 @@ public sealed class MediaMarktAdapter : IProviderAdapter
             Raw = raw,
             Via = request.WantsInvoice ? _options.OrdersOperation + "+invoice-pdf" : _options.OrdersOperation,
         };
+    }
+
+    /// a word the table does not hold is said by name, once per word: the run's notes are where a new one is learnt
+    private void NoteStates(IJobContext ctx, List<MediaMarktOrder> orders)
+    {
+        var unknown = orders
+            .Where(order => _options.OrderState(order.State) == ReceiptOrderStates.Unknown)
+            .GroupBy(order => order.State.Trim(), StringComparer.OrdinalIgnoreCase);
+
+        foreach (var word in unknown)
+        {
+            ctx.Note(word.Key.Length == 0
+                ? $"{ProviderId}: {word.Count()} order(s) state no order state; kept as '{ReceiptOrderStates.Unknown}'"
+                : $"{ProviderId}: {word.Count()} order(s) are in the state '{word.Key}', which is not in the table; " +
+                  $"kept as '{ReceiptOrderStates.Unknown}'");
+        }
+
+        foreach (var order in orders.Where(order => order.HoldsCancellationOrReturn))
+        {
+            ctx.Note(
+                $"{ProviderId}: order '{order.Id}' holds a cancellation or return of its own, a shape no recording " +
+                "shows; its lines and total are kept as the shop states them");
+        }
     }
 
     /// a document is an extra: a missing invoice is noted and the receipt stays; one page per order

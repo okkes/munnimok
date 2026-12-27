@@ -2,7 +2,7 @@ import { localDate } from '@/domain/periods';
 import type { AttachableReceipts } from '@/application/connections';
 import type { ReceiptRow } from '@/db/types';
 import type { SpaceTx } from '@/db/joined';
-import { compareFits, knownTotal, receiptAsk, receiptFit } from '@/domain/storeReceipts';
+import { compareFits, knownTotal, offeredByItself, receiptAsk, receiptFit } from '@/domain/storeReceipts';
 import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { LOCALES } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
@@ -34,7 +34,7 @@ export const SUGGESTION_LIMIT = 3;
  * The unmatched receipts that could prove this transaction, best first —
  * never one attached anywhere in the space, the one a proposal already asks
  * about (`excludeId`), nor one the person took off or turned down for this
- * very transaction (#496).
+ * very transaction (#496), nor one munni never offers (`offeredByItself`).
  */
 export function candidatesFor(
   tx: ReceiptTx & Pick<SpaceTx, 'id'>,
@@ -44,7 +44,7 @@ export function candidatesFor(
 ): ReceiptRow[] {
   if (!inventory) return [];
   const open = inventory.rows.filter(
-    (row) => !inventory.attachedTo.has(row.id) && row.id !== excludeId && !inventory.rejectedFor.get(row.id)?.includes(tx.id),
+    (row) => offeredByItself(row) && !inventory.attachedTo.has(row.id) && row.id !== excludeId && !inventory.rejectedFor.get(row.id)?.includes(tx.id),
   );
   return rankForTx(tx, open, convert);
 }

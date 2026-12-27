@@ -88,9 +88,9 @@ function PairAmount({
         {sign}
         {fmtCents(own, ownCurrency, lang)}
       </span>
-      {figures.twoCurrencies && <span className="m-num text-[11px] text-ink-4">{fmtCents(other, otherCurrency, lang)}</span>}
+      {figures.twoCurrencies && <span className="m-num text-[11px] text-ink-3">{fmtCents(other, otherCurrency, lang)}</span>}
       {figures.estimated && (
-        <span className="text-[11px] text-ink-4" data-testid={`reimb-estimate-${testId}`}>
+        <span className="text-[11px] text-ink-3" data-testid={`reimb-estimate-${testId}`}>
           {t('reimb.estimated')}
         </span>
       )}
@@ -163,7 +163,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
                   <Icon name="cash-refund" size={20} color="var(--m-accent)" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14px] text-ink">{cleanBankText(expense.merchant)}</span>
-                    <span className="block text-[11px] text-ink-4">
+                    <span className="block text-[11px] text-ink-3">
                       {fmtLinkDay(expense.date, lang)} · {fmtCents(netCentsOf(expense, currencyOf), expense.currency, lang, { sign: true })}
                     </span>
                   </span>
@@ -182,7 +182,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
                   aria-label={t('action.delete')}
                   data-testid={`reimb-unlink-out-${expense.id}`}
                   onClick={() => void unlinking.run(() => unlink(expense, tx))}
-                  className="m-tap border-none bg-transparent text-ink-4"
+                  className="m-tap border-none bg-transparent text-ink-3"
                 >
                   <Icon name="close" size={16} />
                 </button>
@@ -196,7 +196,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
             </div>
           )}
           {(reimburses ?? []).length === 0 && (
-            <div className="px-4 py-4 text-center text-[12px] text-ink-4" data-testid="reimb-out-empty-note">
+            <div className="px-4 py-4 text-center text-[12px] text-ink-3" data-testid="reimb-out-empty-note">
               {t('reimb.noneOutYet')}
             </div>
           )}
@@ -237,7 +237,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
                 <Icon name="cash-refund" size={20} color="var(--m-accent)" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{cleanBankText(linked.merchant)}</span>
-                  <span className="block text-[11px] text-ink-4">
+                  <span className="block text-[11px] text-ink-3">
                     {fmtLinkDay(linked.date, lang)} · {fmtCents(linked.amountCents, linked.currency, lang, { sign: true })}
                   </span>
                 </span>
@@ -256,7 +256,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
                 aria-label={t('action.delete')}
                 data-testid={`reimb-unlink-${linked.id}`}
                 onClick={() => void unlinking.run(() => unlink(tx, linked))}
-                className="m-tap border-none bg-transparent text-ink-4"
+                className="m-tap border-none bg-transparent text-ink-3"
               >
                 <Icon name="close" size={16} />
               </button>
@@ -270,7 +270,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
           </div>
         )}
         {(linkedTxs ?? []).length === 0 && total === 0 && (
-          <div className="px-4 py-4 text-center text-[12px] text-ink-4" data-testid="reimb-empty-note">
+          <div className="px-4 py-4 text-center text-[12px] text-ink-3" data-testid="reimb-empty-note">
             {t('reimb.noneYet')}
           </div>
         )}

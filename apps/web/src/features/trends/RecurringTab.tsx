@@ -101,7 +101,7 @@ function RecurringCard({ graphId, recs, header, linkedByRec, today, floor, curre
       </div>
       <SlideSwitch viewKey={String(year)} index={year - thisYear} className="mt-3">
         {recs.length === 0 ? (
-          <p className="py-6 text-center text-[12px] text-ink-4" data-testid={`trends-rec-empty-${graphId}`}>
+          <p className="py-6 text-center text-[12px] text-ink-3" data-testid={`trends-rec-empty-${graphId}`}>
             {t('trends.recEmpty')}
           </p>
         ) : (
@@ -162,7 +162,7 @@ export function RecurringTab({
             <Icon name="autorenew" size={19} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1">
               <span className="block truncate text-[14px] font-semibold text-ink">{t('trends.recAll')}</span>
-              <span className="block truncate text-[11px] text-ink-4">{t('trends.recAllSub')}</span>
+              <span className="block truncate text-[11px] text-ink-3">{t('trends.recAllSub')}</span>
             </span>
           </div>
         }
@@ -181,7 +181,7 @@ export function RecurringTab({
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-semibold text-ink">{graph.name}</span>
                   {sub && (
-                    <span className="block truncate text-[11px] text-ink-4" data-testid={`trends-rec-scope-${graph.id}`}>
+                    <span className="block truncate text-[11px] text-ink-3" data-testid={`trends-rec-scope-${graph.id}`}>
                       {sub}
                     </span>
                   )}

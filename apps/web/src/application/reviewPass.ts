@@ -25,7 +25,7 @@ import { cardRowGates } from '@/features/review/cardRows';
 import { AUTO_DAYS, autoReceiptFor } from '@/features/review/reviewReceipt';
 import type { ForeignMoney } from '@/features/review/reviewReceipt';
 import { candidatesFor } from '@/features/shopping/receiptPick';
-import { attachableReceiptsOf, isLinkedTo, linkedReceipts, linkedTxIds } from './receiptLinkRows';
+import { attachableReceiptsOf, isLinkedTo, linkedReceipts, linkedTxIds, proposedFor } from './receiptLinkRows';
 import type { AttachableReceipts } from './receiptLinkRows';
 import { eventsOfSpace } from './eventStore';
 import { buildSpaceMerchantMemory } from './prediction';
@@ -156,7 +156,7 @@ async function tiedReceipts(store: StorageBackend, links: readonly ReceiptLinkRo
   if (joined.length === 0) return tied;
   for (const txId of txIds) {
     const held = joined.filter((link) => isLinkedTo(link, txId)).sort((a, b) => a.date.localeCompare(b.date) || a.receiptId.localeCompare(b.receiptId));
-    const links = held.length > 0 ? held : joined.filter((l) => !l.txId && l.proposedTxId === txId).slice(0, 1);
+    const links = held.length > 0 ? held : joined.filter((l) => proposedFor(l) === txId).slice(0, 1);
     const all = links.map((link) => ({ receipt: link.receipt, linkId: link.id }));
     if (all.length > 0) tied.set(txId, { ...all[0], how: held.length > 0 ? 'holds' : 'asked', all });
   }

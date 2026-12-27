@@ -4,7 +4,7 @@ import { readSessionIdentity } from '@/app/session';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { ReceiptLinkRow, ReceiptRow, TransactionRow } from '@/db/types';
-import { MATCH_DAYS, bestMatch, expensesByCost, foreignReceiptDays, knownTotal } from '@/domain/storeReceipts';
+import { MATCH_DAYS, bestMatch, expensesByCost, foreignReceiptDays, knownTotal, offeredByItself } from '@/domain/storeReceipts';
 import type { AccountTailOf, ConvertOnDay } from '@/domain/storeReceipts';
 import { receiptLinkId } from '@/domain/feedIds';
 import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
@@ -100,7 +100,14 @@ export function useReceiptConverter(days: readonly string[] = []): ConvertOnDay 
 const hasAmount = (receipt: ReceiptRow): boolean => knownTotal(receipt) !== null;
 
 const awaitsMatch = (receipt: ReceiptRow, link: ReceiptLinkRow | undefined): boolean =>
-  receipt.deleted === 0 && hasAmount(receipt) && !link?.txId && !link?.proposedTxId;
+  receipt.deleted === 0 && offeredByItself(receipt) && hasAmount(receipt) && !link?.txId && !link?.proposedTxId;
+
+/** the links whose question no longer stands: their order is cancelled, so the payment is free for another receipt */
+async function droppedQuestions(storage: StorageBackend, links: Iterable<ReceiptLinkRow>): Promise<ReadonlySet<string>> {
+  const asked = [...links].filter((link) => !link.txId && !!link.proposedTxId && !!link.receiptId).map((link) => link.receiptId);
+  if (asked.length === 0) return new Set();
+  return new Set((await storage.getMany('receipt', [...new Set(asked)])).filter((receipt) => !offeredByItself(receipt)).map((receipt) => receipt.id));
+}
 
 // a rung-1 single becomes a PROPOSAL, never an attachment: a matcher-attached receipt read as "it just linked itself"
 // a transaction still to review carries it into its review card; a reviewed one is listed under Matches to check and on Home
@@ -117,7 +124,10 @@ export async function matchReceiptsIntoSpace(
   const linkOf = (receipt: ReceiptRow) => linkById.get(receiptLinkId(spaceId, receipt.id));
   // a transaction that carries a receipt (as its first holder or a further one — user 2026-10-08), or is already
   // asked about one, is spoken for
-  const taken = new Set([...linkById.values()].flatMap((l) => [...linkedTxIds(l), l.proposedTxId]).filter((id): id is string => !!id));
+  const dropped = await droppedQuestions(storage, linkById.values());
+  const taken = new Set(
+    [...linkById.values()].flatMap((l) => [...linkedTxIds(l), dropped.has(l.receiptId) ? undefined : l.proposedTxId]).filter((id): id is string => !!id),
+  );
   const tailOf = await accountTailResolver(storage);
   // #554: each receipt meets the payments near its total, not every row of the space
   const near = expensesByCost(txs);

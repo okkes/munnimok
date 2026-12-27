@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { fromAnotherDevice, holdReads } from '@/test/lateData';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { clearRecurringView } from './recurringView';
@@ -24,7 +25,7 @@ import { mintId } from '@/domain/feedIds';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
-import { MunniDB } from '@/db/schema';
+import { MunniDB, identityDbName } from '@/db/schema';
 
 vi.mock('@/application/recurring', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/application/recurring')>();
@@ -537,6 +538,12 @@ describe('RecurringScreen (demo identity)', () => {
       expect(checked).toHaveLength(4);
     });
     expect(await db.transactions.filter((t) => !!t.recurringId).count()).toBe(0);
+    // the button counts what is ticked, and one payment reads as one
+    expect(screen.getByTestId('recmatch-apply').textContent).toBe('Link 4 payments');
+    const others = [...screen.getByTestId('recmatch-list').querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].slice(1);
+    for (const pick of others) fireEvent.click(pick);
+    expect(screen.getByTestId('recmatch-apply').textContent).toBe('Link 1 payment');
+    for (const pick of others) fireEvent.click(pick);
     fireEvent.click(screen.getByTestId('recmatch-apply'));
     await waitFor(
       async () => {
@@ -1100,7 +1107,12 @@ describe('RecurringScreen editing (demo identity)', () => {
     fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '10' } });
     fireEvent.click(screen.getByTestId('recform-luxury'));
     fireEvent.click(screen.getByTestId('recform-every-custom'));
-    fireEvent.change(await screen.findByTestId('recform-everyn'), { target: { value: '2' } });
+    // the unit reads with the count typed before it
+    const units = () => [...(screen.getByTestId('recform-every-unit') as HTMLSelectElement).options].map((option) => option.textContent);
+    expect((await screen.findByTestId('recform-everyn') as HTMLInputElement).value).toBe('1');
+    expect(units()).toEqual(['week', 'month', 'year']);
+    fireEvent.change(screen.getByTestId('recform-everyn'), { target: { value: '2' } });
+    expect(units()).toEqual(['weeks', 'months', 'years']);
     fireEvent.blur(screen.getByTestId('recform-everyn'));
     fireEvent.change(screen.getByTestId('recform-every-unit'), { target: { value: 'week' } });
     fireEvent.change(screen.getByTestId('recform-firstdue'), { target: { value: iso(new Date()) } });
@@ -1279,18 +1291,19 @@ describe('the recurring form fills its amount in its currency', () => {
     for (const { currency, shown } of cases) {
       const rec = { id: 'r1', spaceId: 's1', name: 'Gym', kind: 'subscription', amountCents: 1234, every: 'month', dueDay: 5, active: 1 } as RecurringRow;
       const suggestion = { merchantKey: 'gym', key: 'gym:1234', name: 'Gym', amountCents: 1234, currency, every: 'month', dueDay: 5 } as RecurringSuggestion;
-      expect(formFromRec(rec, currency).amount, currency).toBe(shown);
-      expect(formFromRec(rec, currency).currency, currency).toBeUndefined();
-      expect(formFromSuggestion(suggestion).amount, currency).toBe(shown);
-      expect(formFromSuggestion(suggestion).currency, currency).toBe(currency);
-      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }).amount, currency).toBe(shown);
-      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }).currency, currency).toBe(currency);
+      expect(formFromRec(rec, currency, 'en').amount, currency).toBe(shown);
+      expect(formFromRec(rec, currency, 'en').currency, currency).toBeUndefined();
+      expect(formFromSuggestion(suggestion, 'en').amount, currency).toBe(shown);
+      expect(formFromSuggestion(suggestion, 'en').currency, currency).toBe(currency);
+      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }, 'en').amount, currency).toBe(shown);
+      expect(formFromTx({ merchant: 'Gym', amountCents: -1234, currency, date: '2026-01-05' }, 'en').currency, currency).toBe(currency);
     }
   });
 
   it('from a cost in its own currency, whatever the space keeps', () => {
     const rec = { id: 'r1', spaceId: 's1', name: 'Gym', kind: 'subscription', amountCents: 1234, currency: 'JPY', every: 'month', dueDay: 5, active: 1 } as RecurringRow;
-    expect(formFromRec(rec, 'EUR')).toMatchObject({ amount: '1234', currency: 'JPY' });
+    expect(formFromRec(rec, 'EUR', 'en')).toMatchObject({ amount: '1234', currency: 'JPY' });
+    expect(formFromRec({ ...rec, currency: 'EUR', amountCents: 123_456 }, 'EUR', 'nl').amount).toBe('1234,56');
   });
 
   it('a cost in the space’s currency writes no currency, one in another names it, and an edit back names the space’s', () => {
@@ -1422,5 +1435,199 @@ describe('link a payment from the detail screen (user 2026-10-06)', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     const payments = await screen.findByTestId('recdetail-payments', {}, { timeout: 5000 });
     expect(payments.textContent).toContain('GYM CLUB');
+  }, 20_000);
+});
+
+describe('#832: a recurring cost saved before the space is read', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+  afterEach(() => cleanup());
+
+  it('waits for the space’s currency: the amount is kept as typed in it, not read as euro', async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, { currency: 'JPY' });
+    });
+    const dbName = identityDbName(`offline_${(identity as { profileId: string }).profileId}`);
+    const app = renderApp('/settings', { identity });
+    await screen.findByTestId('screen-settings');
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/recurring' }));
+    fireEvent.click(await screen.findByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Gym' } });
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '1500' } });
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await release();
+    const db = new MunniDB(dbName);
+    await waitFor(async () => expect(await db.recurrings.toArray()).toMatchObject([{ name: 'Gym', amountCents: 1500 }]));
+    expect((await db.recurrings.toArray())[0].currency).toBeUndefined();
+    db.close();
+  }, 20_000);
+});
+
+describe('a recurring cost’s form while another device changes the same cost', () => {
+  const GYM = {
+    name: 'Gym', kind: 'subscription', luxury: 0, amountCents: 2_500, icon: 'dumbbell', logo: '', every: 'month', everyN: 1, since: '', dueDay: 5,
+    active: 1, notifyDaysBefore: 3, catId: 'subs', linkedAccountId: '',
+  } as const;
+  const value = (field: string): string => (screen.getByTestId(`recform-${field}`) as HTMLInputElement).value;
+  const type = (field: string, text: string) => fireEvent.change(screen.getByTestId(`recform-${field}`), { target: { value: text } });
+  const press = (field: string) => fireEvent.click(screen.getByTestId(`recform-${field}`));
+  const lit = (field: string) => screen.getByTestId(`recform-${field}`).getAttribute('aria-pressed');
+  const pickCategory = async (id: string) => {
+    press('cat');
+    fireEvent.click(await screen.findByTestId(`catpicker-${id}`));
+  };
+
+  /** the form open on a cost with one linked payment, in an offline profile of its own */
+  const openForm = async (currency = 'EUR') => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, { currency });
+      await repo.upsert('account', OFFLINE_TEST_SPACE, 'main', { name: 'Main', type: 'checking', source: 'manual', currency, balanceCents: 0, openingCents: 0 });
+      await repo.upsert('account', OFFLINE_TEST_SPACE, 'dollars', { name: 'Dollars', type: 'checking', source: 'manual', currency: 'USD', balanceCents: 0, openingCents: 0 });
+      await repo.upsert('account', OFFLINE_TEST_SPACE, 'pot', { name: 'Pot', type: 'savings', source: 'manual', currency, balanceCents: 0, openingCents: 0 });
+      await repo.upsert('recurring', OFFLINE_TEST_SPACE, 'gym', GYM);
+      await repo.upsert('transaction', OFFLINE_TEST_SPACE, 'paid', { accountId: 'main', date: monthsAgo(1, 5), amountCents: -2_500, currency, merchant: 'Gym', catId: 'subs', needsReview: 0, recurringId: 'gym' });
+    });
+    const dbName = identityDbName(`offline_${(identity as { profileId: string }).profileId}`);
+    renderApp('/recurring/gym', { identity });
+    fireEvent.click(await screen.findByTestId('recdetail-edit', {}, { timeout: 5000 }));
+    await screen.findByTestId('recform-name');
+    const db = new MunniDB(dbName);
+    const row = async () => (await db.recurrings.get('gym'))!;
+    const elsewhere = (changes: Partial<RecurringRow>) =>
+      fromAnotherDevice(dbName, async (repo) => void (await repo.upsert('recurring', OFFLINE_TEST_SPACE, 'gym', changes)));
+    /** saves, waits for the sheet to let go, and names the fields the save wrote */
+    const save = async () => {
+      const before = (await row()).fieldVersions;
+      press('save');
+      await waitFor(() => expect(screen.queryByTestId('recform-save')).toBeNull(), { timeout: 5000 });
+      const after = (await row()).fieldVersions;
+      return Object.keys(after).filter((field) => after[field] !== before[field]).sort();
+    };
+    return { db, row, elsewhere, save };
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.mocked(propagateRecurringCategory).mockClear();
+  });
+  afterEach(() => cleanup());
+
+  it('shows what changed elsewhere in the fields nobody touched, and saves only the one the person changed', async () => {
+    const { db, row, elsewhere, save } = await openForm();
+    type('name', 'Swimming');
+    await elsewhere({ name: 'Fitness', notifyDaysBefore: 7, every: 'month', everyN: 1, dueDay: 12 });
+    await waitFor(() => expect(value('dueday')).toBe('12'));
+    expect(lit('notify-7')).toBe('true');
+    expect(value('name')).toBe('Swimming');
+    expect(await save()).toEqual(['name']);
+    expect(await row()).toMatchObject({ ...GYM, name: 'Swimming', notifyDaysBefore: 7, dueDay: 12 });
+    db.close();
+  }, 20_000);
+
+  it('keeps what is typed while the cost arrives late, fills in the rest, and saves the typed field only', async () => {
+    const { db, row, save } = await openForm();
+    const release = holdReads('recurring');
+    // put straight into the store: a Repo's own write reads the row first, and that read is held too
+    await act(async () => void (await db.recurrings.update('gym', { name: 'Fitness', amountCents: 3_000, dueDay: 12 })));
+    type('name', 'Swimming');
+    expect(value('amount')).toBe('25.00');
+    await release();
+    await waitFor(() => expect(value('amount')).toBe('30.00'));
+    expect(['name', 'dueday'].map(value)).toEqual(['Swimming', '12']);
+    expect(await save()).toEqual(['name']);
+    expect(await row()).toMatchObject({ name: 'Swimming', amountCents: 3_000, dueDay: 12 });
+    db.close();
+  }, 20_000);
+
+  it('an amount changed here and a category changed elsewhere both stand, and no payment is refiled by this save', async () => {
+    const { db, row, elsewhere, save } = await openForm();
+    type('amount', '27.50');
+    await elsewhere({ catId: 'restaurants' });
+    await waitFor(() => expect(screen.getByTestId('recform-cat').textContent).toContain('Dining out'));
+    expect(await save()).toEqual(['amountCents']);
+    expect(await row()).toMatchObject({ amountCents: 2_750, catId: 'restaurants' });
+    expect(propagateRecurringCategory).not.toHaveBeenCalled();
+    db.close();
+  }, 20_000);
+
+  it('a category changed here refiles the payments, and the amount changed elsewhere stands', async () => {
+    const { db, row, elsewhere, save } = await openForm();
+    await pickCategory('restaurants');
+    await elsewhere({ amountCents: 3_000 });
+    await waitFor(() => expect(value('amount')).toBe('30.00'));
+    expect(await save()).toEqual(['catId']);
+    expect(await row()).toMatchObject({ amountCents: 3_000, catId: 'restaurants' });
+    expect((await db.transactions.get('paid'))?.catId).toBe('restaurants');
+    db.close();
+  }, 20_000);
+
+  it('another currency goes with the amount as it stands, and the name changed elsewhere stays', async () => {
+    const { db, row, elsewhere, save } = await openForm();
+    press('currency-USD');
+    await elsewhere({ amountCents: 3_000, name: 'Fitness' });
+    await waitFor(() => expect(value('amount')).toBe('30.00'));
+    expect(await save()).toEqual(['amountCents', 'currency']);
+    expect(await row()).toMatchObject({ amountCents: 3_000, currency: 'USD', name: 'Fitness' });
+    db.close();
+  }, 20_000);
+
+  it('a counter account and a reminder taken off stay off when another device sets them meanwhile', async () => {
+    const { db, row, elsewhere, save } = await openForm();
+    await elsewhere({ catId: 'savingDeposit', linkedAccountId: 'pot' });
+    fireEvent.click(await screen.findByTestId('recform-counter'));
+    fireEvent.click(await screen.findByTestId('recform-counter-clear'));
+    press('notify-0');
+    await elsewhere({ linkedAccountId: 'main', notifyDaysBefore: 7, name: 'Fitness' });
+    await waitFor(() => expect(value('name')).toBe('Fitness'));
+    expect(lit('notify-0')).toBe('true');
+    expect(await save()).toEqual(['linkedAccountId', 'notifyDaysBefore']);
+    expect(await row()).toMatchObject({ name: 'Fitness', catId: 'savingDeposit', linkedAccountId: '', notifyDaysBefore: 0 });
+    db.close();
+  }, 20_000);
+
+  it('a due day changed here is written with the rhythm set elsewhere', async () => {
+    const { db, row, elsewhere, save } = await openForm();
+    type('dueday', '20');
+    fireEvent.blur(screen.getByTestId('recform-dueday'));
+    await elsewhere({ every: 'year', everyN: 1, dueMonth: 9, dueDay: 12 });
+    await waitFor(() => expect(value('duemonth')).toBe('9'));
+    expect(value('dueday')).toBe('20');
+    expect(await save()).toEqual(['dueDay', 'dueMonth', 'every', 'everyN', 'since']);
+    expect(await row()).toMatchObject({ every: 'year', dueMonth: 9, dueDay: 20, amountCents: 2_500 });
+    db.close();
+  }, 20_000);
+
+  it('a save without a change writes nothing, refiles nothing and leaves no line in the activity history', async () => {
+    const { db, elsewhere, save } = await openForm();
+    // typed over and put back: nothing is changed
+    type('name', 'Swimming');
+    type('name', 'Gym');
+    await elsewhere({ dueDay: 12 });
+    await waitFor(() => expect(value('dueday')).toBe('12'));
+    expect(await save()).toEqual([]);
+    expect(await db.activities.count()).toBe(0);
+    expect(propagateRecurringCategory).not.toHaveBeenCalled();
+    db.close();
+  }, 20_000);
+
+  it('an amount changed in the instant before the space is read is kept in the space’s currency', async () => {
+    const { db, row } = await openForm('JPY');
+    cleanup();
+    const identity = { kind: 'offline', profileId: db.name.split('offline_')[1] } as const;
+    const app = renderApp('/settings', { identity });
+    await screen.findByTestId('screen-settings');
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/recurring/$recId', params: { recId: 'gym' } }));
+    fireEvent.click(await screen.findByTestId('recdetail-edit'));
+    type('amount', '1500');
+    press('save');
+    await release();
+    await waitFor(async () => expect((await row()).amountCents).toBe(1500));
+    expect((await row()).currency).toBeUndefined();
+    db.close();
   }, 20_000);
 });

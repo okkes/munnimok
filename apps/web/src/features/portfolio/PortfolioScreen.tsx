@@ -3,7 +3,8 @@ import { ScrollRow } from '@/ui/ScrollRow';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
-import type { TranslationKey } from '@/i18n';
+import type { Lang, TranslationKey } from '@/i18n';
+import { useData } from '@/app/data';
 import { quotesAvailable, usePortfolio, usePortfolioOps, useQuoteRefresh } from '@/application/portfolio';
 import type { DegiroImportResult } from '@/application/portfolio';
 import { useCanEdit } from '@/app/useCanEdit';
@@ -19,6 +20,7 @@ import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
@@ -53,40 +55,57 @@ export function holdingValueText(view: HoldingView, format: (cents: number, curr
   return view.worth ? format(view.worth.cents, view.worth.currency) : null;
 }
 
+/** where a holding's price comes from: a live source, or the price typed by hand. One choice: whoever sets either sets both */
+interface PriceChoice {
+  live: { source: 'yahoo' | 'coingecko'; key: string } | null;
+  typed: string;
+}
+
+const NO_PRICE: PriceChoice = { live: null, typed: '' };
+
+function priceChoiceOf(holding: HoldingRow, lang: Lang): PriceChoice {
+  const { priceKey, priceSource, manualPriceCents } = holding;
+  const live = priceKey && (priceSource === 'yahoo' || priceSource === 'coingecko') ? { source: priceSource, key: priceKey } : null;
+  return { live, typed: manualPriceCents == null ? '' : centsToInput(manualPriceCents, holding.currency, lang) };
+}
+
+// null, never undefined: JSON drops an undefined field, so a price taken off would not reach the other devices
+function priceFields(price: PriceChoice, currency: string, lang: Lang): Partial<HoldingRow> {
+  const cents = fieldCents(price.typed, currency, lang);
+  return {
+    ...(price.live?.source === 'yahoo' ? { symbol: price.live.key } : {}),
+    priceSource: price.live?.source ?? 'manual',
+    priceKey: price.live?.key ?? (null as never),
+    manualPriceCents: cents !== null && cents >= 0 ? cents : (null as never),
+  };
+}
+
+/** `initial` is the live row: what another device changes while the sheet is open reaches the fields nobody touched */
 export function HoldingFormSheet({
   initial,
   currency,
   onClose,
 }: Readonly<{ initial: HoldingRow | 'new' | null; currency: string; onClose: () => void }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const ops = usePortfolioOps();
   const editing = initial !== 'new' && initial !== null ? initial : null;
-  const [name, setName] = useState('');
-  const [assetClass, setAssetClass] = useState<AssetClass>('stock');
-  const [priceKey, setPriceKey] = useState<{ source: 'yahoo' | 'coingecko'; key: string } | null>(null);
-  const [manualPrice, setManualPrice] = useState('');
-  const [query, setQuery] = useState('');
+  const { store, spaceId } = useData();
+  const stored = editing ? priceChoiceOf(editing, lang) : NO_PRICE;
+  const form = useFormFill(initial === null ? null : (editing?.id ?? 'new'));
+  const [name, setName, nameTyped] = useFormField(form, editing?.name ?? '');
+  const [assetClass, setAssetClass, classTyped] = useFormField<AssetClass>(form, editing?.assetClass ?? 'stock');
+  const [price, setPrice, priceTyped] = useFormField(form, stored);
+  const [query, setQuery] = useFormField(form, '');
   const [hits, setHits] = useState<SearchHits | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useFormField(form, false);
   // #195: tappable — an invalid tap names the blocker
-  const [attempted, setAttempted] = useState(false);
+  const [attempted, setAttempted] = useFormField(form, false);
   const once = useSingleFlight();
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  useEffect(() => {
-    setName(editing?.name ?? '');
-    setAssetClass(editing?.assetClass ?? 'stock');
-    let liveKey: { source: 'yahoo' | 'coingecko'; key: string } | null = null;
-    if (editing?.priceKey && (editing.priceSource === 'yahoo' || editing.priceSource === 'coingecko')) {
-      liveKey = { source: editing.priceSource, key: editing.priceKey };
-    }
-    setPriceKey(liveKey);
-    setManualPrice(editing?.manualPriceCents === undefined ? '' : centsToInput(editing.manualPriceCents, '.', editing.currency));
-    setQuery('');
-    setHits(null);
-    setConfirmDelete(false);
-    setAttempted(false);
-  }, [initial, editing]);
+  const priceCurrency = editing?.currency ?? currency;
+  // saved, a typed price that is no amount would be no price at all and take the stored one away
+  const priceRefused = !price.live && price.typed.trim() !== '' && (fieldCents(price.typed, priceCurrency, lang) ?? -1) < 0;
+  const priceBlocked = attempted && priceRefused;
 
   useEffect(() => {
     if (!quotesAvailable() || query.trim().length < 2) {
@@ -103,20 +122,39 @@ export function HoldingFormSheet({
     return () => clearTimeout(searchTimer.current);
   }, [query]);
 
+  // a source found for a holding that has a name leaves the name: only the price was chosen
+  const pickSource = (live: NonNullable<PriceChoice['live']>, foundName: string) => {
+    if (!editing || !name.trim()) setName(foundName);
+    setPrice((was) => ({ ...was, live }));
+    setQuery('');
+    setHits(null);
+  };
+
+  /** the fields the person changed, against the holding as it is stored now */
+  const changedFields = (now: HoldingRow): Partial<HoldingRow> => {
+    const priced = priceFields(price, now.currency, lang);
+    const repriced = priceTyped && JSON.stringify(priced) !== JSON.stringify(priceFields(priceChoiceOf(now, lang), now.currency, lang));
+    return {
+      ...(nameTyped && name.trim() !== now.name ? { name: name.trim() } : {}),
+      ...(classTyped && assetClass !== now.assetClass ? { assetClass } : {}),
+      ...(repriced ? priced : {}),
+    };
+  };
+
+  /** a price is kept in its holding's currency, which a new holding takes from the space: read, never taken for euro */
+  const newFields = async (): Promise<Partial<HoldingRow>> => {
+    const own = (await store.get('space', spaceId))?.currency ?? currency;
+    return { name: name.trim(), assetClass, currency: own, ...priceFields(price, own, lang), archived: 0 };
+  };
+
   const save = () => once(async () => {
-    if (!name.trim()) return;
-    // a price is kept in its holding's currency, which a new holding takes from the portfolio
-    const manualCents = fieldCents(manualPrice, editing?.currency ?? currency);
-    await ops.saveHolding(editing?.id ?? null, {
-      name: name.trim(),
-      assetClass,
-      currency: editing?.currency ?? currency,
-      symbol: priceKey?.source === 'yahoo' ? priceKey.key : editing?.symbol,
-      priceSource: priceKey?.source ?? 'manual',
-      priceKey: priceKey?.key,
-      manualPriceCents: manualCents !== null && manualCents >= 0 && manualPrice !== '' ? manualCents : undefined,
-      archived: editing?.archived ?? 0,
-    });
+    if (!name.trim() || priceRefused) return;
+    if (editing) {
+      const fields = changedFields((await store.get('holding', editing.id)) ?? editing);
+      if (Object.keys(fields).length > 0) await ops.saveHolding(editing.id, fields);
+    } else {
+      await ops.saveHolding(null, await newFields());
+    }
     onClose();
   });
 
@@ -131,7 +169,14 @@ export function HoldingFormSheet({
   };
 
   return (
-    <Sheet open={initial !== null} onOpenChange={(open) => !open && onClose()} title={editing ? t('pf.edit') : t('pf.new')} size="tall">
+    <Sheet
+      open={initial !== null}
+      onOpenChange={(open) => !open && onClose()}
+      title={editing ? t('pf.edit') : t('pf.new')}
+      size="tall"
+      // a closing form keeps what was typed while it slides away: only an open one has something to lose
+      dirty={initial !== null && (nameTyped || classTyped || priceTyped)}
+    >
       <div className="flex flex-col gap-3 pt-1">
         {quotesAvailable() && (
           <>
@@ -148,16 +193,11 @@ export function HoldingFormSheet({
                   <button
                     key={hit.symbol}
                     data-testid={`pf-hit-${hit.symbol}`}
-                    onClick={() => {
-                      setName(hit.name);
-                      setPriceKey({ source: 'yahoo', key: hit.symbol });
-                      setQuery('');
-                      setHits(null);
-                    }}
+                    onClick={() => pickSource({ source: 'yahoo', key: hit.symbol }, hit.name)}
                     className="m-tap flex w-full items-center gap-2 border-b border-line-2 px-3 py-2.5 text-left text-[13px] text-ink last:border-0"
                   >
                     <span className="min-w-0 flex-1 truncate">{hit.name}</span>
-                    <span className="font-mono text-[11px] text-ink-4">{hit.symbol}</span>
+                    <span className="font-mono text-[11px] text-ink-3">{hit.symbol}</span>
                   </button>
                 ))}
                 {hits.coins.map((hit) => (
@@ -165,17 +205,14 @@ export function HoldingFormSheet({
                     key={hit.id}
                     data-testid={`pf-hit-${hit.id}`}
                     onClick={() => {
-                      setName(hit.name);
                       setAssetClass('crypto');
-                      setPriceKey({ source: 'coingecko', key: hit.id });
-                      setQuery('');
-                      setHits(null);
+                      pickSource({ source: 'coingecko', key: hit.id }, hit.name);
                     }}
                     className="m-tap flex w-full items-center gap-2 border-b border-line-2 px-3 py-2.5 text-left text-[13px] text-ink last:border-0"
                   >
                     <Icon name="currency-btc" size={14} color="#F39C12" />
                     <span className="min-w-0 flex-1 truncate">{hit.name}</span>
-                    <span className="font-mono text-[11px] uppercase text-ink-4">{hit.symbol}</span>
+                    <span className="font-mono text-[11px] uppercase text-ink-3">{hit.symbol}</span>
                   </button>
                 ))}
               </div>
@@ -188,7 +225,7 @@ export function HoldingFormSheet({
           onChange={(e) => setName(e.target.value)}
           placeholder={t('pf.namePlaceholder')}
           aria-invalid={attempted && !name.trim()}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && !name.trim())}`}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !name.trim())}`}
         />
         {/* #195: the blocker sits at the field */}
         <FormBlockerNote show={attempted && !name.trim()} text={t('form.needName')} testId="pf-save-blocker" />
@@ -205,34 +242,39 @@ export function HoldingFormSheet({
             </Chip>
           ))}
         </ScrollRow>
-        {priceKey ? (
+        {price.live ? (
           <div className="flex items-center gap-2 rounded-card border border-line bg-surface px-3 py-2.5 text-[12px] text-ink-2" data-testid="pf-live-price">
             <Icon name="lightning-bolt-outline" size={15} color="var(--m-accent-deep)" />
-            <span className="min-w-0 flex-1 truncate">{t('pf.livePrice', { key: priceKey.key })}</span>
-            <button data-testid="pf-live-clear" onClick={() => setPriceKey(null)} className="m-tap border-none bg-transparent text-ink-4">
+            <span className="min-w-0 flex-1 truncate">{t('pf.livePrice', { key: price.live.key })}</span>
+            <button data-testid="pf-live-clear" onClick={() => setPrice((was) => ({ ...was, live: null }))} className="m-tap border-none bg-transparent text-ink-3">
               ✕
             </button>
           </div>
         ) : (
-          <label className="text-[12px] text-ink-3">
-            {t('pf.manualPrice')}
-            <AmountInput
-              testId="pf-manual-price"
-              entry="decimal"
-              currency={editing?.currency ?? currency}
-              label={t('pf.manualPrice')}
-              value={manualPrice}
-              onValue={setManualPrice}
-              placeholder={amountPlaceholder(editing?.currency ?? currency, '.')}
-              wrapClassName="mt-1"
-              className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
-            />
-          </label>
+          <>
+            <label className="text-[12px] text-ink-3">
+              {t('pf.manualPrice')}
+              <AmountInput
+                testId="pf-manual-price"
+                entry="decimal"
+                currency={priceCurrency}
+                label={t('pf.manualPrice')}
+                value={price.typed}
+                onValue={(typed) => setPrice((was) => ({ ...was, typed }))}
+                placeholder={amountPlaceholder(priceCurrency, lang)}
+                invalid={priceBlocked}
+                wrapClassName="mt-1"
+                className={`h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(priceBlocked)}`}
+              />
+            </label>
+            {/* where digits stand in it the field says itself what it cannot read; marks alone it lets pass */}
+            <FormBlockerNote show={priceBlocked && !/\d/u.test(price.typed)} text={t('form.amountUnreadable')} testId="pf-price-blocker" />
+          </>
         )}
         <Button
           data-testid="pf-save"
           onClick={() => {
-            if (!name.trim()) {
+            if (!name.trim() || priceRefused) {
               setAttempted(true);
               return;
             }
@@ -263,7 +305,7 @@ function PortfolioComingSoon() {
       <div className="flex min-h-0 flex-1 flex-col items-center gap-2 overflow-y-auto px-8 pt-16 text-center" data-testid="pf-coming-soon">
         <Icon name="chart-timeline-variant" size={34} color="var(--m-ink-4)" />
         <p className="text-[15px] font-medium text-ink-2">{t('portfolio.comingSoon')}</p>
-        <p className="max-w-[340px] text-[13px] text-ink-4">{t('pf.soonBody')}</p>
+        <p className="max-w-[340px] text-[13px] text-ink-3">{t('pf.soonBody')}</p>
       </div>
     </div>
   );
@@ -275,7 +317,7 @@ function PortfolioWorkspace() {
   const model = usePortfolio();
   const ops = usePortfolioOps();
   useQuoteRefresh();
-  const [formInitial, setFormInitial] = useState<HoldingRow | 'new' | null>(null);
+  const [adding, setAdding] = useState(false);
   const [importResult, setImportResult] = useState<DegiroImportResult | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const canEdit = useCanEdit(); // #505
@@ -305,7 +347,7 @@ function PortfolioWorkspace() {
           <>
             <HelpButton tourId="portfolio" />
             {canEdit && (
-              <IconButton label={t('pf.new')} testId="pf-add" onClick={() => setFormInitial('new')}>
+              <IconButton label={t('pf.new')} testId="pf-add" onClick={() => setAdding(true)}>
                 <Icon name="plus" size={22} />
               </IconButton>
             )}
@@ -343,8 +385,8 @@ function PortfolioWorkspace() {
             )}
             <NotCountedNote count={model.totals.notCounted} testId="pf-not-counted" className="mt-1" />
             {model.totals.unpricedCount > 0 && (
-              <p className="mt-1 text-[11px] text-ink-4" data-testid="pf-unpriced">
-                {t('pf.unpriced', { n: model.totals.unpricedCount })}
+              <p className="mt-1 text-[11px] text-ink-3" data-testid="pf-unpriced">
+                {model.totals.unpricedCount === 1 ? t('pf.unpricedOne') : t('pf.unpriced', { n: model.totals.unpricedCount })}
               </p>
             )}
           </div>
@@ -365,7 +407,7 @@ function PortfolioWorkspace() {
               />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] font-medium text-ink">{view.holding.name}</span>
-                <span className="block text-[11px] text-ink-4">
+                <span className="block text-[11px] text-ink-3">
                   {hideSensitive ? MASK : view.position.qty} {view.holding.symbol ? `· ${view.holding.symbol}` : ''}
                 </span>
               </span>
@@ -387,7 +429,7 @@ function PortfolioWorkspace() {
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="pf-empty">
             <Icon name="chart-line" size={34} color="var(--m-ink-4)" />
             <p className="text-[14px] font-medium text-ink-2">{t('pf.emptyTitle')}</p>
-            <p className="text-[12px] text-ink-4">{t('pf.emptyBody')}</p>
+            <p className="text-[12px] text-ink-3">{t('pf.emptyBody')}</p>
           </div>
         )}
 
@@ -402,7 +444,7 @@ function PortfolioWorkspace() {
             <Icon name="file-upload-outline" size={19} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1">
               <span className="block text-[13px] font-medium text-ink">{t('pf.import')}</span>
-              <span className="block text-[11px] text-ink-4">{t('pf.importSub')}</span>
+              <span className="block text-[11px] text-ink-3">{t('pf.importSub')}</span>
             </span>
           </button>
         )}
@@ -417,7 +459,7 @@ function PortfolioWorkspace() {
           </p>
         )}
       </div>
-      <HoldingFormSheet initial={formInitial} currency={currency} onClose={() => setFormInitial(null)} />
+      <HoldingFormSheet initial={adding ? 'new' : null} currency={currency} onClose={() => setAdding(false)} />
     </div>
   );
 }

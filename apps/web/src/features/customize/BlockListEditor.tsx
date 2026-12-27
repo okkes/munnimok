@@ -37,7 +37,7 @@ export function BlockListEditor({
           className="flex items-center gap-2.5 border-b border-line-2 py-2 last:border-0"
         >
           <Icon name={entry.icon} size={19} color={entry.hidden ? 'var(--m-ink-4)' : 'var(--m-accent-deep)'} />
-          <span className={`min-w-0 flex-1 truncate text-[14px] ${entry.hidden ? 'text-ink-4' : 'text-ink'}`}>
+          <span className={`min-w-0 flex-1 truncate text-[14px] ${entry.hidden ? 'text-ink-3' : 'text-ink'}`}>
             {entry.label}
           </span>
           <button
@@ -46,13 +46,13 @@ export function BlockListEditor({
             onClick={() => onToggle(index)}
             className="m-tap flex h-9 w-9 items-center justify-center rounded-full border-none bg-transparent"
           >
-            <Icon name={entry.hidden ? 'eye-off-outline' : 'eye-outline'} size={18} color={entry.hidden ? 'var(--m-ink-4)' : 'var(--m-accent-deep)'} />
+            <Icon name={entry.hidden ? 'eye-off-outline' : 'eye-outline'} size={18} color={entry.hidden ? 'var(--m-ink-3)' : 'var(--m-accent-deep)'} />
           </button>
           <button
             aria-label={t('home.dragHandle')}
             data-testid={`${testPrefix}-drag-${entry.id}`}
             {...handleProps(index)}
-            className="m-tap flex h-9 w-9 shrink-0 cursor-grab touch-none items-center justify-center border-none bg-transparent text-ink-4 select-none"
+            className="m-tap flex h-9 w-9 shrink-0 cursor-grab touch-none items-center justify-center border-none bg-transparent text-ink-3 select-none"
           >
             <Icon name="drag-horizontal-variant" size={18} />
           </button>
@@ -69,7 +69,7 @@ export function BlockListEditor({
           >
             <Icon name={rows[drag.from].icon} size={19} color="var(--m-accent-deep)" />
             <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-ink">{rows[drag.from].label}</span>
-            <Icon name="drag-horizontal-variant" size={18} color="var(--m-ink-4)" />
+            <Icon name="drag-horizontal-variant" size={18} color="var(--m-ink-3)" />
           </div>,
           document.body,
         )}

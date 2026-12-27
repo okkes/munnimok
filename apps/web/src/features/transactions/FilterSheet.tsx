@@ -8,6 +8,7 @@ import { institutionLogoUrl } from '@/features/accounts/useInstitutionLogos';
 import { typeDef } from '@/features/accounts/accountTypes';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -92,21 +93,21 @@ function AccountChips({
   );
 }
 
-const centsText = (cents: number | undefined, currency: string): string => (cents === undefined ? '' : centsToInput(cents, '.', currency));
+const centsText = (cents: number | undefined, currency: string, lang: Lang): string => (cents === undefined ? '' : centsToInput(cents, currency, lang));
 
 // applies to the amount's SIZE so a €50 purchase and a €50 refund both match;
 // boxes keep half-typed text, a reset from outside empties them
 function AmountRange({ value, currency, onChange }: Readonly<{ value: SheetFilters; currency: string; onChange: (next: SheetFilters) => void }>) {
-  const { t } = useLang();
-  const [minText, setMinText] = useState(() => centsText(value.minCents, currency));
-  const [maxText, setMaxText] = useState(() => centsText(value.maxCents, currency));
+  const { t, lang } = useLang();
+  const [minText, setMinText] = useState(() => centsText(value.minCents, currency, lang));
+  const [maxText, setMaxText] = useState(() => centsText(value.maxCents, currency, lang));
   useEffect(() => {
-    if (value.minCents === undefined && parseCents(minText, currency) !== null) setMinText('');
-    if (value.maxCents === undefined && parseCents(maxText, currency) !== null) setMaxText('');
+    if (value.minCents === undefined && parseCents(minText, currency, lang) !== null) setMinText('');
+    if (value.maxCents === undefined && parseCents(maxText, currency, lang) !== null) setMaxText('');
   }, [value.minCents, value.maxCents, minText, maxText, currency]);
   const edit = (field: 'minCents' | 'maxCents', text: string) => {
     (field === 'minCents' ? setMinText : setMaxText)(text);
-    const cents = parseCents(text, currency);
+    const cents = parseCents(text, currency, lang);
     onChange({ ...value, [field]: cents === null ? undefined : Math.abs(cents), boundsCurrency: currency });
   };
   const box = 'h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none';
@@ -123,7 +124,7 @@ function AmountRange({ value, currency, onChange }: Readonly<{ value: SheetFilte
           onChange={(e) => edit('minCents', e.target.value)}
           className={box}
         />
-        <span className="text-ink-4">–</span>
+        <span className="text-ink-3">–</span>
         <input
           data-testid="filter-amount-max"
           type="text"
@@ -186,7 +187,7 @@ export function FilterSheet({
             onChange={(e) => onChange({ ...value, from: e.target.value || undefined })}
             className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none"
           />
-          <span className="text-ink-4">–</span>
+          <span className="text-ink-3">–</span>
           <input
             data-testid="filter-to"
             type="date"

@@ -51,7 +51,7 @@ function TxPeekBody({ tx, part }: Readonly<{ tx: SpaceTx; part?: TxSplit }>) {
     <div className="flex items-center gap-3 border-b border-line-2 px-4 py-2.5 last:border-0">
       <Icon name={icon} size={18} color={color ?? 'var(--m-ink-3)'} />
       <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{value}</span>
-      <span className="text-xs text-ink-4">{label}</span>
+      <span className="text-xs text-ink-3">{label}</span>
     </div>
   );
   return (
@@ -59,7 +59,7 @@ function TxPeekBody({ tx, part }: Readonly<{ tx: SpaceTx; part?: TxSplit }>) {
       <div className="m-num text-center text-[26px] text-ink" data-testid="tx-peek-amount">
         {fmt(amountCents, tx.currency, { sign: true, date: tx.date })}
       </div>
-      <p className="text-center text-[12px] text-ink-4">
+      <p className="text-center text-[12px] text-ink-3">
         {localDate(tx.date).toLocaleDateString(LOCALES[lang], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
       </p>
       <div className="overflow-hidden rounded-card border border-line bg-surface">

@@ -99,6 +99,21 @@ public sealed class MockStoreAdapterTests
         Assert.Equal("4300", ideal.Payment?.IbanTail);
     }
 
+    // a dev stack shows every step an order can take without a real shop: one completed, one under way, one called off
+    [Fact]
+    public async Task The_simple_mock_holds_a_pending_and_a_cancelled_order_beside_a_completed_one()
+    {
+        using var ctx = new FakeJobContext { Inputs = GoodCredentials };
+
+        var result = await Adapter(MockStoreAdapters.Simple)
+            .FetchAsync(ctx, Requests.Receipts(), CancellationToken.None);
+
+        Assert.Equal(
+            [null, ReceiptOrderStates.Pending, ReceiptOrderStates.Cancelled],
+            result.Receipts.Select(r => r.OrderState));
+        Assert.All(result.Receipts, r => Assert.Equal(ContentHash.Of(r), r.ContentHash));
+    }
+
     // what a consumer's tests key shared answers on: every line names its product, and one is weighed
     [Fact]
     public async Task The_simple_mock_names_every_product_and_weighs_one_line()

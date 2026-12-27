@@ -29,6 +29,7 @@ import type { ReceiptReadOutcome } from './ReceiptAiRead';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
 import type { CatsPicks, CatsReceipt } from './ReceiptCatsSheet';
 import { ReceiptFigure } from './ReceiptFigure';
+import { ReceiptState } from './ReceiptState';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
 import { ReceiptItems, filedLines } from './ReceiptItems';
 import { DuplicateNote, OfferedTwinNote, useDuplicateKeeper } from './ReceiptDuplicate';
@@ -89,7 +90,10 @@ function AttachedReceiptCard({
         <span className="flex items-center gap-2 px-4 py-2.5">
           <Icon name={photo ? 'camera-outline' : 'storefront-outline'} size={15} color="var(--m-ink-3)" />
           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{`${who}${items}`}</span>
-          <ReceiptFigure cents={knownTotal(receipt)} sure={receipt.totalSure} currency={currency} total testId="receipt-card-total" className="m-num text-[12px] font-semibold text-ink" />
+          <span className="shrink-0 text-right">
+            <ReceiptFigure cents={knownTotal(receipt)} sure={receipt.totalSure} currency={currency} total testId="receipt-card-total" className="m-num text-[12px] font-semibold text-ink" />
+            <ReceiptState state={receipt.orderState} testId="receipt-card-state" />
+          </span>
         </span>
       </button>
       {!!receipt.items?.length && (

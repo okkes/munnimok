@@ -12,6 +12,7 @@ import { eventScopeId, eventSpaceId, eventSplitId, eventTxId } from '@/domain/ev
 import { accountLinkId, txMetaId } from '@/domain/feedIds';
 import { eventListUnits, unitsByDay } from './EventDetailScreen';
 import { saveEvent, shareEvent } from '@/application/eventStore';
+import { fromAnotherDevice, holdReads } from '@/test/lateData';
 
 // happy-dom has no canvas: the downscaler is covered by lib/image.test.ts (#446)
 const FAKE_PHOTO = 'data:image/jpeg;base64,ZmFrZQ==';
@@ -59,6 +60,18 @@ async function createEvent(name: string, from?: string, to?: string, budget?: st
   });
   return document.querySelector('[data-testid^="event-card-"]')!;
 }
+
+const formValue = (field: string): string => (screen.getByTestId(`eventform-${field}`) as HTMLInputElement).value;
+const typeInForm = (field: string, value: string) => fireEvent.change(screen.getByTestId(`eventform-${field}`), { target: { value } });
+
+/** an offline profile whose space keeps yen, with one event on it whose estimate names no currency of its own */
+const yenProfile = () =>
+  seedOfflineProfile(async (repo) => {
+    await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, { currency: 'JPY' });
+    await saveEvent(repo, OFFLINE_TEST_SPACE, 'ev-lake', { name: 'Lake weekend', from: '2026-05-01', to: '2026-05-03', budgetCents: 45_000, note: 'Bring a tent' });
+    await repo.store.metaPut('activeSpaceId', OFFLINE_TEST_SPACE);
+  });
+const offlineDb = (identity: Awaited<ReturnType<typeof yenProfile>>): string => identityDbName(`offline_${(identity as { profileId: string }).profileId}`);
 
 describe('Events (demo identity)', () => {
   beforeEach(() => {
@@ -1129,9 +1142,9 @@ describe('Events (demo identity)', () => {
       const lines = await db.activities.where('spaceId').equals(eventScopeId(id)).toArray();
       expect(lines.some((line) => line.kind === 'eventEdit' && line.detail === 'Lake week')).toBe(true);
     });
-    await waitFor(() => expect(screen.getByTestId('screen-event-detail').textContent).toContain('Lake week'));
+    // the form opened again follows the event until something is typed: the saved name shows once it is read back
+    await waitFor(() => expect((screen.getByTestId('eventform-name') as HTMLInputElement).value).toBe('Lake week'));
     expect(screen.getByTestId('eventform-archive')).toBeTruthy();
-    expect((screen.getByTestId('eventform-name') as HTMLInputElement).value).toBe('Lake week');
     db.close();
   }, 20_000);
 
@@ -1185,6 +1198,75 @@ describe('Events (demo identity)', () => {
       { timeout: 5000 },
     );
   }, 15_000);
+});
+
+describe('an event form typed into before everything is read', () => {
+  beforeEach(() => {
+    spaceNameRead.hold = undefined;
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('shows what the event holds at once, keeps what is typed while the space is still read, and then adds the estimate', async () => {
+    renderApp('/events/ev-lake', { identity: await yenProfile() });
+    await screen.findByTestId('eventdetail-edit');
+    const release = holdReads('space');
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    expect(['name', 'from', 'to', 'budget', 'note'].map(formValue)).toEqual(['Lake weekend', '2026-05-01', '2026-05-03', '', 'Bring a tent']);
+    typeInForm('name', 'Lake week');
+    typeInForm('note', '');
+    await release();
+    await waitFor(() => expect(formValue('budget')).toBe('45000'));
+    expect(['name', 'from', 'to', 'note'].map(formValue)).toEqual(['Lake week', '2026-05-01', '2026-05-03', '']);
+  }, 20_000);
+
+  it('never writes over an estimate typed before the space is read, and saves it in the space’s currency, once', async () => {
+    const identity = await yenProfile();
+    const app = renderApp('/settings', { identity });
+    await screen.findByTestId('screen-settings');
+    const release = holdReads('space');
+    await app.router.navigate({ to: '/events' });
+    fireEvent.click(await screen.findByTestId('events-add'));
+    typeInForm('name', 'City trip');
+    typeInForm('budget', '1200');
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    const db = new MunniDB(offlineDb(identity));
+    const saved = async () => (await db.eventInfos.toArray()).filter((row) => row.name === 'City trip');
+    expect(await saved()).toEqual([]);
+    expect(['name', 'budget'].map(formValue)).toEqual(['City trip', '1200']);
+    await release();
+    await waitFor(async () => expect(await saved()).toMatchObject([{ budgetCents: 1200, budgetCurrency: 'JPY' }]));
+    db.close();
+  }, 20_000);
+
+  it('keeps the estimate of an event that is saved before its form could show it', async () => {
+    const identity = await yenProfile();
+    renderApp('/events/ev-lake', { identity });
+    await screen.findByTestId('eventdetail-edit');
+    const release = holdReads('space');
+    fireEvent.click(screen.getByTestId('eventdetail-edit'));
+    typeInForm('name', 'Lake week');
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    await release();
+    const db = new MunniDB(offlineDb(identity));
+    await waitFor(async () => expect(await db.eventInfos.get('ev-lake')).toMatchObject({ name: 'Lake week', budgetCents: 45_000, budgetCurrency: 'JPY' }));
+    db.close();
+  }, 20_000);
+
+  it('a change from another device reaches the fields nobody touched, and no other', async () => {
+    const identity = await yenProfile();
+    renderApp('/events/ev-lake', { identity });
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    await waitFor(() => expect(formValue('budget')).toBe('45000'));
+    typeInForm('name', 'Lake week');
+    typeInForm('budget', '60000');
+    await fromAnotherDevice(offlineDb(identity), async (repo) => {
+      await repo.upsert('eventInfo', eventScopeId('ev-lake'), 'ev-lake', { name: 'Lake days', budgetCents: 50_000, note: 'Bring two tents' });
+    });
+    await waitFor(() => expect(formValue('note')).toBe('Bring two tents'));
+    expect(['name', 'budget'].map(formValue)).toEqual(['Lake week', '60000']);
+  }, 20_000);
 });
 
 describe('another space’s payment in a shared event opens read-only (demo identity)', () => {

@@ -8,6 +8,7 @@ import { EVENT_PICTURES } from '@/features/events/EventsScreen';
 import { downscaleImage } from '@/lib/image';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { usePictureSource } from '@/ui/PictureSource';
 import { Chip } from '@/ui/primitives';
@@ -38,7 +39,8 @@ export function SplitFormSheet({
   const [picture, setPicture] = useState<string>(EVENT_PICTURES[0]);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const [currency, setCurrency] = useState(defaultCurrency);
+  // the space's currency may be read after the form opens: it shows until one is picked
+  const [currency, setCurrency] = useFormField(useFormFill(open ? (editing?.id ?? 'new') : null), editing?.currency ?? defaultCurrency);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -53,7 +55,7 @@ export function SplitFormSheet({
     setPicture(editing?.picture ?? EVENT_PICTURES[0]);
     setFrom(editing?.startDate ?? '');
     setTo(editing?.endDate ?? '');
-    setCurrency(editing?.currency ?? defaultCurrency);
+
     setAttempted(false);
     setFailed(false);
     // deliberately only on open: the sheet owns its fields while open
@@ -129,7 +131,7 @@ export function SplitFormSheet({
           onChange={(e) => setName(e.target.value)}
           placeholder={t('splits.namePlaceholder')}
           aria-invalid={attempted && nameMissing}
-          className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4"
+          className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3"
         />
         <FormBlockerNote show={attempted && nameMissing} text={t('form.needName')} testId="splitform-name-blocker" />
 
@@ -149,7 +151,7 @@ export function SplitFormSheet({
           <div className="mb-1 px-1 text-[12px] text-ink-3">{t('splits.form.currency')}</div>
           {currencyFixed ? (
             <p className="px-1 text-[13px] text-ink-2" data-testid="splitform-currency-fixed">
-              {currency} · <span className="text-ink-4">{t('splits.form.currencyFixed')}</span>
+              {currency} · <span className="text-ink-3">{t('splits.form.currencyFixed')}</span>
             </p>
           ) : (
             <ScrollRow testId="splitform-currencies">
@@ -162,7 +164,7 @@ export function SplitFormSheet({
           )}
         </div>
 
-        {!editing && <p className="text-[12px] text-ink-4">{t('splits.createHint')}</p>}
+        {!editing && <p className="text-[12px] text-ink-3">{t('splits.createHint')}</p>}
         {failed && (
           <p className="text-[12px] text-negative" data-testid="splitform-failed">
             {t('splits.saveFailed')}

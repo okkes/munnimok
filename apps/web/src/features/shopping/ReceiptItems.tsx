@@ -95,12 +95,12 @@ function UnderName({ under, rowId }: Readonly<{ under: Under; rowId: (what: stri
   if (under === undefined) return null;
   if (under === 'receipt' || 'lines' in under) {
     return (
-      <span className="block text-[11px] text-ink-4" data-testid={rowId('item-spread')}>
+      <span className="block text-[11px] text-ink-3" data-testid={rowId('item-spread')}>
         {under === 'receipt' ? t('receipt.spreadReceipt') : t('receipt.spreadLines', { n: under.lines })}
       </span>
     );
   }
-  return <CatPath block catId={under.catId} testId={rowId('item-cat')} className="text-[11px] text-ink-4" />;
+  return <CatPath block catId={under.catId} testId={rowId('item-cat')} className="text-[11px] text-ink-3" />;
 }
 
 function ItemRow({
@@ -118,13 +118,13 @@ function ItemRow({
         <span className="block break-words text-ink">{name}</span>
         <UnderName under={under} rowId={rowId} />
         {discount && (
-          <span className="block text-[11px] text-ink-4" data-testid={rowId('item-discount')}>
+          <span className="block text-[11px] text-ink-3" data-testid={rowId('item-discount')}>
             {discount}
           </span>
         )}
       </div>
       {qty && (
-        <span className="shrink-0 text-[11px] whitespace-nowrap text-ink-4" data-testid={rowId('item-qty')}>
+        <span className="shrink-0 text-[11px] whitespace-nowrap text-ink-3" data-testid={rowId('item-qty')}>
           {qty}
         </span>
       )}

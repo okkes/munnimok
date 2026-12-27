@@ -341,6 +341,34 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     expect(await pass()).toBe(0);
   });
 
+  it('S6-01: a cancelled order is put on no payment; one still under way is', async () => {
+    const { seed, store, land, pass } = await fixture();
+    const order = { source: 'photo', date: '2026-11-20', totalCents: 4711, merchant: 'Corner Market' };
+    await seed.upsert('receipt', SPACE, 'off', { ...order, orderState: 'cancelled' } as never);
+    await land('paid', { amountCents: -4711 });
+    await pass();
+    expect(await store.bySpace('receiptLink', SPACE)).toEqual([]);
+
+    await seed.upsert('receipt', SPACE, 'under-way', { ...order, orderState: 'pending' } as never);
+    await pass();
+    expect((await store.bySpace('receiptLink', SPACE)).map((l) => [l.receiptId, l.txId])).toEqual([['under-way', 'paid']]);
+  });
+
+  it('S6-01: an order cancelled between the suggestion and the fill is left alone, whether it was asked about or only fitted', async () => {
+    const { seed, store, repo, land } = await fixture();
+    await seed.upsert('receipt', SPACE, 'asked', { source: 'photo', date: '2026-11-20', totalCents: 4711, merchant: 'Corner Market' } as never);
+    await seed.upsert('receiptLink', SPACE, receiptLinkId(SPACE, 'asked'), { receiptId: 'asked', feedSpaceId: SPACE, proposedTxId: 'p1', auto: 0 });
+    await seed.upsert('receipt', SPACE, 'fits', { source: 'photo', date: '2026-11-20', totalCents: 5822, merchant: 'Corner Market' } as never);
+    await land('p1', { amountCents: -4711 });
+    await land('p2', { amountCents: -5822 });
+    await prepareReviewSuggestions(store, [SPACE]);
+    for (const id of ['asked', 'fits']) await seed.upsert('receipt', SPACE, id, { orderState: 'cancelled' });
+    expect(await spacesWithNewReceipts(store)).toEqual([SPACE]);
+
+    await autoFillSpace(store, repo.upkeep(), SPACE);
+    expect((await store.bySpace('receiptLink', SPACE)).filter((l) => l.txId)).toEqual([]);
+  });
+
   it('#712: a receipt in pounds is taken through its day’s rate by the one payment it fits — two such payments leave it to the review', async () => {
     const { seed, store, land, pass } = await fixture();
     // a pound is 1.25 euro that day: £24.00 is €30.00, and the card's €30.60 holds it

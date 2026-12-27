@@ -202,7 +202,7 @@ export function CounterpartySheet({
             <span className="block truncate text-[14px] font-medium text-ink">
               {allAccounts?.find((a) => a.id === cashWalletId(spaceId))?.name ?? t('acct.defaultCash')}
             </span>
-            <span className="block text-[11px] text-ink-4">{t('tx.counterDefaultSub')}</span>
+            <span className="block text-[11px] text-ink-3">{t('tx.counterDefaultSub')}</span>
           </span>
           {currentLinkedId === cashWalletId(spaceId) && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
         </button>
@@ -219,7 +219,7 @@ export function CounterpartySheet({
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[14px] text-ink">{account.name}</span>
                 {/* what the counter ledger will record: a funding pot records funding, not transfer (#152) */}
-                <span className="block text-[11px] text-ink-4">
+                <span className="block text-[11px] text-ink-3">
                   {t(`tx.type.${accountStamp(account.type) ?? typeForLinkedAccount(account.type)}`)}
                   {accountTail(account) && <span data-testid={`counter-tail-${account.id}`}> · •••• {accountTail(account)}</span>}
                 </span>
@@ -241,7 +241,7 @@ export function CounterpartySheet({
             </button>
           ))}
           {candidates.length === 0 && (
-            <p className="px-4 py-3 text-[13px] text-ink-4" data-testid="counter-empty">
+            <p className="px-4 py-3 text-[13px] text-ink-3" data-testid="counter-empty">
               {t('tx.counterNoMatch')}
             </p>
           )}
@@ -262,7 +262,7 @@ export function CounterpartySheet({
                 <Icon name={typeDef(account.type).icon} size={18} color="var(--m-ink-3)" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{account.name}</span>
-                  <span className="block truncate text-[11px] text-ink-4">
+                  <span className="block truncate text-[11px] text-ink-3">
                     {t(typeDef(account.type).labelKey)}
                     {accountTail(account) && <span> · •••• {accountTail(account)}</span>}
                     {spaceName && <span> · {t('tx.counterOutsideIn', { space: spaceName })}</span>}
@@ -273,7 +273,7 @@ export function CounterpartySheet({
               </button>
             ))}
           </div>
-          <p className="px-1 pt-1.5 text-[12px] leading-snug text-ink-4" data-testid="counter-outside-hint">
+          <p className="px-1 pt-1.5 text-[12px] leading-snug text-ink-3" data-testid="counter-outside-hint">
             {t('tx.counterOutsideHint')}
           </p>
         </>
@@ -299,7 +299,7 @@ export function CounterpartySheet({
         <Icon name="plus-circle-outline" size={18} />
         {t('tx.counterFullSetup')}
       </button>
-      <p className="px-1 pt-2 text-[12px] leading-snug text-ink-4" data-testid="counter-special-hint">
+      <p className="px-1 pt-2 text-[12px] leading-snug text-ink-3" data-testid="counter-special-hint">
         {t('tx.counterSpecialHint')}
       </p>
     </Sheet>
@@ -449,7 +449,7 @@ export function CounterMatchSheet({
       <Icon name={icon} size={18} color="var(--m-accent-deep)" />
       <span className="min-w-0 flex-1">
         <span className="block text-[14px] font-medium text-ink">{title}</span>
-        <span className="block text-[11px] leading-snug text-ink-4">{sub}</span>
+        <span className="block text-[11px] leading-snug text-ink-3">{sub}</span>
       </span>
     </button>
   );
@@ -518,7 +518,7 @@ export function CounterMatchSheet({
                 {t('tx.counterForkPickHint')}
               </div>
               {sameSign.length > 0 && (
-                <p className="px-1 pb-1 text-[12px] leading-snug text-ink-4" data-testid="counter-samesign-hint">
+                <p className="px-1 pb-1 text-[12px] leading-snug text-ink-3" data-testid="counter-samesign-hint">
                   {t('tx.counterSameSignHint')}
                 </p>
               )}
@@ -545,7 +545,7 @@ export function CounterMatchSheet({
             </>
           )}
           {suggested.length === 0 && rest.length === 0 && (
-            <p className="px-1 pt-2 text-[13px] text-ink-4" data-testid="counter-fork-empty">
+            <p className="px-1 pt-2 text-[13px] text-ink-3" data-testid="counter-fork-empty">
               {t(query ? 'tx.counterSearchNoHit' : 'tx.counterForkNoRows')}
             </p>
           )}

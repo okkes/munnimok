@@ -61,7 +61,7 @@ function ShotTile({ shot, index, testIdPrefix, busy, onRemove }: Readonly<{ shot
       {shot.thumb ? (
         <img src={shot.thumb} alt={t('receipt.shots.part', { n: index + 1 })} className="h-full w-full object-cover" />
       ) : (
-        <span className="flex h-full w-full items-center justify-center text-ink-4">
+        <span className="flex h-full w-full items-center justify-center text-ink-3">
           <Icon name="image-outline" size={22} />
         </span>
       )}
@@ -110,7 +110,7 @@ export function ReceiptShotsStep({
               <ShotTile key={shot.key} shot={shot} index={index} testIdPrefix={testIdPrefix} busy={busy} onRemove={() => shots.remove(shot.key)} />
             ))}
           </div>
-          <p className="px-1 text-left text-[12px] leading-snug text-ink-4" data-testid={`${testIdPrefix}-shots-hint`}>
+          <p className="px-1 text-left text-[12px] leading-snug text-ink-3" data-testid={`${testIdPrefix}-shots-hint`}>
             {t(full ? 'receipt.shots.full' : 'receipt.shots.hint', { n: MAX_RECEIPT_PICTURES })}
           </p>
         </div>

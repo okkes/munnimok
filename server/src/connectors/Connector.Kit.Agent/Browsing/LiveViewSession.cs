@@ -93,6 +93,14 @@ internal sealed class LiveViewSession : IAsyncDisposable
     /// <summary>Until when the pointer counts as moving, which is what the softer encoding follows.</summary>
     private long _movingUntilTicks;
 
+    // a typed text takes as long as the page takes each key: its pictures leave at the quick pace from its first character
+    private volatile bool _replaying;
+
+    /// <summary>When input whose picture has not left yet reached the agent; zero when none is owed.</summary>
+    private long _inputAtTicks;
+
+    private static readonly TimeSpan UnansweredAfter = TimeSpan.FromSeconds(10);
+
     // the JOB's counter: a second live view in one job must continue the count (see LiveFrameSequence)
     public LiveViewSession(
         IPage page,
@@ -135,6 +143,10 @@ internal sealed class LiveViewSession : IAsyncDisposable
 
     // the other half of that note: a picture that stood still because the page did is told apart from one that never left
     public string PictureSummary => $"{_meter.Pictures()}; it ended because {_stopReason ?? "nothing had ended it yet"}";
+
+    public string PaceSummary => _meter.Pace();
+
+    public string InputPaceSummary => _ledger.Pace();
 
     public void Start(CancellationToken ct)
     {
@@ -387,6 +399,8 @@ internal sealed class LiveViewSession : IAsyncDisposable
             return Posting.Ended;
         }
 
+        NoteAnswer(capture, hash, shutter);
+
         shutter.Failures = 0;
         shutter.LastHash = hash;
         shutter.LastPostedAt = _time.GetUtcNow();
@@ -397,6 +411,18 @@ internal sealed class LiveViewSession : IAsyncDisposable
 
         _meter.Posted(age, post, frame.Bytes.Length);
         return Posting.Accepted;
+    }
+
+    // a picture drawn before the input arrived, or the same one sent again against the silence, answers nothing
+    private void NoteAnswer(CastFrame capture, byte[] hash, Shutter shutter)
+    {
+        var inputAt = Volatile.Read(ref _inputAtTicks);
+        if (inputAt == 0 || capture.CapturedAt.UtcTicks < inputAt) return;
+        if (hash.AsSpan().SequenceEqual(shutter.LastHash)) return;
+
+        if (Interlocked.CompareExchange(ref _inputAtTicks, 0, inputAt) != inputAt) return;
+
+        _meter.Answered(_time.GetUtcNow() - new DateTimeOffset(inputAt, TimeSpan.Zero));
     }
 
     private sealed class Inbox
@@ -435,8 +461,7 @@ internal sealed class LiveViewSession : IAsyncDisposable
                 var size = Volatile.Read(ref _frameSize);
                 var frame = ((int)(size >> 32), (int)(size & 0xFFFFFFFF));
 
-                var dispatched = await LiveInputReplay
-                    .ReplayAsync(batch.Events, frame, _surface, _logger, ct, _options.Navigation, _ledger).ConfigureAwait(false);
+                var dispatched = await ReplayAsync(batch, frame, ct).ConfigureAwait(false);
 
                 if (dispatched > 0) Nudge(batch.Events.Any(e => e.Kind is LiveInputKind.Move or LiveInputKind.Scroll));
                 else _ledger.RefusedBatches++;
@@ -451,6 +476,30 @@ internal sealed class LiveViewSession : IAsyncDisposable
             // stopping is the honest end: taps would stop landing unseen, and the passive challenge below degrades to the plain wait
             _logger.LogError(ex, "job {JobId}: the live view's input channel failed", _jobId);
             Stop("the input channel failed");
+        }
+    }
+
+    // the quick pace begins when the input arrives, not when its last character is in: a long text on a slow machine
+    // showed two pictures a second until it was done
+    private async Task<int> ReplayAsync(LiveInputBatch batch, (int Width, int Height) frame, CancellationToken ct)
+    {
+        // the earliest input still owed a picture; one that changed nothing (a tap beside every control) is let go,
+        // or the next input's picture would read as an answer that took the whole pause between them
+        var now = _time.GetUtcNow().UtcTicks;
+        var owed = Volatile.Read(ref _inputAtTicks);
+        if (owed == 0 || now - owed > UnansweredAfter.Ticks) Volatile.Write(ref _inputAtTicks, now);
+
+        _replaying = true;
+        Wake();
+
+        try
+        {
+            return await LiveInputReplay
+                .ReplayAsync(batch.Events, frame, _surface, _logger, ct, _options.Navigation, _ledger).ConfigureAwait(false);
+        }
+        finally
+        {
+            _replaying = false;
         }
     }
 
@@ -573,7 +622,7 @@ internal sealed class LiveViewSession : IAsyncDisposable
     }
 
     private TimeSpan GapAt(DateTimeOffset now) =>
-        now.UtcTicks < Volatile.Read(ref _burstUntilTicks) ? _options.BurstInterval : _options.IdleInterval;
+        _replaying || now.UtcTicks < Volatile.Read(ref _burstUntilTicks) ? _options.BurstInterval : _options.IdleInterval;
 
     private DateTimeOffset SettleAt(DateTimeOffset now)
     {

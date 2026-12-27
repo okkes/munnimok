@@ -178,7 +178,11 @@ describe('Debts (demo identity)', () => {
     fireEvent.change(screen.getByTestId('chooser-acctform-apr'), { target: { value: '12' } });
     fireEvent.change(screen.getByTestId('chooser-acctform-payment'), { target: { value: '120' } });
     fireEvent.click(screen.getByTestId('chooser-acctform-every-custom'));
+    expect([...(screen.getByTestId('chooser-acctform-every-unit') as HTMLSelectElement).options].map((option) => option.textContent)).toEqual(['week', 'month', 'year']);
     fireEvent.change(screen.getByTestId('chooser-acctform-every-unit'), { target: { value: 'week' } });
+    // figures under each other in one form are written in one typeface and size
+    const type = (id: string) => [...screen.getByTestId(id).classList].filter((name) => /^(font-|text-\[)/.test(name));
+    for (const id of ['chooser-acctform-balance', 'chooser-acctform-original', 'chooser-acctform-apr', 'chooser-acctform-payment']) expect(type(id), id).toEqual(['font-mono', 'text-[14px]']);
     fireEvent.change(screen.getByTestId('chooser-acctform-note'), { target: { value: 'DUO, samen met Kim' } });
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
 
@@ -309,6 +313,18 @@ describe('Debts (demo identity)', () => {
     expect((screen.getByTestId('chooser-acctform-payment') as HTMLInputElement).value).toBe('25000');
   }, 15_000);
 
+  it('the home block counts a single debt without a monthly payment as one debt', async () => {
+    renderApp('/debts');
+    await screen.findByTestId('screen-debts');
+    await createLoan('Car loan', '5000');
+
+    cleanup();
+    renderApp('/home');
+    const block = await screen.findByTestId('home-debts', {}, { timeout: 5000 });
+    expect(block.textContent).toContain('1 debt');
+    expect(block.textContent).not.toContain('1 debts');
+  }, 15_000);
+
   it('the home block totals the debts; the settings row reaches debts', async () => {
     renderApp('/debts');
     await screen.findByTestId('screen-debts');
@@ -340,11 +356,12 @@ describe('Debts (demo identity)', () => {
     const repo = demoRepo(db);
     const base = { accountId: 'demo_main', currency: 'EUR', needsReview: 0 as const, txType: 'debtPayment' as const, catId: 'loanRepayment' };
     await repo.upsert('transaction', 'demo_space', 'bare1', { ...base, date: '2026-07-01', amountCents: -15_000, merchant: 'Aflossing' });
+    await waitFor(() => expect(screen.getByTestId('debts-unassigned').textContent).toContain('1 debt payment without a loan yet'), { timeout: 5000 });
     await repo.upsert('transaction', 'demo_space', 'bare2', { ...base, date: '2026-07-15', amountCents: -15_000, merchant: 'Aflossing' });
 
     const unassigned = await screen.findByTestId('debts-unassigned');
     expect(unassigned.textContent).toContain('Unassigned');
-    await waitFor(() => expect(screen.getByTestId('debts-unassigned').textContent).toMatch(/300/), { timeout: 5000 });
+    await waitFor(() => expect(screen.getByTestId('debts-unassigned').textContent).toMatch(/300.*2 debt payments without a loan yet/), { timeout: 5000 });
     fireEvent.click(unassigned);
     await screen.findByTestId('debts-unassigned-list');
     fireEvent.click(await screen.findByTestId('tx-row-bare1'));
@@ -510,6 +527,7 @@ describe('Debts (demo identity)', () => {
     await waitFor(() => expect((screen.getByTestId('loanmatch-pick-oldpay') as HTMLInputElement).checked).toBe(true));
     expect(screen.getByTestId('loanmatch-old-caption').textContent).toContain('Deducts');
     expect(screen.getByTestId('loanmatch-count-oldpay').getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('loanmatch-apply').textContent).toBe('Link 1 payment');
     fireEvent.click(screen.getByTestId('loanmatch-apply'));
 
     await waitFor(async () => {

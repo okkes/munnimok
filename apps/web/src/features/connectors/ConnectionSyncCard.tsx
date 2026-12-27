@@ -96,7 +96,7 @@ export function ConnectionSyncCard() {
         <Icon name={enabled ? 'sync-circle' : 'sync-off'} size={20} color={enabled ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] text-ink">{t('connsync.title')}</span>
-          <span className="block text-[12px] text-ink-4">{t('connsync.sub')}</span>
+          <span className="block text-[12px] text-ink-3">{t('connsync.sub')}</span>
         </span>
         {headerAction()}
       </div>
@@ -132,7 +132,7 @@ export function ConnectionSyncCard() {
               </Button>
             </div>
           ))}
-          <p className="px-4 pb-2.5 text-[11px] text-ink-4">{t('connsync.compareHint')}</p>
+          <p className="px-4 pb-2.5 text-[11px] text-ink-3">{t('connsync.compareHint')}</p>
         </div>
       )}
 
@@ -142,7 +142,7 @@ export function ConnectionSyncCard() {
             <div key={device.deviceId} className="flex items-center gap-3 px-4 py-2.5" data-testid={`conn-sync-device-${device.deviceId}`}>
               <Icon name="cellphone-check" size={17} color="var(--m-ink-3)" />
               <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{device.name}</span>
-              <span className="font-mono text-[11px] text-ink-4">{prints[device.deviceId]}</span>
+              <span className="font-mono text-[11px] text-ink-3">{prints[device.deviceId]}</span>
               <button
                 data-testid={`conn-sync-revoke-${device.deviceId}`}
                 disabled={busy}

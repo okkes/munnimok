@@ -262,7 +262,7 @@ export function OverviewScreen() {
                         <Icon name={cats.byId(sub.catId).icon} size={16} color="var(--m-ink-3)" />
                         <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
                           {catName(cats.byId(sub.catId), t)}
-                          <span className="ml-2 text-[11px] text-ink-4">{t('overview.transactions', { n: sub.count })}</span>
+                          <span className="ml-2 text-[11px] text-ink-3">{t('overview.transactions', { n: sub.count })}</span>
                         </span>
                         <span className="m-num text-[13px] font-medium text-ink">
                           {fmt(sub.totalCents, currency)}

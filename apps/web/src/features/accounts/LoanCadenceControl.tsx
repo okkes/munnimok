@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { useLang } from '@/i18n';
 import type { AccountType, RecurringEvery } from '@/db/types';
+import { everyUnitKey } from '@/features/recurring/everyUnit';
 import { Chip } from '@/ui/primitives';
 
 export interface LoanCadence {
@@ -44,7 +45,9 @@ export function LoanCadenceControl({
   testIdPrefix: string;
 }>) {
   const { t } = useLang();
-  const [nText, setNText] = useState(String(value.everyN));
+  // only what is being typed: a number that arrives for the stored rhythm shows by itself
+  const [typed, setTyped] = useState<string | null>(null);
+  const nText = typed ?? String(value.everyN);
   const whenever = offersFlexible && flexible;
   const pick = (next: LoanCadence, isCustom: boolean) => {
     if (whenever) onFlexible?.(false);
@@ -93,10 +96,11 @@ export function LoanCadenceControl({
                 min={1}
                 max={99}
                 value={nText}
-                onChange={(e) => setNText(e.target.value)}
+                onChange={(e) => setTyped(e.target.value)}
                 onBlur={() => {
+                  if (typed === null) return;
                   const clamped = Math.min(99, Math.max(1, Math.round(Number(nText)) || 1));
-                  setNText(String(clamped));
+                  setTyped(null);
                   onChange({ ...value, everyN: clamped }, true);
                 }}
                 className="h-10 w-16 rounded-input border border-line bg-surface px-3 text-center text-[14px] text-ink outline-none"
@@ -107,9 +111,9 @@ export function LoanCadenceControl({
                 onChange={(e) => onChange({ ...value, every: e.target.value as RecurringEvery }, true)}
                 className="h-10 rounded-input border border-line bg-surface px-2 text-[13px] text-ink"
               >
-                <option value="week">{t('recurring.unitWeeks')}</option>
-                <option value="month">{t('recurring.unitMonths')}</option>
-                <option value="year">{t('recurring.unitYears')}</option>
+                <option value="week">{t(everyUnitKey('week', nText))}</option>
+                <option value="month">{t(everyUnitKey('month', nText))}</option>
+                <option value="year">{t(everyUnitKey('year', nText))}</option>
               </select>
             </label>
           )}
@@ -126,7 +130,7 @@ export function LoanCadenceControl({
                 value={dueDay}
                 onChange={(e) => onDueDay(e.target.value)}
                 placeholder="—"
-                className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-4"
+                className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
               />
             </label>
           )}

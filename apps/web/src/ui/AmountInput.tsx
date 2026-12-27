@@ -5,7 +5,7 @@ import type { TFunc } from '@/i18n';
 import { minorUnits, statesNoCurrency } from '@/domain/currency';
 import { focusEntryMode, modeAfterSwitch, nextAmountEntry } from '@/lib/amountRegister';
 import type { AmountEntryMode } from '@/lib/amountRegister';
-import { finerThanCurrency } from '@/lib/money';
+import { amountPlaceholder, finerThanCurrency, parseCents } from '@/lib/money';
 import { decimalText } from '@/ui/DecimalInput';
 import { blockerRing } from '@/ui/FormBlockerNote';
 
@@ -59,10 +59,11 @@ export function AmountInput({
   masked = false,
   wrapClassName = '',
   className = '',
+  placeholder,
   onFocus,
   ...rest
 }: Readonly<Props>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const code = currency.trim().toUpperCase();
   // the bank's word for "no currency" is nothing a person reads: such an amount stands without a code
   const named = !statesNoCurrency(code);
@@ -76,12 +77,15 @@ export function AmountInput({
     setSwitchedTo(value === '' ? null : code);
     setMode(modeAfterSwitch(mode, value, shown));
   }
-  const tooFine = finerThanCurrency(value, code);
+  const tooFine = finerThanCurrency(value, code, lang);
+  // digits that make no number (two marks that group nothing, a letter among them): the field says so itself, since a
+  // screen's own note can only ask for an amount, and one seems to be there. A sum or a plain text is its screen's to read
+  const unreadable = (entry === 'register' || entry === 'decimal') && !tooFine && /\d/u.test(value) && parseCents(value, code, lang) === null;
 
   const change = (raw: string) => {
     setSwitchedTo(null);
     if (entry === 'register') {
-      const next = nextAmountEntry(mode, value, raw, code);
+      const next = nextAmountEntry(mode, value, raw, code, lang);
       setMode(next.mode);
       onValue(next.text);
       return;
@@ -89,7 +93,8 @@ export function AmountInput({
     onValue(typedText(entry, raw));
   };
 
-  const notes = [switchedTo ? `${noteId}-switched` : '', tooFine ? `${noteId}-decimals` : ''].filter(Boolean).join(' ');
+  const refused = tooFine || unreadable;
+  const notes = [switchedTo ? `${noteId}-switched` : '', tooFine ? `${noteId}-decimals` : '', unreadable ? `${noteId}-unreadable` : ''].filter(Boolean).join(' ');
   return (
     <div className={wrapClassName}>
       <div className="relative">
@@ -99,15 +104,16 @@ export function AmountInput({
           type={masked ? 'password' : 'text'}
           inputMode="decimal"
           value={value}
+          placeholder={placeholder ?? amountPlaceholder(code, lang)}
           aria-label={named ? `${label} (${code})` : label}
-          aria-invalid={invalid || tooFine}
+          aria-invalid={invalid || refused}
           aria-describedby={notes || undefined}
           onFocus={(e) => {
             if (entry === 'register' && mode !== 'restart') setMode(focusEntryMode(value, code));
             onFocus?.(e);
           }}
           onChange={(e) => change(e.target.value)}
-          className={`${className}${named ? ' pr-14' : ''}${tooFine && !invalid ? blockerRing(true) : ''}`}
+          className={`${className}${named ? ' pr-14' : ''}${refused && !invalid ? blockerRing(true) : ''}`}
         />
         {/* the field's own id stays a prefix of nothing else, so a query for its rows finds the field alone */}
         {named && (
@@ -128,6 +134,11 @@ export function AmountInput({
       {tooFine && (
         <p id={`${noteId}-decimals`} data-testid={`decimals-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
           {decimalsNote(t, code)}
+        </p>
+      )}
+      {unreadable && (
+        <p id={`${noteId}-unreadable`} data-testid={`unreadable-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
+          {t('form.amountUnreadable')}
         </p>
       )}
     </div>

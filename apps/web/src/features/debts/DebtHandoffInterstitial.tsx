@@ -1,23 +1,18 @@
-import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useLang } from '@/i18n';
 import { Button } from '@/ui/Button';
+import { useHistoryEntry } from '@/ui/Sheet';
 import { MINA_EXPR } from '@/features/mina/assets';
 
 // fullscreen because an in-screen note hid behind the auto-opened create sheet
 // z-130 clears the sheet stack (Sheet portals at z-50)
 export function DebtHandoffInterstitial({ onContinue, onStay }: Readonly<{ onContinue: () => void; onStay: () => void }>) {
   const { t } = useLang();
-  // browser back = stay; the Stay button closes directly, and its leftover history entry
-  // shares this URL so the next back press consumes it invisibly
-  const stayRef = useRef(onStay);
-  stayRef.current = onStay;
-  useEffect(() => {
-    window.history.pushState({ minaDebtHandoff: true }, '');
-    const onPop = () => stayRef.current();
-    window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  // back means stay; the shared step takes its entry out again when a button closes the screen, so no back press is spent on it
+  useHistoryEntry(true, () => {
+    onStay();
+    return true;
+  });
   return createPortal(
     <div
       className="fixed inset-0 z-[130] flex flex-col items-center justify-center overflow-y-auto bg-bg px-window"

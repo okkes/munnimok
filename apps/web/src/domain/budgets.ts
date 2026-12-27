@@ -76,6 +76,15 @@ export function budgetPeriodAt(budget: BudgetRow, index: number, opts: BudgetPer
   return { start: localIsoDay(cycleStart(budget, i, opts)), end: localIsoDay(shiftDays(cycleStart(budget, i + 1, opts), -1)) };
 }
 
+/** the start date opened its first period between two resets, so that period is shorter than the ones after it */
+export function firstCycleIsShort(budget: BudgetRow, opts: BudgetPeriodOpts = {}): boolean {
+  // the same budget opened a day earlier: its first reset is this start date only where a period begins on it anyway;
+  // the reset day is held, or a monthly budget without one would move along with its start date
+  const anchor = parse(budget.anchor);
+  const dayEarlier = { ...budget, anchor: localIsoDay(shiftDays(anchor, -1)), resetDay: budget.resetDay ?? anchor.getDate() };
+  return localIsoDay(cycleStart(dayEarlier, 1, opts)) !== budget.anchor;
+}
+
 export function cycleIndex(budget: BudgetRow, today: string, opts: BudgetPeriodOpts = {}): number {
   const now = parse(today);
   if (now < parse(budget.anchor)) return 0;

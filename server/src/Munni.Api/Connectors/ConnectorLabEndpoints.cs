@@ -11,7 +11,7 @@ public sealed record ConnectorProviderStatusRequest(string State, string? Reason
 
 public sealed record AdminConnectorSessionDto(string SessionId, string Provider, string ConnectionId, string State, DateTimeOffset LastSeenAt);
 
-public sealed record LabMeDto(string Subject, string? Name, string? Email);
+public sealed record LabMeDto(string Subject, string? Name, string? Email, bool Authoring);
 
 // the lab's runs belong to a LAB SUBJECT per operator, never the person's app subject:
 // nothing the lab does shows in the app or lands in a space
@@ -72,10 +72,10 @@ public static partial class ConnectorLabEndpoints
         control.MapGet("/providers/{providerId}/remote-consents", RemoteConsents);
     }
 
-    private static async Task<IResult> Me(HttpContext http, ConnectorRelay relay, CancellationToken ct)
+    private static async Task<IResult> Me(HttpContext http, ConnectorRelay relay, ConnectorOptions options, CancellationToken ct)
     {
         var user = await relay.Db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == http.GetUserId(), ct);
-        return Results.Ok(new LabMeDto(relay.LabSubjectOf(http), user?.DisplayName, user?.Email));
+        return Results.Ok(new LabMeDto(relay.LabSubjectOf(http), user?.DisplayName, user?.Email, options.LabAuthoring));
     }
 
     private static async Task<IResult> Status(ConnectorClient client, ConnectorEventBridge bridge, CancellationToken ct)
@@ -262,8 +262,11 @@ public static partial class ConnectorLabEndpoints
         return Results.File(reply.Bytes, "text/markdown; charset=utf-8");
     }
 
-    private static async Task<IResult> JobScaffold(string jobId, HttpContext http, ConnectorClient client, ILogger<ConnectorClient> logger, CancellationToken ct)
+    private static async Task<IResult> JobScaffold(
+        string jobId, HttpContext http, ConnectorClient client, ConnectorOptions options, ILogger<ConnectorClient> logger, CancellationToken ct)
     {
+        if (!options.LabAuthoring) return Results.NotFound();
+
         var q = http.Request.Query;
         var provider = q["provider"].ToString().Trim();
         var name = q["name"].ToString().Trim();

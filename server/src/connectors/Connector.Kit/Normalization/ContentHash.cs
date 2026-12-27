@@ -79,6 +79,13 @@ public static class ContentHash
             parts.AddRange(receipt.Items.Select(item => FigureState(item.Total, item.TotalIsDerived)));
         }
 
+        // confirmed and absent say the same, so a completed order keeps its old hash; any other state moves it
+        if (receipt.OrderState is { } state and not ReceiptOrderStates.Confirmed)
+        {
+            parts.Add("order");
+            parts.Add(state);
+        }
+
         return Compute([.. parts]);
     }
 

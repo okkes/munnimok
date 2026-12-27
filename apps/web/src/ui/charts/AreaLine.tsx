@@ -1,6 +1,10 @@
 /** Balance line: record solid, expectation dashed after Today; below zero it turns red (#501) and the wash fills to zero. */
-import { useCallback, useId, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import { useId, useState } from 'react';
+import type { KeyboardEvent, MouseEvent } from 'react';
+import { AXIS_WORD, WORD_INK, chartHeight, cutToFit, fittingWords, inwardAnchor, labelZone, tipWidth, useChartWidth, wordSize } from './frame';
+import type { PlacedWord } from './frame';
+import { markWords } from './markWords';
+import type { LineMark, MarkWord } from './markWords';
 import { monotonePath, monotonePointAt } from './monotone';
 import type { ChartPt } from './monotone';
 import { scrubKeyTarget, useScrubPointer } from './scrub';
@@ -24,14 +28,39 @@ export interface AreaLabel {
   text: string;
 }
 
-/** the width the chart draws at until its box is measured */
-const WIDTH = 320;
+export interface AreaMarker extends AreaLabel {
+  /** the whole name behind the short `text`: the tip and a screen reader give it */
+  name: string;
+}
+
+/** a marker where it stands in the picture */
+interface Mark extends LineMark {
+  index: number;
+  date: string;
+  name: string;
+  color: string;
+}
+
 const PAD = 8;
-/** the plot's ceiling: room for the Today word and the income labels */
-const TOP = 20;
+/** a day is a few pixels wide: a tap this near a payday's dot means that day */
+const MARK_REACH = 14;
+/** the plot's ceiling on a phone: room for the Today word and the income labels; it grows with those words */
+const CEILING = 20;
+/** the scrub's tip on a phone; it grows with its words */
 const TIP_W = 108;
 const TIP_H = 30;
+const TIP_DAY_Y = 12;
+const TIP_VALUE_Y = 24;
+/** the line a payday's name takes between the day and the balance */
+const TIP_NAME_LINE = 12;
+const TIP_NAME_MAX = 190;
+const TIP_PAD = 8;
+const TIP_VALUE_WORD = 10.5;
+/** how thick the record and the expectation are drawn */
+const STROKE = 2;
 const NEGATIVE = 'var(--m-negative)';
+/** the base line of the Today word on a phone, over the plot */
+const TODAY_Y = 10;
 
 /** ISO dates parse as UTC midnights — day diffs come out exact */
 const dayDiff = (from: string, to: string): number => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
@@ -40,44 +69,8 @@ const fix = (v: number) => v.toFixed(1);
 
 const suffixed = (testId: string | undefined, suffix: string): string | undefined => (testId ? `${testId}-${suffix}` : undefined);
 
-/** edge labels anchor inward so they never clip the viewBox */
-function edgeAnchor(x: number, width: number): 'start' | 'middle' | 'end' {
-  if (x < 24) return 'start';
-  if (x > width - 24) return 'end';
-  return 'middle';
-}
-
-// a viewBox scales its text with the window (huge, overlapping labels on a desktop): the chart draws at its own width
-function useDrawWidth(): [(node: HTMLDivElement | null) => (() => void) | undefined, number] {
-  const [width, setWidth] = useState(WIDTH);
-  const ref = useCallback((node: HTMLDivElement | null) => {
-    if (!node || typeof ResizeObserver !== 'function') return undefined;
-    const observer = new ResizeObserver(([entry]) => {
-      const measured = Math.round(entry.contentRect.width);
-      if (measured > 0) setWidth(measured);
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, width];
-}
-
-/** a label's rough width at 8.5px: enough to keep two words from printing on top of each other */
-const labelWidth = (text: string): number => text.length * 5 + 6;
-
-/** the axis words that fit side by side, first come first kept */
-export function thinnedLabels(labels: readonly AreaLabel[], x: (date: string) => number): AreaLabel[] {
-  const kept: AreaLabel[] = [];
-  let lastEnd = Number.NEGATIVE_INFINITY;
-  for (const label of labels) {
-    const half = labelWidth(label.text) / 2;
-    const at = x(label.date);
-    if (at - half < lastEnd) continue;
-    kept.push(label);
-    lastEnd = at + half;
-  }
-  return kept;
-}
+/** a word near the picture's edge turns inward so it is never cut */
+const placed = (at: number, text: string, fontSize: number, width: number): PlacedWord => ({ at, text, anchor: inwardAnchor(at, text, fontSize, width) });
 
 function zeroPaint(split: number, color: string, gradientId: string): string {
   if (split >= 1) return color;
@@ -86,7 +79,7 @@ function zeroPaint(split: number, color: string, gradientId: string): string {
 }
 
 /** where the wash ends: the zero line while the chart holds it, else the chart's floor */
-const washFloor = (zeroY: number, height: number): number => (zeroY >= TOP && zeroY <= height ? zeroY : height);
+const washFloor = (zeroY: number, ceiling: number, height: number): number => (zeroY >= ceiling && zeroY <= height ? zeroY : height);
 
 function nearestIndex(offsets: readonly number[], day: number): number {
   let best = 0;
@@ -96,29 +89,98 @@ function nearestIndex(offsets: readonly number[], day: number): number {
   return best;
 }
 
+function marksOn(
+  markers: readonly AreaMarker[],
+  points: readonly AreaPoint[],
+  place: Readonly<{ x: (date: string) => number; y: (cents: number) => number; colorOf: (cents: number) => string }>,
+): Mark[] {
+  return markers.flatMap((marker, index) => {
+    const point = points.find((candidate) => candidate.date === marker.date);
+    return point ? [{ ...marker, index, x: place.x(point.date), y: place.y(point.cents), color: place.colorOf(point.cents) }] : [];
+  });
+}
+
+/** the mark nearest a point of the picture, if one is in reach */
+function markNear(marks: readonly Mark[], spot: ChartPt): Mark | undefined {
+  let nearest: Mark | undefined;
+  let reach = MARK_REACH;
+  for (const mark of marks) {
+    const away = Math.hypot(mark.x - spot.x, mark.y - spot.y);
+    if (away > reach) continue;
+    nearest = mark;
+    reach = away;
+  }
+  return nearest;
+}
+
+/** the mark a click on the picture means, read in the picture's own units; none while nothing is laid out */
+function markClicked(e: MouseEvent<SVGSVGElement>, marks: readonly Mark[], width: number): Mark | undefined {
+  const rect = e.currentTarget.getBoundingClientRect();
+  if (rect.width === 0) return undefined;
+  const unit = width / rect.width;
+  return markNear(marks, { x: (e.clientX - rect.left) * unit, y: (e.clientY - rect.top) * unit });
+}
+
 function ScrubLayer({
   sx,
   sy,
+  ceiling,
   height,
   width,
+  page,
   color,
   dateText,
+  name,
   valueText,
   testId,
-}: Readonly<{ sx: number; sy: number; height: number; width: number; color: string; dateText: string; valueText: string; testId?: string }>) {
-  const tipX = Math.min(Math.max(0, sx - TIP_W / 2), width - TIP_W);
-  const above = sy - TIP_H - 10;
+}: Readonly<{
+  sx: number;
+  sy: number;
+  ceiling: number;
+  height: number;
+  width: number;
+  /** the window's width: the words are sized by it */
+  page: number;
+  color: string;
+  dateText: string;
+  /** whose income the day holds, if any */
+  name?: string;
+  valueText: string;
+  testId?: string;
+}>) {
+  const daySize = wordSize(AXIS_WORD, page);
+  const valueSize = wordSize(TIP_VALUE_WORD, page);
+  const grown = daySize / AXIS_WORD;
+  const shownName = name && cutToFit(name, daySize, Math.min(width, TIP_NAME_MAX * grown) - 2 * TIP_PAD);
+  const nameLine = shownName ? TIP_NAME_LINE : 0;
+  const tipH = (TIP_H + nameLine) * grown;
+  const tipW = tipWidth(
+    TIP_W * grown,
+    [
+      { text: dateText, size: daySize, at: TIP_PAD },
+      { text: shownName ?? '', size: daySize, at: TIP_PAD },
+      { text: valueText, size: valueSize, at: TIP_PAD },
+    ],
+    width,
+  );
+  const tipX = Math.min(Math.max(0, sx - tipW / 2), width - tipW);
+  const above = sy - tipH - 10;
   const tipY = above < 0 ? sy + 12 : above;
   return (
     <g pointerEvents="none" data-testid={suffixed(testId, 'scrub')}>
-      <line x1={sx} x2={sx} y1={TOP} y2={height} stroke="var(--m-ink-3)" strokeWidth={1} strokeDasharray="3 3" />
+      <line x1={sx} x2={sx} y1={ceiling} y2={height} stroke="var(--m-ink-3)" strokeWidth={1} strokeDasharray="3 3" />
       <circle cx={sx} cy={sy} r={4.5} fill={color} stroke="var(--m-surface)" strokeWidth={2} />
       <g transform={`translate(${fix(tipX)},${fix(tipY)})`} data-testid={suffixed(testId, 'tip')}>
-        <rect width={TIP_W} height={TIP_H} rx={6} fill="var(--m-surface)" stroke="var(--m-line)" />
-        <text x={8} y={12} fontSize={8.5} fill="var(--m-ink-3)">
+        <rect width={tipW} height={tipH} rx={6} fill="var(--m-surface)" stroke="var(--m-line)" />
+        <text x={TIP_PAD} y={TIP_DAY_Y * grown} fontSize={daySize} fill="var(--m-ink-3)">
           {dateText}
         </text>
-        <text x={8} y={24} fontSize={10.5} fontWeight={600} fill="var(--m-ink)" className="m-num">
+        {shownName && (
+          <text x={TIP_PAD} y={(TIP_DAY_Y + TIP_NAME_LINE) * grown} fontSize={daySize} fill="var(--m-ink)">
+            {shownName}
+          </text>
+        )}
+        <text x={TIP_PAD} y={(TIP_VALUE_Y + nameLine) * grown} fontSize={valueSize} fontWeight={600} fill="var(--m-ink)" className="m-num">
           {valueText}
         </text>
       </g>
@@ -126,53 +188,39 @@ function ScrubLayer({
   );
 }
 
-/** a word needs this much of the viewBox: paydays a week apart printed on top of each other */
-const MARKER_LABEL_GAP = 48;
-
-function labelledMarkers(markers: readonly AreaLabel[], points: readonly AreaPoint[], x: (date: string) => number): Set<string> {
-  const shown = new Set<string>();
-  let lastX = Number.NEGATIVE_INFINITY;
-  for (const marker of markers) {
-    const point = points.find((candidate) => candidate.date === marker.date);
-    if (!point) continue;
-    const mx = x(point.date);
-    if (mx - lastX < MARKER_LABEL_GAP) continue;
-    shown.add(marker.date);
-    lastX = mx;
-  }
-  return shown;
-}
-
 function Markers({
-  markers,
-  points,
-  x,
-  y,
-  colorOf,
+  marks,
+  formatDate,
+  curves,
+  today,
   width,
+  floor,
+  fontSize,
   testId,
 }: Readonly<{
-  markers: readonly AreaLabel[];
-  points: readonly AreaPoint[];
-  x: (date: string) => number;
-  y: (cents: number) => number;
-  colorOf: (cents: number) => string;
+  marks: readonly Mark[];
+  formatDate: (date: string) => string;
+  /** the drawn lines: a word never stands on one */
+  curves: readonly (readonly ChartPt[])[];
+  today: MarkWord;
   width: number;
+  floor: number;
+  fontSize: number;
   testId?: string;
 }>) {
-  const labelled = labelledMarkers(markers, points, x);
+  const words = markWords(marks, { curves, stroke: STROKE, width, floor, fontSize, taken: [today] });
   return (
     <>
-      {markers.map((marker, i) => {
-        const point = points.find((candidate) => candidate.date === marker.date);
-        if (!point) return null;
-        const mx = x(point.date);
+      {marks.map((mark, i) => {
+        const word = words[i];
+        // an open ring says there is more to read here than what is written
+        const paint = word ? { fill: mark.color } : { fill: 'var(--m-surface)', stroke: mark.color, strokeWidth: 1.5 };
         return (
-          <g key={marker.date} data-testid={suffixed(testId, `marker-${i}`)}>
-            <circle cx={mx} cy={y(point.cents)} r={2.5} fill={colorOf(point.cents)} />
-            {labelled.has(marker.date) && (
-              <text x={mx} y={Math.max(y(point.cents) - 7, 10)} textAnchor={edgeAnchor(mx, width)} fontSize={8.5} fill="var(--m-ink-3)">
-                {marker.text}
+          <g key={mark.index} role="img" aria-label={`${mark.name}, ${formatDate(mark.date)}`} data-testid={suffixed(testId, `marker-${mark.index}`)}>
+            <circle cx={mark.x} cy={mark.y} r={2.5} {...paint} />
+            {word && (
+              <text x={word.at} y={word.y} textAnchor={word.anchor} fontSize={fontSize} fill="var(--m-ink-3)">
+                {word.text}
               </text>
             )}
           </g>
@@ -186,7 +234,7 @@ export function AreaLine({
   points,
   projection = [],
   color: picked = 'var(--m-accent)',
-  height = 160,
+  height: phoneHeight = 160,
   labels = [],
   markers = [],
   todayLabel,
@@ -205,7 +253,7 @@ export function AreaLine({
   color?: string;
   height?: number;
   labels?: readonly AreaLabel[];
-  markers?: readonly AreaLabel[];
+  markers?: readonly AreaMarker[];
   todayLabel: string;
   projectedLabel: string;
   formatValue: (cents: number) => string;
@@ -217,7 +265,8 @@ export function AreaLine({
   testId?: string;
 }>) {
   const color = useUserInk()(picked);
-  const [boxRef, width] = useDrawWidth();
+  const [boxRef, width, page] = useChartWidth();
+  const height = chartHeight(phoneHeight, width);
   const [scrub, setScrub] = useState<number | null>(null);
   // a landing finger glides the bead in from Today (#500); a drag follows directly
   const [dragging, setDragging] = useState(false);
@@ -247,9 +296,16 @@ export function AreaLine({
   const min = Math.min(...values);
   const max = Math.max(...values);
   const span = max - min || 1;
+  const fontSize = wordSize(AXIS_WORD, page);
+  const grown = fontSize / AXIS_WORD;
+  const ceiling = Math.round(CEILING * grown);
   const bottom = height - PAD;
-  const y = (cents: number) => bottom - ((cents - min) / span) * (bottom - TOP);
-  const labelZone = labels.length > 0 ? 16 : 0;
+  const y = (cents: number) => bottom - ((cents - min) / span) * (bottom - ceiling);
+  const zone = labels.length > 0 ? labelZone(fontSize) : 0;
+  const axisWords = fittingWords(
+    labels.map((label) => ({ ...placed(x(label.date), label.text, fontSize, width), date: label.date })),
+    fontSize,
+  );
 
   const recordPts: ChartPt[] = points.map((point) => ({ x: x(point.date), y: y(point.cents) }));
   const projPts: ChartPt[] = future.length > 0 ? [lastActual, ...future].map((point) => ({ x: x(point.date), y: y(point.cents) })) : [];
@@ -257,14 +313,17 @@ export function AreaLine({
   // #501: one hard stop at zero paints everything under it red; the wash fills to the zero line when the chart holds it,
   // else to the floor (an all-red line hanging from an unseen zero read as a mistake)
   const zeroY = y(0);
-  const baseY = washFloor(zeroY, height);
+  const baseY = washFloor(zeroY, ceiling, height);
   const areaPath = linePath ? `${linePath} L${fix(x(lastActual.date))},${fix(baseY)} L${fix(x(first))},${fix(baseY)} Z` : '';
   const projPath = projPts.length > 0 ? monotonePath(projPts) : '';
   const split = Math.min(1, Math.max(0, zeroY / height));
   const paint = zeroPaint(split, color, gradientId);
   const colorOf = (cents: number) => (cents < 0 ? NEGATIVE : color);
   const crossesZero = min < 0 && max > 0;
+  const marks = marksOn(markers, points, { x, y, colorOf });
+  const nameOn = (date: string): string | undefined => marks.find((mark) => mark.date === date)?.name;
   const todayX = x(lastActual.date);
+  const todayWord: MarkWord = { ...placed(todayX, todayLabel, fontSize, width), y: TODAY_Y * grown };
   const curveAt = (t: number): ChartPt => (t <= n - 1 ? monotonePointAt(recordPts, t) : monotonePointAt(projPts, t - (n - 1)));
 
   const onKeyDown = (e: KeyboardEvent<SVGSVGElement>) => {
@@ -273,21 +332,29 @@ export function AreaLine({
     e.preventDefault();
     pick(target);
   };
+  const onClick = (e: MouseEvent<SVGSVGElement>) => {
+    const mark = markClicked(e, marks, width);
+    if (mark) pick(all.findIndex((point) => point.date === mark.date));
+  };
   const dayText = (point: AreaScrub) => (point.projected ? `${formatDate(point.date)} · ${projectedLabel}` : formatDate(point.date));
   const scrubbed = scrub === null ? null : all[scrub];
   const bead = scrubbed && scrubAt !== null ? curveAt(scrubAt) : null;
   const sliderPoint = all[scrub ?? n - 1];
+  const sliderText = [`${dayText(sliderPoint)}: ${formatValue(sliderPoint.cents)}`, nameOn(sliderPoint.date)].filter(Boolean).join(', ');
 
   return (
     <div ref={boxRef}>
       <svg
         ref={gesture.ref}
-        viewBox={`0 0 ${width} ${height + labelZone}`}
-        className="w-full outline-none"
+        viewBox={`0 0 ${width} ${height + zone}`}
+        height={height + zone}
+        // on a period's last day the dot of today stands on the picture's edge: it must not be cut there
+        className="w-full overflow-visible outline-none"
         tabIndex={0}
         aria-label={ariaLabel}
         data-testid={testId}
         {...gesture.handlers}
+        onClick={onClick}
         onKeyDown={onKeyDown}
         onBlur={() => pick(null)}
       >
@@ -304,39 +371,42 @@ export function AreaLine({
         )}
         {areaPath && <path d={areaPath} fill={paint} fillOpacity={0.12} stroke="none" data-testid={suffixed(testId, 'area')} />}
         {linePath && (
-          <path d={linePath} fill="none" stroke={paint} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" data-testid={suffixed(testId, 'line')} />
+          <path d={linePath} fill="none" stroke={paint} strokeWidth={STROKE} strokeLinejoin="round" strokeLinecap="round" data-testid={suffixed(testId, 'line')} />
         )}
         {projPath && (
           <path
             d={projPath}
             fill="none"
             stroke={paint}
-            strokeWidth={2}
+            strokeWidth={STROKE}
             strokeLinecap="round"
             strokeDasharray="4 3"
             opacity={0.85}
             data-testid={suffixed(testId, 'projection')}
           />
         )}
-        <line x1={todayX} x2={todayX} y1={TOP - 4} y2={height} stroke="var(--m-line)" strokeWidth={1} strokeDasharray="2 3" data-testid={suffixed(testId, 'today')} />
-        <text x={todayX} y={10} textAnchor={edgeAnchor(todayX, width)} fontSize={8.5} fill="var(--m-ink-4)">
+        <line x1={todayX} x2={todayX} y1={ceiling - 4} y2={height} stroke="var(--m-line)" strokeWidth={1} strokeDasharray="2 3" data-testid={suffixed(testId, 'today')} />
+        <text x={todayX} y={todayWord.y} textAnchor={todayWord.anchor} fontSize={fontSize} fill={WORD_INK}>
           {todayLabel}
         </text>
         <circle cx={todayX} cy={y(lastActual.cents)} r={3.5} fill={colorOf(lastActual.cents)} data-testid={suffixed(testId, 'now')} />
-        <Markers markers={markers} points={points} x={x} y={y} colorOf={colorOf} width={width} testId={testId} />
-        {thinnedLabels(labels, x).map((label) => (
-          <text key={label.date} x={x(label.date)} y={height + labelZone - 4} textAnchor={edgeAnchor(x(label.date), width)} fontSize={8.5} fill="var(--m-ink-4)">
-            {label.text}
+        <Markers marks={marks} formatDate={formatDate} curves={[recordPts, projPts]} today={todayWord} width={width} floor={height} fontSize={fontSize} testId={testId} />
+        {axisWords.map((word) => (
+          <text key={word.date} x={word.at} y={height + zone - 4} textAnchor={word.anchor} fontSize={fontSize} fill={WORD_INK}>
+            {word.text}
           </text>
         ))}
         {scrubbed && bead && (
           <ScrubLayer
             sx={bead.x}
             sy={bead.y}
+            ceiling={ceiling}
             height={height}
             width={width}
+            page={page}
             color={bead.y > zeroY ? NEGATIVE : color}
             dateText={dayText(scrubbed)}
+            name={nameOn(scrubbed.date)}
             valueText={formatValue(scrubbed.cents)}
             testId={testId}
           />
@@ -349,7 +419,7 @@ export function AreaLine({
         rest={dayDiff(first, all[n - 1].date)}
         onPick={(day) => pick(day === null ? null : nearestTo(day), day !== null)}
         label={sliderLabel ?? ariaLabel}
-        valueText={`${dayText(sliderPoint)}: ${formatValue(sliderPoint.cents)}`}
+        valueText={sliderText}
         color={color}
         testId={suffixed(testId, 'slider')}
       />

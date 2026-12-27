@@ -824,6 +824,20 @@ test('cleanup: the stack\'s rules go by uuid, the poller task by id (root API as
   assert.equal(await upload.init.body.get('file').text(), 'remove\n');
 });
 
+import { publishFiles } from '../modules/dsm.mjs';
+test('publishFiles: files go into the published folder in the order given — a request\'s stamp after what it names — through one session that is closed again', async () => {
+  const up = dsm({ 'SYNO.FileStation.Upload.upload': ok({}) });
+  const r = await publishFiles(CREDS, { publishedPath: '/docker/munni-iac/published', files: [{ name: 'restore-munni-iac-prod.key', content: 'KEY\n' }, { name: 'RESTORE_IAC_PROD', content: 'ID=20261226120000\n' }], fetchImpl: up.fetchImpl });
+  assert.equal(r.state, 'published');
+  const uploads = up.calls.filter((c) => c.key === 'SYNO.FileStation.Upload.upload');
+  assert.deepEqual(uploads.map((c) => c.init.body.get('file').name), ['restore-munni-iac-prod.key', 'RESTORE_IAC_PROD']);
+  assert.ok(uploads.every((c) => c.params.path === '/docker/munni-iac/published'));
+  assert.equal(await uploads[0].init.body.get('file').text(), 'KEY\n');
+  assert.equal(up.calls.filter((c) => c.key === 'SYNO.API.Auth.login').length, 1);
+  assert.ok(up.calls.some((c) => c.key === 'SYNO.API.Auth.logout'), 'the session is closed');
+  assert.ok(!r.detail.includes('KEY'), 'what is said about it names the files, never what they hold');
+});
+
 test('systemInfo (#420): the host\'s memory and model from SYNO.Core.System, through a session that is closed again; a missing size reads as null', async () => {
   const box = dsm({ 'SYNO.Core.System.info': { success: true, data: { ram_size: 8192, model: 'DS923+' } } });
   assert.deepEqual(await systemInfo(CREDS, { fetchImpl: box.fetchImpl, sleepImpl: noWait }), { ramMb: 8192, model: 'DS923+' });

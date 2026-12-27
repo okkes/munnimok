@@ -66,7 +66,7 @@ function PersonRow({
       )}
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[14px] font-medium text-ink">{name}</span>
-        {sub && <span className="block truncate font-mono text-[11px] text-ink-4">{sub}</span>}
+        {sub && <span className="block truncate font-mono text-[11px] text-ink-3">{sub}</span>}
         {note && <span className="block truncate text-[11px] text-accent-deep">{note}</span>}
       </span>
       {children}
@@ -203,7 +203,7 @@ export function FriendsScreen() {
           <div className="m-cap">{t('friends.myId')}</div>
           <button data-testid="friends-copy-id" onClick={copyMyId} className="m-tap mt-1 flex w-full items-center gap-2 border-none bg-transparent p-0 text-left">
             <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-2 select-text">{me?.userId ?? '…'}</span>
-            <Icon name={copied ? 'check' : 'content-copy'} size={16} color={copied ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+            <Icon name={copied ? 'check' : 'content-copy'} size={16} color={copied ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
           </button>
         </div>
 
@@ -221,7 +221,7 @@ export function FriendsScreen() {
             }}
             placeholder={t('friends.idPlaceholder')}
             aria-invalid={(attempted && !addId.trim()) || notFound}
-            className={`h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[13px] text-ink outline-none placeholder:text-ink-4${blockerRing((attempted && !addId.trim()) || notFound)}`}
+            className={`h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[13px] text-ink outline-none placeholder:text-ink-3${blockerRing((attempted && !addId.trim()) || notFound)}`}
           />
           <Button size="sm" className="h-11" data-testid="friends-add-send" onClick={() => void sendRequest()}>
             {t('action.add')}
@@ -244,7 +244,7 @@ export function FriendsScreen() {
                   <Button size="sm" data-testid={`friends-accept-${r.id}`} onClick={() => void accept(r.id)}>
                     {t('friends.accept')}
                   </Button>
-                  <button aria-label={t('friends.decline')} onClick={() => void removeFriend(r.fromUserId)} className="m-tap border-none bg-transparent text-ink-4">
+                  <button aria-label={t('friends.decline')} onClick={() => void removeFriend(r.fromUserId)} className="m-tap border-none bg-transparent text-ink-3">
                     <Icon name="close" size={18} />
                   </button>
                 </PersonRow>

@@ -234,6 +234,8 @@ public class ConnectorLabTests(ConnectorApiFactory factory) : IClassFixture<Conn
         enrolled.EnsureSuccessStatusCode();
         var labBox = (await enrolled.Content.ReadFromJsonAsync<JsonObject>())!["agent_id"]!.GetValue<string>();
         var slot = await factory.ControlPlane.EnrollPrivateSlotAsync("munni test private agent 9");
+        // A slot left free here is the one an approval in another test of this class would hand out.
+        await factory.ControlPlane.BindSlotAsync(slot, "a-slot-holder");
 
         var agents = (await operatorClient.GetFromJsonAsync<JsonObject>("/lab/agents"))!["agents"]!.AsArray();
         Assert.True(agents.Single(a => a!["id"]!.GetValue<string>() == labBox)!["lab"]!.GetValue<bool>());

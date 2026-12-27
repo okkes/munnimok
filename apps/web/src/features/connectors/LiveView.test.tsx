@@ -159,6 +159,42 @@ describe('the pushed stream (#429)', () => {
     expect(mocks.liveStream).toHaveBeenCalledTimes(1);
   });
 
+  it('a tap shows where it landed, and input the page has not answered says so until its next picture (#833)', async () => {
+    const stream = pushedStream();
+    mocks.liveStream.mockResolvedValueOnce(stream.response);
+    render(
+      <LangProvider>
+        <LiveView provider="p" sessionId="s" challengeId="c-sent" />
+      </LangProvider>,
+    );
+    const surface = screen.getByTestId('connect-live-surface');
+    surface.getBoundingClientRect = () => rect(200, 400);
+    stream.push(frameEvent(1));
+    await waitFor(() => expect(surface.querySelector('img')).toBeTruthy());
+
+    fireEvent.pointerDown(surface, { clientX: 50, clientY: 300, pointerType: 'touch' });
+    fireEvent.pointerUp(surface, { clientX: 50, clientY: 300, pointerType: 'touch' });
+    const mark = screen.getByTestId('connect-live-tap');
+    expect(mark.style.left).toBe('25%');
+    expect(mark.style.top).toBe('75%');
+
+    // an answer within a blink needs no sign; the page shows nothing new, so after a moment the view says the tap went
+    expect(screen.queryByTestId('connect-live-sent')).toBeNull();
+    expect((await screen.findByTestId('connect-live-sent')).textContent).toMatch(/Sent\. Waiting for the page/);
+    await waitFor(() => expect(screen.queryByTestId('connect-live-tap')).toBeNull());
+
+    // the page's answer is its next picture
+    stream.push(frameEvent(2));
+    await waitFor(() => expect(screen.queryByTestId('connect-live-sent')).toBeNull());
+
+    // a text from the bar is input like any other
+    fireEvent.change(screen.getByTestId('connect-live-text'), { target: { value: 'made-up words' } });
+    fireEvent.click(screen.getByTestId('connect-live-send'));
+    expect(await screen.findByTestId('connect-live-sent')).toBeTruthy();
+    stream.push(frameEvent(3));
+    await waitFor(() => expect(screen.queryByTestId('connect-live-sent')).toBeNull());
+  });
+
   it('the platform ending the view on the stream tells the host once, and nothing is reopened', async () => {
     const onEnded = vi.fn();
     const stream = pushedStream();

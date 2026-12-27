@@ -17,7 +17,7 @@ export function ReportAsk({
   const { t } = useLang();
   if (answered) {
     return (
-      <p className="text-[12px] text-ink-4" data-testid={`${testId}-done`}>
+      <p className="text-[12px] text-ink-3" data-testid={`${testId}-done`}>
         {t(answered === 'yes' ? 'conn.report.thanks' : 'conn.report.declined')}
       </p>
     );
@@ -25,7 +25,7 @@ export function ReportAsk({
   return (
     <div className="rounded-card border border-line bg-bg px-3 py-2.5" data-testid={testId}>
       <p className="text-[13px] font-medium text-ink">{t('conn.report.ask')}</p>
-      <p className="mt-0.5 text-[11px] leading-snug text-ink-4">{t('conn.report.sub')}</p>
+      <p className="mt-0.5 text-[11px] leading-snug text-ink-3">{t('conn.report.sub')}</p>
       <div className="mt-2 flex gap-2">
         <Button size="sm" data-testid={`${testId}-yes`} disabled={busy} onClick={() => onAnswer(true)}>
           {t('conn.report.yes')}

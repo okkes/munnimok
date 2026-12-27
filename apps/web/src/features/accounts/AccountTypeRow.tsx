@@ -55,11 +55,11 @@ export function AccountTypeRow({
       >
         <Icon name={typeDef(current).icon} size={20} color="var(--m-ink-3)" />
         <span className="min-w-0 flex-1 truncate">{t(typeDef(current).labelKey)}</span>
-        <span className="text-[11px] text-ink-4">{t('acct.typeRow')}</span>
+        <span className="text-[11px] text-ink-3">{t('acct.typeRow')}</span>
         {!locked && <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />}
       </button>
       {statedNote && (
-        <p className="px-1 text-[11px] leading-snug text-ink-4" data-testid="account-type-stated">
+        <p className="px-1 text-[11px] leading-snug text-ink-3" data-testid="account-type-stated">
           {statedNote}
         </p>
       )}

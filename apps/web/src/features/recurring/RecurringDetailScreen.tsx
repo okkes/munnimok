@@ -18,7 +18,6 @@ import { detectPriceChange, priceChangeTold, yearlyCents, yearlyDeltaCents } fro
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { RecurringFormSheet, formFromRec, notifyLabel } from './RecurringFormSheet';
 import { RecurringLinkSheet } from './RecurringLinkSheet';
-import type { FormState } from './RecurringFormSheet';
 import { HeroCard, Pill, Tile } from '@/ui/primitives';
 import { RecurringVisual, cadenceLabel } from './RecurringVisual';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -57,7 +56,7 @@ export function RecurringDetailScreen() {
   const navigate = useNavigate();
   const ops = useRecurringOps();
   const canEdit = useCanEdit(); // #505
-  const [formInitial, setFormInitial] = useState<FormState | null>(null);
+  const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
 
   // 'loading' sentinel: Dexie's get() yields undefined both while loading
@@ -110,7 +109,7 @@ export function RecurringDetailScreen() {
         }
         trailing={
           canEdit && (
-            <IconButton label={t('recurring.edit')} testId="recdetail-edit" onClick={() => setFormInitial(formFromRec(rec, spaceCurrency))}>
+            <IconButton label={t('recurring.edit')} testId="recdetail-edit" onClick={() => setEditing(true)}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )
@@ -184,7 +183,7 @@ export function RecurringDetailScreen() {
               <button
                 data-testid="recdetail-price-apply"
                 onClick={() => void ops.save(rec.id, { amountCents: priceChange.toCents })}
-                className="m-tap shrink-0 rounded-full border-none bg-warning px-3 py-1.5 text-[12px] font-semibold text-white"
+                className="m-tap shrink-0 rounded-full border-none bg-warning px-3 py-1.5 text-[12px] font-semibold text-on-brand"
               >
                 {t('recurring.priceApply', { amount: money(priceChange.toCents) })}
               </button>
@@ -201,7 +200,7 @@ export function RecurringDetailScreen() {
             ] as const
           ).map(([key, value]) => (
             <div key={key}>
-              <div className="text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t(key)}</div>
+              <div className="text-[10px] font-semibold tracking-wide text-ink-3 uppercase">{t(key)}</div>
               <div className="mt-0.5 font-mono text-[15px] font-semibold text-ink">{value}</div>
             </div>
           ))}
@@ -218,7 +217,7 @@ export function RecurringDetailScreen() {
             ))}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="recdetail-no-payments">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="recdetail-no-payments">
             {t('recurring.detailNoPayments')}
           </p>
         )}
@@ -236,8 +235,8 @@ export function RecurringDetailScreen() {
       </div>
 
       <RecurringFormSheet
-        initial={formInitial}
-        onClose={() => setFormInitial(null)}
+        initial={editing ? formFromRec(rec, spaceCurrency, lang) : null}
+        onClose={() => setEditing(false)}
         onDeleted={() => void navigate({ to: '/recurring', replace: true })}
       />
       <RecurringLinkSheet rec={linking ? rec : null} onClose={() => setLinking(false)} />

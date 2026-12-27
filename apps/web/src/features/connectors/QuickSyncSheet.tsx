@@ -157,12 +157,12 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
       <>
         <span className="block truncate text-[15px] text-ink">{view.meta.displayName}</span>
         {state.text && (
-          <span className={`block text-[11px] ${state.warn ? 'text-warning' : 'text-ink-4'}`} data-testid={`quick-sync-state-${view.meta.id}`}>
+          <span className={`block text-[11px] ${state.warn ? 'text-warning' : 'text-ink-3'}`} data-testid={`quick-sync-state-${view.meta.id}`}>
             {state.text}
           </span>
         )}
         {last && (
-          <span className="block text-[11px] text-ink-4" data-testid={`quick-sync-last-${view.meta.id}`}>
+          <span className="block text-[11px] text-ink-3" data-testid={`quick-sync-last-${view.meta.id}`}>
             {t('conn.state.synced', { when: fmtTimeAgo(last, lang) })}
           </span>
         )}
@@ -202,7 +202,7 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
             <>
               <p className="px-1 text-[13px] leading-relaxed text-ink-2">{t('quicksync.intro')}</p>
               <div className="overflow-hidden rounded-card border border-line bg-surface">{rows.map(renderRow)}</div>
-              <p className="px-1 text-[12px] leading-relaxed text-ink-4" data-testid="quick-sync-others">
+              <p className="px-1 text-[12px] leading-relaxed text-ink-3" data-testid="quick-sync-others">
                 {t('quicksync.others')}
               </p>
             </>

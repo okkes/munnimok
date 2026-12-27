@@ -41,7 +41,7 @@ export function BreakdownView({
 
   if (groups.length === 0) {
     return (
-      <p className="py-6 text-center text-[12px] text-ink-4" data-testid={`trends-breakdown-${graphId}`}>
+      <p className="py-6 text-center text-[12px] text-ink-3" data-testid={`trends-breakdown-${graphId}`}>
         {t('trends.txEmpty')}
       </p>
     );
@@ -76,7 +76,7 @@ export function BreakdownView({
       })}
       {rest > 0 && (
         <div className="flex items-center gap-3 py-2 text-[12px] text-ink-3" data-testid={`trends-breakdown-other-${graphId}`}>
-          <Icon name="dots-horizontal" size={18} color="var(--m-ink-4)" />
+          <Icon name="dots-horizontal" size={18} color="var(--m-ink-3)" />
           <span className="flex-1">{t('trends.other')}</span>
           <span className="m-num">
             {markEstimated(fmt(rest), restConverted)} · {share(rest)}

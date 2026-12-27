@@ -369,7 +369,7 @@ export function ConnectionHub({
     if (inFlight) {
       const line = pendingLine(inFlight, t);
       return (
-        <span className={`block text-[11px] ${line.warn ? 'text-warning' : 'text-ink-4'}`} data-testid={`conn-state-${view.meta.id}`}>
+        <span className={`block text-[11px] ${line.warn ? 'text-warning' : 'text-ink-3'}`} data-testid={`conn-state-${view.meta.id}`}>
           {line.text}
         </span>
       );
@@ -378,7 +378,7 @@ export function ConnectionHub({
     const binding = bindings.get(view.meta.id);
     const line = nightly(view) ? serverLine(view, binding) : (relayLine(binding, t, lang) ?? goneLine(view, binding) ?? deviceLine(view, t, lang));
     return (
-      <span className={`block text-[11px] ${line.warn ? 'text-warning' : 'text-ink-4'}`} data-testid={`conn-state-${view.meta.id}`}>
+      <span className={`block text-[11px] ${line.warn ? 'text-warning' : 'text-ink-3'}`} data-testid={`conn-state-${view.meta.id}`}>
         {line.text}
       </span>
     );
@@ -389,7 +389,7 @@ export function ConnectionHub({
     if (kind === 'registry') return null;
     const range = kind === 'bank' ? mergedRange(ranges, fetchedBy(view).map((entry) => entry.account.id)) : ranges?.[view.meta.id];
     return (
-      <span className="block text-[11px] text-ink-4" data-testid={`conn-range-${view.meta.id}`}>
+      <span className="block text-[11px] text-ink-3" data-testid={`conn-range-${view.meta.id}`}>
         {rangeLine(range, t, lang)}
       </span>
     );
@@ -433,7 +433,7 @@ export function ConnectionHub({
     if (names.length === 0) return null;
     return (
       <div className="mt-1.5 flex flex-wrap items-center gap-1 pl-9" data-testid={`conn-usedin-${view.meta.id}`}>
-        <span className="text-[10px] text-ink-4">{t('conn.usedIn')}</span>
+        <span className="text-[10px] text-ink-3">{t('conn.usedIn')}</span>
         {names.map((name) => (
           <span key={name} className="rounded-full bg-bg-2 px-2 py-0.5 text-[10px] font-medium text-ink-3">
             {name}
@@ -449,7 +449,7 @@ export function ConnectionHub({
     return (
       <div className="mt-1.5 pl-9" data-testid={`conn-accounts-${view.meta.id}`}>
         {mine.length === 0 ? (
-          <span className="block text-[11px] text-ink-4">{t('conn.noAccountsYet')}</span>
+          <span className="block text-[11px] text-ink-3">{t('conn.noAccountsYet')}</span>
         ) : (
           mine.map((entry) => {
             const { account, attachedTo } = entry;
@@ -459,7 +459,7 @@ export function ConnectionHub({
                 <Icon name="bank-outline" size={14} color="var(--m-ink-4)" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[12px] text-ink">
-                    {account.name} <span className="text-ink-4">{accountTail(account)}</span>
+                    {account.name} <span className="text-ink-3">{accountTail(account)}</span>
                   </span>
                   <ConnectionRole account={account} connectionId={view.meta.id} names={connectionNames} />
                   {attachedTo.length > 0 && (
@@ -495,7 +495,7 @@ export function ConnectionHub({
           {logo ? <Picture src={logo} className="h-6 w-6 rounded object-contain" /> : <Icon name="progress-clock" size={20} color="var(--m-ink-3)" />}
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[15px] text-ink">{manifest?.name ?? login.provider}</span>
-            <span className={`block text-[11px] ${line.warn ? 'text-warning' : 'text-ink-4'}`} data-testid={`conn-pending-state-${login.connectionId}`}>
+            <span className={`block text-[11px] ${line.warn ? 'text-warning' : 'text-ink-3'}`} data-testid={`conn-pending-state-${login.connectionId}`}>
               {line.text}
             </span>
           </span>
@@ -508,7 +508,7 @@ export function ConnectionHub({
             data-testid={`conn-pending-cancel-${login.connectionId}`}
             aria-label={login.error ? t('conn.pending.dismiss') : t('conn.pending.cancel')}
             onClick={() => cancelLogin(login)}
-            className="m-tap border-none bg-transparent text-ink-4"
+            className="m-tap border-none bg-transparent text-ink-3"
           >
             <Icon name="close" size={18} />
           </button>
@@ -543,7 +543,7 @@ export function ConnectionHub({
     const date = fmtDay(backfill.until, lang);
     return (
       <div className="mt-2 pl-9" data-testid={`conn-older-${view.meta.id}`}>
-        <span className="block text-[11px] text-ink-4">{backfill.first ? t('conn.olderNextChosen', { date }) : t('conn.olderWaits', { date })}</span>
+        <span className="block text-[11px] text-ink-3">{backfill.first ? t('conn.olderNextChosen', { date }) : t('conn.olderWaits', { date })}</span>
         <button
           data-testid={`conn-older-next-${view.meta.id}`}
           onClick={() => void ops.setOlderFirst(view.meta.id, !backfill.first)}
@@ -578,7 +578,7 @@ export function ConnectionHub({
                 </span>
               )}
               {manifest?.status.state === 'paused' && (
-                <span className="rounded-full bg-bg-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-4" data-testid={`conn-party-state-${view.meta.id}`}>
+                <span className="rounded-full bg-bg-2 px-1.5 py-0.5 text-[10px] font-semibold text-ink-3" data-testid={`conn-party-state-${view.meta.id}`}>
                   {t('conn.partyPaused')}
                 </span>
               )}
@@ -591,7 +591,7 @@ export function ConnectionHub({
             data-testid={`conn-manage-${view.meta.id}`}
             aria-label={t('conn.manage')}
             onClick={() => setManageId(view.meta.id)}
-            className="m-tap border-none bg-transparent text-ink-4"
+            className="m-tap border-none bg-transparent text-ink-3"
           >
             <Icon name="dots-horizontal" size={18} />
           </button>
@@ -625,7 +625,7 @@ export function ConnectionHub({
         )}
 
         {!signedIn && (
-          <p className="mt-2 px-1 text-[12px] text-ink-4" data-testid="conn-signin-note">
+          <p className="mt-2 px-1 text-[12px] text-ink-3" data-testid="conn-signin-note">
             {t(banks ? 'conn.bankSignInNote' : 'conn.signInNote')}
           </p>
         )}
@@ -654,7 +654,7 @@ export function ConnectionHub({
           <div className="mt-4 overflow-hidden rounded-card border border-line bg-surface" data-testid="conn-uncovered">
             <div className="px-4 pt-3.5 pb-1">
               <span className="block text-[15px] text-ink">{t('conn.uncoveredTitle')}</span>
-              <span className="block text-[12px] text-ink-4">{t('conn.uncoveredBody')}</span>
+              <span className="block text-[12px] text-ink-3">{t('conn.uncoveredBody')}</span>
             </div>
             {orphaned.map(({ account, uncovered }) => {
               const party = account.provider ?? account.source;
@@ -674,9 +674,9 @@ export function ConnectionHub({
                   <Icon name="bank-off-outline" size={18} color="var(--m-ink-4)" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] text-ink">
-                      {account.name} <span className="text-ink-4">{accountTail(account)}</span>
+                      {account.name} <span className="text-ink-3">{accountTail(account)}</span>
                     </span>
-                    <span className="block text-[11px] text-ink-4">{line}</span>
+                    <span className="block text-[11px] text-ink-3">{line}</span>
                   </span>
                   {manifest && signedIn && joinable && (
                     <Button
@@ -698,14 +698,14 @@ export function ConnectionHub({
             <Icon name={banks ? 'bank-plus' : 'plus-circle-outline'} size={20} color="var(--m-ink-3)" />
             <span className="min-w-0 flex-1">
               <span className="block text-[15px] text-ink">{t(banks ? 'conn.addBank' : 'conn.add')}</span>
-              <span className="block text-[12px] text-ink-4">{t(banks ? 'conn.addBankSub' : 'conn.addSub')}</span>
+              <span className="block text-[12px] text-ink-3">{t(banks ? 'conn.addBankSub' : 'conn.addSub')}</span>
             </span>
             {signedIn ? (
               <Button size="sm" data-testid="conn-add-open" onClick={() => setCatalogueOpen(true)}>
                 {t('conn.connect')}
               </Button>
             ) : (
-              <span className="rounded-full bg-bg-2 px-2 py-0.5 text-[11px] font-medium text-ink-4">{t('conn.signInShort')}</span>
+              <span className="rounded-full bg-bg-2 px-2 py-0.5 text-[11px] font-medium text-ink-3">{t('conn.signInShort')}</span>
             )}
           </div>
         </div>
@@ -719,7 +719,7 @@ export function ConnectionHub({
             <Icon name="desktop-classic" size={20} color="var(--m-ink-2)" />
             <span className="min-w-0 flex-1">
               <span className="block text-[15px] text-ink">{t('conn.agents')}</span>
-              <span className="block text-[12px] text-ink-4">{t('conn.agentsSub')}</span>
+              <span className="block text-[12px] text-ink-3">{t('conn.agentsSub')}</span>
             </span>
             <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
           </button>
@@ -727,7 +727,7 @@ export function ConnectionHub({
 
         {!banks && (
           <>
-            <p className="mt-3 px-1 text-[12px] text-ink-4" data-testid="conn-photo-note">
+            <p className="mt-3 px-1 text-[12px] text-ink-3" data-testid="conn-photo-note">
               {t('conn.photoNote')}
             </p>
             {signedIn && <ConnectionSyncCard />}

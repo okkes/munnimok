@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HAPPY, JOBS, renderLab, scriptFetch, TRACE } from '../../test/harness';
+import { HAPPY, JOBS, ME, renderLab, scriptFetch, TRACE } from '../../test/harness';
 import type { TraceEntry } from '../../types';
 import { entriesLine } from './JobScreen';
 import { pascalOf, scaffoldQuery } from './TraceScreen';
@@ -78,6 +78,14 @@ describe('Trace', () => {
     scriptFetch({ ...HAPPY(), 'GET /lab/jobs/job_failed1/trace': () => ({ status: 503 }) });
     renderLab('#/jobs/job_failed1/trace');
     expect((await screen.findByTestId('trace-missing')).textContent).toContain('did not answer');
+  });
+
+  it('a lab that builds no connectors shows the recording without the scaffold card', async () => {
+    const calls = scriptFetch({ ...HAPPY(), 'GET /lab/me': () => ({ body: { ...ME, authoring: false } }) });
+    renderLab('#/jobs/job_lab1/trace');
+    await screen.findByTestId('trace-cookies');
+    await waitFor(() => expect(calls).toContain('GET /lab/me'));
+    expect(screen.queryByTestId('trace-scaffold')).toBeNull();
   });
 
   it('the scaffold card asks the relay for the zip with the names given and says when it is refused', async () => {

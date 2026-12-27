@@ -323,7 +323,7 @@ export function SpaceAccountsScreen() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[15px] font-medium text-ink">{entry.name}</span>
-          <span className="block truncate text-[12px] text-ink-4">{entry.subtitle}</span>
+          <span className="block truncate text-[12px] text-ink-3">{entry.subtitle}</span>
           {entry.account && namesNoCurrency(entry.account) && (
             <span className="block truncate text-[11px] text-warning" data-testid={`space-account-nocurrency-${entry.key}`}>
               {t('acct.currencyMissing')}
@@ -368,7 +368,7 @@ export function SpaceAccountsScreen() {
         <div className="pt-1" data-testid="space-accounts">
           <ReadOnlyNote spaceId={spaceId} className="mb-2" testId="space-accounts-reader-note" />
           {entries?.length === 0 && (
-            <p className="px-1 text-[13px] text-ink-4" data-testid="space-accounts-empty">
+            <p className="px-1 text-[13px] text-ink-3" data-testid="space-accounts-empty">
               {t('space.noAccounts')}
             </p>
           )}
@@ -388,7 +388,7 @@ export function SpaceAccountsScreen() {
                 data-testid="space-accounts-archived-toggle"
                 aria-expanded={showArchived}
                 onClick={() => setShowArchived((v) => !v)}
-                className="m-tap flex w-full items-center gap-2 border-none bg-transparent px-1 py-1.5 text-left text-[12px] font-medium text-ink-4"
+                className="m-tap flex w-full items-center gap-2 border-none bg-transparent px-1 py-1.5 text-left text-[12px] font-medium text-ink-3"
               >
                 <Icon name={showArchived ? 'chevron-up' : 'chevron-down'} size={14} />
                 {showArchived ? t('acct.hideArchived') : t('acct.showArchived', { n: archived.length })}
@@ -473,7 +473,7 @@ export function SpaceAccountsScreen() {
                     });
                     void logActivity(store, repo, spaceId, 'accountEdit', trimmed || (info.account?.name ?? ''));
                   }}
-                  className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none placeholder:text-ink-4"
+                  className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none placeholder:text-ink-3"
                 />
               </label>
             )}
@@ -518,7 +518,8 @@ export function SpaceAccountsScreen() {
         )}
       </Sheet>
 
-      <EditAccountSheet account={editing} onClose={() => setEditing(null)} />
+      {/* the row as it is now; the copy it was opened with only while the list does not hold it */}
+      <EditAccountSheet account={editing && (entries?.find((e) => e.manual?.id === editing.id)?.manual ?? editing)} onClose={() => setEditing(null)} />
 
       <Sheet
         open={attachOpen}
@@ -538,7 +539,7 @@ export function SpaceAccountsScreen() {
             >
               <Icon name="link-plus" size={18} color="var(--m-accent)" />
               <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{picked.name}</span>
-              {picked.ibanTail && <span className="font-mono text-[11px] text-ink-4">{picked.ibanTail}</span>}
+              {picked.ibanTail && <span className="font-mono text-[11px] text-ink-3">{picked.ibanTail}</span>}
             </div>
           )}
           {!(attachFocus && picked) && ((candidates ?? []).length > 0 ? (
@@ -557,15 +558,15 @@ export function SpaceAccountsScreen() {
                   <Icon
                     name={picked?.accountId === candidate.accountId ? 'radiobox-marked' : 'radiobox-blank'}
                     size={18}
-                    color={picked?.accountId === candidate.accountId ? 'var(--m-accent)' : 'var(--m-ink-4)'}
+                    color={picked?.accountId === candidate.accountId ? 'var(--m-accent)' : 'var(--m-ink-3)'}
                   />
                   <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{candidate.name}</span>
-                  {candidate.ibanTail && <span className="font-mono text-[11px] text-ink-4">{candidate.ibanTail}</span>}
+                  {candidate.ibanTail && <span className="font-mono text-[11px] text-ink-3">{candidate.ibanTail}</span>}
                 </button>
               ))}
             </div>
           ) : (
-            <p className="px-1 text-[13px] text-ink-4" data-testid="space-attach-none">
+            <p className="px-1 text-[13px] text-ink-3" data-testid="space-attach-none">
               {t('acct.noAttachable')}
             </p>
           ))}

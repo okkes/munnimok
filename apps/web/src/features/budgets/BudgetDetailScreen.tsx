@@ -9,7 +9,8 @@ import { useBudgets } from '@/application/budgets';
 import { useRateBook } from '@/application/fxBook';
 import { useSpaceTransactions } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
-import { budgetFamily, budgetOptsFor, budgetPayments, budgetPeriodAt, budgetSpent, budgetStatus, cycleIndex } from '@/domain/budgets';
+import { budgetFamily, budgetOptsFor, budgetPayments, budgetPeriodAt, budgetSpent, budgetStatus, cycleIndex, firstCycleIsShort } from '@/domain/budgets';
+import type { Period } from '@/domain/periods';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { netAmountCents } from '@/domain/reimbursement';
 import { catName, useCategories } from '@/features/categories/useCategories';
@@ -62,20 +63,21 @@ export function BudgetDetailScreen() {
       return { catId, spentCents: own.cents, estimated: own.estimated };
     });
     const historyStart = Math.max(0, currentIndex - 7);
+    const shortFirst = historyStart === 0 && firstCycleIsShort(budget, opts);
     const history = [];
     for (let i = historyStart; i <= currentIndex; i += 1) {
       const p = budgetPeriodAt(budget, i, opts);
-      history.push({ start: p.start, spentCents: budgetSpent(txs, family, p, lens).cents });
+      history.push({ ...p, spentCents: budgetSpent(txs, family, p, lens).cents });
     }
     const { estimated, missing } = shown;
-    return { status, period, spent, estimated, missing, limit, list, perCat, history, historyStart, currentIndex, atStart: shownIndex === 0 };
+    return { status, period, spent, estimated, missing, limit, list, perCat, history, historyStart, shortFirst, currentIndex, atStart: shownIndex === 0 };
   }, [budget, txs, cats, today, offset, catFilter, space, book]);
 
   const { fmt } = useDisplayMoney();
   if (!budget || !view)
     return <div className="h-full" data-testid="screen-budget-detail" />;
 
-  const { period, spent, estimated, missing, limit, list, perCat, history, historyStart, currentIndex, status, atStart } = view;
+  const { period, spent, estimated, missing, limit, list, perCat, history, historyStart, shortFirst, currentIndex, status, atStart } = view;
   const daysLeft = Math.max(0, Math.round((Date.parse(period.end) - Date.parse(today)) / 86_400_000)) + 1;
   const ratio = limit > 0 ? spent / limit : 0;
   const over = ratio > 1;
@@ -83,6 +85,11 @@ export function BudgetDetailScreen() {
   const currency = space?.currency ?? 'EUR';
   const money = (cents: number) => fmt(cents, currency);
   const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
+  // a whole period is named by its first day; a short first one by all its days, or its bar seems to start a day or two before the next
+  const barName = (p: Period, i: number) =>
+    i === 0 && shortFirst
+      ? new Intl.DateTimeFormat(LOCALES[lang], { day: 'numeric', month: 'short' }).formatRange(localDate(p.start), localDate(p.end))
+      : fmtDate(p.start);
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-budget-detail">
@@ -123,10 +130,10 @@ export function BudgetDetailScreen() {
           </IconButton>
         </div>
         {atStart && offset < 0 && (
-          <p className="pb-2 text-center text-[11px] text-ink-4">{t('budgets.firstPeriod')}</p>
+          <p className="pb-2 text-center text-[11px] text-ink-3">{t('budgets.firstPeriod')}</p>
         )}
         {offset === 0 && (
-          <p className="pb-2 text-center text-[11px] text-ink-4" data-testid="budgetdetail-daysleft">
+          <p className="pb-2 text-center text-[11px] text-ink-3" data-testid="budgetdetail-daysleft">
             {t('budgets.daysLeft', { n: daysLeft })}
           </p>
         )}
@@ -177,8 +184,9 @@ export function BudgetDetailScreen() {
               <Bars
                 testId="budgetdetail-bars"
                 values={history.map((h) => h.spentCents)}
-                labels={history.map((h) => fmtDate(h.start))}
-                ariaLabels={history.map((h) => `${fmtDate(h.start)}: ${money(h.spentCents)}`)}
+                labels={history.map(barName)}
+                ariaLabels={history.map((h, i) => `${barName(h, i)}: ${money(h.spentCents)}`)}
+                hollowFirst={shortFirst}
                 hollowLast
                 average={budget.amountCents}
                 // #375: the dashed line names itself
@@ -187,7 +195,7 @@ export function BudgetDetailScreen() {
                 // #375 (user): a tap on a bar walks the period nav to that cycle
                 onSelect={(i) => setOffset(historyStart + i - currentIndex)}
               />
-              <p className="mt-1 text-[11px] text-ink-4" data-testid="budgetdetail-limit-legend">
+              <p className="mt-1 text-[11px] text-ink-3" data-testid="budgetdetail-limit-legend">
                 {t(budget.carryOver === 1 ? 'budgets.limitLegendCarry' : 'budgets.limitLegend')}
               </p>
             </div>
@@ -255,7 +263,7 @@ export function BudgetDetailScreen() {
             })}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="budgetdetail-empty">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="budgetdetail-empty">
             {t('overview.noPayments')}
           </p>
         )}

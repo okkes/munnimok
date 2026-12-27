@@ -1,8 +1,14 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { Outlet, RouterProvider, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { LangProvider } from '@/i18n';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { personHistory } from '@/test/personHistory';
+import { FriendProfileSheet } from './FriendProfileSheet';
+import type { FriendProfile } from './FriendProfileSheet';
 
 const ME = '11111111-1111-1111-1111-111111111111';
 const BOB = '22222222-2222-2222-2222-222222222222';
@@ -225,4 +231,61 @@ describe('FriendsScreen', () => {
     const input = await screen.findByTestId('friends-add-input');
     await waitFor(() => expect(document.activeElement).toBe(input));
   }, 15_000);
+});
+
+describe('a friend’s enlarged picture answers back like the sheet under it (#825)', () => {
+  function Host() {
+    const [friend, setFriend] = useState<FriendProfile | null>(null);
+    return (
+      <div>
+        <output data-testid="host-state">{friend ? 'open' : 'closed'}</output>
+        <button data-testid="host-open" onClick={() => setFriend({ userId: BOB, displayName: 'Bob', picture: 'data:image/png;base64,x' })}>
+          open
+        </button>
+        <FriendProfileSheet friend={friend} onOpenChange={(open) => !open && setFriend(null)} onRemove={() => undefined} />
+      </div>
+    );
+  }
+  const renderHost = () => {
+    localStorage.setItem('munni_lang', 'en');
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const before = createRoute({ getParentRoute: () => rootRoute, path: '/before', component: () => <p data-testid="before">before</p> });
+    const page = createRoute({ getParentRoute: () => rootRoute, path: '/friends', component: Host });
+    const { history, personBack } = personHistory(['/before', '/friends']);
+    const router = createRouter({ routeTree: rootRoute.addChildren([before, page]), history });
+    render(
+      <LangProvider>
+        <RouterProvider router={router} />
+      </LangProvider>,
+    );
+    return { entry: () => router.history.location.state.__TSR_index, back: () => act(() => personBack()) };
+  };
+  const openPicture = async (entry: () => number) => {
+    fireEvent.click(await screen.findByTestId('host-open'));
+    await waitFor(() => expect(entry()).toBe(2));
+    fireEvent.click(await screen.findByTestId('friend-profile-avatar'));
+    await screen.findByTestId('friend-picture-viewer');
+    await waitFor(() => expect(entry()).toBe(3));
+  };
+
+  it('back closes the picture alone, and the next back the profile sheet', async () => {
+    const { entry, back } = renderHost();
+    await openPicture(entry);
+    back();
+    await waitFor(() => expect(screen.queryByTestId('friend-picture-viewer')).toBeNull());
+    expect(screen.getByTestId('host-state').textContent).toBe('open');
+    expect(entry()).toBe(2);
+    back();
+    await waitFor(() => expect(screen.getByTestId('host-state').textContent).toBe('closed'));
+    expect(entry()).toBe(1);
+  });
+
+  it('a tap on the picture closes it and takes its entry out again', async () => {
+    const { entry } = renderHost();
+    await openPicture(entry);
+    fireEvent.click(screen.getByTestId('friend-picture-viewer'));
+    await waitFor(() => expect(entry()).toBe(2));
+    expect(screen.queryByTestId('friend-picture-viewer')).toBeNull();
+    expect(screen.getByTestId('host-state').textContent).toBe('open');
+  });
 });

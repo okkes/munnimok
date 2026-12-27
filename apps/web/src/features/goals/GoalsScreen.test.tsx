@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
-import { MunniDB } from '@/db/schema';
+import { MunniDB, identityDbName } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
-import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { fromAnotherDevice, holdReads } from '@/test/lateData';
 import { setShownBalance } from '@/test/balances';
 
 async function createGoal(name: string, target: string) {
@@ -434,5 +435,86 @@ describe('Goals, signed in', () => {
     fireEvent.change(screen.getByTestId('goalform-date'), { target: { value: '' } });
     fireEvent.click(screen.getByTestId('goalform-save'));
     await waitFor(() => expect(sent.at(-1)).toMatchObject({ picture: null, targetDate: null }));
+  }, 20_000);
+});
+
+describe('a goal form typed into before everything is read', () => {
+  const value = (field: string): string => (screen.getByTestId(`goalform-${field}`) as HTMLInputElement).value;
+  const type = (field: string, text: string) => fireEvent.change(screen.getByTestId(`goalform-${field}`), { target: { value: text } });
+
+  /** an offline profile whose space keeps yen, with one goal in it */
+  const yenProfile = async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, { currency: 'JPY' });
+      await repo.upsert('goal', OFFLINE_TEST_SPACE, 'g-bike', { name: 'Bike', icon: 'car-outline', targetCents: 80_000, allocatedCents: 0, targetDate: '2027-06-01', archived: 0 });
+    });
+    return { identity, dbName: identityDbName(`offline_${(identity as { profileId: string }).profileId}`) };
+  };
+
+  /** the goal's page while its space is still read, the form just opened on it */
+  const openHeld = async () => {
+    const { identity, dbName } = await yenProfile();
+    const app = renderApp('/settings', { identity });
+    await screen.findByTestId('screen-settings');
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/goals/$goalId', params: { goalId: 'g-bike' } }));
+    fireEvent.click(await screen.findByTestId('goaldetail-edit'));
+    return { release, dbName };
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('keeps what is typed when the space’s currency arrives, and then shows the target in it', async () => {
+    const { release } = await openHeld();
+    expect(['name', 'target', 'date'].map(value)).toEqual(['Bike', '', '2027-06-01']);
+    type('name', 'Cargo bike');
+    type('date', '');
+    await release();
+    await waitFor(() => expect(value('target')).toBe('80000'));
+    expect(['name', 'date'].map(value)).toEqual(['Cargo bike', '']);
+  }, 20_000);
+
+  it('saves a target typed before the space is read in the space’s currency', async () => {
+    const { release, dbName } = await openHeld();
+    type('target', '95000');
+    fireEvent.click(screen.getByTestId('goalform-save'));
+    await release();
+    const db = new MunniDB(dbName);
+    await waitFor(async () => expect(await db.goals.get('g-bike')).toMatchObject({ name: 'Bike', targetCents: 95_000 }));
+    db.close();
+  }, 20_000);
+
+  it('a withdrawal saved before the space is read waits for its currency: the amount leaves as typed, not read as euro', async () => {
+    const { identity, dbName } = await yenProfile();
+    const app = renderApp('/settings', { identity });
+    await screen.findByTestId('screen-settings');
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/goals/$goalId', params: { goalId: 'g-bike' } }));
+    fireEvent.click(await screen.findByTestId('goaldetail-withdraw'));
+    fireEvent.change(await screen.findByTestId('goalfund-amount'), { target: { value: '300' } });
+    fireEvent.click(screen.getByTestId('goalfund-save'));
+    await release();
+    const db = new MunniDB(dbName);
+    await waitFor(async () => expect(await db.goalContributions.toArray()).toMatchObject([{ goalId: 'g-bike', amountCents: -300 }]));
+    db.close();
+  }, 20_000);
+
+  it('a change from another device reaches the fields nobody touched, and the save keeps it', async () => {
+    const { identity, dbName } = await yenProfile();
+    renderApp('/goals/g-bike', { identity });
+    fireEvent.click(await screen.findByTestId('goaldetail-edit'));
+    type('name', 'Cargo bike');
+    await fromAnotherDevice(dbName, async (repo) => {
+      await repo.upsert('goal', OFFLINE_TEST_SPACE, 'g-bike', { name: 'City bike', targetCents: 90_000 });
+    });
+    await waitFor(() => expect(value('target')).toBe('90000'));
+    expect(value('name')).toBe('Cargo bike');
+    fireEvent.click(screen.getByTestId('goalform-save'));
+    const db = new MunniDB(dbName);
+    await waitFor(async () => expect(await db.goals.get('g-bike')).toMatchObject({ name: 'Cargo bike', targetCents: 90_000 }));
+    db.close();
   }, 20_000);
 });

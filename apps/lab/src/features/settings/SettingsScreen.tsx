@@ -65,6 +65,12 @@ export function SettingsScreen({ call, config, testAuth }: Readonly<{ config: La
             <span className="fact-value">{health?.build ?? '—'}</span>
           </div>
           <div className="fact">
+            <span className="fact-label">Building a connector</span>
+            <span className="fact-value" data-testid="settings-authoring">
+              {me !== 'loading' && me !== null && me !== 'unreachable' && me.authoring ? 'on: explore a site, scaffold an adapter' : 'off here: this lab runs and reads'}
+            </span>
+          </div>
+          <div className="fact">
             <span className="fact-label">Protocol</span>
             <span className="fact-value">{health?.protocol ?? '—'}</span>
           </div>

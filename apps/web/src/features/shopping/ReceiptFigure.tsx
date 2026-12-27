@@ -37,11 +37,11 @@ export function ReceiptFigure({
     const words = t('receipt.figure.missing');
     return (
       <span className={className} data-testid={testId} data-figure="missing" title={words}>
-        <span aria-hidden="true" className="text-ink-4">
+        <span aria-hidden="true" className="text-ink-3">
           —
         </span>
         <span className="sr-only">{words}</span>
-        {hint && <span className="block text-[11px] font-normal text-ink-4" aria-hidden="true">{words}</span>}
+        {hint && <span className="block text-[11px] font-normal text-ink-3" aria-hidden="true">{words}</span>}
       </span>
     );
   }
@@ -59,7 +59,7 @@ export function ReceiptFigure({
       <span aria-hidden="true">≈ </span>
       {money}
       <span className="sr-only">{`, ${words}`}</span>
-      {hint && <span className="block text-[11px] font-normal text-ink-4" aria-hidden="true">{words}</span>}
+      {hint && <span className="block text-[11px] font-normal text-ink-3" aria-hidden="true">{words}</span>}
     </span>
   );
 }

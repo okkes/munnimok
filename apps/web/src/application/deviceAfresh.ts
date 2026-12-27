@@ -1,5 +1,7 @@
 import type { StorageBackend } from '@/db/backend';
+import { ENTITY_NAMES } from '@/db/types';
 import type { SyncEngine } from '@/sync/engine';
+import { readAwaiting, readRecovery } from '@/sync/generation';
 import { parkedKey } from '@/sync/purge';
 import { isSyncState } from '@/sync/syncState';
 
@@ -24,15 +26,24 @@ async function onlyHere(store: StorageBackend): Promise<number> {
     const parked = (await store.metaGet(key))?.value;
     if (Array.isArray(parked)) count += parked.length;
   }
+  // a space kept until the server lists it again exists nowhere else: every row of it is this device's alone
+  for (const { spaceId } of await readAwaiting(store)) {
+    if (await store.get('space', spaceId)) count += 1;
+    for (const entity of ENTITY_NAMES) {
+      if (entity !== 'space') count += await store.countBySpace(entity, spaceId);
+    }
+  }
   return count;
 }
 
 /** sends what waits first — a whole round, so the answer is about now — and says whether a fresh start is safe */
 export async function checkAfresh(store: StorageBackend, engine: Pick<SyncEngine, 'catchUp' | 'failedOnDevice'>): Promise<AfreshCheck> {
   const whole = await engine.catchUp();
-  const count = await onlyHere(store);
+  // spaces not yet settled against a put-back server may hold what it lost: how much is known only once they are
+  const unsettled = (await readRecovery(store))?.pending.length ?? 0;
+  const count = (await onlyHere(store)) + unsettled;
   // a round that fails on this device itself is what a fresh start is for: waiting for it to work would wait for ever
-  if (!whole && !engine.failedOnDevice()) return { state: 'unreachable', count };
+  if ((!whole || unsettled > 0) && !engine.failedOnDevice()) return { state: 'unreachable', count };
   return count === 0 ? { state: 'ready' } : { state: 'unsent', count };
 }
 

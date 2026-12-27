@@ -68,7 +68,7 @@ export function UpdateCard() {
           writeState({ dismissedBuild: update.build });
           setUpdate(null);
         }}
-        className="m-tap shrink-0 border-none bg-transparent text-ink-4"
+        className="m-tap shrink-0 border-none bg-transparent text-ink-3"
       >
         <Icon name="close" size={16} />
       </button>

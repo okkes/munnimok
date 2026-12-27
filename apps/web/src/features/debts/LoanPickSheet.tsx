@@ -42,7 +42,7 @@ export function LoanPickSheet({
           </button>
         ))}
         {loans.length === 0 && (
-          <p className="px-4 py-3 text-[13px] text-ink-4" data-testid="loanpick-empty">
+          <p className="px-4 py-3 text-[13px] text-ink-3" data-testid="loanpick-empty">
             {t('debts.pickLoanNone')}
           </p>
         )}

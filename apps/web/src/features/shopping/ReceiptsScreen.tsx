@@ -83,7 +83,7 @@ export function ReceiptsScreen() {
             <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="receipts-empty">
               <Icon name="receipt-text-outline" size={34} color="var(--m-ink-4)" />
               <p className="text-[14px] font-medium text-ink-2">{t('receipts.emptyTitle')}</p>
-              <p className="text-[12px] text-ink-4">{t('receipts.emptyBody')}</p>
+              <p className="text-[12px] text-ink-3">{t('receipts.emptyBody')}</p>
             </div>
           }
         >
@@ -92,7 +92,7 @@ export function ReceiptsScreen() {
           {canEdit && toCheck.length > 0 && (
             <div className="mt-3" data-testid="receipts-to-check">
               <div className="m-cap mb-1 px-1">{t('receipts.toCheckTitle')}</div>
-              <p className="mb-2 px-1 text-[11px] leading-snug text-ink-4">{t('receipts.toCheckSub')}</p>
+              <p className="mb-2 px-1 text-[11px] leading-snug text-ink-3">{t('receipts.toCheckSub')}</p>
               {toCheck.map(({ item: link, leaving }, index) => {
                 const proposed = txs?.find((tx) => tx.id === link.proposedTxId);
                 return (

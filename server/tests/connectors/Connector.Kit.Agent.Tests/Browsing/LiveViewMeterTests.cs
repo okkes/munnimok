@@ -77,6 +77,45 @@ public class LiveViewMeterTests
             meter.Pictures());
     }
 
+    /// a view that felt slow is explained from the run's notes: the figures are the whole view's, whatever its windows
+    [Fact]
+    public void The_whole_views_pace_says_how_old_its_pictures_were_and_how_long_handing_them_over_took()
+    {
+        var meter = new LiveViewMeter(TimeProvider.System, TimeSpan.Zero);
+
+        Assert.Equal("no picture left", meter.Pace());
+
+        for (var i = 1; i <= 10; i++) meter.Posted(TimeSpan.FromMilliseconds(i * 10), TimeSpan.FromMilliseconds(i * 100), bytes: 4096);
+        meter.Close();
+        for (var i = 11; i <= 20; i++) meter.Posted(TimeSpan.FromMilliseconds(i * 10), TimeSpan.FromMilliseconds(i * 100), bytes: 4096);
+
+        // a picture that did not leave says nothing about the pace of those that did
+        meter.Suppressed(TimeSpan.FromSeconds(9));
+        meter.Failed(TimeSpan.FromSeconds(9));
+
+        Assert.Matches(
+            @"^the first picture left after \d+\.\d s; a picture was 100/190 ms old when it left and took " +
+            @"1000/1900 ms to hand over \(median/slowest 5%\), 4 KB each$",
+            meter.Pace());
+    }
+
+    /// #833: a tap that showed seconds late is the agent's browser or the picture's way out; the note carries the wait itself
+    [Fact]
+    public void The_pace_says_how_long_after_an_input_its_picture_left()
+    {
+        var meter = new LiveViewMeter(TimeProvider.System, TimeSpan.Zero);
+        meter.Posted(TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(20), bytes: 4096);
+
+        Assert.DoesNotContain("after an input", meter.Pace(), StringComparison.Ordinal);
+
+        for (var i = 1; i <= 20; i++) meter.Answered(TimeSpan.FromMilliseconds(i * 100));
+
+        Assert.EndsWith(
+            "4 KB each; after an input the next changed picture left 1000/1900 ms later",
+            meter.Pace(),
+            StringComparison.Ordinal);
+    }
+
     [Fact]
     public void An_empty_window_reports_that_it_is_empty()
     {

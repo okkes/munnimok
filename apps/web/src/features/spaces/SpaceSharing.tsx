@@ -177,7 +177,7 @@ export function SpaceInvitesBanner() {
           <button
             aria-label={t('friends.decline')}
             onClick={() => void respond(invite, 'decline')}
-            className="m-tap border-none bg-transparent text-ink-4"
+            className="m-tap border-none bg-transparent text-ink-3"
           >
             <Icon name="close" size={18} />
           </button>
@@ -208,7 +208,7 @@ function MemberRow({ member, isSelf, onOpen }: Readonly<{ member: MemberDto; isS
           </span>
         )}
       </span>
-      <span className="text-[11px] text-ink-4" data-testid={`space-rolelabel-${member.userId}`}>
+      <span className="text-[11px] text-ink-3" data-testid={`space-rolelabel-${member.userId}`}>
         {t(roleKey(member.role))}
       </span>
       <Icon name="chevron-right" size={15} color="var(--m-ink-4)" />
@@ -251,7 +251,7 @@ function InviteLockRow({ locked, onWrite }: Readonly<{ locked: boolean; onWrite:
           data-testid="space-invite-toggle"
           onClick={toggle}
           className={`flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-none p-0.5 transition-colors ${
-            locked ? 'justify-start bg-bg-2' : 'justify-end bg-accent'
+            locked ? 'justify-start bg-ink-4' : 'justify-end bg-accent'
           }`}
         >
           <span className="h-4 w-4 rounded-full bg-surface shadow" />
@@ -409,7 +409,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
                   <span className="block truncate text-[14px] text-ink">
                     {invitation.toName ?? short(invitation.toUserId)}
                   </span>
-                  <span className="block truncate text-[12px] text-ink-4">
+                  <span className="block truncate text-[12px] text-ink-3">
                     {t('space.invitePending')} · {t(roleKey(invitation.role))}
                   </span>
                 </span>
@@ -417,7 +417,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
                   aria-label={t('friends.cancelInvite')}
                   data-testid={`space-invite-revoke-${invitation.id}`}
                   onClick={() => setRevokeTarget(invitation)}
-                  className="m-tap border-none bg-transparent text-ink-4"
+                  className="m-tap border-none bg-transparent text-ink-3"
                 >
                   <Icon name="close" size={16} />
                 </button>
@@ -434,7 +434,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
                   <span className="block truncate text-[14px] text-ink">
                     {request.toName ?? short(request.toUserId)}
                   </span>
-                  <span className="block truncate text-[12px] text-ink-4">{t('space.friendPending')}</span>
+                  <span className="block truncate text-[12px] text-ink-3">{t('space.friendPending')}</span>
                 </span>
               </div>
             ))}
@@ -615,7 +615,7 @@ function SpaceInviteSheet({
                 <Avatar picture={f.picture} size={36} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-medium text-ink">{f.displayName ?? short(f.userId)}</span>
-                  <span className="block truncate font-mono text-[11px] text-ink-4">{short(f.userId)}</span>
+                  <span className="block truncate font-mono text-[11px] text-ink-3">{short(f.userId)}</span>
                 </span>
                 <Icon name={selectedId === f.userId ? 'chevron-up' : 'chevron-down'} size={17} color="var(--m-ink-4)" />
               </button>
@@ -654,7 +654,7 @@ function SpaceInviteSheet({
             }}
             placeholder={t('friends.idPlaceholder')}
             aria-invalid={(addAttempted && !friendId.trim()) || friendNotFound}
-            className={`h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 font-mono text-[12px] text-ink outline-none placeholder:text-ink-4${blockerRing((addAttempted && !friendId.trim()) || friendNotFound)}`}
+            className={`h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 font-mono text-[12px] text-ink outline-none placeholder:text-ink-3${blockerRing((addAttempted && !friendId.trim()) || friendNotFound)}`}
           />
           <Button
             size="sm"

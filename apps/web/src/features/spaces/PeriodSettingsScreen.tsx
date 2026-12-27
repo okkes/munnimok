@@ -170,9 +170,9 @@ export function PeriodSettingsScreen() {
               </Chip>
             ))}
           </div>
-          <p className="px-1 text-[11px] text-ink-4">{t('space.weekStartSub')}</p>
+          <p className="px-1 text-[11px] text-ink-3">{t('space.weekStartSub')}</p>
 
-          <p className="px-1 text-[11px] text-ink-4" data-testid="period-instant-note">
+          <p className="px-1 text-[11px] text-ink-3" data-testid="period-instant-note">
             {t('period.instantNote')}
           </p>
         </div>

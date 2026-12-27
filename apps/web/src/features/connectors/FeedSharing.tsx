@@ -72,7 +72,7 @@ export function useFeedSharing({
     <>
       <SpacePicker spaces={spaces} selected={selected} disabled={disabled || busy} onToggle={(id) => void toggle(id)} testId={testId} />
       {failed && (
-        <p className="px-1 text-[12px] text-ink-4" data-testid={`${testId}-failed`}>
+        <p className="px-1 text-[12px] text-ink-3" data-testid={`${testId}-failed`}>
           {t('receipt.shareFailed')}
         </p>
       )}

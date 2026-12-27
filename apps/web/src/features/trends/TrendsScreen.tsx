@@ -7,7 +7,7 @@ import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactio
 import { useRateBook } from '@/application/fxBook';
 import { localToday, useRecurrings } from '@/application/recurring';
 import { periodHistory } from '@/domain/periods';
-import { balancesEstimated, balancesLeftOut, inSpaceAt, minIso, netWorthSeries, trendLabels, windowTally } from '@/domain/trends';
+import { balancesEstimated, balancesLeftOut, inSpaceAt, minIso, netWorthSeries, periodLabel, windowTally } from '@/domain/trends';
 import type { InSpaceAt } from '@/domain/trends';
 import { HelpButton } from '@/features/help/HelpButton';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
@@ -47,7 +47,8 @@ export function TrendsScreen() {
   const periodDay = space?.periodDay ?? 1;
 
   const periods = useMemo(() => periodHistory(periodType, periodDay, PERIOD_COUNT), [periodType, periodDay]);
-  const labels = useMemo(() => trendLabels(periods, periodType, periodDay, LOCALES[lang]), [periods, periodType, periodDay, lang]);
+  // every period: the charts print those their width has room for (#822)
+  const labels = useMemo(() => periods.map((period) => periodLabel(period, periodType, periodDay, LOCALES[lang])), [periods, periodType, periodDay, lang]);
 
   const { fmt: fmtLens, fmtSensitive } = useDisplayMoney();
   const book = useRateBook();
@@ -142,7 +143,7 @@ export function TrendsScreen() {
                 labels={labels}
                 color="var(--m-accent-deep)"
               />
-              <div className="mt-2 flex items-baseline justify-between text-[11px] text-ink-4">
+              <div className="mt-2 flex items-baseline justify-between text-[11px] text-ink-3">
                 <span>{t('trends.worthNote')}</span>
                 <span className="m-num text-[13px] font-semibold text-ink" data-testid="trends-worth-now">
                   {markEstimated(fmtBalance(worth.at(-1)?.cents ?? 0), worthEstimated)}

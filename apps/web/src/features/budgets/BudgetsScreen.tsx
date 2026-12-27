@@ -46,7 +46,7 @@ export function BudgetCard({
               {t(over ? 'budgets.over' : 'budgets.left', { amount: money(Math.abs(leftCents)) })}
             </span>
           </span>
-          <span className="block text-[11px] text-ink-4" data-testid={`budget-cadence-${budget.id}`}>
+          <span className="block text-[11px] text-ink-3" data-testid={`budget-cadence-${budget.id}`}>
             {t(CADENCE_KEYS[budget.every])}
             {` · ${t('budgets.daysLeft', { n: budgetDaysLeft(budget, localToday(), opts) })}`}
             {carriedCents > 0 && ` · ${t('budgets.carryLine', { amount: money(carriedCents) })}`}
@@ -124,7 +124,7 @@ export function BudgetsScreen() {
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="budgets-empty">
             <Icon name="wallet-outline" size={34} color="var(--m-ink-4)" />
             <p className="text-[14px] font-medium text-ink-2">{t('budgets.emptyTitle')}</p>
-            <p className="text-[12px] text-ink-4">{t('budgets.emptyBody')}</p>
+            <p className="text-[12px] text-ink-3">{t('budgets.emptyBody')}</p>
           </div>
         )}
       </div>

@@ -1,15 +1,22 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { RouterProvider } from '@tanstack/react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readSessionIdentity } from '@/app/session';
+import { createAppRouter } from '@/app/router';
+import { readSessionIdentity, useSession } from '@/app/session';
+import { ThemeProvider } from '@/app/theme';
 import { writeBackup } from '@/application/backupFile';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
+import { LangProvider } from '@/i18n';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
 import { setSdkError, useSdkError } from '@/test/logtoSdk';
+import { personHistory } from '@/test/personHistory';
+import { hasOpenSheet } from '@/ui/Sheet';
+import { LogtoAppProvider } from './logto';
 import { markDeviceDisconnected, wasDeviceDisconnected } from './deviceDisconnected';
 
 // Local-first law also applies to demo/offline sign-in: zero network.
@@ -228,6 +235,71 @@ describe('LoginScreen', () => {
     // left during Mina's welcome, before there was a space: she goes on, and the form that was filled in is not asked again
     expect(await screen.findByTestId('mina-tutorial')).toBeTruthy();
     expect(screen.queryByTestId('screen-onboarding')).toBeNull();
+  });
+});
+
+describe('back on the sign-in screen with a sheet open (#825)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    vi.stubGlobal('fetch', fetchSpy);
+    fetchSpy.mockClear();
+  });
+
+  /** the app on a history whose back comes from the person, as the browser's own button does */
+  const renderWithBack = (paths: readonly string[]) => {
+    localStorage.setItem('munni_lang', 'en');
+    useSession.getState().logout();
+    const person = personHistory(paths);
+    const router = createAppRouter(person.history);
+    render(
+      <LogtoAppProvider>
+        <ThemeProvider>
+          <LangProvider>
+            <RouterProvider router={router} />
+          </LangProvider>
+        </ThemeProvider>
+      </LogtoAppProvider>,
+    );
+    const entry = () => (router.history.location.state as { __TSR_index: number }).__TSR_index;
+    return { entry, back: () => act(() => person.personBack()) };
+  };
+  const openPicker = async (entry: () => number, expected: number) => {
+    fireEvent.click(await screen.findByTestId('login-lang-trigger'));
+    await waitFor(() => expect(hasOpenSheet()).toBe(true));
+    await waitFor(() => expect(entry()).toBe(expected));
+  };
+
+  it('back closes the language picker and the sign-in screen stays; the next back goes where it went before', async () => {
+    const { entry, back } = renderWithBack(['/invite', '/login']);
+    await openPicker(entry, 2);
+    back();
+    await waitFor(() => expect(hasOpenSheet()).toBe(false));
+    expect(screen.getByTestId('screen-login')).toBeTruthy();
+    expect(entry()).toBe(1);
+    back();
+    expect(await screen.findByTestId('screen-invite')).toBeTruthy();
+  });
+
+  it('as the first screen of a visit, back closes the picker and leaves the sign-in screen on its own entry', async () => {
+    const { entry, back } = renderWithBack(['/login']);
+    await openPicker(entry, 1);
+    back();
+    await waitFor(() => expect(hasOpenSheet()).toBe(false));
+    expect(screen.getByTestId('screen-login')).toBeTruthy();
+    expect(entry()).toBe(0);
+  });
+
+  it('a picked language closes the picker and takes its entry out, so one back leaves the screen', async () => {
+    const { entry, back } = renderWithBack(['/invite', '/login']);
+    await openPicker(entry, 2);
+    fireEvent.click(screen.getByTestId('login-lang-nl'));
+    await waitFor(() => expect(entry()).toBe(1));
+    await waitFor(() => expect(screen.getByTestId('login-demo-btn').textContent).toContain('demo'));
+    expect(localStorage.getItem('munni_lang')).toBe('nl');
+    back();
+    expect(await screen.findByTestId('screen-invite')).toBeTruthy();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
 

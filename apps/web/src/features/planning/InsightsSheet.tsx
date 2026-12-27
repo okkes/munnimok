@@ -33,7 +33,7 @@ export function InsightsSheet({
       <div data-testid="plan-insights">
         <p className="mb-2 text-[12px] text-ink-3">{t('plan.insights.hint')}</p>
         {points.length < 2 ? (
-          <p className="py-6 text-center text-[13px] text-ink-4" data-testid="plan-insights-none">
+          <p className="py-6 text-center text-[13px] text-ink-3" data-testid="plan-insights-none">
             {t('plan.insights.none')}
           </p>
         ) : (

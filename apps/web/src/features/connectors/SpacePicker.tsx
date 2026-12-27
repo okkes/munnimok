@@ -32,9 +32,9 @@ export function SpacePicker({
             onClick={() => onToggle(entry.id)}
             className={`m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left last:border-0${locked ? ' opacity-60' : ''}`}
           >
-            <Icon name={included ? 'checkbox-marked' : 'checkbox-blank-outline'} size={20} color={included ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+            <Icon name={included ? 'checkbox-marked' : 'checkbox-blank-outline'} size={20} color={included ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
             <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{entry.name}</span>
-            {locked && <span className="shrink-0 text-[11px] text-ink-4">{t('space.sharedReadOnly')}</span>}
+            {locked && <span className="shrink-0 text-[11px] text-ink-3">{t('space.sharedReadOnly')}</span>}
           </button>
         );
       })}

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AXIS_W, MultiLine, hitRadius, scaleTicks } from './MultiLine';
+import { AXIS_W, MultiLine, hitRadius, scaleTicks, scaleZone } from './MultiLine';
 import { monotonePath, monotonePointAt, monotoneTangents } from './monotone';
+import { wordSize, wordWidth, wordsClear } from './frame';
 import { SCRUB_HOLD_MS } from './scrub';
 import type { ChartPt } from './monotone';
 // harness registers RTL cleanup between tests
@@ -227,6 +228,14 @@ describe('MultiLine', () => {
     expect(Number(screen.getByTestId('plain-dot-0-0').getAttribute('cx'))).toBe(0);
   });
 
+  it('a scale’s gutter is as wide as its figures are written: the phone gutter for short ones, more for a longer figure or a bigger word', () => {
+    expect(scaleZone(['€400', '€200', '€0'], 8)).toBe(AXIS_W);
+    expect(scaleZone(['€400', '€200', '€0'], 11)).toBeGreaterThan(AXIS_W);
+    for (const size of [8, 9, 11]) {
+      for (const figure of ['€12.5K', '€ 12,5K', '-€ 12,5 mln.', '₺12,5 B']) expect(scaleZone([figure, '€0'], size)).toBeGreaterThanOrEqual(5 + wordWidth(figure, size));
+    }
+  });
+
   it('#510: a scrub reads any index — a guide, a dot on each line there, the tip, and the index reported upward; the keys walk it and Escape lets go', () => {
     const onScrub = vi.fn();
     render(
@@ -398,5 +407,116 @@ describe('MultiLine', () => {
     expect(paths).toHaveLength(2);
     const start0 = paths[0].getAttribute('d')!.split(' ')[0];
     expect(paths[1].getAttribute('d')!.endsWith(start0.slice(1))).toBe(true);
+  });
+});
+
+describe('#822: the line chart draws at its box’s width', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const values = [10, 30, 20, 50, 40, 60, 55, 70, 65, 80, 75, 90];
+
+  function renderAt(width: number, onScrub = vi.fn()) {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const view = render(
+      <MultiLine
+        series={[
+          { values, color: 'teal' },
+          { values: values.map((v) => v / 2), color: 'grey', dashed: true },
+        ]}
+        labels={MONTHS}
+        height={120}
+        testId="w"
+        markerIndex={3}
+        scale={(value) => `€${value}`}
+        scrub={{ origin: 11, onScrub, tip: (i) => ({ title: MONTHS[i], rows: [{ color: 'teal', text: String(values[i]) }] }) }}
+      />,
+    );
+    const svg = screen.getByTestId('w');
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 0, width, top: 0, height: 200, right: width, bottom: 200, x: 0, y: 0, toJSON: () => ({}) });
+    return { svg, onScrub, unmount: view.unmount };
+  }
+
+  function distinct(svg: Element, selector: string, attribute: string): string[] {
+    const found = [...new Set([...svg.querySelectorAll(selector)].map((el) => el.getAttribute(attribute) ?? ''))];
+    found.sort((a, b) => a.localeCompare(b));
+    return found;
+  }
+
+  const sizes = (svg: Element) => ({
+    fonts: distinct(svg, '[font-size]', 'font-size'),
+    strokes: distinct(svg, '[stroke-width]', 'stroke-width'),
+    dots: distinct(svg, 'circle:not([fill="transparent"])', 'r'),
+  });
+
+  const axisWords = (svg: Element) =>
+    [...svg.querySelectorAll('text')]
+      .filter((el) => MONTHS.includes(el.textContent ?? ''))
+      .map((el) => ({ at: Number(el.getAttribute('x')), text: el.textContent ?? '', anchor: (el.getAttribute('text-anchor') ?? 'middle') as 'start' | 'middle' | 'end' }));
+
+  it('at a phone width and a desktop width the lines and the dots keep their sizes and the words grow a little, the scrub’s tip too; the wide one is a little taller', () => {
+    const narrow = renderAt(300);
+    fireEvent.keyDown(narrow.svg, { key: 'ArrowLeft' });
+    const phone = sizes(narrow.svg);
+    expect(phone.fonts).toEqual(['8', '8.5', '9']);
+    const phoneHeight = Number(narrow.svg.getAttribute('height'));
+    expect(narrow.svg.getAttribute('viewBox')).toBe(`0 0 300 ${phoneHeight}`);
+    narrow.unmount();
+    const wide = renderAt(1100);
+    fireEvent.keyDown(wide.svg, { key: 'ArrowLeft' });
+    expect(wide.svg.getAttribute('viewBox')).toMatch(/^0 0 1100 /);
+    expect(sizes(wide.svg)).toEqual({ ...phone, fonts: ['11', '11.5', '12'] });
+    expect(Number(wide.svg.getAttribute('height'))).toBeGreaterThan(phoneHeight);
+    expect(Number(wide.svg.getAttribute('height'))).toBeLessThan(phoneHeight * 2);
+    // the tip stays inside the wide picture, not inside the phone frame
+    const tip = screen.getByTestId('w-tip').getAttribute('transform') ?? '';
+    expect(Number(/translate\(([\d.]+),/.exec(tip)?.[1])).toBeGreaterThan(320);
+  });
+
+  it('a wide chart names at least as many months as a narrow one, the first and the last at the edges, none touching', () => {
+    const narrow = renderAt(200);
+    const few = axisWords(narrow.svg);
+    expect(wordsClear(few, 8.5)).toBe(true);
+    expect(few.length).toBeLessThan(MONTHS.length);
+    expect([few[0].text, few[0].anchor, few.at(-1)?.text, few.at(-1)?.anchor]).toEqual(['Jan', 'start', 'Dec', 'end']);
+    narrow.unmount();
+    const wide = renderAt(1100);
+    const many = axisWords(wide.svg);
+    expect(wordsClear(many, 11.5)).toBe(true);
+    expect(many.length).toBeGreaterThanOrEqual(few.length);
+    expect(many.map((word) => word.text)).toEqual(MONTHS);
+  });
+
+  it('in a sheet still scaling in, the pointer lands on the month it is over in the shrunk picture', () => {
+    const { svg, onScrub } = renderAt(1000);
+    // nine tenths of its size, shifted right by the animation: the pointer is read across what is shown
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({ left: 50, width: 900, top: 0, height: 180, right: 950, bottom: 180, x: 50, y: 0, toJSON: () => ({}) });
+    const gutter = scaleZone(['€90', '€45', '€0'], wordSize(8, 1000));
+    const april = gutter + (3 / 11) * (1000 - gutter);
+    fireEvent.pointerDown(svg, { pointerId: 1, pointerType: 'mouse', clientX: 50 + april * 0.9 });
+    expect(onScrub).toHaveBeenLastCalledWith(3);
+  });
+
+  it('the pointer lands on the same month at both widths: it maps through the measured width, right of the scale’s gutter', () => {
+    for (const width of [300, 1100]) {
+      const { svg, onScrub, unmount } = renderAt(width);
+      const gutter = scaleZone(['€90', '€45', '€0'], wordSize(8, width));
+      const third = gutter + (3 / 11) * (width - gutter);
+      fireEvent.pointerDown(svg, { pointerId: 1, pointerType: 'mouse', clientX: third });
+      expect(onScrub).toHaveBeenLastCalledWith(3);
+      expect(screen.getByTestId('w-tip').textContent).toContain('Apr');
+      fireEvent.pointerUp(svg, { pointerId: 1, pointerType: 'mouse' });
+      unmount();
+    }
+  });
+
+  it('without an observer and with nothing laid out it still draws, in the phone frame', () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    const { svg } = renderAt(0);
+    expect(svg.getAttribute('viewBox')).toBe('0 0 320 136');
+    expect(svg.querySelectorAll('path').length).toBeGreaterThan(0);
   });
 });

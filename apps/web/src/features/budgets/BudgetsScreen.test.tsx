@@ -133,6 +133,34 @@ describe('Budgets (demo identity)', () => {
     expect((await screen.findByTestId('budgetform-carry-explain')).textContent).toContain('1 period');
   }, 20_000);
 
+  it('a weekly budget that began on a Saturday names the days of its short first week and outlines its bar; the weeks after it carry their Monday', async () => {
+    const first = renderApp('/budgets');
+    await screen.findByTestId('screen-budgets');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    // the Saturday of the week before last: a short week, a whole one, and the running one
+    const saturday = new Date();
+    saturday.setDate(saturday.getDate() - ((saturday.getDay() + 6) % 7) - 9);
+    const dayAfter = (days: number) => new Date(saturday.getFullYear(), saturday.getMonth(), saturday.getDate() + days);
+    const anchor = `${saturday.getFullYear()}-${String(saturday.getMonth() + 1).padStart(2, '0')}-${String(saturday.getDate()).padStart(2, '0')}`;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-week'), { trackOutbox: false });
+    await repo.upsert('budget', DEMO_SPACE_ID, 'b-week', { name: 'Weekly', amountCents: 5_000, every: 'week', anchor, catIds: ['groceries'], active: 1 });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 't-week', { accountId: 'demo_main', date: anchor, amountCents: -2500, currency: 'EUR', merchant: 'Corner shop', catId: 'groceries', needsReview: 0 });
+    db.close();
+    first.unmount();
+
+    renderApp('/budgets/b-week');
+    const chart = await screen.findByTestId('budgetdetail-bars');
+    await waitFor(() => expect(screen.getByTestId('budgetdetail-bars-bar-0').querySelector('rect')?.getAttribute('fill')).toBe('transparent'));
+    const names = [0, 1, 2].map((i) => (screen.getByTestId(`budgetdetail-bars-bar-${i}`).getAttribute('aria-label') ?? '').split(':')[0]);
+    const locale = 'en-GB';
+    const day = (date: Date) => date.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
+    expect(names).toEqual([new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).formatRange(dayAfter(0), dayAfter(1)), day(dayAfter(2)), day(dayAfter(9))]);
+    expect(names[0]).toMatch(/^\d.*–.*\d/);
+    expect(screen.getByTestId('budgetdetail-bars-bar-1').querySelector('rect')?.getAttribute('fill')).toBe('var(--m-accent)');
+    expect(chart.textContent).toContain(names[0]);
+  }, 20_000);
+
   it('detail shows the cycle numbers, per-category rows, and past periods', async () => {
     renderApp('/budgets');
     await screen.findByTestId('screen-budgets');

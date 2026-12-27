@@ -121,7 +121,7 @@ function CategoryRow({ category, label, sub, amount, testId }: Readonly<{ catego
       <Icon name={category?.icon ?? 'shape-outline'} size={20} color={category?.color ?? 'var(--m-ink-3)'} />
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] text-ink">{label}</span>
-        {sub && <span className="block truncate text-[11px] text-ink-4">{sub}</span>}
+        {sub && <span className="block truncate text-[11px] text-ink-3">{sub}</span>}
       </span>
       {amount && <span className="m-num text-[13px] text-ink-2">{amount}</span>}
     </div>
@@ -189,7 +189,7 @@ function Reimbursements({ lines, currency }: Readonly<{ lines: readonly CardReim
           <Icon name="cash-refund" size={20} color="var(--m-accent)" />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-[14px] text-ink">{line.label}</span>
-            {line.date && <span className="block text-[11px] text-ink-4">{localDate(line.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' })}</span>}
+            {line.date && <span className="block text-[11px] text-ink-3">{localDate(line.date).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'short' })}</span>}
           </span>
           <span className={`m-num text-[14px] font-semibold ${line.cents > 0 ? 'text-accent-deep' : 'text-ink'}`}>
             {line.cents > 0 ? '+' : ''}
@@ -247,7 +247,7 @@ function Receipt({ receipt, index, currency, pictures, onPicture }: Readonly<{ r
       {(receipt.items ?? []).map((item, at) => (
         <div key={`${at}-${item.name}`} className="flex items-baseline gap-2 border-t border-line-2 px-4 py-2 text-[13px]" data-testid={`eventpay-receipt-${index}-item-${at}`}>
           <span className="min-w-0 flex-1 text-ink">{item.name}</span>
-          {formatQty(item, lang) && <span className="text-[11px] text-ink-4">{formatQty(item, lang)}</span>}
+          {formatQty(item, lang) && <span className="text-[11px] text-ink-3">{formatQty(item, lang)}</span>}
           <ReceiptFigure cents={item.cents ?? null} sure={item.sure} currency={own} testId={`eventpay-receipt-${index}-item-${at}-amount`} className="m-num text-ink" />
         </div>
       ))}
@@ -358,7 +358,7 @@ export function EventPaymentScreen() {
         {card ? (
           <CardBody card={card} currency={claim.currency} pictures={pictures} onPicture={openPicture} />
         ) : (
-          <p className="px-1 text-[12px] text-ink-4" data-testid="eventpay-no-card">
+          <p className="px-1 text-[12px] text-ink-3" data-testid="eventpay-no-card">
             {t('events.other.noCard')}
           </p>
         )}

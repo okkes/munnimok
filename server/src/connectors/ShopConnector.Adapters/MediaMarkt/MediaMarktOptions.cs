@@ -1,3 +1,5 @@
+using Connector.Kit.Normalization;
+
 namespace ShopConnector.Adapters.MediaMarkt;
 
 /// almost all confirmed live 2026-08-11 from a real account's capture; properties not confirmed say so
@@ -153,6 +155,24 @@ public sealed record MediaMarktOptions
 
         return PaymentMethods.TryGetValue(code, out var mapped) ? mapped : Other;
     }
+
+    /// COMPLETED, IN_PROGRESS and CREATED are recorded; the cancelled and refunded words are ASSUMED, no recording holds one.
+    /// A word outside this table is unknown and named in the run's notes, which is how the shop's real one is learnt
+    public IReadOnlyDictionary<string, string> OrderStates { get; init; } =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["COMPLETED"] = ReceiptOrderStates.Confirmed,
+            ["IN_PROGRESS"] = ReceiptOrderStates.Pending,
+            ["CREATED"] = ReceiptOrderStates.Pending,
+            ["CANCELLED"] = ReceiptOrderStates.Cancelled,
+            ["CANCELED"] = ReceiptOrderStates.Cancelled,
+            ["REFUNDED"] = ReceiptOrderStates.Refunded,
+            ["RETURNED"] = ReceiptOrderStates.Refunded,
+        };
+
+    /// <summary>The platform's word for the shop's; none stated, or one the table does not hold, is unknown.</summary>
+    public string OrderState(string? word) =>
+        OrderStates.TryGetValue(word?.Trim() ?? string.Empty, out var mapped) ? mapped : ReceiptOrderStates.Unknown;
 
     /// raw shows the provider's shape, not the account holder: cut at the source because raw travels with the record's row
     /// removed: user (email, names, ids, phones) and the home address, in BOTH billing.address and items.deliveryAddress

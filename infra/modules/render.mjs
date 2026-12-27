@@ -257,6 +257,18 @@ const privateVolumes = (s) => Array.from({ length: s.agents?.privateSlots ?? 0 }
 /** ghcr.io/<owner>: the registry login is the account that owns the images */
 const registryOwner = (registry) => String(registry ?? '').split('/')[1] ?? '';
 
+// the nightly backup (deploy/nas/backup.sh) reads these; no certificate = no backup yet (the stack's Bootstrap mints the pair)
+function backupLines(s) {
+  if (s.delivery !== 'synology') return '';
+  return `
+# the nightly backup: every file is encrypted to this certificate, and the key that opens them is not on the NAS
+BACKUP_CERT=\${BACKUP_CERT}
+BACKUP_ROOT=${s.backup.folder}
+BACKUP_HOUR=${s.backup.hour}
+BACKUP_KEEP=${s.backup.keep}
+`;
+}
+
 function sharedTemplate(s) {
   return `# ${s.stack} env${s.delivery === 'docker' ? ' (real values — never commit this file)' : ' TEMPLATE — CI fills the placeholders from the GitHub environment "' + s.githubEnvironment + '"'}
 REGISTRY=${s.registry}
@@ -281,7 +293,7 @@ VAULT_SIGNUPS_ALLOWED=\${VAULT_SIGNUPS_ALLOWED}
 
 # the control cockpit's Logto app (registered in the control environment's Logto)
 CONTROL_LOGTO_APP_ID=\${CONTROL_LOGTO_APP_ID}
-`;
+${backupLines(s)}`;
 }
 
 function familyCaddyfile(shared) {
@@ -640,7 +652,9 @@ ${corsOrigins(s).map((o, i) => `      Cors__Origins__${i}: ${o}`).join('\n')}${w
       Connectors__SubjectSalt: \${CONNECTOR_SUBJECT_SALT}
       Connectors__AgentPublicUrl: ${s.urls.connector}/
       # the stand-in banks and shops: people may connect them only where nobody's real ledger is; the lab reaches them everywhere
-      Connectors__OfferFixtures: "${s.appChannel === 'production' ? 'false' : 'true'}"` : ''}
+      Connectors__OfferFixtures: "${s.appChannel === 'production' ? 'false' : 'true'}"
+      # the lab's tools for building a connector (a browser on any address, an adapter from a recording): not in production
+      Connectors__LabAuthoring: "${s.appChannel === 'production' ? 'false' : 'true'}"` : ''}
     # the migrations run before the api listens, so a start that fails on them never turns healthy;
     # the start period keeps a long migration from counting as failed tries
     healthcheck:
@@ -834,5 +848,5 @@ CONNECTOR_M2M_APP_SECRET=\${CONNECTOR_M2M_APP_SECRET}
 CONNECTOR_SENTRY_DSN=\${CONNECTOR_SENTRY_DSN}
 CONNECTOR_FLEET_CODE=\${CONNECTOR_FLEET_CODE}
 CONNECTOR_PRIVATE_CODE=\${CONNECTOR_PRIVATE_CODE}
-` : ''}`;
+` : ''}${backupLines(s)}`;
 }

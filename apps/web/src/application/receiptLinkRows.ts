@@ -1,5 +1,6 @@
 import { receiptLinkId } from '@/domain/feedIds';
 import { answeredItems } from '@/domain/receiptLineCats';
+import { offeredByItself } from '@/domain/storeReceipts';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import type { LinkedReceipt, ReceiptLinkRow, ReceiptRow, ShownReceipt, StoreConnLinkRow } from '@/db/types';
@@ -98,6 +99,11 @@ export const joinReceipt = (link: ReceiptLinkRow, stored: ReceiptRow, receipt = 
   documents: receipt.documents,
   receipt,
 });
+
+/** the payment a receipt asks about: none once it is on a payment, or once its order is cancelled — the question is then
+ *  left in the row, and stands again if the shop takes the cancellation back */
+export const proposedFor = (link: LinkedReceipt): string | undefined =>
+  link.txId || !offeredByItself(link.receipt) ? undefined : (link.proposedTxId ?? undefined);
 
 /** the links of a space with the receipts they name, newest first; a link whose receipt is gone (or not here yet) is left out */
 export async function linkedReceipts(store: StorageBackend, links: readonly ReceiptLinkRow[]): Promise<LinkedReceipt[]> {

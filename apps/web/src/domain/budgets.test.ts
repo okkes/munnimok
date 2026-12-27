@@ -11,6 +11,7 @@ import {
   categoryConflicts,
   periodMaxOf,
   currentBudgetPeriod,
+  firstCycleIsShort,
   sortByUrgency,
 } from './budgets';
 import type { SpaceLens } from './spaceLens';
@@ -91,6 +92,35 @@ describe('budget periods', () => {
     expect(currentBudgetPeriod(wednesday, '2026-06-07', { weekStart: 'sunday' })).toEqual({ start: '2026-06-07', end: '2026-06-13' });
     const biweekly = budget({ every: '2weeks', anchor: '2026-06-03' });
     expect(budgetPeriodAt(biweekly, 1)).toEqual({ start: '2026-06-08', end: '2026-06-21' });
+  });
+
+  it('after the first period a week starts seven days after the one before it, over clock changes and New Year, whatever day the budget began', () => {
+    const DAY = 86_400_000;
+    for (const weekStart of ['monday', 'sunday'] as const) {
+      for (const [every, days] of [['week', 7], ['2weeks', 14]] as const) {
+        for (let day = 1; day <= 7; day += 1) {
+          const b = budget({ every, anchor: `2026-10-0${day}` });
+          const starts = Array.from({ length: 30 }, (_, i) => budgetPeriodAt(b, i, { weekStart }).start);
+          const apart = starts.slice(1).map((start, i) => (Date.parse(start) - Date.parse(starts[i])) / DAY);
+          expect(apart.slice(1).every((gap) => gap === days)).toBe(true);
+          expect(apart[0] === days || (apart[0] < 7 && firstCycleIsShort(b, { weekStart }))).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('a first period is short when the start date falls between two resets, in every cadence', () => {
+    expect(firstCycleIsShort(budget({ every: 'week', anchor: '2026-12-19' }))).toBe(true);
+    expect(firstCycleIsShort(budget({ every: 'week', anchor: '2026-12-21' }))).toBe(false);
+    expect(firstCycleIsShort(budget({ every: 'week', anchor: '2026-12-21' }), { weekStart: 'sunday' })).toBe(true);
+    expect(firstCycleIsShort(budget({ every: '2weeks', anchor: '2026-12-20' }), { weekStart: 'sunday' })).toBe(false);
+    expect(firstCycleIsShort(budget({ every: 'month', anchor: '2026-06-15' }))).toBe(false);
+    expect(firstCycleIsShort(budget({ every: 'month', anchor: '2026-06-01' }))).toBe(false);
+    expect(firstCycleIsShort(budget({ every: 'month', anchor: '2026-01-31' }))).toBe(false);
+    expect(firstCycleIsShort(budget({ every: 'month', anchor: '2026-06-15', resetDay: 1 }))).toBe(true);
+    const from25 = { spacePeriod: { periodType: 'month' as const, periodDay: 25 } };
+    expect(firstCycleIsShort(budget({ every: 'period', anchor: '2026-06-10' }), from25)).toBe(true);
+    expect(firstCycleIsShort(budget({ every: 'period', anchor: '2026-06-25' }), from25)).toBe(false);
   });
 
   it('#369: the "period" cadence follows the space\'s own budget period', () => {

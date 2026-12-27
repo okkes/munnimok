@@ -23,7 +23,7 @@ export function StartPlanCard({ model, ops, currency }: Readonly<{ model: Planni
     }
   };
   const recommend = () =>
-    start({ kind: 'recommendation', nameOf: (catId) => catName(cats.byId(catId), t), incomeCents: income.trim() ? parseCents(income, currency) : null });
+    start({ kind: 'recommendation', nameOf: (catId) => catName(cats.byId(catId), t), incomeCents: income.trim() ? parseCents(income, currency, lang) : null });
   return (
     <div className="rounded-card border border-line bg-surface p-4" data-testid="plan-start">
       <div className="flex items-start gap-3">
@@ -66,10 +66,10 @@ export function StartPlanCard({ model, ops, currency }: Readonly<{ model: Planni
           inputMode="decimal"
           value={income}
           onChange={(e) => setIncome(e.target.value)}
-          placeholder={amountPlaceholder(currency, '.')}
-          className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+          placeholder={amountPlaceholder(currency, lang)}
+          className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
         />
-        <p className="mt-1 px-1 text-[11px] text-ink-4">{t('plan.start.incomeHint')}</p>
+        <p className="mt-1 px-1 text-[11px] text-ink-3">{t('plan.start.incomeHint')}</p>
       </div>
       {busy && (
         <Button size="sm" variant="ghost" disabled className="mt-2">

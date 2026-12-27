@@ -1,0 +1,87 @@
+# The NAS backs every stack up by itself each night (deploy/nas/backup.sh, run by the poller): dump, restore
+# drill, encryption, the last nights kept. This run only LOOKS: it reads the verdict each stack left in the live
+# dir and opens one small file of the night with the key GitHub holds. Red = a night was not verified, none was
+# made, or the key does not fit. Secrets are named one by one, as in deploy-nas.yml.
+name: Backups
+run-name: ${{ github.event_name == 'schedule' && 'Backups of last night' || format('Backup {0} {1}', inputs.run_now && 'now:' || 'check:', inputs.stack || 'every nas stack') }}
+
+on:
+  schedule:
+    # after the night (03:00 on the NAS) and its two retries, whatever the season
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+    inputs:
+      stack:
+        description: 'One stack (munni-nas-shared, munni-nas-<env>) — or empty for every nas stack'
+        type: string
+        default: ''
+      run_now:
+        description: 'Ask the NAS for a backup now and wait for its verdict (else: read last night''s)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  stacks:
+    if: ${{ vars.MUNNI_INITIALIZED == 'true' }}
+    runs-on: ubuntu-latest
+    outputs:
+      include: ${{ steps.m.outputs.include }}
+      count: ${{ steps.m.outputs.count }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: The platform config from GitHub (#416)
+        run: node infra/ci/materialize.mjs
+        env:
+          MUNNI_PLATFORM_NAS: ${{ vars.MUNNI_PLATFORM_NAS }}
+          MUNNI_PLATFORM_LCL: ${{ vars.MUNNI_PLATFORM_LCL }}
+      - name: Which stacks
+        id: m
+        # no GitHub environment = never bootstrapped: nothing runs there, so nothing is backed up there
+        run: |
+          if [ -n "$STACK_INPUT" ]; then
+            node infra/ci/matrix.mjs --platform nas --stack "$STACK_INPUT"
+          elif EXISTING=$(gh api "repos/${{ github.repository }}/environments?per_page=100" --jq '[.environments[].name] | join(",")'); then
+            node infra/ci/matrix.mjs --platform nas --existing "$EXISTING"
+          else
+            node infra/ci/matrix.mjs --platform nas
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STACK_INPUT: ${{ inputs.stack }}
+
+  backup:
+    needs: stacks
+    if: ${{ needs.stacks.outputs.count != '0' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 1 # one File Station session at a time; the poller runs one backup a cycle anyway
+      matrix:
+        include: ${{ fromJSON(needs.stacks.outputs.include) }}
+    environment: ${{ matrix.environment }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: The platform config from GitHub (#416)
+        run: node infra/ci/materialize.mjs
+        env:
+          MUNNI_PLATFORM_NAS: ${{ vars.MUNNI_PLATFORM_NAS }}
+          MUNNI_PLATFORM_LCL: ${{ vars.MUNNI_PLATFORM_LCL }}
+      - name: ${{ inputs.run_now && 'Ask for a backup and read its verdict' || 'Read the verdict of the last backup' }}
+        run: node infra/ci/backup.mjs "$COMMAND" --stack "$STACK"
+        env:
+          COMMAND: ${{ inputs.run_now && 'request' || 'check' }}
+          STACK: ${{ matrix.stack }}
+          SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
+          SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
+          SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
+          SYNOLOGY_PATH: ${{ secrets.SYNOLOGY_PATH }}
+          BACKUP_KEY: ${{ secrets.BACKUP_KEY }}

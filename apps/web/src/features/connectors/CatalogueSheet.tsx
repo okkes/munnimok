@@ -27,14 +27,14 @@ export function PartyRow({ manifest, sub, onPick }: Readonly<{ manifest: Provide
       {logo ? <Picture src={logo} className="h-6 w-6 rounded object-contain" /> : <Icon name={kindIcon(manifest.kind)} size={20} color="var(--m-ink-3)" />}
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] text-ink">{manifest.name}</span>
-        {sub && <span className="block text-[11px] text-ink-4">{sub}</span>}
+        {sub && <span className="block text-[11px] text-ink-3">{sub}</span>}
         {ownComputer && (
-          <span className="block text-[11px] text-ink-4" data-testid={`conn-party-${manifest.id}-agent`}>
+          <span className="block text-[11px] text-ink-3" data-testid={`conn-party-${manifest.id}-agent`}>
             {t('conn.needsComputer')}
           </span>
         )}
         {device === 'web' && manifest.webSupport === 'none' && (
-          <span className="block text-[11px] text-ink-4" data-testid={`conn-party-${manifest.id}-app`}>
+          <span className="block text-[11px] text-ink-3" data-testid={`conn-party-${manifest.id}-app`}>
             {t('conn.useApp')}
           </span>
         )}
@@ -108,16 +108,16 @@ export function CatalogueSheet({
           </div>
         ))}
         {!loading && !error && shown === 0 && (
-          <p className="px-1 py-6 text-center text-[13px] text-ink-4" data-testid="conn-catalogue-empty">
+          <p className="px-1 py-6 text-center text-[13px] text-ink-3" data-testid="conn-catalogue-empty">
             {t('conn.catalogueEmpty')}
           </p>
         )}
         {loading && shown === 0 && !error && (
-          <p className="px-1 py-6 text-center text-[13px] text-ink-4" data-testid="conn-catalogue-loading">
+          <p className="px-1 py-6 text-center text-[13px] text-ink-3" data-testid="conn-catalogue-loading">
             {t('conn.catalogueLoading')}
           </p>
         )}
-        <p className="px-1 text-[11px] leading-snug text-ink-4">{t('conn.addSub')}</p>
+        <p className="px-1 text-[11px] leading-snug text-ink-3">{t('conn.addSub')}</p>
       </div>
     </Sheet>
   );

@@ -67,7 +67,7 @@ const TEXTS: Record<string, PushTexts> = {
     memberRole: 'Je rol in "{space}" is nu {role}',
     roles: { owner: 'eigenaar', contributor: 'bijdrager', reader: 'lezer' },
     someone: 'Iemand',
-    aSpace: 'een ruimte',
+    aSpace: 'een space',
     test: 'Testmelding — push bereikt dit apparaat ✓',
   },
   tr: {

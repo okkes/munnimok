@@ -6,6 +6,7 @@ import type { SpaceTx } from '@/application/transactions';
 import { refreshRates, useRateBook } from '@/application/fxBook';
 import { useData } from '@/app/data';
 import { LOCALES, useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { amountPlaceholder, centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { cleanBankText } from '@/lib/text';
 import { filterTxs } from '@/domain/txFilter';
@@ -175,14 +176,14 @@ export function StagedLinkRows({
         >
           <span className="min-w-0 flex-1">
             <span className="block truncate">{cleanBankText(link.row.merchant)}</span>
-            <span className="block text-[11px] text-ink-4" data-testid={`${testIdPrefix}-staged-day-${link.row.id}`}>
+            <span className="block text-[11px] text-ink-3" data-testid={`${testIdPrefix}-staged-day-${link.row.id}`}>
               {fmtLinkDay(link.row.date, lang)}
             </span>
           </span>
           <span className="m-num shrink-0 text-right">
             {fmtCents(link.cents, currency, lang)}
             {!sameCurrency(link.row.currency, currency) && (
-              <span className="block text-[11px] text-ink-4" data-testid={`${testIdPrefix}-staged-own-${link.row.id}`}>
+              <span className="block text-[11px] text-ink-3" data-testid={`${testIdPrefix}-staged-own-${link.row.id}`}>
                 {fmtCents(link.rowCents, link.row.currency, lang)}
               </span>
             )}
@@ -192,7 +193,7 @@ export function StagedLinkRows({
             testId={`${testIdPrefix}-unstage-${link.row.id}`}
             onClick={() => onUnstage(link.key)}
           >
-            <Icon name="close" size={16} color="var(--m-ink-4)" />
+            <Icon name="close" size={16} color="var(--m-ink-3)" />
           </IconButton>
         </div>
       ))}
@@ -205,7 +206,7 @@ const amountTestId = (key: string): string => `reimb-amount-${key.split('|').fil
 const counterTestId = (key: string): string => `reimb-counter-${key.split('|').filter(Boolean).join('-')}`;
 /** the error slot of a pick's second field */
 const counterKey = (key: string): string => `${key}#counter`;
-const centsOf = (pick: Pick, currency: string): number => Math.max(0, fieldCents(pick.text, currency) ?? 0);
+const centsOf = (pick: Pick, currency: string, lang: Lang): number => Math.max(0, fieldCents(pick.text, currency, lang) ?? 0);
 
 const pickColor = (i: number): string => `color-mix(in srgb, var(--m-accent) ${Math.max(35, 100 - i * 18)}%, white)`;
 
@@ -349,7 +350,7 @@ export function ReimburseLinkPicker({
   const shownList = listed.slice(0, shownRows);
 
   const openValueOf = (row: SpaceTx): number => (row.amountCents > 0 ? giveableCents(row) : openCentsOf(row, currencyOf));
-  const pickedCents = picks.reduce((sum, pick) => sum + centsOf(pick, currency), 0);
+  const pickedCents = picks.reduce((sum, pick) => sum + centsOf(pick, currency, lang), 0);
 
   const budget = (): number => {
     const need = Math.max(0, anchor.need - pickedCents);
@@ -376,7 +377,7 @@ export function ReimburseLinkPicker({
     const suggestion = anchorCents > 0 ? suggestCounter({ cents: anchorCents, currency }, row.currency, creditDayOf(row), book) : null;
     if (!suggestion) return { text: '', fx: null, maxCents: rowMax, noRate: anchorCents > 0, typed: false };
     const fx: ReimbursementFx = { derived: anchorIsExpense ? 'creditCents' : 'amountCents', rate: suggestion.rate, on: suggestion.on, source: suggestion.source };
-    return { text: centsToInput(Math.min(suggestion.cents, rowMax), ',', row.currency), fx, maxCents: rowMax, noRate: false, typed: false };
+    return { text: centsToInput(Math.min(suggestion.cents, rowMax), row.currency, lang), fx, maxCents: rowMax, noRate: false, typed: false };
   };
 
   const toggle = (row: SpaceTx, part?: TxSplit) => {
@@ -392,14 +393,14 @@ export function ReimburseLinkPicker({
     const base = { key, row, partId: partPick, creditPartId: creditPartPick, maxCents: max };
     if (sameCurrency(row.currency, currency)) {
       const prefill = Math.max(0, Math.min(own, budget()));
-      setPicks([...picks, { ...base, text: centsToInput(prefill, ',', currency), counter: null }]);
+      setPicks([...picks, { ...base, text: centsToInput(prefill, currency, lang), counter: null }]);
       return;
     }
     void refreshRates(store, { from: creditDayOf(row), currencies: [currency, row.currency] }).catch(() => undefined);
     // what the row can give, in the anchor's currency, caps the prefill only where a rate tells it
     const ownHere = suggestCounter({ cents: own, currency: row.currency }, currency, creditDayOf(row), book);
     const prefill = Math.max(0, Math.min(ownHere?.cents ?? budget(), budget()));
-    setPicks([...picks, { ...base, text: centsToInput(prefill, ',', currency), counter: counterFor(prefill, row, rowMax) }]);
+    setPicks([...picks, { ...base, text: centsToInput(prefill, currency, lang), counter: counterFor(prefill, row, rowMax) }]);
   };
 
   // an estimate follows the anchor's amount; a figure the person typed stays as typed
@@ -408,7 +409,7 @@ export function ReimburseLinkPicker({
     setPicks(
       picks.map((pick) => {
         if (pick.key !== key) return pick;
-        const counter = pick.counter && !pick.counter.typed ? counterFor(Math.max(0, fieldCents(text, currency) ?? 0), pick.row, pick.counter.maxCents) : pick.counter;
+        const counter = pick.counter && !pick.counter.typed ? counterFor(Math.max(0, fieldCents(text, currency, lang) ?? 0), pick.row, pick.counter.maxCents) : pick.counter;
         return { ...pick, text, counter };
       }),
     );
@@ -422,7 +423,7 @@ export function ReimburseLinkPicker({
   // rates that arrive after a pick fill what the person has not typed
   useEffect(() => {
     setPicks((current) =>
-      current.map((pick) => (pick.counter && !pick.counter.typed ? { ...pick, counter: counterFor(centsOf(pick, currency), pick.row, pick.counter.maxCents) } : pick)),
+      current.map((pick) => (pick.counter && !pick.counter.typed ? { ...pick, counter: counterFor(centsOf(pick, currency, lang), pick.row, pick.counter.maxCents) } : pick)),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [book]);
@@ -440,22 +441,22 @@ export function ReimburseLinkPicker({
         const { max, rowMax } = pairOf(row, part);
         const counter: Counter | null = sameCurrency(row.currency, currency)
           ? null
-          : { text: centsToInput(held.rowCents, ',', row.currency), fx: held.fx, maxCents: rowMax, noRate: false, typed: held.fx === null };
-        return [{ key: held.key, row, partId: held.partId, creditPartId: held.creditPartId, maxCents: max, text: centsToInput(held.cents, ',', currency), counter }];
+          : { text: centsToInput(held.rowCents, row.currency, lang), fx: held.fx, maxCents: rowMax, noRate: false, typed: held.fx === null };
+        return [{ key: held.key, row, partId: held.partId, creditPartId: held.creditPartId, maxCents: max, text: centsToInput(held.cents, currency, lang), counter }];
       }),
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial, allTxs, tx]);
 
   /** the picked row's side in its own currency */
-  const rowCentsOf = (pick: Pick): number => (pick.counter ? Math.max(0, fieldCents(pick.counter.text, pick.row.currency) ?? 0) : centsOf(pick, currency));
+  const rowCentsOf = (pick: Pick): number => (pick.counter ? Math.max(0, fieldCents(pick.counter.text, pick.row.currency, lang) ?? 0) : centsOf(pick, currency, lang));
 
   const impact = useMemo((): ImpactSide[] | null => {
     if (!tx || picks.length === 0) return null;
     const nameOf: NameOf = (catId) => catName(cats.byId(catId), t);
-    const valid = picks.filter((pick) => centsOf(pick, currency) > 0 && centsOf(pick, currency) <= pick.maxCents && rowCentsOf(pick) > 0);
+    const valid = picks.filter((pick) => centsOf(pick, currency, lang) > 0 && centsOf(pick, currency, lang) <= pick.maxCents && rowCentsOf(pick) > 0);
     if (valid.length === 0) return null;
-    const total = valid.reduce((sum, pick) => sum + centsOf(pick, currency), 0);
+    const total = valid.reduce((sum, pick) => sum + centsOf(pick, currency, lang), 0);
     const anchorSide = anchorIsExpense ? expenseImpact(tx, partId, total, nameOf, currencyOf) : creditImpact(tx, partId, total, allTxs ?? [], nameOf);
     const others = valid.map((pick) =>
       anchorIsExpense
@@ -468,7 +469,7 @@ export function ReimburseLinkPicker({
 
   /** what stops one pick from being saved; an over-the-ceiling amount says the max: silently shrinking taught nothing (#233) */
   const pickProblem = (pick: Pick): { key: string; text: string } | null => {
-    const cents = centsOf(pick, currency);
+    const cents = centsOf(pick, currency, lang);
     if (cents <= 0) return { key: pick.key, text: t('form.needAmount') };
     if (cents > pick.maxCents) return { key: pick.key, text: t('reimb.maxError', { max: fmtCents(pick.maxCents, currency, lang) }) };
     if (!pick.counter) return null;
@@ -494,7 +495,7 @@ export function ReimburseLinkPicker({
       row: pick.row,
       partId: pick.partId,
       creditPartId: pick.creditPartId,
-      cents: centsOf(pick, currency),
+      cents: centsOf(pick, currency, lang),
       rowCents: rowCentsOf(pick),
       fx: pick.counter?.fx ?? null,
     }));
@@ -518,7 +519,7 @@ export function ReimburseLinkPicker({
             onClick={() => toggle(row, part)}
             className="m-tap flex w-9 shrink-0 items-center justify-center border-none bg-transparent"
           >
-            <Icon name={picked ? 'check-circle' : 'checkbox-blank-circle-outline'} size={20} color={picked ? 'var(--m-accent)' : 'var(--m-ink-4)'} />
+            <Icon name={picked ? 'check-circle' : 'checkbox-blank-circle-outline'} size={20} color={picked ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
           </button>
           <div className="min-w-0 flex-1">{face}</div>
         </div>
@@ -532,11 +533,11 @@ export function ReimburseLinkPicker({
               value={pick.text}
               onValue={(text) => setText(key, text)}
               invalid={error?.key === key}
-              placeholder={amountPlaceholder(currency, ',')}
+              placeholder={amountPlaceholder(currency, lang)}
               wrapClassName="w-32"
               className={`h-9 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none${blockerRing(error?.key === key)}`}
             />
-            <span className="text-[11px] text-ink-4">{t('reimb.ofMax', { max: money(pick.maxCents) })}</span>
+            <span className="text-[11px] text-ink-3">{t('reimb.ofMax', { max: money(pick.maxCents) })}</span>
           </div>
         )}
         {pick?.counter && withInput && (
@@ -601,7 +602,7 @@ export function ReimburseLinkPicker({
   const left = Math.max(0, anchor.capacity - anchor.before - pickedCents);
   const segments = [
     { id: 'before', value: anchor.before, color: 'var(--m-ink-4)' },
-    ...picks.map((pick, i) => ({ id: pick.key, value: centsOf(pick, currency), color: pickColor(i) })),
+    ...picks.map((pick, i) => ({ id: pick.key, value: centsOf(pick, currency, lang), color: pickColor(i) })),
     { id: 'open', value: left, color: 'var(--m-line)' },
   ];
 
@@ -672,7 +673,7 @@ export function ReimburseLinkPicker({
               {rowFor(row, 'reimb-pick', 'list')}
             </div>
           ))}
-          {listed.length === 0 && <div className="px-1 py-4 text-center text-[12px] text-ink-4">—</div>}
+          {listed.length === 0 && <div className="px-1 py-4 text-center text-[12px] text-ink-3">—</div>}
         </div>
         {listed.length > shownList.length && (
           <MoreRows rootRef={scrollerRef} remaining={listed.length - shownList.length} onMore={showMore} testId="reimb-link-more" />
@@ -682,7 +683,7 @@ export function ReimburseLinkPicker({
       {tx && (
         <div className="shrink-0 border-t border-line-2 bg-bg px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))]" data-testid="reimb-footer">
           <StackedBar segments={segments} height={10} />
-          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 text-[11px] text-ink-4" data-testid="reimb-footer-line">
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-x-3 text-[11px] text-ink-3" data-testid="reimb-footer-line">
             {anchor.before > 0 && <span>{t('reimb.linkedBefore', { amount: money(anchor.before) })}</span>}
             {picks.length > 0 && <span className="font-medium text-accent-deep">{t('reimb.pickedCount', { n: picks.length, amount: money(pickedCents) })}</span>}
             <span>{t(anchorIsExpense ? 'reimb.stillOpen' : 'reimb.stillToGive', { amount: money(left) })}</span>
@@ -697,8 +698,8 @@ export function ReimburseLinkPicker({
               onClick={() => setImpactOpen((v) => !v)}
               className="m-tap mt-2 flex w-full items-center gap-2 border-none bg-transparent px-1 py-1 text-left"
             >
-              <span className="text-[11px] font-medium uppercase tracking-wide text-ink-4">{t('reimb.impactCaption')}</span>
-              <span className="min-w-0 flex-1 truncate text-[11px] text-ink-4">{t('reimb.impactCount', { n: impact.length })}</span>
+              <span className="text-[11px] font-medium uppercase tracking-wide text-ink-3">{t('reimb.impactCaption')}</span>
+              <span className="min-w-0 flex-1 truncate text-[11px] text-ink-3">{t('reimb.impactCount', { n: impact.length })}</span>
               <Icon name={impactOpen ? 'chevron-up' : 'chevron-down'} size={16} color="var(--m-ink-4)" />
             </button>
           )}
@@ -719,8 +720,8 @@ export function ReimburseLinkPicker({
                           <span className="min-w-0 truncate text-[12.5px] text-ink-2" data-testid="reimb-impact-line">
                             {catName(cat, t)}
                           </span>
-                          <span className="m-num text-right text-[12.5px] text-ink-4">{fmtCents(line.before, side.currency, lang)}</span>
-                          <span className="text-[12px] text-ink-4"> → </span>
+                          <span className="m-num text-right text-[12.5px] text-ink-3">{fmtCents(line.before, side.currency, lang)}</span>
+                          <span className="text-[12px] text-ink-3"> → </span>
                           <span className="m-num text-right text-[12.5px] font-medium text-ink">{fmtCents(line.after, side.currency, lang)}</span>
                         </Fragment>
                       );

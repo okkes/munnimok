@@ -182,7 +182,7 @@ const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debt
 /** #614: the name of a part of the list — "General", then the open space */
 function GroupLabel({ testId, children }: Readonly<{ testId: string; children: ReactNode }>) {
   return (
-    <div data-testid={testId} className="m-cap px-1 pt-3 pb-1 text-[10px] text-ink-4 first:pt-0">
+    <div data-testid={testId} className="m-cap px-1 pt-3 pb-1 text-[10px] text-ink-3 first:pt-0">
       {children}
     </div>
   );
@@ -200,7 +200,7 @@ function InboxRow({ entry, line, age, onOpen }: Readonly<{ entry: InboxEntry; li
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-[13px] leading-snug text-ink">{line}</span>
-        <span className="block truncate pt-0.5 text-[11px] text-ink-4" data-testid={`notif-inbox-meta-${entry.id}`}>
+        <span className="block truncate pt-0.5 text-[11px] text-ink-3" data-testid={`notif-inbox-meta-${entry.id}`}>
           {age}
         </span>
       </span>
@@ -283,7 +283,7 @@ function HistoryList({ onNavigate }: Readonly<{ onNavigate: (to: '/profile' | 'm
                 </button>
                 {after}
               </span>
-              <span className="block pt-0.5 text-[11px] text-ink-4">{fmtTimeAgo(row.at, lang)}</span>
+              <span className="block pt-0.5 text-[11px] text-ink-3">{fmtTimeAgo(row.at, lang)}</span>
             </span>
           </div>
         );

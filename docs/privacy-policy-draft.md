@@ -58,7 +58,7 @@ munni does not use analytics or advertising services.
 
 Your data is kept until you delete it or delete your account. Deleting your account removes your data from munni's
 server **[CHECK: within how many days; what happens to spaces you share and to split events you are part of]**.
-Backups **[FILL IN: whether there are backups and how long they are kept]**.
+munni's server is backed up every night. A backup is encrypted and kept for seven days, so what you delete is gone from the backups a week later.
 A receipt photo sent to be read is not stored by munni's server.
 
 ## Where

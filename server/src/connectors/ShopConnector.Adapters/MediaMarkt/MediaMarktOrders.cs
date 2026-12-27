@@ -23,8 +23,11 @@ internal sealed record MediaMarktOrder
 
     public IReadOnlyList<ReceiptItem> Items { get; init; } = [];
 
-    /// MediaMarkt's order state (COMPLETED, IN_PROGRESS, CREATED); not emitted, keeps unpaid orders out of a purchase history
+    /// MediaMarkt's own word (COMPLETED, IN_PROGRESS, CREATED are recorded); MediaMarktOptions.OrderState maps it
     public required string State { get; init; }
+
+    /// an item's cancellation or returns are filled; every recording has them empty, so what they hold is not read
+    public bool HoldsCancellationOrReturn { get; init; }
 
     /// per order, not per page: Raw is keyed by external id, and a page under one key hands each record nine other purchases
     public string? Raw { get; init; }
@@ -105,6 +108,8 @@ internal static class MediaMarktOrders
             Payment = Payment(billing, options),
             Items = [.. Lines(order, options), .. Shipping(billing, options)],
             State = order.Text("state") ?? string.Empty,
+            HoldsCancellationOrReturn = order.Items("items").Any(item =>
+                item.Child("cancellation").ValueKind == JsonValueKind.Object || item.Items("returns").Any()),
             Raw = raw ? Kept(order, options) : null,
         };
     }

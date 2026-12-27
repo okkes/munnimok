@@ -125,7 +125,7 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
       <Sheet open={recId !== null} onOpenChange={(next) => !next && onClose()} title={t('recurring.matchTitle')} size="tall">
       <p className="pb-2 text-[12px] leading-snug text-ink-3">{t('recurring.matchHint', { name: rec?.name ?? '' })}</p>
       {candidates.length === 0 && (
-        <p className="px-1 py-6 text-center text-[13px] text-ink-4" data-testid="recmatch-empty">
+        <p className="px-1 py-6 text-center text-[13px] text-ink-3" data-testid="recmatch-empty">
           {t('recurring.matchEmpty')}
         </p>
       )}
@@ -156,7 +156,7 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
       <WriteFailedNote show={linkFailure.failed} testId="recmatch-failed" className="mt-3" />
       {candidates.length > 0 && (
         <Button className="mt-3 w-full" data-testid="recmatch-apply" disabled={busy || picked.size === 0} onClick={() => void apply()}>
-          {t('recurring.matchApply', { n: picked.size })}
+          {picked.size === 1 ? t('recurring.matchApplyOne') : t('recurring.matchApply', { n: picked.size })}
         </Button>
       )}
       </Sheet>

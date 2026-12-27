@@ -290,6 +290,30 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal("CREATED", Order("90000003").State);
     }
 
+    // the first three are recorded; the cancelled and refunded words are assumed, no recording holds one
+    [Theory]
+    [InlineData("COMPLETED", ReceiptOrderStates.Confirmed)]
+    [InlineData("IN_PROGRESS", ReceiptOrderStates.Pending)]
+    [InlineData("CREATED", ReceiptOrderStates.Pending)]
+    [InlineData("CANCELLED", ReceiptOrderStates.Cancelled)]
+    [InlineData("CANCELED", ReceiptOrderStates.Cancelled)]
+    [InlineData("REFUNDED", ReceiptOrderStates.Refunded)]
+    [InlineData("RETURNED", ReceiptOrderStates.Refunded)]
+    [InlineData("completed", ReceiptOrderStates.Confirmed)]
+    [InlineData("PARTIALLY_SHIPPED", ReceiptOrderStates.Unknown)]
+    [InlineData("", ReceiptOrderStates.Unknown)]
+    [InlineData(null, ReceiptOrderStates.Unknown)]
+    public void The_shop_s_word_for_an_order_s_state_is_mapped_to_the_platform_s(string? word, string expected)
+    {
+        Assert.Equal(expected, Options.OrderState(word));
+    }
+
+    [Fact]
+    public void The_state_table_maps_into_the_closed_list_only()
+    {
+        Assert.All(Options.OrderStates.Values, state => Assert.Contains(state, ReceiptOrderStates.All));
+    }
+
     [Fact]
     public void A_single_payment_is_mapped_to_the_platforms_vocabulary()
     {

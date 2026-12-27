@@ -136,7 +136,7 @@ jobs:
           SRC="infra/rendered/$STACK"
           STAGE="$RUNNER_TEMP/bundle"
           mkdir -p "$STAGE"
-          cp "$SRC/docker-compose.$STACK.yml" deploy/update.sh "$STAGE/"
+          cp "$SRC/docker-compose.$STACK.yml" deploy/update.sh deploy/nas/backup.sh deploy/nas/restore.sh "$STAGE/"
           cp -r "$SRC/initdb" "$STAGE/"
           for f in pgadmin-servers.json Caddyfile; do [ -f "$SRC/$f" ] && cp "$SRC/$f" "$STAGE/"; done
           bash deploy/nas/render-env.sh "$SRC/.env.$STACK" "$STAGE/.env"
@@ -153,6 +153,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           GHCR_PAT: ${{ secrets.GHCR_PAT }}
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          BACKUP_CERT: ${{ secrets.BACKUP_CERT }}
           GLITCHTIP_SECRET_KEY: ${{ secrets.GLITCHTIP_SECRET_KEY }}
           GLITCHTIP_EMAIL_URL: ${{ secrets.GLITCHTIP_EMAIL_URL }}
           GLITCHTIP_ADMIN_PASSWORD: ${{ secrets.GLITCHTIP_ADMIN_PASSWORD }}

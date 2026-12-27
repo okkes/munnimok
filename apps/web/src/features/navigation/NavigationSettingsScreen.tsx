@@ -57,7 +57,7 @@ export function NavigationSettingsScreen() {
                 <div className="flex items-center gap-2.5 border-b border-line-2 py-2 last:border-0" data-testid="nav-row-home">
                   <Icon name={HOME_NAV.iconActive} size={19} color="var(--m-accent-deep)" />
                   <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{t(HOME_NAV.labelKey)}</span>
-                  <span className="shrink-0 text-[11px] text-ink-4">{t('nav.homeFixed')}</span>
+                  <span className="shrink-0 text-[11px] text-ink-3">{t('nav.homeFixed')}</span>
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center">
                     <Icon name="lock-outline" size={16} color="var(--m-ink-4)" />
                   </span>
@@ -81,7 +81,7 @@ export function NavigationSettingsScreen() {
                   {others.map((id) => (
                     <div key={id} className="flex items-center gap-2.5 border-b border-line-2 py-2 last:border-0" data-testid={`nav-more-row-${id}`}>
                       <Icon name={NAV_FEATURES[id].icon} size={19} color="var(--m-ink-4)" />
-                      <span className="min-w-0 flex-1 truncate text-[14px] text-ink-4">{t(NAV_FEATURES[id].labelKey)}</span>
+                      <span className="min-w-0 flex-1 truncate text-[14px] text-ink-3">{t(NAV_FEATURES[id].labelKey)}</span>
                       <button
                         aria-label={t('nav.add')}
                         data-testid={`nav-add-${id}`}
@@ -89,7 +89,7 @@ export function NavigationSettingsScreen() {
                         onClick={() => void ops.add(id)}
                         className="m-tap flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-none bg-transparent disabled:opacity-40"
                       >
-                        <Icon name="eye-off-outline" size={18} color="var(--m-ink-4)" />
+                        <Icon name="eye-off-outline" size={18} color="var(--m-ink-3)" />
                       </button>
                     </div>
                   ))}

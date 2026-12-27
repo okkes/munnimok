@@ -757,6 +757,18 @@ export async function removeLiveDir(creds, { publishedPath, fetchImpl = fetch, s
   }
 }
 
+/** files into the published folder, in the order given: a stamp goes last, so the poller never sees it before what it names */
+export async function publishFiles(creds, { publishedPath, files, fetchImpl = fetch, sleepImpl = sleep } = {}) {
+  const parts = publishedPathParts(publishedPath);
+  const s = await dsmSession(creds, fetchImpl, { session: 'FileStation', sleepImpl });
+  try {
+    for (const f of files) await s.upload(parts.publishedSharePath, f.content, f.name);
+    return { state: 'published', detail: `${files.map((f) => f.name).join(', ')} in ${parts.publishedSharePath}` };
+  } finally {
+    await s.logout();
+  }
+}
+
 /** ask the poller to remove a twin: the stamp becomes "remove" (apply.sh tears the containers and the folder down) */
 export async function requestRemoval(creds, { publishedPath, stamp, fetchImpl = fetch, sleepImpl = sleep } = {}) {
   const parts = publishedPathParts(publishedPath);

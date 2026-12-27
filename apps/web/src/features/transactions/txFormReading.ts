@@ -1,0 +1,148 @@
+import type { SpaceAccount } from '@/db/joined';
+import type { AccountRow, TransactionRow, TxType } from '@/db/types';
+import { isMovementCat, specialCatType } from '@/domain/categories';
+import { canCountInBalance } from '@/domain/entryMatch';
+import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType';
+import { localToday } from '@/application/recurring';
+import { fieldCents } from '@/lib/money';
+import type { Lang } from '@/i18n';
+
+/** what the transaction form holds that decides whether it can be saved and as what */
+export interface TxFormEntry {
+  amount: string;
+  isExpense: boolean;
+  merchant: string;
+  date: string;
+  accountId: string | null;
+  catId: string;
+  /** #684: the category follows the counterparty and the sign until the person picks one */
+  catFromCounter: boolean;
+  adjustment: boolean;
+  linkedAccountId: string | null;
+}
+
+/** what the form's entry is read against */
+export interface TxFormFacts {
+  row: TransactionRow | undefined;
+  accounts: readonly SpaceAccount[] | undefined;
+  /** the accounts a hand entry may be put on */
+  writable: readonly SpaceAccount[];
+  counterAccounts: readonly SpaceAccount[] | undefined;
+  historyStartDate: string | undefined;
+  /** #269: the typed number is the balance to land on, not the transaction's value */
+  adjustTarget: boolean;
+  lang: Lang;
+}
+
+/** the single real manual account picks itself; the #348 cash wallet is a choice that must not break that self-pick */
+const soleAccountId = (writable: readonly AccountRow[]): string | null => {
+  const real = writable.filter((a) => !a.defaultFor);
+  if (real.length === 1) return real[0].id;
+  if (real.length === 0 && writable.length === 1) return writable[0].id;
+  return null;
+};
+
+function bankEntryFacts(account: AccountRow | undefined, date: string): { onBank: boolean; futureOnBank: boolean; canCount: boolean } {
+  if (!account || account.source === 'manual') return { onBank: false, futureOnBank: false, canCount: false };
+  return { onBank: true, futureOnBank: !!date && date > localToday(), canCount: canCountInBalance(date, account) };
+}
+
+// #815: the other side may be an account of the person that this space does not show: named, with nothing booked on it
+function counterSides(all: readonly SpaceAccount[] | undefined, linkedAccountId: string | null) {
+  const linked = all?.find((a) => a.id === linkedAccountId);
+  return { linkedAccount: linked, bookedCounter: linked?.outside ? undefined : linked };
+}
+
+/** #684: the category a counterparty and the sign mean; null while the counterparty's row is not there yet */
+function counterCat(linked: Pick<AccountRow, 'type'> | undefined, isExpense: boolean): string | null {
+  if (!linked) return null;
+  return movementCatFor(linked.type, isExpense ? -1 : 1);
+}
+
+// #309: adjustments carry no counterparty, and the debt family keeps its bare story:
+// the unassigned-payments bucket collects loan rows until a real loan claims them
+const movementCounterMissing = (adjustment: boolean, catId: string | null, linkedAccountId: string | null): boolean =>
+  !adjustment && !!catId && isMovementCat(catId) && specialCatType(catId) !== 'debtPayment' && !linkedAccountId;
+
+/** #133: the same derivation order as the choke: adjustment > stamp > diamond category > counterparty > sign */
+function formEffectiveType(
+  adjustment: boolean,
+  ownStamp: TxType | undefined,
+  catId: string,
+  linkedAccount: AccountRow | undefined,
+  isExpense: boolean,
+): TxType {
+  if (adjustment) return 'adjustment';
+  const linkedType = linkedAccount ? familyForCounter(linkedAccount.type) : undefined;
+  return ownStamp ?? specialCatType(catId) ?? linkedType ?? (isExpense ? 'expense' : 'income');
+}
+
+/** such a row would vanish behind the display gate once saved, so a truthy return blocks save (arc 5) */
+const blockingStartDate = (historyStartDate: string | undefined, date: string): string | undefined =>
+  historyStartDate && date && date < historyStartDate ? historyStartDate : undefined;
+
+/** an edited row's own amount is taken back out: it is replaced, so the balance it changes is the one without it */
+const balanceWithout = (account: { id: string; balanceCents?: number | null } | undefined, row: TransactionRow | undefined): number =>
+  (account?.balanceCents ?? 0) - (row && row.accountId === account?.id ? row.amountCents : 0);
+
+const amountMissing = (cents: number | null, zeroCounts: boolean): boolean => cents === null || (cents === 0 && !zeroCounts);
+
+/** #619: a correction that names the balance to land on is the one amount that may be 0 */
+const landsOnBalance = (adjustment: boolean, adjustTarget: boolean): boolean => adjustment && adjustTarget;
+
+function signedManualCents(lands: boolean, cents: number, adjustBase: number, isExpense: boolean): number {
+  const typed = isExpense ? -Math.abs(cents) : Math.abs(cents);
+  return lands ? typed - adjustBase : typed;
+}
+
+/** The form's entry read against the row and the accounts as they stand: the screen shows this reading and the save
+ *  judges by it, so what is written is what the same rules allow. */
+export function readForm(entry: TxFormEntry, facts: TxFormFacts) {
+  const { row, writable, adjustTarget } = facts;
+  const { adjustment, date, isExpense, linkedAccountId } = entry;
+  // the account that picks itself is a hand-kept one: a bank account is a choice, never a default
+  const accountId = entry.accountId ?? soleAccountId(writable.filter((a) => a.source === 'manual'));
+  const account = writable.find((a) => a.id === accountId);
+  const bank = bankEntryFacts(account, date);
+  // the entry's own currency until the accounts are read, so an edited amount is never shown in a currency it then leaves
+  const currency = facts.accounts?.find((a) => a.id === accountId)?.currency ?? row?.currency ?? 'EUR';
+  const cents = fieldCents(entry.amount, currency, facts.lang);
+  const { linkedAccount, bookedCounter } = counterSides(facts.counterAccounts, linkedAccountId);
+  // the counterparty's row may load after the form opened: the category is derived, never stored ahead of it
+  const followed = entry.catFromCounter ? counterCat(linkedAccount, isExpense) : null;
+  const catId = followed ?? entry.catId;
+  // R1: a stamped account types its rows; R3: a special category pulls its type onto a standard row;
+  // R2: a tracked counterparty = plain transfer
+  const ownStamp = accountStamp(account?.type);
+  const zeroCounts = landsOnBalance(adjustment, adjustTarget);
+  const noAmount = amountMissing(cents, zeroCounts);
+  const adjustBase = balanceWithout(account, row);
+  const signed = signedManualCents(zeroCounts, cents ?? 0, adjustBase, isExpense);
+  const adjustDelta = adjustment && !noAmount ? signed : null;
+  const adjustNoop = adjustTarget && adjustDelta === 0;
+  const counterMissing = movementCounterMissing(adjustment, catId, linkedAccountId);
+  const startGateBlocking = blockingStartDate(facts.historyStartDate, date);
+  const whole = !!entry.merchant.trim() && !noAmount && !!accountId && !!date;
+  return {
+    ...bank,
+    accountId,
+    account,
+    currency,
+    cents,
+    signed,
+    linkedAccount,
+    bookedCounter,
+    catId,
+    ownStamp,
+    effectiveType: formEffectiveType(adjustment, ownStamp, catId, linkedAccount, isExpense),
+    noAmount,
+    adjustBase,
+    adjustDelta,
+    adjustNoop,
+    counterMissing,
+    startGateBlocking,
+    valid: whole && !counterMissing && !startGateBlocking && !bank.futureOnBank && !adjustNoop,
+  };
+}
+
+export type TxFormReading = ReturnType<typeof readForm>;

@@ -1,8 +1,11 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
+import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { MunniDB } from '@/db/schema';
+import type { HoldingRow } from '@/db/types';
 
 // #677: an account reads Coming soon; the workspace's own behaviour for an account (delayed quotes) is kept working
 // for the day it opens, so its test opens the gate itself
@@ -333,4 +336,187 @@ describe('Portfolio (demo identity)', () => {
     const row = await createManualHolding('Garage fund', '50');
     expect(row.textContent).toContain('Garage fund');
   }, 15_000);
+});
+
+describe('a holding’s form while another device changes the same holding', () => {
+  const FUND = { name: 'World fund', assetClass: 'etf', currency: 'EUR', symbol: 'WLD', priceSource: 'manual', manualPriceCents: 5_000, archived: 0 } as const;
+  const value = (field: string): string => (screen.getByTestId(`pf-${field}`) as HTMLInputElement).value;
+  const type = (field: string, text: string) => fireEvent.change(screen.getByTestId(`pf-${field}`), { target: { value: text } });
+  const lit = (kind: string) => screen.getByTestId(`pf-class-${kind}`).getAttribute('aria-pressed');
+
+  /** the form open on a holding; signed in, the search for a price source is there and finds one share and one coin */
+  const openForm = async (fields: Partial<HoldingRow> = {}, signedIn = false) => {
+    const [dbName, spaceId] = signedIn ? [USER_TEST_DB, 's-user'] : ['munni_demo', 'demo_space'];
+    if (signedIn) {
+      gate.open = true;
+      localStorage.setItem('munni_onboarded', '1');
+      renderAppAsUser('/portfolio', {
+        api: { 'GET /quotes/search': () => ({ stocks: [{ symbol: 'IWDA.AS', name: 'Found fund' }], coins: [{ id: 'some-coin', name: 'Some coin', symbol: 'smc' }] }) },
+      });
+    } else renderApp('/portfolio');
+    await screen.findByTestId('screen-portfolio');
+    const elsewhere = (changes: Partial<HoldingRow>) => fromAnotherDevice(dbName, async (repo) => void (await repo.upsert('holding', spaceId, 'fund', changes)));
+    await elsewhere({ ...FUND, ...fields });
+    fireEvent.click(await screen.findByTestId('pf-holding-fund', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('pfdetail-edit'));
+    await screen.findByTestId('pf-name');
+    const db = new MunniDB(dbName);
+    const row = async () => (await db.holdings.get('fund'))!;
+    /** saves, waits for the sheet to let go, and names the fields the save wrote */
+    const save = async () => {
+      const before = (await row()).fieldVersions;
+      fireEvent.click(screen.getByTestId('pf-save'));
+      await waitFor(() => expect(screen.queryByTestId('pf-delete')).toBeNull(), { timeout: 5000 });
+      const after = (await row()).fieldVersions;
+      return Object.keys(after).filter((field) => after[field] !== before[field]).sort();
+    };
+    return { db, row, elsewhere, save };
+  };
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    gate.open = false;
+  });
+
+  it('shows what changed elsewhere in the fields nobody touched, and saves only the one the person changed', async () => {
+    const { db, row, elsewhere, save } = await openForm();
+    type('name', 'My fund');
+    await elsewhere({ name: 'Their fund', assetClass: 'stock', manualPriceCents: 6_000 });
+    await waitFor(() => expect(value('manual-price')).toBe('60.00'));
+    expect(lit('stock')).toBe('true');
+    expect(value('name')).toBe('My fund');
+    expect(await save()).toEqual(['name']);
+    expect(await row()).toMatchObject({ ...FUND, name: 'My fund', assetClass: 'stock', manualPriceCents: 6_000 });
+    db.close();
+  }, 20_000);
+
+  it('keeps what is typed while the holding arrives late, fills in the rest, and saves the typed field only', async () => {
+    const { db, row, save } = await openForm();
+    const release = holdReads('holding');
+    // put straight into the store: a Repo's own write reads the row first, and that read is held too
+    await act(async () => void (await db.holdings.update('fund', { name: 'Their fund', manualPriceCents: 6_000 })));
+    type('name', 'My fund');
+    expect(value('manual-price')).toBe('50.00');
+    await release();
+    await waitFor(() => expect(value('manual-price')).toBe('60.00'));
+    expect(value('name')).toBe('My fund');
+    expect(await save()).toEqual(['name']);
+    expect(await row()).toMatchObject({ name: 'My fund', manualPriceCents: 6_000 });
+    db.close();
+  }, 20_000);
+
+  it('a price emptied on purpose stays empty when another device types one meanwhile, and the holding then has no price', async () => {
+    const { db, row, elsewhere, save } = await openForm();
+    type('manual-price', '');
+    await elsewhere({ manualPriceCents: 6_000, name: 'Their fund' });
+    await waitFor(() => expect(value('name')).toBe('Their fund'));
+    expect(value('manual-price')).toBe('');
+    await save();
+    expect(await row()).toMatchObject({ name: 'Their fund', priceSource: 'manual', manualPriceCents: null });
+    cleanup();
+    renderApp('/portfolio');
+    expect((await screen.findByTestId('pf-value-fund', {}, { timeout: 5000 })).textContent).toBe('—');
+    expect(screen.getByTestId('pf-unpriced').textContent).toBe('1 holding has no usable price and is left out of the totals.');
+    db.close();
+  }, 20_000);
+
+  it('a price source picked here goes with the name and class given elsewhere', async () => {
+    const { db, row, elsewhere, save } = await openForm({}, true);
+    type('search', 'fund');
+    fireEvent.click(await screen.findByTestId('pf-hit-IWDA.AS', {}, { timeout: 5000 }));
+    await elsewhere({ name: 'Their fund', assetClass: 'stock' });
+    await waitFor(() => expect(value('name')).toBe('Their fund'));
+    expect(screen.getByTestId('pf-live-price').textContent).toContain('IWDA.AS');
+    expect(await save()).toEqual(['manualPriceCents', 'priceKey', 'priceSource', 'symbol']);
+    expect(await row()).toMatchObject({ name: 'Their fund', assetClass: 'stock', priceSource: 'yahoo', priceKey: 'IWDA.AS', symbol: 'IWDA.AS', manualPriceCents: 5_000 });
+    db.close();
+  }, 20_000);
+
+  it('a hand-typed price replaces a source whole, also when another device picked another source meanwhile', async () => {
+    const { db, row, elsewhere, save } = await openForm({ priceSource: 'yahoo', priceKey: 'WLD.AS' });
+    fireEvent.click(await screen.findByTestId('pf-live-clear'));
+    type('manual-price', '55');
+    await elsewhere({ priceSource: 'coingecko', priceKey: 'some-coin', name: 'Their fund' });
+    await waitFor(() => expect(value('name')).toBe('Their fund'));
+    expect(value('manual-price')).toBe('55');
+    await save();
+    expect(await row()).toMatchObject({ name: 'Their fund', priceSource: 'manual', priceKey: null, manualPriceCents: 5_500 });
+    db.close();
+  }, 20_000);
+
+  it.each([
+    ['digits that make no number', '1.2.3,4', 'unreadable-pf-manual-price'],
+    ['marks alone', ',', 'pf-price-blocker'],
+  ])('a price that reads as no amount is refused, %s: the sheet stays open and the stored price stands', async (_, text, note) => {
+    const { db, row, elsewhere, save } = await openForm();
+    const lines = await db.activities.count();
+    type('manual-price', text);
+    fireEvent.click(screen.getByTestId('pf-save'));
+    expect(await screen.findByTestId(note)).toBeTruthy();
+    expect(screen.getByTestId('pf-manual-price').getAttribute('aria-invalid')).toBe('true');
+    // what another device writes still arrives in the open form: nothing closed it meanwhile
+    await elsewhere({ name: 'Their fund' });
+    await waitFor(() => expect(value('name')).toBe('Their fund'));
+    expect(await row()).toMatchObject({ manualPriceCents: 5_000, priceSource: 'manual' });
+    expect(await db.activities.count()).toBe(lines);
+    type('manual-price', '70');
+    // a price is written with where it comes from: one choice
+    expect(await save()).toEqual(['manualPriceCents', 'priceKey', 'priceSource']);
+    expect(await row()).toMatchObject({ manualPriceCents: 7_000 });
+    db.close();
+  }, 20_000);
+
+  it('asks before it drops what was typed, and closes without a question when only another device changed the holding', async () => {
+    const { db, row, elsewhere } = await openForm();
+    await elsewhere({ name: 'Their fund' });
+    await waitFor(() => expect(value('name')).toBe('Their fund'));
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('pf-delete')).toBeNull(), { timeout: 5000 });
+    expect(screen.queryByTestId('sheet-discard')).toBeNull();
+    fireEvent.click(await screen.findByTestId('pfdetail-edit'));
+    type('name', 'My fund');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await screen.findByTestId('sheet-discard');
+    fireEvent.click(screen.getByTestId('sheet-keep-editing'));
+    expect(value('name')).toBe('My fund');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(await screen.findByTestId('sheet-discard'));
+    await waitFor(() => expect(screen.queryByTestId('sheet-discard')).toBeNull());
+    expect((await row()).name).toBe('Their fund');
+    db.close();
+  }, 20_000);
+
+  it('a save without a change writes nothing and leaves no line in the activity history', async () => {
+    const { db, elsewhere, save } = await openForm();
+    const lines = await db.activities.count();
+    // typed over and put back: nothing is changed
+    type('manual-price', '51');
+    type('manual-price', '50.00');
+    await elsewhere({ name: 'Their fund' });
+    await waitFor(() => expect(value('name')).toBe('Their fund'));
+    expect(await save()).toEqual([]);
+    expect(await db.activities.count()).toBe(lines);
+    db.close();
+  }, 20_000);
+
+  it('a holding added before the space is read is kept in the space’s currency, its price as typed', async () => {
+    const app = renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    const db = new MunniDB('munni_demo');
+    await act(() => app.router.navigate({ to: '/settings' }));
+    await screen.findByTestId('screen-settings');
+    await db.spaces.update('demo_space', { currency: 'JPY' });
+    const release = holdReads('space');
+    await act(() => app.router.navigate({ to: '/portfolio' }));
+    fireEvent.click(await screen.findByTestId('pf-add'));
+    type('name', 'My fund');
+    type('manual-price', '1500');
+    fireEvent.click(screen.getByTestId('pf-save'));
+    await release();
+    await waitFor(async () => expect(await db.holdings.toArray()).toMatchObject([{ name: 'My fund', currency: 'JPY', manualPriceCents: 1500 }]));
+    db.close();
+  }, 20_000);
 });

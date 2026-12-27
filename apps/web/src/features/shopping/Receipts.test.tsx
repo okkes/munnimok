@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, renderWithData } from '@/test/harness';
 import { useSession } from '@/app/session';
@@ -10,7 +10,7 @@ import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import { lineMark } from '@/domain/receiptLineCats';
 import { LangProvider } from '@/i18n';
-import type { Lang } from '@/i18n';
+import type { Lang, TFunc } from '@/i18n';
 import { dataUrlBytes } from './PdfView';
 import { ReceiptBody } from './ReceiptBody';
 import { ReceiptFacts } from './ReceiptFacts';
@@ -556,6 +556,17 @@ describe('Receipts (demo identity)', () => {
     // where each lives: the shop's in a feed the space reads, the photo in the space itself
     expect(screen.getByTestId(`receipt-scope-${JUMBO}`).dataset.scope).toBe('global');
     expect([...document.querySelectorAll('[data-scope="space"]')]).toHaveLength(everything - 1);
+    // a mark is an icon: its words are still there to be read out, and the name beside it keeps the row's width
+    const shared = screen.getByTestId(`receipt-scope-${JUMBO}`);
+    expect(shared.querySelector('.mdi-earth')).toBeTruthy();
+    expect(shared.title).toBe('Global');
+    expect(shared.querySelector('.sr-only')?.textContent).toBe('Global');
+    const open = screen.getByTestId(`receipt-unmatched-${JUMBO}`);
+    expect(open.querySelector('.mdi-link-off')).toBeTruthy();
+    expect(open.querySelector('.sr-only')?.textContent).toBe('Unmatched');
+    expect(document.querySelector('[data-scope="space"] .mdi-account-group-outline')).toBeTruthy();
+    // the filter for what is not linked wears the same icon beside its words
+    expect(screen.getByTestId('receipts-filter-unlinked').querySelector('.mdi-link-off')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('receipts-filter-scanned'));
     await waitFor(() => expect(screen.queryByTestId(jumbo)).toBeNull());
@@ -597,7 +608,9 @@ describe('Receipts (demo identity)', () => {
     });
     db.close();
     const row = await screen.findByTestId(`receipt-row-${INVOICED}`, {}, { timeout: 5000 });
-    expect(row.textContent).toContain('Invoice');
+    const invoice = within(row).getByTestId(`receipt-invoice-${INVOICED}`);
+    expect(invoice.querySelector('.mdi-file-pdf-box')).toBeTruthy();
+    expect(invoice.title).toBe('Invoice');
     fireEvent.click(row);
     await screen.findByTestId('receipt-documents');
     fireEvent.click(screen.getByTestId('receipt-document-0'));
@@ -871,6 +884,91 @@ describe('Receipts (demo identity)', () => {
     expect(walk.map((x) => x.id)).toEqual(['fresh', 'asked']);
     expect(receiptsToVerify([sibling('fresh', 1)], undefined, proposals)).toEqual([]);
   });
+
+  it('S6-01: a cancelled order is no suggestion of a picker, alone or in a set; it stays on the list to be picked by hand', async () => {
+    const { candidatesFor } = await import('./receiptPick');
+    const { receiptsToVerify } = await import('./receiptWalk');
+    const r = (id: string, orderState?: ReceiptRow['orderState']) => ({ id, spaceId: 'feed', source: 'ah', date: '2026-03-01', totalCents: 1000, deleted: 0, orderState }) as ReceiptRow;
+    const inventory = (rows: ReceiptRow[]) => ({ rows, attachedTo: new Map(), rejectedFor: new Map(), heldTxIds: new Set<string>() });
+    const tx = { id: 'tx', date: '2026-03-01', amountCents: -1000, merchant: 'Albert Heijn 1842', needsReview: 1 } as SpaceTx;
+    const all = inventory([r('off', 'cancelled'), r('waits', 'pending'), r('back', 'refunded'), r('odd', 'unknown'), r('done'), r('cleared', null)]);
+    expect(candidatesFor(tx, all).map((x) => x.id).sort()).toEqual(['back', 'cleared', 'done', 'odd', 'waits']);
+    expect(all.rows).toHaveLength(6);
+    expect(receiptsToVerify([tx], inventory([r('off', 'cancelled')]), [])).toEqual([]);
+    expect(receiptsToVerify([tx], inventory([r('waits', 'pending')]), []).map((x) => x.id)).toEqual(['tx']);
+  });
+
+  it.each([
+    ['en', ['Pending', 'Cancelled', 'Refunded', 'Status unknown']],
+    ['nl', ['In behandeling', 'Geannuleerd', 'Terugbetaald', 'Status onbekend']],
+    ['tr', ['Beklemede', 'İptal edildi', 'İade edildi', 'Durumu bilinmiyor']],
+  ] as const)('S6-01: each state has its word in %s; a confirmed receipt has none', async (lang, words) => {
+    const { receiptStateText } = await import('./ReceiptState');
+    const dicts = { en: (await import('@/i18n/en')).en, nl: (await import('@/i18n/nl')).nl, tr: (await import('@/i18n/tr')).tr };
+    const t: TFunc = (key) => dicts[lang][key] ?? '';
+    expect((['pending', 'cancelled', 'refunded', 'unknown'] as const).map((state) => receiptStateText(state, t))).toEqual(words);
+    expect(receiptStateText(undefined, t)).toBe('');
+    expect(receiptStateText(null, t)).toBe('');
+  });
+
+  it('S6-01: the list, the receipt’s page and the match card say the state of an order; a cancelled one asks nothing and is linked by hand', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    const order = (id: string) => `rcp2:mediamarkt-nl:demo_conn_mm:${id}`;
+    const put = (id: string, orderState?: ReceiptRow['orderState']) =>
+      seedShopReceipt(repo, 'demo_conn_mm', 'mediamarkt-nl', order(id), { totalCents: 1250, merchant: 'MediaMarkt', orderState });
+    const feed = await put('waits', 'pending');
+    for (const [id, state] of [['off', 'cancelled'], ['back', 'refunded'], ['odd', 'unknown'], ['done', undefined]] as const) await put(id, state);
+    const asks = await seedLink(repo, order('waits'), feed, { proposedTxId: txId });
+    const asksOff = await seedLink(repo, order('off'), feed, { proposedTxId: txId });
+    db.close();
+    cleanup();
+    renderApp('/receipts');
+    expect((await screen.findByTestId(`receipt-state-${order('waits')}`, {}, { timeout: 5000 })).textContent).toBe('Pending');
+    expect(screen.getByTestId(`receipt-state-${order('off')}`).textContent).toBe('Cancelled');
+    expect(screen.getByTestId(`receipt-state-${order('back')}`).textContent).toBe('Refunded');
+    expect(screen.getByTestId(`receipt-state-${order('odd')}`).textContent).toBe('Status unknown');
+    // a line of its own in the row: beside the amount the longest word left the shop's name no room on a phone
+    const longest = screen.getByTestId(`receipt-state-${order('odd')}`);
+    expect(longest.parentElement).toBe(screen.getByTestId(`receipt-row-${order('odd')}`));
+    expect(longest.className).toContain('basis-full');
+    expect(screen.getByTestId(`receipt-row-${order('done')}`)).toBeTruthy();
+    expect(screen.queryByTestId(`receipt-state-${order('done')}`)).toBeNull();
+    expect((await screen.findByTestId(`receipt-proposal-open-${asks}`, {}, { timeout: 5000 })).textContent).toContain('Pending');
+    // beside a state only the shop's name may be cut on that card: the line with the date wraps
+    const cut = [...screen.getByTestId(`receipt-proposal-open-${asks}`).querySelectorAll('.truncate')].map((el) => el.textContent);
+    expect(cut).toEqual(['MediaMarkt']);
+    expect(screen.queryByTestId(`receipt-proposal-${asksOff}`)).toBeNull();
+
+    cleanup();
+    renderApp(`/receipts/${encodeURIComponent(order('off'))}`);
+    expect((await screen.findByTestId('receipt-state', {}, { timeout: 5000 })).textContent).toBe('Cancelled');
+
+    cleanup();
+    renderApp(`/transactions/${txId}`);
+    fireEvent.click(await screen.findByTestId('receipt-empty', {}, { timeout: 5000 }));
+    // among the others, never among the suggestions
+    const row = await screen.findByTestId(`receipt-pick-all-${order('off')}`, {}, { timeout: 5000 });
+    expect(screen.queryByTestId(`receipt-pick-${order('off')}`)).toBeNull();
+    expect(row.textContent).toContain('Cancelled');
+    fireEvent.click(row);
+    fireEvent.click(screen.getByTestId('receipt-pick-confirm'));
+    await waitFor(() => expect(screen.getByTestId('receipt-card-state').textContent).toBe('Cancelled'), { timeout: 5000 });
+  }, 30_000);
+
+  it('S6-01: a receipt on a payment whose order is cancelled later stays on it and says so', async () => {
+    const txId = await openFirstTx();
+    const { db, repo } = await demoRepo();
+    const HELD = 'rcp2:mediamarkt-nl:demo_conn_mm:held';
+    const feed = await seedShopReceipt(repo, 'demo_conn_mm', 'mediamarkt-nl', HELD, { totalCents: 1250, merchant: 'MediaMarkt' });
+    await seedLink(repo, HELD, feed, { txId });
+    await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('receipt-card-state')).toBeNull();
+    await repo.upsert('receipt', feed, HELD, { orderState: 'cancelled' });
+    db.close();
+    expect((await screen.findByTestId('receipt-card-state', {}, { timeout: 5000 })).textContent).toBe('Cancelled');
+    expect(screen.getByTestId('receipt-card').getAttribute('data-receipt')).toBe(HELD);
+  }, 20_000);
 
   it('a photographed receipt goes by its shop, or by the word for a photo in the language shown; the photos’ filter chip always says that word', async () => {
     const { receiptName, receiptParties } = await import('./receiptPick');
@@ -1464,7 +1562,9 @@ describe('Receipts (demo identity)', () => {
     cleanup();
     renderApp('/receipts');
     await screen.findByTestId('screen-receipts');
-    expect((await screen.findByTestId(`receipt-multi-${BOL}`, {}, { timeout: 5000 })).textContent).toContain('2');
+    const several = await screen.findByTestId(`receipt-multi-${BOL}`, {}, { timeout: 5000 });
+    expect(several.querySelector('[aria-hidden="true"]:not(i)')?.textContent).toBe('2');
+    expect(several.querySelector('.sr-only')?.textContent).toBe('Attached to 2 transactions');
     fireEvent.click(screen.getByTestId(`receipt-row-${BOL}`));
     await screen.findByTestId('screen-receipt');
     await screen.findByTestId('receipt-linked-pay1', {}, { timeout: 5000 });
@@ -2153,16 +2253,16 @@ describe('Receipts (demo identity)', () => {
 describe('A kept receipt’s typed total', () => {
   it('is shown and read in the receipt currency own decimals: yen, euro and dinar', async () => {
     const cases = [
-      { currency: 'JPY', shown: '1234', typed: '2.500' },
-      { currency: 'EUR', shown: '12,34', typed: '25,00' },
-      { currency: 'KWD', shown: '1,234', typed: '2,5' },
+      { currency: 'JPY', shown: '1234', typed: '2,500' },
+      { currency: 'EUR', shown: '12.34', typed: '25,00' },
+      { currency: 'KWD', shown: '1.234', typed: '2,5' },
     ];
     for (const { currency, shown, typed } of cases) {
       cleanup();
       const onSave = vi.fn(async () => undefined);
       render(
         <LangProvider>
-          <ReceiptFacts receipt={{ date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency={currency} onSave={onSave} />
+          <ReceiptFacts receipt={{ id: 'r-made-up', date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency={currency} onSave={onSave} />
         </LangProvider>,
       );
       const amount = screen.getByTestId('receipt-facts-amount') as HTMLInputElement;
@@ -2177,11 +2277,45 @@ describe('A kept receipt’s typed total', () => {
     cleanup();
     render(
       <LangProvider>
-        <ReceiptFacts receipt={{ date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency="JPY" onSave={vi.fn(async () => undefined)} />
+        <ReceiptFacts receipt={{ id: 'r-made-up', date: '2026-01-05', totalCents: 1234, merchant: 'Corner shop' }} currency="JPY" onSave={vi.fn(async () => undefined)} />
       </LangProvider>,
     );
     fireEvent.change(screen.getByTestId('receipt-facts-amount'), { target: { value: '12,5' } });
     expect((screen.getByTestId('receipt-facts-save') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('#832: a reading that ends while the person types keeps what was typed and fills in the rest; after a save the stored facts show', async () => {
+    cleanup();
+    const stored = { id: 'r-made-up', date: '2026-01-05', totalCents: null as number | null, merchant: '' };
+    const onSave = vi.fn(async () => undefined);
+    const shown = (receipt: typeof stored, currency = 'EUR') => (
+      <LangProvider>
+        <ReceiptFacts receipt={receipt} currency={currency} onSave={onSave} />
+      </LangProvider>
+    );
+    const field = (id: string) => screen.getByTestId(id) as HTMLInputElement;
+    const view = render(shown(stored));
+    fireEvent.change(field('receipt-facts-shop'), { target: { value: 'Corner shop ' } });
+
+    // the reading ends: it found a total and another date
+    view.rerender(shown({ ...stored, totalCents: 1234, date: '2026-01-04', merchant: 'CORNER SHOP BV' }));
+    expect(field('receipt-facts-shop').value).toBe('Corner shop ');
+    expect(field('receipt-facts-amount').value).toBe('12.34');
+    expect(field('receipt-facts-date').value).toBe('2026-01-04');
+
+    // the space's currency arrives after the form: the untouched amount is written in it
+    view.rerender(shown({ ...stored, totalCents: 1234, date: '2026-01-04', merchant: 'CORNER SHOP BV' }, 'JPY'));
+    expect(field('receipt-facts-amount').value).toBe('1234');
+
+    fireEvent.click(screen.getByTestId('receipt-facts-save'));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ date: '2026-01-04', totalCents: 1234, merchant: 'Corner shop' }));
+    view.rerender(shown({ ...stored, totalCents: 1234, date: '2026-01-04', merchant: 'Corner shop' }, 'JPY'));
+    await waitFor(() => expect(field('receipt-facts-shop').value).toBe('Corner shop'));
+
+    // another receipt in the same place starts afresh
+    view.rerender(shown({ id: 'r-made-up-2', date: '2026-02-01', totalCents: 500, merchant: 'Bakery' }, 'JPY'));
+    expect(field('receipt-facts-shop').value).toBe('Bakery');
+    expect(field('receipt-facts-amount').value).toBe('500');
   });
 });
 

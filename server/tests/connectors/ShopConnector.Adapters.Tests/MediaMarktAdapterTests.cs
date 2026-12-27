@@ -137,6 +137,14 @@ public sealed class MediaMarktAdapterTests
         return new JsonObject { ["data"] = new JsonObject { ["getCombinedOrders"] = orders } }.ToJsonString();
     }
 
+    /// one made-up order per state, in the recorded shape
+    private static string WithStates(params string?[] states)
+    {
+        var page = JsonNode.Parse(PageOf(states.Length))!;
+        for (var i = 0; i < states.Length; i++) page["data"]!["getCombinedOrders"]![i]!["state"] = states[i];
+        return page.ToJsonString();
+    }
+
     private static (FakeJobContext Ctx, MediaMarktAdapter Adapter) Rig() =>
         (new FakeJobContext(), new MediaMarktAdapter(Options));
 
@@ -286,6 +294,102 @@ public sealed class MediaMarktAdapterTests
         Assert.Equal(2, result.Receipts.Count);
         Assert.False(result.Complete);
         Assert.Contains(ctx.Notes, note => note.Contains("1 order(s)", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Every_recorded_order_comes_back_with_its_state_and_none_is_dropped()
+    {
+        var (ctx, adapter) = Rig();
+        var portal = new ScriptedPortal(FixtureCatalog.Read("mediamarkt/orders-page.json"));
+
+        var result = await adapter.FetchAsync(ctx, Requests.Receipts(), portal, CancellationToken.None);
+
+        Assert.Equal(
+            new Dictionary<string, string?>(StringComparer.Ordinal)
+            {
+                ["90000001"] = ReceiptOrderStates.Confirmed,
+                ["90000002"] = ReceiptOrderStates.Pending,
+                ["90000003"] = ReceiptOrderStates.Pending,
+            },
+            result.Receipts.ToDictionary(r => r.ExternalId, r => r.OrderState, StringComparer.Ordinal));
+        Assert.DoesNotContain(ctx.Notes, note => note.Contains("state", StringComparison.Ordinal));
+    }
+
+    // made-up states: the order is kept with its lines and its total whatever the shop says about it
+    [Theory]
+    [InlineData("CANCELLED", ReceiptOrderStates.Cancelled)]
+    [InlineData("REFUNDED", ReceiptOrderStates.Refunded)]
+    public async Task An_order_that_ended_otherwise_is_kept_whole_with_its_state(string word, string expected)
+    {
+        var (ctx, adapter) = Rig();
+        var portal = new ScriptedPortal(WithStates("COMPLETED", word));
+
+        var result = await adapter.FetchAsync(ctx, Requests.Receipts(), portal, CancellationToken.None);
+
+        var ended = Assert.Single(result.Receipts, r => r.ExternalId == "00000002");
+        Assert.Equal(expected, ended.OrderState);
+        Assert.Equal(11_715, ended.Total?.Value);
+        Assert.NotEmpty(ended.Items);
+        Assert.True(result.Complete);
+    }
+
+    [Fact]
+    public async Task A_state_the_table_does_not_know_is_unknown_and_named_once_in_the_notes()
+    {
+        var (ctx, adapter) = Rig();
+        var portal = new ScriptedPortal(WithStates("ON_HOLD", "COMPLETED", "ON_HOLD", null));
+
+        var result = await adapter.FetchAsync(ctx, Requests.Receipts(), portal, CancellationToken.None);
+
+        Assert.Equal(4, result.Receipts.Count);
+        Assert.Equal(3, result.Receipts.Count(r => r.OrderState == ReceiptOrderStates.Unknown));
+        var named = Assert.Single(ctx.Notes, note => note.Contains("ON_HOLD", StringComparison.Ordinal));
+        Assert.Contains("2 order(s)", named, StringComparison.Ordinal);
+        Assert.Single(ctx.Notes, note => note.Contains("1 order(s) state no order state", StringComparison.Ordinal));
+    }
+
+    // a consumer that keys on the hash takes the order in again when only its state moved
+    [Fact]
+    public async Task An_order_whose_state_alone_moved_is_a_changed_record()
+    {
+        var hashes = new List<string>();
+        foreach (var word in new[] { "CREATED", "CANCELLED", "COMPLETED" })
+        {
+            var (ctx, adapter) = Rig();
+            var result = await adapter.FetchAsync(
+                ctx, Requests.Receipts(), new ScriptedPortal(WithStates(word)), CancellationToken.None);
+            var receipt = Assert.Single(result.Receipts);
+            Assert.Equal(ContentHash.Of(receipt), receipt.ContentHash);
+            hashes.Add(receipt.ContentHash);
+        }
+
+        Assert.Equal(3, hashes.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    // a sync asks from its last day on, and an order keeps the day it was placed: without the extra days one that is
+    // completed or called off a week later is never read again
+    [Fact]
+    public void Orders_of_the_last_month_are_read_again_so_a_moved_state_is_seen()
+    {
+        Assert.Equal(30, new MediaMarktAdapter(Options).Describe().Limits.SettlementLagDays);
+    }
+
+    // no recording shows a filled cancellation or return, so nothing is read from one: the run says it met one
+    [Theory]
+    [InlineData("cancellation", """{"made":"up"}""")]
+    [InlineData("returns", """[{"made":"up"}]""")]
+    public async Task An_order_that_holds_a_cancellation_or_a_return_keeps_every_line_and_is_noted(string field, string value)
+    {
+        var (ctx, adapter) = Rig();
+        var page = JsonNode.Parse(PageOf(2))!;
+        page["data"]!["getCombinedOrders"]![1]!["items"]![0]![field] = JsonNode.Parse(value);
+        var portal = new ScriptedPortal(page.ToJsonString());
+
+        var result = await adapter.FetchAsync(ctx, Requests.Receipts(), portal, CancellationToken.None);
+
+        Assert.Equal(result.Receipts[0].Items.Count, result.Receipts[1].Items.Count);
+        var note = Assert.Single(ctx.Notes, note => note.Contains("cancellation or return", StringComparison.Ordinal));
+        Assert.Contains("00000002", note, StringComparison.Ordinal);
     }
 
     [Fact]

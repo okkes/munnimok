@@ -27,7 +27,8 @@ on:
         default: false
   push:
     branches: [dev, master]
-    paths: ['infra/**', '.github/workflows/iac.yml']
+    # the infra tests run the NAS scripts and the web container's start script: a change there runs them too
+    paths: ['infra/**', 'deploy/nas/**', 'deploy/nginx/**', '.github/workflows/iac.yml']
 
 permissions:
   contents: read
@@ -146,6 +147,8 @@ jobs:
           # filed in the vault by every run: the vault is the only place an operator can read a standing code
           CONNECTOR_FLEET_CODE: ${{ secrets.CONNECTOR_FLEET_CODE }}
           CONNECTOR_PRIVATE_CODE: ${{ secrets.CONNECTOR_PRIVATE_CODE }}
+          # filed in the vault by every run too: the key that opens the stack's backups is nowhere on the NAS
+          BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
           LOGTO_INFRA_M2M_ID: ${{ secrets.LOGTO_INFRA_M2M_ID }}
           LOGTO_INFRA_M2M_SECRET: ${{ secrets.LOGTO_INFRA_M2M_SECRET }}
           LOGTO_ADMIN_M2M_ID: ${{ secrets.LOGTO_ADMIN_M2M_ID }}
@@ -159,6 +162,17 @@ jobs:
           LOGTO_APPLE_KEY_ID: ${{ secrets.LOGTO_APPLE_KEY_ID }}
           LOGTO_APPLE_PRIVATE_KEY: ${{ secrets.LOGTO_APPLE_PRIVATE_KEY }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Does the key here open the stack's last backup
+        # a verify says it, an apply does not: the pair an apply just minted is not the one the last night was made with
+        if: ${{ github.event_name == 'push' || inputs.verify_only == true }}
+        run: node infra/ci/backup.mjs pair --stack "$STACK"
+        env:
+          STACK: ${{ matrix.stack }}
+          SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
+          SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
+          SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
+          SYNOLOGY_PATH: ${{ secrets.SYNOLOGY_PATH }}
+          BACKUP_KEY: ${{ secrets.BACKUP_KEY }}
       - name: Mask the domain in the artifact (this repository is public — the domain is a secret)
         if: ${{ !cancelled() }}
         run: |

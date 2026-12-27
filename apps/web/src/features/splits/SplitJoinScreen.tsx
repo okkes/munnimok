@@ -72,7 +72,7 @@ export function SplitJoinScreen() {
   const body = () => {
     // splits live on the server: a profile without an account has nothing to join with
     if (!signedIn) return <Notice icon="account-alert-outline" text={t('splits.joinNeedsAccount')} testId="split-join-needs-account" />;
-    if (lookup.state === 'loading') return <div className="px-4 py-16 text-center text-[13px] text-ink-4">…</div>;
+    if (lookup.state === 'loading') return <div className="px-4 py-16 text-center text-[13px] text-ink-3">…</div>;
     if (lookup.state === 'invalid') return <Notice icon="link-variant-off" text={t('splits.inviteInvalid')} testId="split-join-invalid" />;
     if (lookup.state === 'waiting') return <Notice icon="account-clock-outline" text={t('splits.joinWaiting')} testId="split-join-waiting" />;
     if (lookup.state === 'removed') return <Notice icon="account-cancel-outline" text={t('splits.joinRemoved')} testId="split-join-removed" />;
@@ -105,7 +105,7 @@ export function SplitJoinScreen() {
             <p className="mt-1 text-[19px] font-semibold text-ink">{peek.splitName}</p>
           </div>
         </div>
-        <p className="mt-3 px-1 text-[12px] leading-snug text-ink-4">{t('splits.joinHint')}</p>
+        <p className="mt-3 px-1 text-[12px] leading-snug text-ink-3">{t('splits.joinHint')}</p>
         {peek.needsApproval && (
           <p className="mt-2 px-1 text-[12px] leading-snug text-ink-3" data-testid="split-join-approval">
             {t('splits.joinApproval')}

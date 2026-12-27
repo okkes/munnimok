@@ -161,7 +161,7 @@ function DeviceRowText({ device, label, mine }: Readonly<Pick<RowProps, 'device'
           </span>
         )}
       </span>
-      <span className="block text-[11px] text-ink-4">
+      <span className="block text-[11px] text-ink-3">
         {/* #158: only this device knows its own browser; the server has no UA */}
         {myBrowser && <span data-testid="device-browser">{myBrowser} · </span>}
         {device.revoked ? t('devices.revoked') : t('devices.seen', { when: fmtTimeAgo(device.lastSeenAt, lang) })}
@@ -189,7 +189,7 @@ function RowActions({ device, mine, onRename, onRevoke }: Readonly<Pick<RowProps
         aria-label={t('devices.rename')}
         data-testid={`device-rename-${device.id}`}
         onClick={onRename}
-        className="m-tap border-none bg-transparent text-ink-4"
+        className="m-tap border-none bg-transparent text-ink-3"
       >
         <Icon name="pencil-outline" size={17} />
       </button>
@@ -223,7 +223,7 @@ function DeviceRow(props: Readonly<RowProps>) {
           <Icon
             name={selected ? 'checkbox-marked' : 'checkbox-blank-outline'}
             size={20}
-            color={selected ? 'var(--m-accent)' : 'var(--m-ink-4)'}
+            color={selected ? 'var(--m-accent)' : 'var(--m-ink-3)'}
           />
         </span>
         {platformIcon}
@@ -253,7 +253,7 @@ function DisconnectedFold({ count, children }: Readonly<{ count: number; childre
         data-testid="devices-disconnected-toggle"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="m-tap flex w-full items-center gap-2 border-none bg-transparent px-1 py-1.5 text-left text-[12px] font-medium text-ink-4"
+        className="m-tap flex w-full items-center gap-2 border-none bg-transparent px-1 py-1.5 text-left text-[12px] font-medium text-ink-3"
       >
         <Icon name={open ? 'chevron-up' : 'chevron-down'} size={14} />
         {open ? t('devices.hideDisconnected') : t('devices.showDisconnected', { n: count })}
@@ -431,7 +431,7 @@ export function DevicesScreen() {
         )}
         <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="devices-list">
           {live.map(row)}
-          {devices !== null && live.length === 0 && <div className="px-4 py-6 text-center text-[12px] text-ink-4">—</div>}
+          {devices !== null && live.length === 0 && <div className="px-4 py-6 text-center text-[12px] text-ink-3">—</div>}
         </div>
         <DisconnectedFold count={gone.length}>{gone.map(row)}</DisconnectedFold>
         {!select.selecting && <DeviceAfresh deviceName={mine ? logName(mine) : t('devices.thisDevice')} />}

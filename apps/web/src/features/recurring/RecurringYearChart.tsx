@@ -88,10 +88,8 @@ export function RecurringYearChart({
   const nowIndex = year === thisYear ? Number(today.slice(5, 7)) - 1 : undefined;
   // #168: the vertical marker means the SPACE'S START (months left of it are untracked); no marker outside the charted year
   const markerIndex = floor && Number(floor.slice(0, 4)) === year ? Number(floor.slice(5, 7)) - 1 : undefined;
-  const labels = useMemo(
-    () => Array.from({ length: 12 }, (_, i) => (i % 2 === 0 ? new Date(year, i, 1).toLocaleDateString(LOCALES[lang], { month: 'short' }) : '')),
-    [year, lang],
-  );
+  // every month: the chart prints those its width has room for (#822)
+  const labels = useMemo(() => Array.from({ length: 12 }, (_, i) => new Date(year, i, 1).toLocaleDateString(LOCALES[lang], { month: 'short' })), [year, lang]);
   // estimate runs from now on, paid up to now; at now the estimate BORROWS paid's value so it rises out of the paid
   // endpoint instead of shelving, and paid owns that shared point's dot (#168)
   const series = useMemo(
@@ -260,7 +258,7 @@ function MonthSheet({
               </span>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[13px] font-medium text-ink">{c.rec.name}</span>
-                <span className="block text-[11px] text-ink-4">{t('recurring.chartEstimate')}</span>
+                <span className="block text-[11px] text-ink-3">{t('recurring.chartEstimate')}</span>
               </span>
               <span className="font-mono text-[13px] font-semibold text-ink">
                 {c.occurrences > 1 ? `${c.occurrences}× ` : ''}
@@ -282,7 +280,7 @@ function MonthSheet({
           </div>
         )}
         {(futureEstimate ? expectedRows : txRows).length === 0 && (
-          <p className="py-6 text-center text-[12px] text-ink-4" data-testid="recurring-period-empty">
+          <p className="py-6 text-center text-[12px] text-ink-3" data-testid="recurring-period-empty">
             {t('recurring.periodNoTxs')}
           </p>
         )}

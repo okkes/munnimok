@@ -3,10 +3,12 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { MunniDB, identityDbName } from '@/db/schema';
 import { HlcClock } from './hlc';
-import { SPACE_UNBORN, SyncHttpError } from './backend';
+import { GenerationMovedError, SPACE_UNBORN, SyncHttpError } from './backend';
 import type { PullResult, PushResult, SpaceHead, SyncBackend } from './backend';
 import type { Op } from './merge';
 import { backgroundPull, flushOutbox, readSwSession } from './swSync';
+import { AWAITING_KEY, GENERATION_KEY, RECOVERY_KEY } from './generation';
+import { cursorKey } from './drain';
 import type { SwSession } from './swSync';
 
 const SESSION: SwSession = { apiUrl: 'http://api', identityKey: 'user_sw-test', bearer: 't', expiresAt: Date.now() + 60_000 };
@@ -159,6 +161,85 @@ describe('service-worker background sync', () => {
     expect(await db.meta.get('syncCursor_feed-gone')).toBeUndefined();
     expect(await db.meta.get('syncCursor_sp2')).toBeUndefined();
     db.close();
+  });
+
+  // #829: the worker's stand-in for a server that was put back: it answers nothing to a device in step with another database
+  class PutBackServer extends FakeBackend {
+    current = 'night-2';
+    expected: string | null = null;
+    asked = 0;
+    expect(generation: string | null): void {
+      this.expected = generation;
+    }
+    private answer(): void {
+      this.asked += 1;
+      if (this.expected !== null && this.expected !== this.current) throw new GenerationMovedError(this.current);
+    }
+    override async push(spaceId: string, clientId: string, ops: Op[]): Promise<PushResult> {
+      this.answer();
+      return super.push(spaceId, clientId, ops);
+    }
+    override async pull(spaceId: string, since: number): Promise<PullResult> {
+      this.answer();
+      return super.pull(spaceId, since);
+    }
+    override async listSpaces(): Promise<string[]> {
+      this.answer();
+      return super.listSpaces();
+    }
+  }
+
+  async function phoneInStep(generation: string) {
+    const db = new MunniDB(identityDbName(SESSION.identityKey));
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const store = new DexieBackend(db);
+    const repo = new Repo(store, new HlcClock('dev'), { trackOutbox: true });
+    await repo.upsert('space', 'sp1', 'sp1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await store.metaPut(cursorKey('sp1'), 3);
+    await store.metaPut(GENERATION_KEY, generation);
+    return { db, store };
+  }
+
+  it('#829: a server put back from a backup is the app’s to settle — the worker neither takes from it nor sends to it', async () => {
+    const { db } = await phoneInStep('night-1');
+    db.close();
+    const backend = new PutBackServer();
+    backend.spaces = ['sp1'];
+    backend.ops = { sp1: [spaceOp('sp1', 'From the backup'), categoryOp('sp1', 1), categoryOp('sp1', 2), categoryOp('sp1', 3), categoryOp('sp1', 4)] };
+
+    expect(await backgroundPull(undefined, { backend, session: SESSION })).toBe(0);
+    expect(await flushOutbox({ backend, session: SESSION })).toBe(0);
+
+    expect(backend.pushed).toEqual([]);
+    const after = new MunniDB(identityDbName(SESSION.identityKey));
+    expect((await after.meta.get(cursorKey('sp1')))?.value).toBe(3);
+    expect((await after.meta.get(GENERATION_KEY))?.value).toBe('night-1');
+    expect((await after.spaces.get('sp1'))?.name).toBe('Home');
+    expect(await after.outbox.count()).toBe(1);
+    after.close();
+  });
+
+  it('#829: while the app is settling, the worker asks nothing at all; afterwards it leaves alone what the device keeps for the server to list again', async () => {
+    const { db, store } = await phoneInStep('night-2');
+    await store.metaPut(RECOVERY_KEY, { generation: 'night-2', mode: 'recover', pending: ['sp1'], owned: [], sent: 0, taken: 0, kept: [], removed: [] });
+    const backend = new PutBackServer();
+    backend.spaces = ['sp1'];
+
+    expect(await backgroundPull(undefined, { backend, session: SESSION })).toBe(0);
+    expect(await flushOutbox({ backend, session: SESSION })).toBe(0);
+    expect(backend.asked).toBe(0);
+
+    const reopened = new MunniDB(identityDbName(SESSION.identityKey));
+    await reopened.meta.delete(RECOVERY_KEY);
+    await reopened.meta.put({ key: AWAITING_KEY, value: [{ spaceId: 'sp1', name: 'Home' }] });
+    reopened.close();
+    db.close();
+
+    expect(await backgroundPull('sp1', { backend, session: SESSION })).toBe(0);
+    expect(await flushOutbox({ backend, session: SESSION })).toBe(0);
+    expect(backend.asked).toBe(0);
+    expect(backend.pushed).toEqual([]);
   });
 
   it('a missing session is a quiet no-op, never a throw', async () => {

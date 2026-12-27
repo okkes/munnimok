@@ -9,6 +9,25 @@ export interface SnapshotPage {
   latestSeq: number;
   /** what the next page is asked with; absent or null on the last */
   next?: string | null;
+  /** set where rows before a date are held back from this reader: the pages are not all the server holds */
+  readableFrom?: string | null;
+}
+
+/** #829: how every sync answer names the database it comes from, and every request the one its device is in step with */
+export const GENERATION_HEADER = 'X-Munni-Generation';
+
+/** one time the server's database was put back from a backup; `mode`: what that asks of the apps */
+export interface ServerRestore {
+  id: string;
+  mode: string;
+}
+
+/** the server answers from another database than this device is in step with: nothing of the answer was read */
+export class GenerationMovedError extends Error {
+  constructor(readonly generation: string) {
+    super('the server answers from another database');
+    this.name = 'GenerationMovedError';
+  }
 }
 
 export interface PushResult {
@@ -46,6 +65,13 @@ export interface SyncBackend {
   listSpaces(): Promise<string[]>;
   /** #569: every space the user reaches with its head, in one call — a round pulls only what moved */
   heads(): Promise<SpaceHead[]>;
+  /** #829: the database this device is in step with — an answer from another throws GenerationMovedError before it is
+   *  read; null: whichever answers. A transport without it talks to a server that is never put back */
+  expect?(generation: string | null): void;
+  /** the database the last answer named; null before any */
+  generation?(): string | null;
+  /** every time the server's database was put back, oldest first */
+  restores?(): Promise<ServerRestore[]>;
   /** optional change stream: resolves when it ends, rejects on connection errors; frames: changed space or connector run */
   events?(signal: AbortSignal, onEvent: (frame: SyncEventFrame) => void): Promise<void>;
 }
@@ -70,6 +96,36 @@ interface ApiBackendOptions {
 export class ApiSyncBackend implements SyncBackend {
   constructor(private readonly options: ApiBackendOptions) {}
 
+  private expected: string | null = null;
+  private named: string | null = null;
+
+  expect(generation: string | null): void {
+    this.expected = generation;
+  }
+
+  generation(): string | null {
+    return this.named;
+  }
+
+  // before the status is looked at: a refusal from another database is not this device's to act on either — a space
+  // it no longer lists would be erased here
+  private answered(res: Response): Response {
+    const named = res.headers.get(GENERATION_HEADER);
+    if (!named) return res;
+    this.named = named;
+    if (this.expected !== null && named !== this.expected) throw new GenerationMovedError(named);
+    return res;
+  }
+
+  async restores(): Promise<ServerRestore[]> {
+    // asked by a device that knows it is out of step: it names no database, so the server answers
+    const { [GENERATION_HEADER]: _held, ...headers } = await this.headers();
+    const res = await fetch(`${this.options.baseUrl}/sync/generation`, { headers, signal: withinLimit() });
+    if (!res.ok) throw await this.failed(res);
+    const body = (await res.json()) as { restores?: ServerRestore[] };
+    return Array.isArray(body.restores) ? body.restores : [];
+  }
+
   /** what apiFetch sends too: the server refuses calls naming no device (401 device-required) or no current protocol (426) */
   private async headers(): Promise<Record<string, string>> {
     const auth = await this.options.getAuth();
@@ -78,6 +134,7 @@ export class ApiSyncBackend implements SyncBackend {
     const headers: Record<string, string> = { 'Content-Type': 'application/json', ...deviceHeaders() };
     if (auth.bearer) headers.Authorization = `Bearer ${auth.bearer}`;
     if (auth.testSub) headers['X-User-Sub'] = auth.testSub;
+    if (this.expected !== null) headers[GENERATION_HEADER] = this.expected;
     return headers;
   }
 
@@ -89,44 +146,50 @@ export class ApiSyncBackend implements SyncBackend {
   }
 
   async push(spaceId: string, clientId: string, ops: Op[]): Promise<PushResult> {
-    const res = await fetch(`${this.options.baseUrl}/sync/${spaceId}/push`, {
-      method: 'POST',
-      headers: await this.headers(),
-      body: JSON.stringify({ clientId, ops }),
-      signal: withinLimit(),
-    });
+    const res = this.answered(
+      await fetch(`${this.options.baseUrl}/sync/${spaceId}/push`, {
+        method: 'POST',
+        headers: await this.headers(),
+        body: JSON.stringify({ clientId, ops }),
+        signal: withinLimit(),
+      }),
+    );
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as PushResult;
   }
 
   async pull(spaceId: string, since: number): Promise<PullResult> {
-    const res = await fetch(`${this.options.baseUrl}/sync/${spaceId}/pull?since=${since}`, {
-      headers: await this.headers(),
-      signal: withinLimit(),
-    });
+    const res = this.answered(
+      await fetch(`${this.options.baseUrl}/sync/${spaceId}/pull?since=${since}`, {
+        headers: await this.headers(),
+        signal: withinLimit(),
+      }),
+    );
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as PullResult;
   }
 
   async snapshot(spaceId: string, after?: string): Promise<SnapshotPage | null> {
     const query = after ? `?after=${encodeURIComponent(after)}` : '';
-    const res = await fetch(`${this.options.baseUrl}/sync/${spaceId}/bootstrap${query}`, {
-      headers: await this.headers(),
-      signal: withinLimit(),
-    });
+    const res = this.answered(
+      await fetch(`${this.options.baseUrl}/sync/${spaceId}/bootstrap${query}`, {
+        headers: await this.headers(),
+        signal: withinLimit(),
+      }),
+    );
     if (res.status === 204) return null;
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as SnapshotPage;
   }
 
   async listSpaces(): Promise<string[]> {
-    const res = await fetch(`${this.options.baseUrl}/me/spaces`, { headers: await this.headers(), signal: withinLimit() });
+    const res = this.answered(await fetch(`${this.options.baseUrl}/me/spaces`, { headers: await this.headers(), signal: withinLimit() }));
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as string[];
   }
 
   async heads(): Promise<SpaceHead[]> {
-    const res = await fetch(`${this.options.baseUrl}/sync/heads`, { headers: await this.headers(), signal: withinLimit() });
+    const res = this.answered(await fetch(`${this.options.baseUrl}/sync/heads`, { headers: await this.headers(), signal: withinLimit() }));
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as SpaceHead[];
   }

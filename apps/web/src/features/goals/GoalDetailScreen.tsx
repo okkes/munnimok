@@ -176,7 +176,7 @@ export function GoalDetailScreen() {
     },
     [spaceId, goalId],
   );
-  const [formInitial, setFormInitial] = useState<GoalRow | 'new' | null>(null);
+  const [editing, setEditing] = useState(false);
   const [fundOpen, setFundOpen] = useState<'fund' | 'withdraw' | null>(null);
   const [amount, setAmount] = useState('');
   const [note, setNote] = useState('');
@@ -203,7 +203,7 @@ export function GoalDetailScreen() {
   const periods = periodsLeft(space, goal.targetDate, localToday());
   const reached = goal.allocatedCents >= goal.targetCents;
 
-  const fundCents = parseCents(amount, currency);
+  const fundCents = parseCents(amount, currency, lang);
   const fundBad = fundCents === null || fundCents <= 0;
   // #368: funding draws from the unallocated savings pool; a negative pool funds nothing until back at zero
   const pool = goalOverview(goals ?? [], accounts ?? [], { currency, book }, space);
@@ -211,8 +211,15 @@ export function GoalDetailScreen() {
   const fundOverPool = fundOpen === 'fund' && fundCents !== null && fundCents > available;
 
   const submitFunding = () => once(async () => {
-    const cents = parseCents(amount, currency);
+    // a save made before the space is read waits for its currency: an amount is never read as euro for want of it
+    const read = space ?? (await store.get('space', spaceId));
+    const money = read?.currency ?? 'EUR';
+    const cents = parseCents(amount, money, lang);
     if (!fundOpen || cents === null || cents <= 0) return;
+    if (fundOpen === 'fund' && cents > goalOverview(goals ?? [], accounts ?? [], { currency: money, book }, read).unallocatedCents) {
+      setAttempted(true);
+      return;
+    }
     await ops.contribute(goal.id, fundOpen === 'fund' ? cents : -cents, note.trim() || undefined);
     setFundOpen(null);
     setAmount('');
@@ -240,7 +247,7 @@ export function GoalDetailScreen() {
         }
         trailing={
           canEdit && (
-            <IconButton label={t('goals.edit')} testId="goaldetail-edit" onClick={() => setFormInitial(goal)}>
+            <IconButton label={t('goals.edit')} testId="goaldetail-edit" onClick={() => setEditing(true)}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )
@@ -300,7 +307,7 @@ export function GoalDetailScreen() {
                 />
                 <span className="min-w-0 flex-1">
                   <span className="block text-[13px] text-ink">{c.note ?? (c.amountCents >= 0 ? t('goals.fund') : t('goals.withdraw'))}</span>
-                  <span className="block text-[11px] text-ink-4">{fmtDate(c.date)}</span>
+                  <span className="block text-[11px] text-ink-3">{fmtDate(c.date)}</span>
                 </span>
                 <span className={`m-num text-[13px] font-semibold ${c.amountCents >= 0 ? 'text-accent-deep' : 'text-warning'}`}>
                   {fmt(c.amountCents, currency, { sign: true })}
@@ -309,7 +316,7 @@ export function GoalDetailScreen() {
             ))}
           </div>
         ) : (
-          <p className="px-1 text-[12px] text-ink-4">{t('goals.noHistory')}</p>
+          <p className="px-1 text-[12px] text-ink-3">{t('goals.noHistory')}</p>
         )}
       </div>
 
@@ -328,9 +335,9 @@ export function GoalDetailScreen() {
             data-testid="goalfund-amount"
             value={amount}
             onValue={setAmount}
-            placeholder={amountPlaceholder(currency, '.')}
+            placeholder={amountPlaceholder(currency, lang)}
             aria-invalid={attempted && fundBad}
-            className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(attempted && fundBad)}`}
+            className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && fundBad)}`}
           />
           <FormBlockerNote show={attempted && fundBad} text={t('form.needAmount')} testId="goalfund-save-blocker" />
           {fundOpen === 'fund' && (
@@ -349,7 +356,7 @@ export function GoalDetailScreen() {
             value={note}
             onChange={(e) => setNote(e.target.value)}
             placeholder={t('goals.notePlaceholder')}
-            className="h-11 w-full rounded-input border border-line bg-surface px-4 text-[14px] text-ink outline-none placeholder:text-ink-4"
+            className="h-11 w-full rounded-input border border-line bg-surface px-4 text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
           <Button
             data-testid="goalfund-save"
@@ -366,7 +373,8 @@ export function GoalDetailScreen() {
         </div>
       </Sheet>
 
-      <GoalFormSheet initial={formInitial} onClose={() => setFormInitial(null)} />
+      {/* the live row: what another device changes meanwhile reaches the fields nobody touched, so a save never puts it back */}
+      <GoalFormSheet initial={editing ? goal : null} onClose={() => setEditing(false)} />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import type { GlobalAccount } from '@/application/accounts';
@@ -23,6 +23,7 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
 import { AccountConnections } from './AccountConnections';
 import { rollbackImportBatch } from './importCamt';
@@ -91,7 +92,7 @@ function MergeRows({
           <Icon name="source-merge" size={18} color="var(--m-accent-deep)" />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{t('merge.mergedInto', { name: stay?.account.name ?? '' })}</span>
-            <span className="block text-[11px] text-ink-4">{t('merge.open')}</span>
+            <span className="block text-[11px] text-ink-3">{t('merge.open')}</span>
           </span>
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>
@@ -101,7 +102,7 @@ function MergeRows({
           <Icon name="source-merge" size={18} color="var(--m-accent-deep)" />
           <span className="min-w-0 flex-1">
             <span className="block truncate">{t('merge.holdsHistory', { name: entry.account.name })}</span>
-            <span className="block text-[11px] text-ink-4">{t('merge.open')}</span>
+            <span className="block text-[11px] text-ink-3">{t('merge.open')}</span>
           </span>
           <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
         </button>
@@ -145,7 +146,6 @@ export function AttachSheet({
   const [busy, setBusy] = useState<string | null>(null);
   const [detachSpaceId, setDetachSpaceId] = useState<string | null>(null);
   const [detachFailed, setDetachFailed] = useState(false);
-  const [name, setName] = useState('');
   const [logoOpen, setLogoOpen] = useState(false);
   const [renameAsk, setRenameAsk] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -167,10 +167,12 @@ export function AttachSheet({
       accountId ? (await store.allRows('accountLink')).filter((l) => l.deleted === 0 && l.accountId === accountId) : [],
     [accountId],
   );
-  // live account row: an icon pick must show while the sheet stays open
-  const liveAccount = useQuery(store, async () => (accountId ? await store.get('account', accountId) : undefined), [
-    accountId,
-  ]);
+  // live account row: an icon pick and a name from another device must show while the sheet stays open. The query still
+  // holds the account opened before this one for a moment
+  const lastRead = useQuery(store, async () => (accountId ? await store.get('account', accountId) : undefined), [accountId]);
+  const liveAccount = lastRead?.id === accountId ? lastRead : undefined;
+  const form = useFormFill(open && accountId ? accountId : null);
+  const [name, setName, nameTyped] = useFormField(form, (liveAccount ?? entry?.account)?.name ?? '');
   const newestTx = useQuery(store, async () => (accountId ? newestTxDate(store, accountId) : undefined), [accountId]);
 
   const batches =
@@ -206,10 +208,6 @@ export function AttachSheet({
     setRollbackBatch(null);
   };
 
-  useEffect(() => {
-    if (open) setName(entry?.account.name ?? '');
-  }, [open, entry?.account.name]);
-
   if (!entry?.feedSpaceId) return null;
   const { feedSpaceId } = entry;
   const account = liveAccount ?? entry.account;
@@ -218,7 +216,10 @@ export function AttachSheet({
   // name and icon live on the feed's account row: the owner's edit reaches every space it is shared with
   const saveName = () => {
     const trimmed = name.trim();
-    if (trimmed && trimmed !== account.name) {
+    if (!nameTyped || !trimmed) return;
+    // the sheet stays open: from here on the field follows the stored name again
+    form.saved();
+    if (trimmed !== account.name) {
       void repo.upsert('account', account.spaceId, account.id, { name: trimmed });
       void logActivity(store, repo, spaceId, 'accountEdit', trimmed);
       // #239: spaces may hold their own name for the account: a global rename asks whether those follow or stay
@@ -323,7 +324,7 @@ export function AttachSheet({
       )}
       {/* #212: no type here: a global account is just an account, each space decides at attach time */}
       <div className="mb-3 flex items-center justify-between px-1 text-[12px]" data-testid="attach-source">
-        <span className="text-ink-4">{t('acct.source')}</span>
+        <span className="text-ink-3">{t('acct.source')}</span>
         <span className="text-ink-2">{t(sourceKeyFor(account), sourceParamsFor(account))}</span>
       </div>
       {isKeptApart(account) && (
@@ -335,12 +336,12 @@ export function AttachSheet({
       <AccountConnections account={account} canChoose={canEdit && connectorsAvailable()} />
       {account.dataThroughDate && (
         <div className="mb-3 flex items-center justify-between px-1 text-[12px]" data-testid="attach-datathrough">
-          <span className="text-ink-4">{t('acct.dataThroughLabel')}</span>
+          <span className="text-ink-3">{t('acct.dataThroughLabel')}</span>
           <span className="font-mono text-ink-2">{account.dataThroughDate}</span>
         </div>
       )}
       <div className="mb-3 flex items-center justify-between px-1 text-[12px]" data-testid="attach-newest-tx">
-        <span className="text-ink-4">{t('acct.newestTx')}</span>
+        <span className="text-ink-3">{t('acct.newestTx')}</span>
         <span className="font-mono text-ink-2">{newestTx ?? '—'}</span>
       </div>
       <LoanFactsCard account={account} testId="attach-loan" className="mb-3" />
@@ -348,7 +349,7 @@ export function AttachSheet({
       <MergeRows account={account} holds={holds && canEdit} accounts={accounts} onLeave={() => onOpenChange(false)} />
       <p className="pb-2 text-[13px] text-ink-3">{t('acct.attachedSpaces')}</p>
       {attachedSpaces.length === 0 && (
-        <p className="px-1 text-[13px] text-ink-4" data-testid="attach-none">
+        <p className="px-1 text-[13px] text-ink-3" data-testid="attach-none">
           {t('acct.notAttached')}
         </p>
       )}
@@ -378,7 +379,7 @@ export function AttachSheet({
             >
               <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{space.name}</span>
               {space.kind === 'shared' && <SharedSpaceBadge testId={`attach-space-shared-${space.id}`} />}
-              {via?.historyFrom && <span className="font-mono text-[11px] text-ink-4">{via.historyFrom}</span>}
+              {via?.historyFrom && <span className="font-mono text-[11px] text-ink-3">{via.historyFrom}</span>}
               {via?.archived && (
                 <span
                   className="rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-ink-2"
@@ -394,7 +395,7 @@ export function AttachSheet({
                   data-testid={`attach-detach-${space.id}`}
                   disabled={busy !== null}
                   onClick={() => setDetachSpaceId(space.id)}
-                  className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-4"
+                  className="m-tap flex h-8 w-8 items-center justify-center border-none bg-transparent text-ink-3"
                 >
                   <Icon name="link-off" size={16} />
                 </button>
@@ -415,7 +416,7 @@ export function AttachSheet({
                     {t('imports.batch', { n: batch.count, from: batch.from, to: batch.to })}
                   </span>
                   {batch.importedBy && (
-                    <span className="block text-[11px] text-ink-4">{t('imports.by', { name: batch.importedBy })}</span>
+                    <span className="block text-[11px] text-ink-3">{t('imports.by', { name: batch.importedBy })}</span>
                   )}
                 </span>
                 <button

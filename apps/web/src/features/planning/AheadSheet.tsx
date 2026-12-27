@@ -47,9 +47,9 @@ export function AheadSheet({
         <Button data-testid="plan-ahead-fund" disabled={left <= 0} onClick={() => void ops.fundAhead(model.nextAheadPeriod)}>
           {t('plan.fundNext', { period: periodLabel(model.nextAheadPeriod, lang) })}
         </Button>
-        {left <= 0 && <p className="-mt-1 px-1 text-[11px] text-ink-4">{t('plan.aheadNothingLeft')}</p>}
+        {left <= 0 && <p className="-mt-1 px-1 text-[11px] text-ink-3">{t('plan.aheadNothingLeft')}</p>}
         {model.ahead.length === 0 ? (
-          <p className="py-3 text-center text-[13px] text-ink-4" data-testid="plan-ahead-none">
+          <p className="py-3 text-center text-[13px] text-ink-3" data-testid="plan-ahead-none">
             {t('plan.aheadNone')}
           </p>
         ) : (
@@ -62,7 +62,7 @@ export function AheadSheet({
                     <span className="m-num text-ink-2">{fmt(ahead.fundedCents, currency)}</span>
                   </span>
                   <ProgressBar value={ahead.fraction} size="sm" className="mt-1.5" />
-                  <span className="mt-1 block text-[11px] text-ink-4">{t('plan.aheadFunded', { pct: Math.round(ahead.fraction * 100) })}</span>
+                  <span className="mt-1 block text-[11px] text-ink-3">{t('plan.aheadFunded', { pct: Math.round(ahead.fraction * 100) })}</span>
                 </span>
                 {ahead.fundedCents > 0 && (
                   <button

@@ -166,8 +166,17 @@ internal sealed class LiveInputLedger
     // yes or no, not a count: on a keyboard one text event is one character, and the count would be a password's length
     public bool Typed { get; private set; }
 
-    public void Took(LiveInputKind kind)
+    // how long the page took each step: a machine short of processor loses a person's seconds here, before any picture
+    private readonly List<double> _steps = [];
+
+    // per character, so the figure says nothing of how long a password is
+    private readonly List<double> _characters = [];
+
+    public void Took(LiveInputKind kind, TimeSpan elapsed = default, int characters = 0)
     {
+        if (kind is LiveInputKind.Text) _characters.Add(elapsed.TotalMilliseconds / Math.Max(1, characters));
+        else _steps.Add(elapsed.TotalMilliseconds);
+
         switch (kind)
         {
             case LiveInputKind.Down:
@@ -197,6 +206,26 @@ internal sealed class LiveInputLedger
     public string Describe() => string.Create(
         CultureInfo.InvariantCulture,
         $"{Presses} press(es), typing {(Typed ? "yes" : "no")}, {Keys} named key(s), {Scrolls} scroll(s), {Positions} pointer position(s) and {PassedOver} passed over; {Undelivered} event(s) the page did not take, {RefusedBatches} batch(es) refused");
+
+    // for the run's notes, beside the pictures' pace: a view that felt slow after a tap or a typed text is the agent's
+    // browser taking it (here) or the picture's way out (there). Figures only; read once the input loop has finished
+    public string Pace()
+    {
+        if (_steps.Count + _characters.Count == 0) return "the page was sent no input";
+
+        var steps = _steps.Count == 0
+            ? "no press, key or pointer step"
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"a press, key or pointer step in {LiveViewMeter.Percentile(_steps, 0.5):0}/{LiveViewMeter.Percentile(_steps, 0.95):0} ms");
+        var characters = _characters.Count == 0
+            ? "no typed text"
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"a typed character in {LiveViewMeter.Percentile(_characters, 0.5):0}/{LiveViewMeter.Percentile(_characters, 0.95):0} ms");
+
+        return $"the page took {steps} and {characters} (median/slowest 5%)";
+    }
 }
 
 // maps through Tap.ToPagePixels, shared with the still relay so a coordinate means the same in both
@@ -267,10 +296,12 @@ internal static class LiveInputReplay
             var input = events[i];
             try
             {
+                var startedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+
                 // no gap between events, unlike the tap relay's 180 ms: these carry the human's own rhythm
                 if (await DispatchAsync(input, points[i], scrolls[i], surface, ct).ConfigureAwait(false))
                 {
-                    ledger.Took(input.Kind);
+                    ledger.Took(input.Kind, System.Diagnostics.Stopwatch.GetElapsedTime(startedAt), input.Text?.Length ?? 0);
                     dispatched++;
                     continue;
                 }

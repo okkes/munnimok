@@ -84,7 +84,7 @@ export function UpcomingScreen() {
                   <RecurringVisual rec={rec} size={16} active={false} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium text-ink">{rec.name}</span>
-                    <span className="block text-[11px] text-ink-4">{dueLabel(nextDue)}</span>
+                    <span className="block text-[11px] text-ink-3">{dueLabel(nextDue)}</span>
                   </span>
                   {/* unsigned: one sign story for both kinds (#334) */}
                   <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingRecAmountCents(rec), recurringCurrency(rec, currency))}</span>
@@ -108,7 +108,7 @@ export function UpcomingScreen() {
                   <LoanFace loan={loan} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[13px] font-medium text-ink">{loan.name}</span>
-                    <span className="block text-[11px] text-ink-4">{dueLabel(nextDue)}</span>
+                    <span className="block text-[11px] text-ink-3">{dueLabel(nextDue)}</span>
                   </span>
                   <span className="m-num text-[13px] font-semibold text-ink">{fmt(upcomingLoanAmountCents(loan), loan.currency || currency)}</span>
                 </button>

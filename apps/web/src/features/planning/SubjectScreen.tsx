@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
-import type { TranslationKey } from '@/i18n';
+import type { Lang, TranslationKey } from '@/i18n';
 import type { PlanRow, PlanSubjectRow } from '@/db/types';
 import type { PlanEditability, PlanningModel, PlanningOps } from '@/application/planning';
 import { parseLocalDate } from '@/application/planningModel';
@@ -12,6 +12,7 @@ import { catName } from '@/features/categories/useCategories';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { markEstimated } from '@/features/currency/NotCountedNote';
 import { eventBudgetIn } from '@/domain/events';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -57,7 +58,7 @@ function useOpenSource() {
   };
 }
 
-const centsText = (cents: number | null, currency: string): string => (cents === null ? '' : centsToInput(cents, '.', currency));
+const centsText = (cents: number | null, currency: string, lang: Lang): string => (cents === null ? '' : centsToInput(cents, currency, lang));
 
 /** the sign a currency is written with ("€"); its code where the locale knows none */
 function currencySign(currency: string, locale: string): string {
@@ -70,12 +71,12 @@ function currencySign(currency: string, locale: string): string {
 
 // an event subject's own total (#504): empty = the event's estimate; the period's target spreads it over the periods left
 function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: SubjectView; model: PlanningModel; ops: PlanningOps; fmt: MoneyFmt; currency: string }>) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const event = model.data.events.find((e) => e.id === view.subject.sourceId);
   const own = view.subject.targetCents ?? null;
-  const [draft, setDraft] = useState(centsText(own, currency));
-  useEffect(() => setDraft(centsText(own, currency)), [own, currency]);
-  const typed = draft.trim() ? parseCents(draft, currency) : null;
+  const fill = useFormFill(view.subject.id);
+  const [draft, setDraft] = useFormField(fill, centsText(own, currency, lang));
+  const typed = draft.trim() ? parseCents(draft, currency, lang) : null;
   const valid = draft.trim() === '' || (typed !== null && typed >= 0);
   // the estimate keeps the currency it was set in: read in the plan's money, or named as it stands where there is no rate
   const seen = event ? eventBudgetIn(event, model.lens.currency, model.lens.book) : null;
@@ -92,15 +93,15 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
           data-testid="plan-event-total-input"
           inputMode="decimal"
           value={draft}
-          placeholder={estimate === null ? amountPlaceholder(currency, '.') : centsText(estimate, currency)}
+          placeholder={estimate === null ? amountPlaceholder(currency, lang) : centsText(estimate, currency, lang)}
           onChange={(e) => setDraft(e.target.value)}
-          className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-4"
+          className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
         />
-        <Button size="sm" variant="outline" data-testid="plan-event-total-save" disabled={!valid || typed === own} onClick={() => void ops.setOwnTarget(view.subject.id, typed)}>
+        <Button size="sm" variant="outline" data-testid="plan-event-total-save" disabled={!valid || typed === own} onClick={() => void ops.setOwnTarget(view.subject.id, typed).then(fill.saved)}>
           {t('action.save')}
         </Button>
       </div>
-      <p className="mt-1 px-1 text-[11px] text-ink-4" data-testid="plan-event-total-note">
+      <p className="mt-1 px-1 text-[11px] text-ink-3" data-testid="plan-event-total-note">
         {note}
       </p>
     </div>
@@ -196,7 +197,7 @@ export function CoverSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={t('plan.cover.title')} size="tall">
       <div data-testid="plan-cover-list">
-        {candidates.all.length === 0 && <p className="py-4 text-center text-[13px] text-ink-4">{t('plan.cover.none')}</p>}
+        {candidates.all.length === 0 && <p className="py-4 text-center text-[13px] text-ink-3">{t('plan.cover.none')}</p>}
         {candidates.picks.length > 0 && <div className="m-cap mt-1 mb-1 px-1">{t('plan.cover.picks')}</div>}
         {candidates.picks.length > 0 && <div className="overflow-hidden rounded-card border border-line bg-surface">{candidates.picks.map(row)}</div>}
         {others.length > 0 && <div className="m-cap mt-3 mb-1 px-1">{t('plan.cover.others')}</div>}
@@ -287,7 +288,7 @@ function FundingPlan({
                     onClick={() => onPace(offer.pace)}
                     className={`m-tap flex w-full items-start gap-3 rounded-card border px-3 py-2.5 text-left disabled:opacity-70 ${on ? 'border-accent bg-accent-soft/40' : 'border-line bg-surface'}`}
                   >
-                    <Icon name={on ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={on ? 'var(--m-accent-deep)' : 'var(--m-ink-4)'} />
+                    <Icon name={on ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={on ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline justify-between gap-3">
                         <span className="text-[14px] font-medium text-ink">{t(PACE_TITLE[offer.pace])}</span>
@@ -368,17 +369,17 @@ export function SubjectScreen({
   const poolMoney = useDisplayMoney().sensitive(fmt);
   const { subject } = view;
   const savedPace = paceOf(subject);
-  const [draft, setDraft] = useState(() => centsText(view.fundedCents, currency));
-  const [pace, setPace] = useState<PlanPace>(savedPace);
+  const fill = useFormFill(subject.id);
+  const [draft, setDraft] = useFormField(fill, centsText(view.fundedCents, currency, lang));
+  const [pace, setPace] = useFormField<PlanPace>(fill, savedPace);
   const [coverOpen, setCoverOpen] = useState(false);
   const [removeOpen, setRemoveOpen] = useState(false);
-  useEffect(() => setDraft(centsText(view.fundedCents, currency)), [subject.id, view.fundedCents, currency]);
-  useEffect(() => setPace(savedPace), [subject.id, savedPace]);
+
 
   const canMove = editability !== 'readOnly';
   const canEdit = editability === 'full';
   const money: Money = (cents) => fmt(cents, currency);
-  const typed = parseCents(draft, currency);
+  const typed = parseCents(draft, currency, lang);
   const amount = typed ?? view.fundedCents;
   // only where the money leaves in a later period: due in this one, all of it is wanted now and there is nothing to choose
   const offers = view.orphaned || view.inPool ? null : paceOffers(view.setAside);
@@ -447,7 +448,7 @@ export function SubjectScreen({
               </p>
             )}
             <label className="mt-1.5 flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3.5 focus-within:border-accent">
-              <span className="text-[22px] font-medium text-ink-4">{currencySign(currency, LOCALES[lang])}</span>
+              <span className="text-[22px] font-medium text-ink-3">{currencySign(currency, LOCALES[lang])}</span>
               <DecimalInput
                 data-testid="plan-fund-input"
                 // the card's border is the focus cue
@@ -459,7 +460,7 @@ export function SubjectScreen({
                 className="m-num min-w-0 flex-1 border-none bg-transparent p-0 text-[28px] leading-tight font-semibold text-ink outline-none"
               />
             </label>
-            {canMove && <AmountChips view={view} model={model} fmt={fmt} currency={currency} selectedCents={typed} onPick={(cents) => setDraft(centsText(cents, currency))} />}
+            {canMove && <AmountChips view={view} model={model} fmt={fmt} currency={currency} selectedCents={typed} onPick={(cents) => setDraft(centsText(cents, currency, lang))} />}
             <div className="mt-3 flex items-center justify-between gap-3 px-1 text-[13px]">
               <span className="flex items-center gap-2 text-ink-3">
                 <Icon name="wallet-outline" size={18} />
@@ -494,13 +495,13 @@ export function SubjectScreen({
 
           {canMove && (
             <div className="flex gap-2">
-              <ActionTile icon="undo-variant" label={t('plan.fund.empty')} testId="plan-fund-empty" disabled={amount === 0} onClick={() => setDraft(centsText(0, currency))} />
+              <ActionTile icon="undo-variant" label={t('plan.fund.empty')} testId="plan-fund-empty" disabled={amount === 0} onClick={() => setDraft(centsText(0, currency, lang))} />
               <ActionTile
                 icon={fillToSpent ? 'cash-minus' : 'bullseye'}
                 label={t(fillToSpent ? 'plan.fund.fillSpent' : 'plan.fund.fill')}
                 testId="plan-fund-fill"
                 disabled={fillTo === null || fillTo <= 0 || amount === fillTo}
-                onClick={() => setDraft(centsText(fillTo, currency))}
+                onClick={() => setDraft(centsText(fillTo, currency, lang))}
               />
               {/* while the pool still has money the pool pays: taking from another subject is for when it is empty */}
               <ActionTile icon="swap-horizontal" label={t('plan.cover.title')} testId="plan-fund-cover" disabled={toAllocate > 0 || !needsMoney} onClick={() => setCoverOpen(true)} />
@@ -575,7 +576,11 @@ export function SubjectScreen({
         fmt={fmt}
         currency={currency}
         onCover={(fromId, cents) => {
-          void ops.cover(fromId, subject.id, cents).then(() => setCoverOpen(false));
+          void ops.cover(fromId, subject.id, cents).then(() => {
+            // the person moved the money on this very page: the amount field takes the new total
+            fill.saved();
+            setCoverOpen(false);
+          });
         }}
       />
       <DangerConfirmSheet

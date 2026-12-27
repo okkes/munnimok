@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { LOCALES, useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import type { FigureSure, LineCat, ReceiptItem, ReceiptPick } from '@/db/types';
 import { localDate } from '@/domain/periods';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
@@ -129,20 +130,20 @@ const picksOf = (rows: readonly Row[], cats: FiledCats): ReceiptPick[] =>
   });
 
 // a typed amount is what a stored pick says it was: nothing else knows it
-const seedTyped = (lines: readonly UnpricedLine[], initial: readonly ReceiptPick[], currency: string): Typed =>
+const seedTyped = (lines: readonly UnpricedLine[], initial: readonly ReceiptPick[], currency: string, lang: Lang): Typed =>
   new Map(
     lines.flatMap((line) => {
       const pick = initial.find((p) => p.line === line.index);
-      return pick ? [[line.index, centsToInput(pick.amountCents, ',', currency)] as const] : [];
+      return pick ? [[line.index, centsToInput(pick.amountCents, currency, lang)] as const] : [];
     }),
   );
 
 /** what each typed line files: never more, all of them together, than the payment holds */
-function typedRows(lines: readonly UnpricedLine[], typed: Typed, currency: string, netCents: number): TypedRow[] {
+function typedRows(lines: readonly UnpricedLine[], typed: Typed, currency: string, netCents: number, lang: Lang): TypedRow[] {
   let room = netCents;
   return lines.map((line) => {
     const text = typed.get(line.index) ?? '';
-    const cents = fieldCents(text, currency);
+    const cents = fieldCents(text, currency, lang);
     const take = cents !== null && cents > 0 ? Math.min(cents, room) : 0;
     room -= take;
     return { line, text, cents: take, unreadable: text.trim() !== '' && (cents === null || cents < 0) };
@@ -390,7 +391,7 @@ function LineCategory({
     );
   }
   return (
-    <label htmlFor={tickId} className="mt-0.5 block cursor-pointer text-[12px] text-ink-4" data-testid={`receiptcats-nocat-${index}`}>
+    <label htmlFor={tickId} className="mt-0.5 block cursor-pointer text-[12px] text-ink-3" data-testid={`receiptcats-nocat-${index}`}>
       {t('receiptcats.noCat')}
     </label>
   );
@@ -401,7 +402,7 @@ function LineFigure({ row, fmt }: Readonly<{ row: Row; fmt: (cents: number) => s
   const { line, amount } = row;
   if (amount.scratched) {
     return (
-      <s data-testid={`receiptcats-amount-${line.index}`} className="m-num shrink-0 text-[13px] font-semibold text-ink-4">
+      <s data-testid={`receiptcats-amount-${line.index}`} className="m-num shrink-0 text-[13px] font-semibold text-ink-3">
         {fmt(line.paidCents)}
       </s>
     );
@@ -409,7 +410,7 @@ function LineFigure({ row, fmt }: Readonly<{ row: Row; fmt: (cents: number) => s
   return (
     <span className="flex shrink-0 items-baseline gap-1.5">
       {amount.lowered && (
-        <s data-testid={`receiptcats-was-${line.index}`} className="m-num text-[11px] text-ink-4">
+        <s data-testid={`receiptcats-was-${line.index}`} className="m-num text-[11px] text-ink-3">
           {fmt(line.paidCents)}
         </s>
       )}
@@ -466,7 +467,7 @@ function LineRow({
           <label
             htmlFor={tickId}
             data-testid={`receiptcats-name-${line.index}`}
-            className={`block text-[13px] leading-snug font-semibold break-words ${amount.scratched ? 'text-ink-4 line-through' : 'cursor-pointer text-ink'}`}
+            className={`block text-[13px] leading-snug font-semibold break-words ${amount.scratched ? 'text-ink-3 line-through' : 'cursor-pointer text-ink'}`}
           >
             {name}
           </label>
@@ -529,7 +530,7 @@ function TypedLineRow({
           <label htmlFor={tickId} data-testid={`receiptcats-name-${line.index}`} className="block cursor-pointer text-[13px] leading-snug font-semibold break-words text-ink">
             {name}
           </label>
-          <span className="block text-[11px] text-ink-4">{t('receiptcats.noPrice')}</span>
+          <span className="block text-[11px] text-ink-3">{t('receiptcats.noPrice')}</span>
           <LineCategory index={line.index} tickId={tickId} catId={catId} suggestion={suggestion} onSuggest={onSuggest} />
         </div>
         <AmountInput
@@ -542,7 +543,7 @@ function TypedLineRow({
           onValue={onType}
           invalid={row.unreadable}
           wrapClassName="w-32 shrink-0"
-          className="m-num h-9 w-full rounded-input border border-line bg-surface pl-2 text-right text-[13px] text-ink outline-none placeholder:text-ink-4"
+          className="m-num h-9 w-full rounded-input border border-line bg-surface pl-2 text-right text-[13px] text-ink outline-none placeholder:text-ink-3"
         />
       </div>
       <FormBlockerNote
@@ -662,7 +663,7 @@ export function ReceiptCatsSheet({
   );
   const [typed, setTyped] = useState<Typed>(new Map());
   const [seededTyped, setSeededTyped] = useState<Typed>(new Map());
-  const typedLines = useMemo(() => typedRows(unpriced, typed, currency, netCents), [unpriced, typed, currency, netCents]);
+  const typedLines = useMemo(() => typedRows(unpriced, typed, currency, netCents, lang), [unpriced, typed, currency, netCents, lang]);
   const typedCents = typedLines.reduce((sum, row) => sum + row.cents, 0);
   const [out, setOut] = useState<Out>(null);
   const [seededOut, setSeededOut] = useState<Out>(null);
@@ -679,8 +680,8 @@ export function ReceiptCatsSheet({
     if (!open) return;
     // #768: what munni suggests stands on the lines already: the person checks it and applies, or changes a line first
     const seed = initial.length > 0 ? seedCats([...lines, ...unpriced], initial) : filedUnder(new Map(), suggestions.keys(), (index) => suggestions.get(index));
-    const seedText = seedTyped(unpriced, initial, currency);
-    const seedTypedCents = typedRows(unpriced, seedText, currency, netCents).reduce((sum, row) => sum + row.cents, 0);
+    const seedText = seedTyped(unpriced, initial, currency, lang);
+    const seedTypedCents = typedRows(unpriced, seedText, currency, netCents, lang).reduce((sum, row) => sum + row.cents, 0);
     // #808: reopened on what was applied, the amounts on show are the ones applied
     const seedOut = initial.length > 0 ? reopenedOut(lines, initial, lineAmounts(lines, netCents - seedTypedCents, settledCents, null)) : null;
     setOut(seedOut);
@@ -764,7 +765,7 @@ export function ReceiptCatsSheet({
             fmt={fmt}
           />
           {lines.length + unpriced.length === 0 ? (
-            <p className="px-1 pt-6 text-center text-[13px] text-ink-4" data-testid="receiptcats-empty">
+            <p className="px-1 pt-6 text-center text-[13px] text-ink-3" data-testid="receiptcats-empty">
               {t('receiptcats.noLines')}
             </p>
           ) : (
@@ -801,7 +802,7 @@ export function ReceiptCatsSheet({
             </div>
           )}
           {lines.length + unpriced.length > 0 && unfiled.length === allLines.length - struck.size && selected.size === 0 && (
-            <p className="px-1 text-center text-[12px] text-ink-4" data-testid="receiptcats-hint">
+            <p className="px-1 text-center text-[12px] text-ink-3" data-testid="receiptcats-hint">
               {t('receiptcats.pickFirst')}
             </p>
           )}

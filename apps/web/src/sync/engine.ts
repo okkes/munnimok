@@ -8,14 +8,14 @@ import { ENTITY_NAMES } from '@/db/types';
 import type { EntityName, OutboxRow } from '@/db/types';
 import type { Repo } from '@/db/repo';
 import type { SyncBackend } from './backend';
-import { DAILY_PUSH_LIMITS, SPACES_TOTAL, SPACE_DELETED, SPACE_UNBORN, SyncHttpError, isLostConnection } from './backend';
+import { DAILY_PUSH_LIMITS, GenerationMovedError, SPACES_TOTAL, SPACE_DELETED, SPACE_UNBORN, SyncHttpError, isLostConnection } from './backend';
 import { cursorKey, drainPull, snapshotKey } from './drain';
 import { evictedKey, pushChunks } from './push';
-import { dropUnstamped, unstampWrites } from './merge';
+import { DELETED_FIELD, dropUnstamped, unstampWrites } from './merge';
 import type { SyncEnvelope } from './merge';
 import { followReadableFrom } from './readableFrom';
 import { followFeedAttention } from './feedAttention';
-import { noteUnsavedUndone } from './spaceAccess';
+import { noteUnsavedUndone, readSpaceRoles } from './spaceAccess';
 import type { SpaceAccess } from './spaceAccess';
 import { parkedKey, purgeSpaceData, undoKey } from './purge';
 import { sendable } from './refused';
@@ -23,6 +23,23 @@ import type { ParkedRow } from './refused';
 import { isScopeShaped } from '@/domain/eventIds';
 import { heldScopeIds, scopesLast } from './scopes';
 import { reopenSkippedSpaces, retakeScopesOnce } from './skippedKinds';
+import {
+  GENERATION_KEY,
+  NO_GENERATION,
+  awaitServer,
+  beginRecovery,
+  heldGeneration,
+  leaveAwaiting,
+  modeFor,
+  noteDeletedHere,
+  readAwaiting,
+  readDeletedHere,
+  readRecovery,
+  spaceSettled,
+} from './generation';
+import type { Recovery, RestoreMode } from './generation';
+import { holdsRows, nameOf, reconcileSpace, resentOpId } from './recovery';
+import type { Reconciled } from './recovery';
 
 /** answers that mean "not now", never "broken": the server's pause and the gateway's own errors */
 export const TRANSIENT_STATUSES: ReadonlySet<number> = new Set([429, 502, 503, 504]);
@@ -271,10 +288,13 @@ export class SyncEngine {
       if (this.stopped) return firstError;
       try {
         // #306: a space we KNOW evicted us stays untouched until the server re-grants it: no request may leave for it
-        if (!(await this.skipKnownEvicted(spaceId, serverSet))) await this.syncSpace(spaceId, round, headOf.get(spaceId));
+        if (!(await this.settleRestored(spaceId, serverSet)) && !(await this.skipKnownEvicted(spaceId, serverSet))) {
+          await this.syncSpace(spaceId, round, headOf.get(spaceId));
+        }
       } catch (err) {
         // #569: the server's pause (or its gateway's) holds for every space alike: stop asking
-        if (isTransient(err)) throw err;
+        // #829: and so does an answer from another database: nothing more of this round is this device's to act on
+        if (isTransient(err) || err instanceof GenerationMovedError) throw err;
         firstError ??= err;
       }
       this.spacesDone += 1;
@@ -292,56 +312,177 @@ export class SyncEngine {
 
   private async runRound(round: Span): Promise<void> {
     try {
-      this.tell({ phase: 'server' });
-      // version handshake FIRST (lib/protocol.ts): native apps and the API deploy separately; a mismatch must refuse to sync
-      // checked fresh each cycle: an updated server lifts the block by itself
-      const answered = await measure('sync.handshake', () => refreshApiCapabilities(), undefined, { parent: round });
-      if (getProtocolIssue()) {
-        this.lastError = `protocol mismatch: ${getProtocolIssue()}`;
-        this.faultHere = false;
-        this.setStatus('error');
-        return;
+      try {
+        await this.roundBody(round);
+      } catch (err) {
+        if (!(err instanceof GenerationMovedError) || this.stopped) throw err;
+        // #829: the server answers from a database that was put back. Nothing of that answer was acted on: the device
+        // gives up its place in the old one and the round starts over in step with the new
+        await this.moveGeneration();
+        await this.roundBody(round);
       }
-      // #752: no answer is no verdict. A build that synced on it while outdated skipped rows of kinds it did not know
-      // and moved its cursor past them: the round waits for the next one, as it does without a connection
-      if (!answered) {
-        this.lastError = 'version check got no answer';
-        this.faultHere = false;
-        this.setStatus('offline');
-        return;
-      }
-      await reopenSkippedSpaces(this.store);
-      const spaces = (await this.store.allRows('space')).filter((s) => s.deleted === 0);
-      // also flush outbox ops for spaces we no longer have rows for
-      const outboxSpaces = await this.store.outboxSpaceIds();
-      // pull spaces the server knows us in (fresh device / new invite), with each head: an unmoved space costs no request (#569)
-      const heads = await measure('sync.spaces', () => this.backend.heads(), undefined, { parent: round });
-      // #505: the heads name this identity's role per space: writes into a read-only space are refused from here on
-      await this.access?.record(heads);
-      // before the pulls: a feed whose date moved earlier is fetched again from its start in this very round
-      await followReadableFrom(this.store, heads);
-      await followFeedAttention(this.store, heads);
-      const serverSpaces = heads.map((h) => h.spaceId);
-      const headOf = new Map(heads.map((h) => [h.spaceId, h.latestSeq]));
-      const spaceRows = new Set((await this.store.allRows('space')).map((s) => s.id));
-      await retakeScopesOnce(this.store, serverSpaces.filter((id) => isScopeShaped(id) && !spaceRows.has(id)));
-      const spaceIds = scopesLast([...new Set([...spaces.map((s) => s.id), ...outboxSpaces, ...serverSpaces])], spaceRows);
-      round.setAttribute('sync.spaces', spaceIds.length);
-      const firstError = await this.syncEach(spaceIds, new Set(serverSpaces), headOf, round);
-      if (this.stopped) return;
-      await this.purgeDeletedSpaces(new Set(serverSpaces));
-      await this.purgeOrphanFeeds(serverSpaces);
-      await this.purgeOrphanScopes(serverSpaces);
-      if (firstError) throw firstError;
-      await this.store.metaPut(LAST_SYNC_KEY, Date.now());
-      this.roundOk = true;
-      this.faultHere = false;
-      this.setStatus('idle');
     } catch (err) {
       this.settleFailure(err);
     } finally {
       this.running = false;
       round.setAttributes({ 'sync.ops_pushed': this.pushed, 'sync.rows_pulled': this.pulled, 'sync.ok': this.roundOk });
+    }
+  }
+
+  private async roundBody(round: Span): Promise<void> {
+    this.tell({ phase: 'server' });
+    // version handshake FIRST (lib/protocol.ts): native apps and the API deploy separately; a mismatch must refuse to sync
+    // checked fresh each cycle: an updated server lifts the block by itself
+    const answered = await measure('sync.handshake', () => refreshApiCapabilities(), undefined, { parent: round });
+    if (getProtocolIssue()) {
+      this.lastError = `protocol mismatch: ${getProtocolIssue()}`;
+      this.faultHere = false;
+      this.setStatus('error');
+      return;
+    }
+    // #752: no answer is no verdict. A build that synced on it while outdated skipped rows of kinds it did not know
+    // and moved its cursor past them: the round waits for the next one, as it does without a connection
+    if (!answered) {
+      this.lastError = 'version check got no answer';
+      this.faultHere = false;
+      this.setStatus('offline');
+      return;
+    }
+    await reopenSkippedSpaces(this.store);
+    // #829: every request of the round names the database this device is in step with
+    if (this.backend.expect) this.backend.expect(await heldGeneration(this.store));
+    const spaces = (await this.store.allRows('space')).filter((s) => s.deleted === 0);
+    // also flush outbox ops for spaces we no longer have rows for
+    const outboxSpaces = await this.store.outboxSpaceIds();
+    // pull spaces the server knows us in (fresh device / new invite), with each head: an unmoved space costs no request (#569)
+    const heads = await measure('sync.spaces', () => this.backend.heads(), undefined, { parent: round });
+    await this.keepGeneration();
+    // #505: the heads name this identity's role per space: writes into a read-only space are refused from here on
+    await this.access?.record(heads);
+    // before the pulls: a feed whose date moved earlier is fetched again from its start in this very round
+    await followReadableFrom(this.store, heads);
+    await followFeedAttention(this.store, heads);
+    const serverSpaces = heads.map((h) => h.spaceId);
+    const headOf = new Map(heads.map((h) => [h.spaceId, h.latestSeq]));
+    const spaceRows = new Set((await this.store.allRows('space')).map((s) => s.id));
+    await retakeScopesOnce(this.store, serverSpaces.filter((id) => isScopeShaped(id) && !spaceRows.has(id)));
+    this.recovery = await readRecovery(this.store);
+    this.awaiting = new Set((await readAwaiting(this.store)).map((held) => held.spaceId));
+    await this.deleteAgain(heads);
+    // a space that waits to be settled is in the round even when nothing else names it: unsettled, the recovery never ends
+    const named = [...spaces.map((s) => s.id), ...outboxSpaces, ...serverSpaces, ...(this.recovery?.pending ?? [])];
+    const spaceIds = scopesLast([...new Set(named)], spaceRows);
+    round.setAttribute('sync.spaces', spaceIds.length);
+    const firstError = await this.syncEach(spaceIds, new Set(serverSpaces), headOf, round);
+    if (this.stopped) return;
+    // #829: while a space still waits to be settled against a put-back server, "the server does not list it" is no
+    // reason to erase anything; and what the device keeps for the server to list again counts as listed
+    if (!(await readRecovery(this.store))) {
+      const kept = [...serverSpaces, ...this.awaiting];
+      await this.purgeDeletedSpaces(new Set(kept));
+      await this.purgeOrphanFeeds(kept);
+      await this.purgeOrphanScopes(kept);
+    }
+    if (firstError) throw firstError;
+    await this.store.metaPut(LAST_SYNC_KEY, Date.now());
+    this.roundOk = true;
+    this.faultHere = false;
+    this.setStatus('idle');
+  }
+
+  /** the recovery this round found open, and what the device keeps until the server lists it again */
+  private recovery: Recovery | null = null;
+  private awaiting = new Set<string>();
+
+  // the first answer a device gets names the database it is in step with from then on
+  private async keepGeneration(): Promise<void> {
+    const named = this.backend.generation?.();
+    if (!named || (await this.store.metaGet(GENERATION_KEY))?.value === named) return;
+    await this.store.metaPut(GENERATION_KEY, named);
+    this.backend.expect?.(named);
+  }
+
+  private async moveGeneration(): Promise<void> {
+    const restores = (await this.backend.restores?.()) ?? [];
+    const generation = restores.at(-1)?.id ?? NO_GENERATION;
+    const held = await heldGeneration(this.store);
+    // another tab moved already: its recovery is this one's too
+    if (held !== generation) {
+      await beginRecovery(this.store, { generation, mode: modeFor(held ?? NO_GENERATION, restores), roles: await readSpaceRoles(this.store) });
+    }
+    this.backend.expect?.(generation);
+  }
+
+  // one tab settles a space at a time: two would queue the same changes twice over
+  private async reconcile(spaceId: string, mode: RestoreMode, listed: boolean): Promise<Reconciled | null> {
+    const run = () => reconcileSpace({ store: this.store, repo: this.repo, backend: this.backend }, spaceId, { mode, listed, writable: !this.access?.isReadOnly(spaceId) });
+    const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+    if (!locks) return run();
+    return locks.request('munni-restore', { ifAvailable: true }, (lock) => (lock ? run() : null));
+  }
+
+  /** #829: true when nothing more is asked for the space in this round */
+  private async settleRestored(spaceId: string, serverSpaces: ReadonlySet<string>): Promise<boolean> {
+    const listed = serverSpaces.has(spaceId);
+    if (this.awaiting.has(spaceId)) return this.settleAwaited(spaceId, listed);
+    const recovery = this.recovery;
+    if (!recovery?.pending.includes(spaceId)) return false;
+    if (listed) return this.settleBy(spaceId, recovery.mode, true);
+    if (recovery.mode === 'rollback') {
+      // it was in step with the server, and the state the server was set back to has no such space
+      const removed = (await holdsRows(this.store, spaceId)) ? [await nameOf(this.store, spaceId)] : [];
+      await this.purgeSpace(spaceId);
+      await spaceSettled(this.store, spaceId, { removed });
+      return true;
+    }
+    const space = await this.store.get('space', spaceId);
+    // this identity's own space, which the put-back server never saw: the push that follows makes it again, theirs
+    if (space?.deleted === 0 && recovery.owned.includes(spaceId)) return this.settleBy(spaceId, 'recover', false);
+    // anyone else's, or an account's or an event's rows: a push would make this identity the owner of a space of that
+    // name, so nothing is asked and nothing erased until the server lists it again
+    if (await holdsRows(this.store, spaceId)) {
+      const name = await nameOf(this.store, spaceId);
+      await awaitServer(this.store, { spaceId, name });
+      this.awaiting.add(spaceId);
+      await spaceSettled(this.store, spaceId, { kept: [name] });
+    } else {
+      await spaceSettled(this.store, spaceId);
+    }
+    return true;
+  }
+
+  private async settleBy(spaceId: string, mode: RestoreMode, listed: boolean): Promise<boolean> {
+    const done = await this.reconcile(spaceId, mode, listed);
+    if (!done) return true;
+    await spaceSettled(this.store, spaceId, done);
+    return false;
+  }
+
+  private async settleAwaited(spaceId: string, listed: boolean): Promise<boolean> {
+    if (!listed) {
+      // kept as it is; deleted here by the person, it goes: nobody else has it
+      if ((await this.store.get('space', spaceId))?.deleted !== 1) return true;
+      await this.purgeSpace(spaceId);
+    } else {
+      const done = await this.reconcile(spaceId, 'recover', true);
+      if (!done) return true;
+      await spaceSettled(this.store, spaceId, done);
+    }
+    await leaveAwaiting(this.store, spaceId);
+    this.awaiting.delete(spaceId);
+    return !listed;
+  }
+
+  // a space this identity deleted is erased on the server; one that is listed again came back with a backup from before
+  // the delete, and is deleted again with the stamp it was deleted with. The mark stays: the same night can be put back twice
+  private async deleteAgain(heads: readonly { spaceId: string; role?: string }[]): Promise<void> {
+    const marks = await readDeletedHere(this.store);
+    for (const head of heads) {
+      const hlc = marks[head.spaceId];
+      if (!hlc || head.role !== 'owner') continue;
+      const opId = resentOpId(head.spaceId, 'space', head.spaceId, hlc, [DELETED_FIELD]);
+      const queued = (await this.store.outboxBySpace(head.spaceId)).some((op) => op.opId === opId);
+      if (!queued) await this.store.outboxAdd({ opId, spaceId: head.spaceId, entity: 'space', entityId: head.spaceId, fields: {}, hlc, deleted: true });
     }
   }
 
@@ -362,6 +503,13 @@ export class SyncEngine {
   // was disconnected elsewhere, which the app erases on its own path; only a real fault reports
   private settleFailure(err: unknown): void {
     this.lastError = String(err);
+    // #829: the database moved again under the round that had just moved to it: the next round starts from there
+    if (err instanceof GenerationMovedError) {
+      this.faultHere = false;
+      this.rerun = true;
+      this.setStatus('idle');
+      return;
+    }
     const offline = isLostConnection(err); // a fetch that failed, or one that ran into its time limit
     const authState = err instanceof SyncHttpError && HANDLED_ELSEWHERE.has(err.status);
     const transient = isTransient(err);
@@ -642,12 +790,17 @@ export class SyncEngine {
   private async evictSpace(spaceId: string, deleted = false): Promise<void> {
     const seen = await this.store.metaGet(evictedKey(spaceId));
     await this.store.metaPut(evictedKey(spaceId), Date.now());
-    if (!seen) {
-      // tell the app before the purge erases the name — unless this person deleted the space (#615): they know
-      const space = await this.store.get('space', spaceId);
-      if (space?.name && space.deleted === 0) reportEviction({ spaceId, spaceName: space.name, ...(deleted ? { deleted } : {}) });
-    }
+    const space = await this.store.get('space', spaceId);
+    // tell the app before the purge erases the name — unless this person deleted the space (#615): they know
+    if (!seen && space?.name && space.deleted === 0) reportEviction({ spaceId, spaceName: space.name, ...(deleted ? { deleted } : {}) });
+    if (deleted && space) await this.rememberDelete(space);
     await this.purgeSpace(spaceId);
+  }
+
+  // #829: kept past the purge, so a backup from before the delete cannot bring the space back for good
+  private async rememberDelete(space: { id: string; deleted: 0 | 1; fieldVersions?: Record<string, string> }): Promise<void> {
+    const stamp = space.deleted === 1 ? space.fieldVersions?.[DELETED_FIELD] : undefined;
+    if (stamp) await noteDeletedHere(this.store, space.id, stamp);
   }
 
   // #615: a space held as deleted that the server no longer lists and has nothing left to send was erased there: purge it
@@ -655,7 +808,9 @@ export class SyncEngine {
   private async purgeDeletedSpaces(serverSpaces: ReadonlySet<string>): Promise<void> {
     const queued = new Set(await this.store.outboxSpaceIds());
     for (const space of await this.store.allRows('space')) {
-      if (space.deleted === 1 && !serverSpaces.has(space.id) && !queued.has(space.id)) await this.purgeSpace(space.id);
+      if (space.deleted !== 1 || serverSpaces.has(space.id) || queued.has(space.id)) continue;
+      await this.rememberDelete(space);
+      await this.purgeSpace(space.id);
     }
   }
 

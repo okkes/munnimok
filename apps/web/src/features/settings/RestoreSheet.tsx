@@ -122,7 +122,7 @@ export function RestoreSheet({
           placeholder={t('backup.password')}
           aria-label={t('backup.password')}
           aria-invalid={needsPassword}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-4${blockerRing(needsPassword)}`}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(needsPassword)}`}
         />
         <FormBlockerNote show={needsFile || needsPassword} text={t('form.needFields')} testId="restore-blocker" />
         {fault && (

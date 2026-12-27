@@ -201,7 +201,7 @@ export const CONSENTS = {
   ],
 };
 
-export const ME = { subject: 'u_labsubjectabc', name: 'The Operator', email: 'op@example.test' };
+export const ME = { subject: 'u_labsubjectabc', name: 'The Operator', email: 'op@example.test', authoring: true };
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 

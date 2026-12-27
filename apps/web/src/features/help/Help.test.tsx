@@ -1,8 +1,15 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { RouterProvider } from '@tanstack/react-router';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { createAppRouter } from '@/app/router';
+import { useSession } from '@/app/session';
+import { ThemeProvider } from '@/app/theme';
+import { LogtoAppProvider } from '@/features/auth/logto';
+import { LangProvider } from '@/i18n';
 import { renderApp } from '@/test/harness';
+import { personHistory } from '@/test/personHistory';
 import { TOURS } from './tours';
 import { en } from '@/i18n/en';
 import { nl } from '@/i18n/nl';
@@ -149,5 +156,40 @@ describe('Tutorials (demo identity)', () => {
     fireEvent.click(screen.getByTestId('help-tour-review'));
     await screen.findByTestId('help-slides');
     expect(screen.getByTestId('help-slide-title').textContent).toBe(en['tour.review.1t']);
+  }, 15_000);
+});
+
+describe('back around a tour (#825)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+
+  it('a tour started on its own screen ends on back, and the next back leaves that screen', async () => {
+    localStorage.setItem('munni_lang', 'en');
+    useSession.getState().login({ kind: 'demo' });
+    const person = personHistory(['/transactions', '/home']);
+    const router = createAppRouter(person.history);
+    render(
+      <LogtoAppProvider>
+        <ThemeProvider>
+          <LangProvider>
+            <RouterProvider router={router} />
+          </LangProvider>
+        </ThemeProvider>
+      </LogtoAppProvider>,
+    );
+    await screen.findByTestId('home-balance-band');
+    fireEvent.click(screen.getByTestId('help-btn-home'));
+    await screen.findByTestId('help-slides');
+    fireEvent.click(screen.getByTestId('help-interactive'));
+    await screen.findByTestId('spotlight-overlay');
+    await waitFor(() => expect(router.history.location.state.__TSR_index).toBe(2));
+    act(() => person.personBack());
+    await waitFor(() => expect(screen.queryByTestId('spotlight-overlay')).toBeNull());
+    expect(router.history.location.pathname).toBe('/home');
+    act(() => person.personBack());
+    await waitFor(() => expect(router.history.location.pathname).toBe('/transactions'));
   }, 15_000);
 });

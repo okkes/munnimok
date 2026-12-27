@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
+import { AWAITING_KEY, RECOVERY_KEY } from '@/sync/generation';
 import { HlcClock } from '@/sync/hlc';
 import { isSyncState } from '@/sync/syncState';
 import { checkAfresh, startAfresh } from './deviceAfresh';
@@ -53,6 +54,21 @@ describe('#739: start this device afresh', () => {
     await repo.upsert('account', SPACE, 'main', { name: 'Renamed' });
     await store.metaPut(`parkedOps_${SPACE}`, [{ opId: 'p1' }, { opId: 'p2' }]);
     expect(await checkAfresh(store, engine(true))).toEqual({ state: 'unsent', count: 3 });
+  });
+
+  it('counts every row of a space the device keeps until the server lists it again: nobody else has them', async () => {
+    const { store } = await device();
+    await sent(store);
+    await store.metaPut(AWAITING_KEY, [{ spaceId: SPACE, name: 'Home' }]);
+    expect(await checkAfresh(store, engine(true))).toEqual({ state: 'unsent', count: 2 });
+  });
+
+  it('waits while a space is not settled against a put-back server, unless the device itself is what fails', async () => {
+    const { store } = await device();
+    await sent(store);
+    await store.metaPut(RECOVERY_KEY, { generation: 'restore:1', mode: 'recover', pending: [SPACE], owned: [SPACE], sent: 0, taken: 0, kept: [], removed: [] });
+    expect(await checkAfresh(store, engine(true))).toEqual({ state: 'unreachable', count: 1 });
+    expect(await checkAfresh(store, engine(false, true))).toEqual({ state: 'unsent', count: 1 });
   });
 
   it('waits for the server when no round ends and the fault is not on this device: an emptied copy could not fill itself', async () => {

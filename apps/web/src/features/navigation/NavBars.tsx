@@ -88,7 +88,7 @@ export function MobileTabBar({ pathname, hidden }: Readonly<{ pathname: string; 
             aria-label={fit ? undefined : labels[i]}
             onClick={() => onMainNav(item.to)}
             className={`m-tap flex h-[54px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
-              active ? 'text-brand' : 'text-ink-4'
+              active ? 'text-brand' : 'text-ink-3'
             }`}
           >
             <NavFace item={item} active={active} size={23} />
@@ -164,7 +164,7 @@ export function SideNav({ pathname }: Readonly<{ pathname: string }>) {
           if (ids.length === 0) return null;
           return (
             <div key={group.capKey ?? 'main'} className="flex flex-col gap-0.5">
-              {group.capKey && <p className="px-3 pt-4 pb-1 text-[10px] font-semibold tracking-wide text-ink-4 uppercase">{t(group.capKey)}</p>}
+              {group.capKey && <p className="px-3 pt-4 pb-1 text-[10px] font-semibold tracking-wide text-ink-3 uppercase">{t(group.capKey)}</p>}
               {ids.map((id) => (
                 <SideLink key={id} item={NAV_FEATURES[id]} pathname={pathname} />
               ))}

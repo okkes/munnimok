@@ -189,22 +189,22 @@ function AccountRowButton({
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[15px] text-ink">{account.name}</span>
         {showType && (
-          <span className="block truncate text-[11px] text-ink-4" data-testid={`account-type-${account.id}`}>
+          <span className="block truncate text-[11px] text-ink-3" data-testid={`account-type-${account.id}`}>
             {t(typeDef(account.type).labelKey)}
           </span>
         )}
         {mergedIntoName !== undefined && (
-          <span className="block truncate text-[11px] text-ink-4" data-testid={`account-merged-${account.id}`}>
+          <span className="block truncate text-[11px] text-ink-3" data-testid={`account-merged-${account.id}`}>
             {t('merge.mergedInto', { name: mergedIntoName })}
           </span>
         )}
         {finishing && (
-          <span className="block text-[11px] text-ink-4" data-testid={`account-merge-pending-${account.id}`}>
+          <span className="block text-[11px] text-ink-3" data-testid={`account-merge-pending-${account.id}`}>
             {t('merge.pendingLine')}
           </span>
         )}
         {feedSpaceId && unattached && mergedIntoName === undefined && (
-          <span className="block truncate text-[11px] text-ink-4" data-testid={`account-via-${account.id}`}>
+          <span className="block truncate text-[11px] text-ink-3" data-testid={`account-via-${account.id}`}>
             <span
               className="inline-block rounded bg-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-ink-2"
               data-testid={`account-unattached-${account.id}`}
@@ -214,17 +214,17 @@ function AccountRowButton({
           </span>
         )}
         {feedSpaceId && archivedOnly && (
-          <span className="block truncate text-[11px] text-ink-4" data-testid={`account-via-${account.id}`}>
+          <span className="block truncate text-[11px] text-ink-3" data-testid={`account-via-${account.id}`}>
             {t('acct.archivedEverywhere')}
           </span>
         )}
         {showNumber && (
-          <span className="block truncate font-mono text-[11px] text-ink-4 select-text" data-testid={numberTestId}>
+          <span className="block truncate font-mono text-[11px] text-ink-3 select-text" data-testid={numberTestId}>
             {number}
           </span>
         )}
         {account.lastSyncedAt && (
-          <span className="block truncate text-[11px] text-ink-4" data-testid={`account-synced-${account.id}`}>
+          <span className="block truncate text-[11px] text-ink-3" data-testid={`account-synced-${account.id}`}>
             {t(freshnessKeys(account).line, { when: fmtTimeAgo(account.lastSyncedAt, lang) })}
           </span>
         )}
@@ -440,7 +440,7 @@ function EchoRow({
             {archivedReason}
           </span>
         ) : (
-          <span className="block truncate text-[11px] text-ink-4">{t(shared ? 'acct.sharedEchoHint' : 'acct.echoHint')}</span>
+          <span className="block truncate text-[11px] text-ink-3">{t(shared ? 'acct.sharedEchoHint' : 'acct.echoHint')}</span>
         )}
       </span>
       {echo.via.archived && (
@@ -502,7 +502,7 @@ function SpaceSection({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold text-ink">{segment.spaceName}</span>
           {creator && (
-            <span className="block truncate text-[11px] text-ink-4" data-testid={`accounts-space-creator-${segment.spaceId}`}>
+            <span className="block truncate text-[11px] text-ink-3" data-testid={`accounts-space-creator-${segment.spaceId}`}>
               {t('space.createdBy', { name: creator })}
             </span>
           )}
@@ -605,6 +605,9 @@ export function AccountsScreen() {
   }, [identity?.kind]);
 
   const global = useGlobalAccounts(myFeedIds);
+  // the row as it is now; the copy it was opened with only while the list does not hold it
+  const edited =
+    editing && (global?.spaceScoped.flatMap((s) => s.accounts).find((e) => e.account.id === editing.id)?.account ?? editing);
   const mine = useMemo(() => (global?.mine ?? []).filter((e) => !e.account.archived), [global]);
   // a bank connected on this screen brings a feed the first answer could not name: until it is asked again the
   // account offers no merge, and reads as somebody else's the moment it is attached
@@ -857,7 +860,7 @@ export function AccountsScreen() {
 
       <ReconcileSheet open={reconcileOffer !== null} onOpenChange={(next) => !next && setReconcileOffer(null)} accountIds={reconcileOffer ?? []} />
 
-      <EditAccountSheet account={editing} onClose={() => setEditing(null)} />
+      <EditAccountSheet account={edited} onClose={() => setEditing(null)} />
 
       <SharedAccountSheet info={sharedInfo} onClose={() => setSharedInfo(null)} lang={lang} />
     </div>
