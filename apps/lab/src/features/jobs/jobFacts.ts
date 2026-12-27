@@ -15,6 +15,7 @@ const TRIGGER_WORD: Record<string, string> = {
   user: 'a person',
   schedule: 'the schedule',
   backfill: "the schedule's older-history pass",
+  history: "a new connection's older records",
   lab: 'the lab',
   canary: 'a canary',
 };
