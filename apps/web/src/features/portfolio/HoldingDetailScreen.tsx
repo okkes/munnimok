@@ -8,7 +8,7 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useQuery } from '@/db/useQuery';
-import type { HoldingRow, LotRow } from '@/db/types';
+import type { LotRow } from '@/db/types';
 import { fieldCents, fmtCents, parseDecimal } from '@/lib/money';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
@@ -50,7 +50,7 @@ export function HoldingDetailScreen() {
     },
     [spaceId, holdingId],
   );
-  const [formInitial, setFormInitial] = useState<HoldingRow | 'new' | null>(null);
+  const [editing, setEditing] = useState(false);
   const [lotOpen, setLotOpen] = useState(false);
   const canEdit = useCanEdit(); // #505
   const [kind, setKind] = useState<(typeof LOT_KINDS)[number]>('buy');
@@ -136,7 +136,7 @@ export function HoldingDetailScreen() {
         }
         trailing={
           canEdit && (
-            <IconButton label={t('pf.edit')} testId="pfdetail-edit" onClick={() => setFormInitial(view.holding)}>
+            <IconButton label={t('pf.edit')} testId="pfdetail-edit" onClick={() => setEditing(true)}>
               <Icon name="pencil-outline" size={20} />
             </IconButton>
           )
@@ -234,7 +234,7 @@ export function HoldingDetailScreen() {
         </div>
       </Sheet>
 
-      <HoldingFormSheet initial={formInitial} currency={currency} onClose={() => setFormInitial(null)} />
+      <HoldingFormSheet initial={editing ? view.holding : null} currency={currency} onClose={() => setEditing(false)} />
     </div>
   );
 }

@@ -3,7 +3,8 @@ import { ScrollRow } from '@/ui/ScrollRow';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
-import type { TranslationKey } from '@/i18n';
+import type { Lang, TranslationKey } from '@/i18n';
+import { useData } from '@/app/data';
 import { quotesAvailable, usePortfolio, usePortfolioOps, useQuoteRefresh } from '@/application/portfolio';
 import type { DegiroImportResult } from '@/application/portfolio';
 import { useCanEdit } from '@/app/useCanEdit';
@@ -19,6 +20,7 @@ import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
@@ -53,6 +55,32 @@ export function holdingValueText(view: HoldingView, format: (cents: number, curr
   return view.worth ? format(view.worth.cents, view.worth.currency) : null;
 }
 
+/** where a holding's price comes from: a live source, or the price typed by hand. One choice: whoever sets either sets both */
+interface PriceChoice {
+  live: { source: 'yahoo' | 'coingecko'; key: string } | null;
+  typed: string;
+}
+
+const NO_PRICE: PriceChoice = { live: null, typed: '' };
+
+function priceChoiceOf(holding: HoldingRow, lang: Lang): PriceChoice {
+  const { priceKey, priceSource, manualPriceCents } = holding;
+  const live = priceKey && (priceSource === 'yahoo' || priceSource === 'coingecko') ? { source: priceSource, key: priceKey } : null;
+  return { live, typed: manualPriceCents == null ? '' : centsToInput(manualPriceCents, holding.currency, lang) };
+}
+
+// null, never undefined: JSON drops an undefined field, so a price taken off would not reach the other devices
+function priceFields(price: PriceChoice, currency: string, lang: Lang): Partial<HoldingRow> {
+  const cents = fieldCents(price.typed, currency, lang);
+  return {
+    ...(price.live?.source === 'yahoo' ? { symbol: price.live.key } : {}),
+    priceSource: price.live?.source ?? 'manual',
+    priceKey: price.live?.key ?? (null as never),
+    manualPriceCents: cents !== null && cents >= 0 ? cents : (null as never),
+  };
+}
+
+/** `initial` is the live row: what another device changes while the sheet is open reaches the fields nobody touched */
 export function HoldingFormSheet({
   initial,
   currency,
@@ -61,32 +89,19 @@ export function HoldingFormSheet({
   const { t, lang } = useLang();
   const ops = usePortfolioOps();
   const editing = initial !== 'new' && initial !== null ? initial : null;
-  const [name, setName] = useState('');
-  const [assetClass, setAssetClass] = useState<AssetClass>('stock');
-  const [priceKey, setPriceKey] = useState<{ source: 'yahoo' | 'coingecko'; key: string } | null>(null);
-  const [manualPrice, setManualPrice] = useState('');
-  const [query, setQuery] = useState('');
+  const { store, spaceId } = useData();
+  const stored = editing ? priceChoiceOf(editing, lang) : NO_PRICE;
+  const form = useFormFill(initial === null ? null : (editing?.id ?? 'new'));
+  const [name, setName, nameTyped] = useFormField(form, editing?.name ?? '');
+  const [assetClass, setAssetClass, classTyped] = useFormField<AssetClass>(form, editing?.assetClass ?? 'stock');
+  const [price, setPrice, priceTyped] = useFormField(form, stored);
+  const [query, setQuery] = useFormField(form, '');
   const [hits, setHits] = useState<SearchHits | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useFormField(form, false);
   // #195: tappable — an invalid tap names the blocker
-  const [attempted, setAttempted] = useState(false);
+  const [attempted, setAttempted] = useFormField(form, false);
   const once = useSingleFlight();
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  useEffect(() => {
-    setName(editing?.name ?? '');
-    setAssetClass(editing?.assetClass ?? 'stock');
-    let liveKey: { source: 'yahoo' | 'coingecko'; key: string } | null = null;
-    if (editing?.priceKey && (editing.priceSource === 'yahoo' || editing.priceSource === 'coingecko')) {
-      liveKey = { source: editing.priceSource, key: editing.priceKey };
-    }
-    setPriceKey(liveKey);
-    setManualPrice(editing?.manualPriceCents === undefined ? '' : centsToInput(editing.manualPriceCents, editing.currency, lang));
-    setQuery('');
-    setHits(null);
-    setConfirmDelete(false);
-    setAttempted(false);
-  }, [initial, editing, lang]);
 
   useEffect(() => {
     if (!quotesAvailable() || query.trim().length < 2) {
@@ -103,20 +118,39 @@ export function HoldingFormSheet({
     return () => clearTimeout(searchTimer.current);
   }, [query]);
 
+  // a source found for a holding that has a name leaves the name: only the price was chosen
+  const pickSource = (live: NonNullable<PriceChoice['live']>, foundName: string) => {
+    if (!editing || !name.trim()) setName(foundName);
+    setPrice((was) => ({ ...was, live }));
+    setQuery('');
+    setHits(null);
+  };
+
+  /** the fields the person changed, against the holding as it is stored now */
+  const changedFields = (now: HoldingRow): Partial<HoldingRow> => {
+    const priced = priceFields(price, now.currency, lang);
+    const repriced = priceTyped && JSON.stringify(priced) !== JSON.stringify(priceFields(priceChoiceOf(now, lang), now.currency, lang));
+    return {
+      ...(nameTyped && name.trim() !== now.name ? { name: name.trim() } : {}),
+      ...(classTyped && assetClass !== now.assetClass ? { assetClass } : {}),
+      ...(repriced ? priced : {}),
+    };
+  };
+
+  /** a price is kept in its holding's currency, which a new holding takes from the space: read, never taken for euro */
+  const newFields = async (): Promise<Partial<HoldingRow>> => {
+    const own = (await store.get('space', spaceId))?.currency ?? currency;
+    return { name: name.trim(), assetClass, currency: own, ...priceFields(price, own, lang), archived: 0 };
+  };
+
   const save = () => once(async () => {
     if (!name.trim()) return;
-    // a price is kept in its holding's currency, which a new holding takes from the portfolio
-    const manualCents = fieldCents(manualPrice, editing?.currency ?? currency, lang);
-    await ops.saveHolding(editing?.id ?? null, {
-      name: name.trim(),
-      assetClass,
-      currency: editing?.currency ?? currency,
-      symbol: priceKey?.source === 'yahoo' ? priceKey.key : editing?.symbol,
-      priceSource: priceKey?.source ?? 'manual',
-      priceKey: priceKey?.key,
-      manualPriceCents: manualCents !== null && manualCents >= 0 && manualPrice !== '' ? manualCents : undefined,
-      archived: editing?.archived ?? 0,
-    });
+    if (editing) {
+      const fields = changedFields((await store.get('holding', editing.id)) ?? editing);
+      if (Object.keys(fields).length > 0) await ops.saveHolding(editing.id, fields);
+    } else {
+      await ops.saveHolding(null, await newFields());
+    }
     onClose();
   });
 
@@ -148,12 +182,7 @@ export function HoldingFormSheet({
                   <button
                     key={hit.symbol}
                     data-testid={`pf-hit-${hit.symbol}`}
-                    onClick={() => {
-                      setName(hit.name);
-                      setPriceKey({ source: 'yahoo', key: hit.symbol });
-                      setQuery('');
-                      setHits(null);
-                    }}
+                    onClick={() => pickSource({ source: 'yahoo', key: hit.symbol }, hit.name)}
                     className="m-tap flex w-full items-center gap-2 border-b border-line-2 px-3 py-2.5 text-left text-[13px] text-ink last:border-0"
                   >
                     <span className="min-w-0 flex-1 truncate">{hit.name}</span>
@@ -165,11 +194,8 @@ export function HoldingFormSheet({
                     key={hit.id}
                     data-testid={`pf-hit-${hit.id}`}
                     onClick={() => {
-                      setName(hit.name);
                       setAssetClass('crypto');
-                      setPriceKey({ source: 'coingecko', key: hit.id });
-                      setQuery('');
-                      setHits(null);
+                      pickSource({ source: 'coingecko', key: hit.id }, hit.name);
                     }}
                     className="m-tap flex w-full items-center gap-2 border-b border-line-2 px-3 py-2.5 text-left text-[13px] text-ink last:border-0"
                   >
@@ -205,11 +231,11 @@ export function HoldingFormSheet({
             </Chip>
           ))}
         </ScrollRow>
-        {priceKey ? (
+        {price.live ? (
           <div className="flex items-center gap-2 rounded-card border border-line bg-surface px-3 py-2.5 text-[12px] text-ink-2" data-testid="pf-live-price">
             <Icon name="lightning-bolt-outline" size={15} color="var(--m-accent-deep)" />
-            <span className="min-w-0 flex-1 truncate">{t('pf.livePrice', { key: priceKey.key })}</span>
-            <button data-testid="pf-live-clear" onClick={() => setPriceKey(null)} className="m-tap border-none bg-transparent text-ink-3">
+            <span className="min-w-0 flex-1 truncate">{t('pf.livePrice', { key: price.live.key })}</span>
+            <button data-testid="pf-live-clear" onClick={() => setPrice((was) => ({ ...was, live: null }))} className="m-tap border-none bg-transparent text-ink-3">
               ✕
             </button>
           </div>
@@ -221,8 +247,8 @@ export function HoldingFormSheet({
               entry="decimal"
               currency={editing?.currency ?? currency}
               label={t('pf.manualPrice')}
-              value={manualPrice}
-              onValue={setManualPrice}
+              value={price.typed}
+              onValue={(typed) => setPrice((was) => ({ ...was, typed }))}
               placeholder={amountPlaceholder(editing?.currency ?? currency, lang)}
               wrapClassName="mt-1"
               className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
@@ -275,7 +301,7 @@ function PortfolioWorkspace() {
   const model = usePortfolio();
   const ops = usePortfolioOps();
   useQuoteRefresh();
-  const [formInitial, setFormInitial] = useState<HoldingRow | 'new' | null>(null);
+  const [adding, setAdding] = useState(false);
   const [importResult, setImportResult] = useState<DegiroImportResult | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
   const canEdit = useCanEdit(); // #505
@@ -305,7 +331,7 @@ function PortfolioWorkspace() {
           <>
             <HelpButton tourId="portfolio" />
             {canEdit && (
-              <IconButton label={t('pf.new')} testId="pf-add" onClick={() => setFormInitial('new')}>
+              <IconButton label={t('pf.new')} testId="pf-add" onClick={() => setAdding(true)}>
                 <Icon name="plus" size={22} />
               </IconButton>
             )}
@@ -417,7 +443,7 @@ function PortfolioWorkspace() {
           </p>
         )}
       </div>
-      <HoldingFormSheet initial={formInitial} currency={currency} onClose={() => setFormInitial(null)} />
+      <HoldingFormSheet initial={adding ? 'new' : null} currency={currency} onClose={() => setAdding(false)} />
     </div>
   );
 }
