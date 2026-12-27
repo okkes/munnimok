@@ -1102,7 +1102,7 @@ export function HomeScreen() {
         >
           <span className="relative block h-20 w-full" data-testid="home-events">
             <img src={eventPicture(featuredEvent)} alt="" loading="lazy" className="h-full w-full object-cover" style={eventPictureStyle(featuredEvent)} />
-            <span className="absolute inset-x-0 bottom-0 flex items-baseline justify-between bg-gradient-to-t from-black/60 to-transparent px-3 pt-4 pb-1.5">
+            <span className="absolute inset-x-0 bottom-0 flex items-baseline justify-between bg-gradient-to-t from-black/75 from-60% to-transparent px-3 pt-4 pb-1.5">
               <span className="truncate text-[14px] font-semibold text-white">{featuredEvent.name}</span>
               <span className="m-num shrink-0 pl-2 text-[13px] font-semibold text-white">{markEstimated(eventNetText(netCents, currency, fmt), eventCounted.estimated)}</span>
             </span>

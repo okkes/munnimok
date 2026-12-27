@@ -340,7 +340,7 @@ export function EventDetailScreen() {
         <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid="eventdetail-hero">
           <div className="relative h-36 w-full">
             <img src={eventPicture(event)} alt="" className="h-full w-full object-cover" style={eventPictureStyle(event)} />
-            <span className="absolute right-3 bottom-2 rounded-lg bg-black/45 px-2.5 py-1 backdrop-blur-sm">
+            <span className="absolute right-3 bottom-2 rounded-lg bg-black/55 px-2.5 py-1 backdrop-blur-sm">
               <span className="m-num text-[20px] font-semibold text-white" data-testid="eventdetail-total">
                 {markEstimated(eventNetText(view.totals.netCents, currency, fmt), view.tally.estimated || view.whole.estimated)}
               </span>

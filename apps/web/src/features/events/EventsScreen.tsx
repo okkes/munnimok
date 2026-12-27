@@ -376,7 +376,7 @@ export function EventsScreen() {
       >
         <div className="relative h-24 w-full">
           <img src={eventPicture(event)} alt="" loading="lazy" className="h-full w-full object-cover" style={eventPictureStyle(event)} />
-          <span className="absolute right-3 bottom-2 rounded-lg bg-black/45 px-2 py-0.5 backdrop-blur-sm">
+          <span className="absolute right-3 bottom-2 rounded-lg bg-black/55 px-2 py-0.5 backdrop-blur-sm">
             <span className="m-num text-[14px] font-semibold text-white" data-testid={`event-total-${event.id}`}>
               {markEstimated(eventNetText(totals.netCents, currency, fmt), tally.estimated || estimated)}
             </span>
