@@ -11,6 +11,7 @@ import { visibleAccounts, visibleTransactions } from '@/db/joined';
 import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
 import { hasOpenSheet } from '@/ui/Sheet';
+import { offeredIn, seedEveryKind } from '@/test/ledgers';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { saveEvent } from '@/application/eventStore';
 import { setShownBalance, shownBalance } from '@/test/balances';
@@ -2011,4 +2012,45 @@ describe('the create screen in a space this member only reads (#505)', () => {
     expect(screen.queryByTestId('txform-save')).toBeNull();
     expect(screen.queryByTestId('txform-link-reimb')).toBeNull();
   }, 20_000);
+});
+
+describe('the editor on a savings account’s own payment (#857)', () => {
+  let db: MunniDB;
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+  afterEach(() => db.close());
+
+  it('money set aside there without a counterparty can name the account it came from, and both balances follow', async () => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    db = new MunniDB('munni_demo');
+    await fromAnotherDevice('munni_demo', async (repo) => {
+      await seedEveryKind(repo, 'demo_space');
+      await repo.upsert('transaction', 'demo_space', 'own', { accountId: 'demo_save', date: localToday(), amountCents: 5_000, currency: 'EUR', merchant: 'Made up move', catId: 'savingDeposit', needsReview: 0 });
+    });
+    const before = { main: (await shownBalance(db, 'demo_main'))!, save: (await shownBalance(db, 'demo_save'))! };
+    cleanup();
+    renderApp('/transactions/own');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await waitFor(() => expect(screen.getByTestId('txform-account').textContent).toContain('Demo Savings'));
+    // a movement needs its other side: the save says so, and the field that is missing opens
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(() => expect(screen.getByTestId('txform-save-blocker').textContent).toContain('Counterparty required'));
+    fireEvent.click(screen.getByTestId('txform-counter'));
+    await screen.findByTestId('counter-pick-demo_main');
+    await waitFor(() => expect(offeredIn(document)).toContain('out-checking'));
+    expect(offeredIn(document)).not.toContain('k-loan');
+    expect(offeredIn(document)).not.toContain('out-loan');
+    fireEvent.click(screen.getByTestId('counter-pick-demo_main'));
+    await waitFor(() => expect(screen.getByTestId('txform-counter').textContent).toContain('Demo Checking'));
+    expect(screen.getByTestId('txform-category').textContent).toContain('Set aside');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => expect((await db.transactions.get('own'))?.linkedAccountId).toBe('demo_main'), { timeout: 5000 });
+    expect(await db.transactions.get('own')).toMatchObject({ catId: 'savingDeposit', transferPeerId: mintId('own', 'demo_main') });
+    expect(await db.transactions.get(mintId('own', 'demo_main'))).toMatchObject({ accountId: 'demo_main', amountCents: -5_000, catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: 'own' });
+    expect([await shownBalance(db, 'demo_main'), await shownBalance(db, 'demo_save')]).toEqual([before.main - 5_000, before.save]);
+  }, 30_000);
 });

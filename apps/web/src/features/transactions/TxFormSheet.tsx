@@ -12,7 +12,7 @@ import { isOwnMint } from '@/domain/feedIds';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { withManualBalance, writeTxTransform, type SpaceAccount } from '@/db/joined';
 import { useCounterAccounts } from '@/application/accounts';
-import { movementCatFor } from '@/domain/txType';
+import { counterTypesFor, movementCatOn } from '@/domain/txType';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { useLang } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
@@ -107,7 +107,7 @@ function CounterAdjustRows({
   /** #547: a bank fills the account — its balance is the bank's, there is nothing to correct by hand */
   noAdjustment?: boolean;
   counterName: string | undefined;
-  /** R1: a stamped account owns its rows' meaning */
+  /** a balance correction has no other side */
   locked?: boolean;
   /** #348: an ordinary category has no other side: the row stands inert until the category makes it a movement */
   disabled?: boolean;
@@ -1140,7 +1140,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
           {/* a manual counter's leg is always minted: the special account's ledger is the record */}
           <CounterAdjustRows
             counterName={linkedAccount?.name}
-            locked={!!ownStamp || adjustment}
+            locked={adjustment}
             disabled={!counterRelevant && !ownStamp && !adjustment}
             adjustment={adjustment}
             counterBlocker={fieldBlocker('counter', blockerField, blockerText)}
@@ -1202,12 +1202,14 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         excludeAccountId={effectiveAccount ?? ''}
         currentLinkedId={linkedAccountId ?? undefined}
         defaultFamily={askDefaultFamily(catId)}
+        // a regular account's pick refiles the row by the kind picked; on a pot's or a loan's own row the ledger says who can be it
+        counterTypes={ownStamp ? counterTypesFor(catId, selectedAccount?.type) : undefined}
         onChoose={(picked) => {
           setLinkedAccountId(picked.id);
           // #133/#228: a movement category follows the picked counter's kind; an uncategorized row fills
-          // its special category, a deliberate plain one is left alone
-          if (specialCatType(catId) || catId === UNCATEGORIZED_ID) {
-            setFiling((prev) => ({ ...prev, catId: movementCatFor(picked.type, isExpense ? -1 : 1), fromCounter: true }));
+          // its special category, a deliberate plain one is left alone. On a stamped account naming one makes it a movement
+          if (ownStamp || specialCatType(catId) || catId === UNCATEGORIZED_ID) {
+            setFiling((prev) => ({ ...prev, catId: movementCatOn(selectedAccount?.type, picked.type, isExpense ? -1 : 1), fromCounter: true }));
           }
         }}
         onDetach={() => {

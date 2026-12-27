@@ -2,7 +2,7 @@ import type { SpaceAccount } from '@/db/joined';
 import type { AccountRow, TransactionRow, TxType } from '@/db/types';
 import { isMovementCat, specialCatType } from '@/domain/categories';
 import { canCountInBalance } from '@/domain/entryMatch';
-import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType';
+import { accountStamp, familyForCounter, movementCatOn } from '@/domain/txType';
 import { localToday } from '@/application/recurring';
 import { fieldCents } from '@/lib/money';
 import type { Lang } from '@/i18n';
@@ -53,10 +53,10 @@ function counterSides(all: readonly SpaceAccount[] | undefined, linkedAccountId:
   return { linkedAccount: linked, bookedCounter: linked?.outside ? undefined : linked };
 }
 
-/** #684: the category a counterparty and the sign mean; null while the counterparty's row is not there yet */
-function counterCat(linked: Pick<AccountRow, 'type'> | undefined, isExpense: boolean): string | null {
+/** #684: the category a counterparty and the sign mean on this account; null while the counterparty's row is not there yet */
+function counterCat(ledger: AccountRow['type'] | undefined, linked: Pick<AccountRow, 'type'> | undefined, isExpense: boolean): string | null {
   if (!linked) return null;
-  return movementCatFor(linked.type, isExpense ? -1 : 1);
+  return movementCatOn(ledger, linked.type, isExpense ? -1 : 1);
 }
 
 // #309: adjustments carry no counterparty, and the debt family keeps its bare story:
@@ -109,7 +109,7 @@ export function readForm(entry: TxFormEntry, facts: TxFormFacts) {
   const cents = fieldCents(entry.amount, currency, facts.lang);
   const { linkedAccount, bookedCounter } = counterSides(facts.counterAccounts, linkedAccountId);
   // the counterparty's row may load after the form opened: the category is derived, never stored ahead of it
-  const followed = entry.catFromCounter ? counterCat(linkedAccount, isExpense) : null;
+  const followed = entry.catFromCounter ? counterCat(account?.type, linkedAccount, isExpense) : null;
   const catId = followed ?? entry.catId;
   // R1: a stamped account types its rows; R3: a special category pulls its type onto a standard row;
   // R2: a tracked counterparty = plain transfer
