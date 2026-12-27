@@ -320,7 +320,7 @@ export function GraphEditorSheet({
           {/* #455: buying what a goal saved for is real spending, and a graph may still leave it out — never the built-in card, whose promise is every expense */}
           {spending && (
             <label
-              className={`flex w-full items-start gap-3 rounded-card border border-line px-3 py-2.5 text-left ${
+              className={`relative flex w-full items-start gap-3 rounded-card border border-line px-3 py-2.5 text-left ${
                 builtIn ? 'bg-bg-2' : 'm-tap cursor-pointer bg-surface'
               }`}
             >
