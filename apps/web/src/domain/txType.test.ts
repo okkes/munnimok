@@ -212,6 +212,9 @@ describe('#133 r5 — the bijection: category ⟺ counter kind ⟺ sign', () => 
     });
     it('a value story that only lives on the pot is no suggestion on an ordinary account', () => {
       expect(fitToMatrix('savingInterest', 'checking', 'credit')).toBeNull();
+      // fees are no other half of interest; what was bought is sold again
+      expect(fitToMatrix('savingInterest', 'savings', 'debit')).toBeNull();
+      expect(fitToMatrix('investBuy', 'brokerage', 'credit')).toBe('investSell');
     });
   });
 });

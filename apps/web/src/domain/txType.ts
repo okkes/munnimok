@@ -71,23 +71,28 @@ export function allowedSpecialCats(sourceType: AccountType | undefined, directio
   }
 }
 
-const sameTypes = (a: readonly AccountType[] | undefined, b: readonly AccountType[] | undefined): boolean =>
-  (a ?? []).join() === (b ?? []).join();
+// the special categories that are each other's other side; interest, dividend and fees have none
+const PAIRS: readonly (readonly [string, string])[] = [
+  ['savingDeposit', 'savingWithdraw'],
+  ['loanRepayment', 'debtBorrowed'],
+  ['investContribution', 'investWithdraw'],
+  ['investBuy', 'investSell'],
+  ['fundingOut', 'fundingIn'],
+  ['transferOut', 'transferIn'],
+  ['cashWithdraw', 'cashDeposit'],
+];
+const INVERSE: ReadonlyMap<string, string> = new Map(PAIRS.flatMap(([a, b]) => [[a, b], [b, a]] as const));
 
-// #564: a suggested category obeys the picker's matrix: a wrong-side special becomes its single sibling here, else null
-export function fitToMatrix(catId: string, sourceType: AccountType | undefined, direction: 'debit' | 'credit'): string | null {
-  const family = specialCatType(catId);
-  if (!family) return catId;
-  const allowed = allowedSpecialCats(sourceType, direction);
+/** the category as these choices allow it: itself, its other side, or null */
+export function sideIn(catId: string, allowed: ReadonlySet<string>): string | null {
   if (allowed.has(catId)) return catId;
-  const siblings = [...allowed].filter(
-    (other) =>
-      specialCatType(other) === family &&
-      isMovementCat(other) === isMovementCat(catId) &&
-      sameTypes(counterTypesFor(other, undefined), counterTypesFor(catId, undefined)),
-  );
-  return siblings.length === 1 ? siblings[0] : null;
+  const inverse = INVERSE.get(catId);
+  return inverse && allowed.has(inverse) ? inverse : null;
 }
+
+// #564: a category obeys the picker's matrix: a wrong-side special becomes its other side here, else null
+export const fitToMatrix = (catId: string, sourceType: AccountType | undefined, direction: 'debit' | 'credit'): string | null =>
+  specialCatType(catId) ? sideIn(catId, allowedSpecialCats(sourceType, direction)) : catId;
 
 /** the account types a movement family's counterparty may offer on a regular account: the bijection read the other way */
 export function counterTypesForFamily(family: TxType): readonly AccountType[] | undefined {
