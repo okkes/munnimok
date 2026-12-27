@@ -633,8 +633,7 @@ public sealed class JobRunner
     private async Task<bool> SendAsync(Func<CancellationToken, Task> post, string what)
     {
         // fifteen seconds of pauses in all: a control plane whose database stalls refuses at once, and a result that
-        // is given up on has the whole run done again at the party. A second arrival changes nothing: the first one
-        // ended the job and its lease
+        // is given up on has the whole run done again at the party. A second arrival finds the job ended and changes nothing
         const int Attempts = 5;
 
         for (var attempt = 1; attempt <= Attempts; attempt++)
