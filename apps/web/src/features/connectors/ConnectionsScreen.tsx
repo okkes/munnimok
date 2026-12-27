@@ -46,7 +46,7 @@ import { rangeLine } from './ConnectionReceiptsScreen';
 import { RESULT_TTL_MS, resultStillFresh, useSyncActivity } from './syncActivity';
 import type { SyncActivity } from './syncActivity';
 import { SyncLog } from './SyncLog';
-import { busyLine, fmtDay, resultLine } from './syncText';
+import { busyLine, fmtDay, historyLine, resultLine } from './syncText';
 import type { Translate } from './syncText';
 import { ReportAsk } from './ReportAsk';
 import { ConnectionSyncCard } from './ConnectionSyncCard';
@@ -54,7 +54,7 @@ import { olderHistoryWaits } from './connectorSync';
 import { kindIcon, partyLogo, partyName } from './logos';
 import { errorKey } from './manifestForm';
 import type { BindingView, JobView, ProviderKind, ProviderManifest } from './types';
-import { useCatalogue, useRelayAccountLinks, useRelayBindingsRead } from './useCatalogue';
+import { useCatalogue, useRelayAccountLinks, useRelayBindingsRead, useShopHistories } from './useCatalogue';
 import { fetchedByServer, manageRouteFor, renewalOf } from './connectionRules';
 
 const SECTIONS: { kind: ProviderKind; captionKey: 'conn.banks' | 'conn.shops' | 'conn.registries' }[] = [
@@ -221,6 +221,7 @@ export function ConnectionHub({
   const [stepsOf, setStepsOf] = useState<string | null>(null);
   const finishedSyncs = Object.values(activity).filter((a) => a.phase === 'done').length;
   const reachedBy = useRelayAccountLinks(finishedSyncs);
+  const histories = useShopHistories(bindingsRead, finishedSyncs);
   const attention = useQuery(store, () => readFeedAttention(store), []);
   // q8: another holder's sign-in that still fetches it leaves nothing to do; one who holds none of it hears it from the server
   const uncoveredOf = (view: ConnectorAccountView): Uncovered | null => {
@@ -391,6 +392,16 @@ export function ConnectionHub({
     return (
       <span className="block text-[11px] text-ink-3" data-testid={`conn-range-${view.meta.id}`}>
         {rangeLine(range, t, lang)}
+      </span>
+    );
+  };
+
+  const historyOf = (view: ConnectionView) => {
+    const history = histories.get(view.meta.id);
+    if (!history) return null;
+    return (
+      <span className="block text-[11px] text-ink-3" data-testid={`conn-history-${view.meta.id}`}>
+        {historyLine(history, t, lang)}
       </span>
     );
   };
@@ -585,6 +596,7 @@ export function ConnectionHub({
             </span>
             {stateLine(view)}
             {rangeOf(view)}
+            {historyOf(view)}
           </span>
           {primaryAction(view)}
           <button

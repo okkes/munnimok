@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderAppAsUser } from '@/test/harness';
 import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
 import { receiptFeedId, receiptLinkId, storeConnLinkId } from '@/domain/feedIds';
 import { publishConnectorFrame } from './events';
 import { usePendingLogins } from './pendingLogins';
 import { useSyncActivity } from './syncActivity';
+import { bindingsTuning } from './useCatalogue';
 
 const PROVIDER = 'mock-store-simple';
 const json = (payload: unknown, status = 200) =>
@@ -903,6 +904,40 @@ describe('Connections hub (signed-in user)', () => {
     await screen.findByTestId('screen-connections', {}, { timeout: 5000 });
     await waitFor(() => expect(screen.getByTestId('conn-state-c-failed').textContent).toMatch(/Last attempt failed · The party changed its site/), { timeout: 5000 });
   }, 15_000);
+
+  describe('#838: the older receipts of a shop that just connected', () => {
+    const bindingWith = (id: string, history: unknown, state = 'active') => ({
+      sessionId: 'ses_1', provider: PROVIDER, connectionId: id, state, createdAt: '2026-09-01T00:00:00Z', lastSeenAt: '2026-10-06T00:00:00Z', scheduled: false, history,
+    });
+    const pace = bindingsTuning.fillingMs;
+    afterEach(() => {
+      bindingsTuning.fillingMs = pace;
+    });
+
+    it('the connection reads as made, a line of its own tells how far back the receipts are in, and it follows to the end', async () => {
+      bindingsTuning.fillingMs = 20;
+      await seedConnection('c-new', { lastSyncAt: new Date().toISOString() });
+      let history: unknown = { state: 'filling', until: '2026-08-02' };
+      renderAppAsUser('/connections', { api: { ...catalogue, 'GET /connectors/sessions': () => [bindingWith('c-new', history)] } });
+
+      await waitFor(() => expect(screen.getByTestId('conn-history-c-new').textContent).toBe('Older receipts are still coming in · back to 2 Aug 2026 so far'), { timeout: 5000 });
+      expect(screen.getByTestId('conn-state-c-new').textContent).toContain('Synced');
+      expect(screen.getByTestId('conn-sync-c-new')).toBeTruthy();
+
+      history = { state: 'filling', until: '2026-02-03' };
+      await waitFor(() => expect(screen.getByTestId('conn-history-c-new').textContent).toContain('back to 3 Feb 2026'));
+      history = { state: 'done', until: null };
+      await waitFor(() => expect(screen.getByTestId('conn-history-c-new').textContent).toBe('All older receipts are in'));
+    }, 15_000);
+
+    it('one that stopped says what follows, beside the sign-in the connection asks for', async () => {
+      await seedConnection('c-stopped', { lastSyncAt: new Date().toISOString() });
+      renderAppAsUser('/connections', { api: { ...catalogue, 'GET /connectors/sessions': () => [bindingWith('c-stopped', { state: 'waiting', until: '2026-08-02' }, 'needs_reauth')] } });
+
+      await waitFor(() => expect(screen.getByTestId('conn-history-c-stopped').textContent).toBe('Older receipts from before 2 Aug 2026 follow on the next sync'), { timeout: 5000 });
+      expect(screen.getByTestId('conn-state-c-stopped').textContent).toContain('Reconnect needed');
+    }, 15_000);
+  });
 
   it('#730: older history that waits says so under the card, and the person can spend the next sync on it — or take that back', async () => {
     // the party ended the session after the last sync: the card asks for the sign-in, the older history waits

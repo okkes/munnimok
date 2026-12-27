@@ -4,7 +4,7 @@ import type { Lang, TranslationKey, useLang } from '@/i18n';
 import type { SyncReport } from './connectorSync';
 import { errorKey } from './manifestForm';
 import type { SyncActivity } from './syncActivity';
-import type { JobLogLine, ProviderKind } from './types';
+import type { HistoryView, JobLogLine, ProviderKind } from './types';
 
 export type Translate = ReturnType<typeof useLang>['t'];
 
@@ -16,6 +16,12 @@ export function olderAfter(report: SyncReport, t: Translate, lang: Lang): string
   if (report.olderPending) text += ` · ${t('conn.syncOlderLater')}`;
   if (report.olderWaits) text += ` · ${t('conn.syncOlderWaits', { date: fmtDay(report.olderWaits, lang) })}`;
   return text;
+}
+
+/** a quiet line beside "connected": the older receipts of a shop come in after its first fetch */
+export function historyLine(history: HistoryView, t: Translate, lang: Lang): string {
+  if (history.state === 'done' || !history.until) return t('conn.history.done');
+  return t(history.state === 'filling' ? 'conn.history.filling' : 'conn.history.waiting', { date: fmtDay(history.until, lang) });
 }
 
 // the app's way of saying one of something: the same key with One behind it

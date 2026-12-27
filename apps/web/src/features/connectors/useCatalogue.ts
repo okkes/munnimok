@@ -6,7 +6,7 @@ import type { ReachedBy } from '@/domain/accountCoverage';
 import { ConnectorError, connectorApi } from './api';
 import { CATALOGUE_META_KEY, readCachedCatalogue } from './catalogueCache';
 import type { Cached } from './catalogueCache';
-import type { BindingView, Catalogue, ErrorEnvelope, ProviderManifest, RelayInfo } from './types';
+import type { BindingView, Catalogue, ErrorEnvelope, HistoryView, ProviderManifest, RelayInfo } from './types';
 
 /** what this environment runs: null when the relay is absent or the identity never calls out; undefined while asking */
 export function useRelayInfo(): RelayInfo | null | undefined {
@@ -25,6 +25,11 @@ export function useRelayInfo(): RelayInfo | null | undefined {
   return info;
 }
 
+/** how often a screen looks again while the server brings older receipts in; a knob so a test need not wait for it */
+export const bindingsTuning = { fillingMs: 15_000 };
+
+const readBindings = async (): Promise<ReadonlyMap<string, BindingView>> => new Map((await connectorApi.sessions()).map((row) => [row.connectionId, row]));
+
 // undefined until the relay answered (offline, demo: never), so "no binding" means none is kept;
 // a new refresh key reads as unknown again, so a fresh connection never reads as one it dropped
 export function useRelayBindingsRead(refresh?: string | number): ReadonlyMap<string, BindingView> | undefined {
@@ -33,15 +38,40 @@ export function useRelayBindingsRead(refresh?: string | number): ReadonlyMap<str
     if (!connectorsAvailable()) return;
     setBindings(undefined);
     let alive = true;
-    connectorApi
-      .sessions()
-      .then((rows) => alive && setBindings(new Map(rows.map((row) => [row.connectionId, row]))))
+    readBindings()
+      .then((read) => alive && setBindings(read))
       .catch(() => undefined);
     return () => {
       alive = false;
     };
   }, [refresh]);
   return bindings;
+}
+
+/** where each shop's older receipts stand, by connection: read again after every sync, and while the server works on them */
+export function useShopHistories(bindings: ReadonlyMap<string, BindingView> | undefined, finishedSyncs: number): ReadonlyMap<string, HistoryView> {
+  const [later, setLater] = useState<{ after: typeof bindings; read: ReadonlyMap<string, BindingView> } | null>(null);
+  // a later look counts only until the screen reads its bindings afresh
+  const current = later && later.after === bindings ? later.read : bindings;
+  const filling = [...(current?.values() ?? [])].some((binding) => binding.history?.state === 'filling');
+
+  useEffect(() => {
+    if (!bindings) return undefined;
+    let alive = true;
+    const look = () => {
+      readBindings()
+        .then((read) => alive && setLater({ after: bindings, read }))
+        .catch(() => undefined);
+    };
+    if (finishedSyncs > 0) look();
+    const timer = filling ? setInterval(look, bindingsTuning.fillingMs) : undefined;
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [bindings, finishedSyncs, filling]);
+
+  return useMemo(() => new Map([...(current ?? [])].flatMap(([id, binding]) => (binding.history ? [[id, binding.history] as const] : []))), [current]);
 }
 
 // #524: undefined until the relay answers (and on a demo or offline device, where the rows' own stamps stand in)
