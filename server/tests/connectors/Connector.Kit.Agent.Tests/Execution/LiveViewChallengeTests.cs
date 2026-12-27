@@ -137,6 +137,9 @@ public class LiveViewChallengeTests
         Assert.Matches(
             @"a picture was \d+/\d+ ms old when it left and took \d+/\d+ ms to hand over \(median/slowest 5%\), \d+ KB each$",
             pace);
+
+        // #833: and the page taking the person's input is told apart from both
+        Assert.Contains("live view: the page was sent no input", context.Notes);
     }
 
     // the manifest declares two hosts, the context hands them to the stream, which follows the hop (DUO to DigiD froze it)

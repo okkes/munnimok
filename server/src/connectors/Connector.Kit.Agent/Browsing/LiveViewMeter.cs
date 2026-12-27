@@ -77,6 +77,7 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
 
     private readonly List<double> _leftAges = [];
     private readonly List<double> _leftPosts = [];
+    private readonly List<double> _answers = [];
     private TimeSpan? _firstLeftAfter;
 
     public void Posted(TimeSpan age, TimeSpan post, int bytes)
@@ -91,6 +92,9 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
         _bytes += bytes;
         _totalBytes += bytes;
     }
+
+    /// <summary>The first changed picture after a person's input left this long after the input reached the agent.</summary>
+    public void Answered(TimeSpan sinceInput) => _answers.Add(sinceInput.TotalMilliseconds);
 
     public void Suppressed(TimeSpan age)
     {
@@ -149,7 +153,14 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
             $"the first picture left after {first.TotalSeconds:0.0} s; a picture was " +
             $"{Percentile(_leftAges, 0.5):0}/{Percentile(_leftAges, 0.95):0} ms old when it left and took " +
             $"{Percentile(_leftPosts, 0.5):0}/{Percentile(_leftPosts, 0.95):0} ms to hand over (median/slowest 5%), " +
-            $"{_totalBytes / _totalPosted / 1024} KB each");
+            $"{_totalBytes / _totalPosted / 1024} KB each{Answers()}");
+
+    // the person's own wait on the agent's side: the page taking the input, drawing, and the picture leaving
+    private string Answers() => _answers.Count == 0
+        ? string.Empty
+        : string.Create(
+            CultureInfo.InvariantCulture,
+            $"; after an input the next changed picture left {Percentile(_answers, 0.5):0}/{Percentile(_answers, 0.95):0} ms later");
 
     private LiveViewWindow Close(TimeSpan elapsed)
     {
@@ -182,7 +193,7 @@ internal sealed class LiveViewMeter(TimeProvider time, TimeSpan interval)
     }
 
     // nearest-rank on a sorted copy: a window holds a couple of dozen samples, so exact beats an approximation
-    private static double Percentile(List<double> samples, double fraction)
+    internal static double Percentile(List<double> samples, double fraction)
     {
         if (samples.Count == 0) return 0;
 

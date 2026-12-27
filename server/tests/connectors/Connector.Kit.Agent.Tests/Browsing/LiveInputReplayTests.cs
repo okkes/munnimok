@@ -316,6 +316,41 @@ public class LiveInputReplayTests
             ledger.Describe());
     }
 
+    /// #833: a machine short of processor takes a second over a key; the note says so in figures that tell nothing of the text
+    [Fact]
+    public void The_ledger_says_how_long_the_page_took_a_step_and_a_typed_character()
+    {
+        var ledger = new LiveInputLedger();
+
+        Assert.Equal("the page was sent no input", ledger.Pace());
+
+        ledger.Took(LiveInputKind.Down, TimeSpan.FromMilliseconds(40));
+        ledger.Took(LiveInputKind.Up, TimeSpan.FromMilliseconds(60));
+
+        Assert.Equal(
+            "the page took a press, key or pointer step in 40/60 ms and no typed text (median/slowest 5%)",
+            ledger.Pace());
+
+        // twelve characters in six seconds read as half a second each: the text's length is in no figure
+        ledger.Took(LiveInputKind.Text, TimeSpan.FromSeconds(6), characters: 12);
+
+        Assert.Equal(
+            "the page took a press, key or pointer step in 40/60 ms and a typed character in 500/500 ms (median/slowest 5%)",
+            ledger.Pace());
+    }
+
+    [Fact]
+    public async Task A_replay_times_every_event_it_dispatched()
+    {
+        var ledger = new LiveInputLedger();
+
+        await ReplayAsync(new RecordingLiveSurface(), [Down(0.2, 0.8), Up(0.2, 0.8), Text("made-up")], ledger);
+
+        Assert.Matches(
+            @"^the page took a press, key or pointer step in \d+/\d+ ms and a typed character in \d+/\d+ ms \(median/slowest 5%\)$",
+            ledger.Pace());
+    }
+
     private static Task<int> ReplayAsync(ILiveSurface surface, IReadOnlyList<LiveInput> events, LiveInputLedger? ledger = null) =>
         LiveInputReplay.ReplayAsync(events, Frame, surface, NullLogger.Instance, CancellationToken.None, ledger: ledger);
 

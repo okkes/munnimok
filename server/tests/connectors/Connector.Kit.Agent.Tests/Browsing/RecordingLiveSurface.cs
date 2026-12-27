@@ -49,14 +49,23 @@ internal sealed class RecordingLiveSurface : ILiveSurface
         return Fail("scroll");
     }
 
-    public Task TypeTextAsync(string text, CancellationToken ct)
+    /// <summary>Set to keep a typed text going in until the test lets go: a page that takes its time over every key.</summary>
+    public TaskCompletionSource? HoldText { get; set; }
+
+    public TaskCompletionSource TextBegun { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public async Task TypeTextAsync(string text, CancellationToken ct)
     {
         Texts.Add(text);
 
         // The length and never the value, so a failing test cannot print
         // somebody's password into a build log.
         Trace.Add(string.Create(CultureInfo.InvariantCulture, $"text[{text.Length}]"));
-        return Fail("text");
+
+        TextBegun.TrySetResult();
+        if (HoldText is { } hold) await hold.Task.WaitAsync(ct);
+
+        await Fail("text");
     }
 
     public Task PressAsync(LiveKey key, CancellationToken ct)

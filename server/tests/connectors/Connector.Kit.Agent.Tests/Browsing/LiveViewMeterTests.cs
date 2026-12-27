@@ -99,6 +99,23 @@ public class LiveViewMeterTests
             meter.Pace());
     }
 
+    /// #833: a tap that showed seconds late is the agent's browser or the picture's way out; the note carries the wait itself
+    [Fact]
+    public void The_pace_says_how_long_after_an_input_its_picture_left()
+    {
+        var meter = new LiveViewMeter(TimeProvider.System, TimeSpan.Zero);
+        meter.Posted(TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(20), bytes: 4096);
+
+        Assert.DoesNotContain("after an input", meter.Pace(), StringComparison.Ordinal);
+
+        for (var i = 1; i <= 20; i++) meter.Answered(TimeSpan.FromMilliseconds(i * 100));
+
+        Assert.EndsWith(
+            "4 KB each; after an input the next changed picture left 1000/1900 ms later",
+            meter.Pace(),
+            StringComparison.Ordinal);
+    }
+
     [Fact]
     public void An_empty_window_reports_that_it_is_empty()
     {

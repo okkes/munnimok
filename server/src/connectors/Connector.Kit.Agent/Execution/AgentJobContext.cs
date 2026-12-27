@@ -387,6 +387,7 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
                 Note($"live view: of the person's input the page was sent {live.InputSummary}");
                 Note($"live view: the person was shown {live.PictureSummary}");
                 Note($"live view: {live.PaceSummary}");
+                Note($"live view: {live.InputPaceSummary}");
             }
         }
     }
