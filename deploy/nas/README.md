@@ -217,6 +217,10 @@ through the poller:
 - `rehearse` is a check on a throwaway server that waits for the disk as
   the live one does. It says how long each database took and how long a
   swap of this night would spend restoring. Nothing live is touched.
+- `fresh` is for a server that was made anew: the roles kept with the
+  night go into it first, then everything goes as in a swap. See
+  "Recovery on a new server or a new NAS" below. A swap never changes a
+  server's roles.
 
 **How long a swap may take.** The long part of a swap is the restoring
 beside the live databases, and the stack runs on as it was all that time:
@@ -278,8 +282,121 @@ leaked, and copy the old one out of the vault first if last week's nights
 still matter.
 
 The nights lie on the NAS they back up. They cover a broken database, a
-bad migration or a mistake, not the loss of the NAS: for that, copy the
-backup folder somewhere else (it is encrypted, so anywhere will do).
+bad migration or a mistake. Losing the NAS itself is the next section.
+
+## Recovery on a new server or a new NAS
+
+### What the loss of the NAS takes with it
+
+| What | Where it is kept | After the NAS is gone |
+|---|---|---|
+| Code, templates, scripts, images | the repository and its registry | still there |
+| The platform's config | the `MUNNI_PLATFORM_NAS` variable on GitHub | still there |
+| Every secret of `infra/secrets.manifest.json`: the generated ones (database passwords, the key that seals connector sessions, push keys, machine credentials) and the operator's own (banks, shops, stores) | each stack's GitHub environment; a workflow can use them, nobody can read them back | still there, for a workflow |
+| `BACKUP_KEY`, the key that opens a stack's nights | the stack's GitHub environment, and a note in the platform's vault | for a workflow only: the vault is on the NAS |
+| The databases (the app's, the sign-in service's, the connector's, the error monitor's) and the vault's data | the NAS, and the nights in the backup folder **on the same NAS** | **gone, unless the backup folder was copied elsewhere** |
+| DSM's settings for munni: reverse-proxy rules, the certificate, the live dir, the poller task | DSM | made again by the Bootstrap |
+| Caches, pgAdmin's settings, the connector agents' browser profiles | the NAS | gone and not needed: rebuilt, or signed in again |
+
+Two things must therefore leave the NAS while it still runs, and neither
+does so by itself:
+
+1. **The backup folder.** It holds encrypted files only, so any place
+   will do: another NAS, a bucket, a disk that is taken away. A DSM Hyper
+   Backup task on the shared folder, scheduled after the night's hour, is
+   enough. Until such a copy exists the nights do not cover the loss of
+   the NAS or of its volume.
+2. **Each stack's backup key.** While the NAS runs, the vault note
+   "Backup key (`<stack>`)" shows it. Keep a copy where the NAS is not.
+   GitHub alone is enough for the recovery below, but then GitHub is the
+   only place that has it, and only a workflow can use it there.
+
+### A database server made anew: mode `fresh`
+
+A night holds each server's roles beside its dumps (`<service>.roles.sql`).
+On the server a dump was taken from, those roles exist, so a `swap` never
+touches them. A server made anew does not have them, or has them with
+other passwords: the sign-in service makes its tenant roles with a new
+password at its first start and keeps that password in its own database.
+Put the night's database back there with a `swap`, and the service can no
+longer sign in to its own database.
+
+`fresh` is a swap with one step before it: the roles kept with the night
+go into the new server first, with the passwords and rights they had. The
+one role left out is the server's own superuser, which every service of
+the new stack signs in with: it keeps the password the new stack gave it.
+A role that is there already gets the night's password; none is dropped.
+After that everything goes as in a swap: restored and counted beside what
+the server holds, marked for the apps, then the renames. What the first
+deploy gave the new server is kept as `<name>__before_<id>`, and a
+database the new server does not have yet is simply put in its place.
+
+Nothing else of a server is carried over. A dump does not hold settings
+or rights given to a database as a whole; today no database here has any.
+
+### The recovery, step by step
+
+1. **The new NAS**, prepared as for a first set-up (the wizard's platform
+   page): DSM, Container Manager, the shared folders, the deploy account,
+   the address. Put the saved backup folder back where the platform
+   config says (`backup.folder`, by default `/backups/munni`).
+2. **A new address or account?** Store it with the wizard, so the
+   platform's secrets on GitHub name the new NAS.
+3. **The shared stack.** Run its Bootstrap: it makes the proxy rules, the
+   certificate, the live dir and the poller task, and chains a Deploy.
+   Once that is applied, run `restore.yml` with mode `fresh`, the stack
+   and its name once more in `confirm`. The vault and the error monitor
+   are back. Run the Bootstrap once more.
+4. **Each environment.** Run its Bootstrap (it chains a Deploy). Once
+   that is applied, run `restore.yml` with mode `fresh` for its stack;
+   `devices` stays `recover`. Then its Bootstrap once more, which chains
+   a Deploy: what the Bootstrap keeps on GitHub (app ids, machine
+   credentials) is then that of the sign-in database that came back.
+5. **Look.** The readiness of each api, a sign-in, one sync. The apps
+   settle themselves against the night (`recover`, above); members,
+   connections and invitations made after the night are made again by
+   hand.
+6. **Later.** What the first deploy made is kept beside the night
+   (`__before_<id>`, `before-<id>` in the vault). Drop it when sure.
+
+A night is only ever put back on the stack whose name its manifest
+carries: production's night cannot be restored into another stack.
+
+### What was tried, and what was not
+
+Tried on 27 December 2026, on real containers with made-up rows, on a
+docker network that reaches nothing outside: a stack of Postgres 18, the
+sign-in service (which keeps roles of its own) and the vault made a
+verified night and was thrown away with its volumes. A server made anew,
+with another database password, got the night back.
+
+- After a plain `swap` on the new server none of the sign-in service's
+  roles could sign in with the password its database remembers. That is
+  why `fresh` exists. The swap had left the server's roles alone.
+- After `fresh` the night's roles were on the server with the night's
+  passwords and every one of them could sign in; the superuser still
+  signed in with the new stack's password; every table counted equal to
+  the night; what the new server had held was kept as `__before_<id>`;
+  the mark for the apps was written; the sign-in service answered on the
+  night.
+
+Not tried: everything outside the database servers on a real replacement
+NAS (DSM, the Bootstrap's proxy rules and certificate on another machine,
+a new address). Those steps are the ones of a first set-up, which is how
+every stack here came to be, but nobody has rehearsed them on a second
+NAS.
+
+### Trying a recovery without touching production
+
+- `check` and `rehearse` on the NAS restore into a throwaway server
+  without a network. They can be run on any night at any time.
+- `fresh` itself is tried on made-up data: two compose projects on a
+  docker network marked `internal`, one that makes a night and is thrown
+  away, one made anew that gets it back. Nothing on such a network can
+  reach a bank, a shop, a phone or the production stack.
+- Never deploy a second copy of a production stack to try a recovery: it
+  would carry production's keys and act as production towards banks,
+  shops and phones.
 
 ## Cleanup
 

@@ -2,7 +2,7 @@
 // run: node infra/ci/backup.mjs check   --stack munni-nas-prod [--max-age-hours 30]
 //      node infra/ci/backup.mjs request --stack munni-nas-prod [--wait-minutes 75] [--run-minutes 70]
 //      node infra/ci/backup.mjs pair    --stack munni-nas-prod
-//      node infra/ci/backup.mjs restore --stack munni-nas-prod --mode check|rehearse|swap [--night latest] [--database all] [--confirm munni-nas-prod] [--devices recover|rollback] [--limit-minutes 180]
+//      node infra/ci/backup.mjs restore --stack munni-nas-prod --mode check|rehearse|swap|fresh [--night latest] [--database all] [--confirm munni-nas-prod] [--devices recover|rollback] [--limit-minutes 180]
 // The NAS makes and reads the backups (deploy/nas/backup.sh, restore.sh); this only asks through the published
 // folder and reads the verdict the scripts leave in the live dir. Red when the verdict is not a good one.
 // A request is followed like a deploy (modules/nasOps.mjs): --wait-minutes for its turn, --run-minutes for the work
@@ -11,7 +11,7 @@
 import { appendFileSync } from 'node:fs';
 import { publishFiles, readLiveFile, readLiveFiles } from '../modules/dsm.mjs';
 import { OPERATIONS_FILE, followOperation, minutes, parseOperations, waitingBehind } from '../modules/nasOps.mjs';
-import { backupProblems, backupStatusFile, canaryOpens, pairVerdict, parseBackupStatus, parseRestoreStatus, requestId, restoreId, restoreRequest, restoreRunMinutes, restoreStatusFile, stampKey } from '../modules/backup.mjs';
+import { backupProblems, backupStatusFile, canaryOpens, ontoLive, pairVerdict, parseBackupStatus, parseRestoreStatus, requestId, restoreId, restoreRequest, restoreRunMinutes, restoreStatusFile, stampKey } from '../modules/backup.mjs';
 
 const [command, ...args] = process.argv.slice(2);
 const arg = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback; };
@@ -95,8 +95,8 @@ async function request() {
 
 async function restore() {
   const mode = arg('mode', 'check');
-  if (mode === 'swap' && arg('confirm', '') !== stack) {
-    fail(`Restore of ${stack}`, `a swap replaces live data: type the stack's name (${stack}) in "confirm" to mean it`);
+  if (ontoLive(mode) && arg('confirm', '') !== stack) {
+    fail(`Restore of ${stack}`, `a ${mode === 'fresh' ? 'fresh recovery' : 'swap'} replaces live data: type the stack's name (${stack}) in "confirm" to mean it`);
     return;
   }
   if (!BACKUP_KEY) {
@@ -121,7 +121,7 @@ async function restore() {
       { name: `restore-${stack}.key`, content: BACKUP_KEY.endsWith('\n') ? BACKUP_KEY : `${BACKUP_KEY}\n` },
       { name: `RESTORE_${stampKey(stack)}`, content: conf },
     ] });
-    if (mode === 'swap') console.log(`the apps will ${devices} once the stack runs on the night`);
+    if (ontoLive(mode)) console.log(`the apps will ${devices} once the stack runs on the night`);
     console.log(`sent restore request ${id} (${mode}) for ${stack}; the poller takes it within five minutes and removes the key from the shared folder first`);
   }
   const runMinutes = Number(arg('run-minutes', '')) || restoreRunMinutes(mode, limitMinutes);
@@ -137,6 +137,7 @@ async function restore() {
   summary('```');
   const DONE = {
     swap: 'Done: the stack runs on the night. What it held before is kept beside it (see the lines above).',
+    fresh: 'Done: the new server holds the night\'s roles and runs on the night. What the first deploy gave it is kept beside it (see the lines above).',
     rehearse: 'Done: the lines above say how long a swap of this night would spend restoring. Nothing live was touched.',
     check: 'Done: the night can be restored. Nothing live was touched.',
   };

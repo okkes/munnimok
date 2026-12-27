@@ -84,7 +84,9 @@ const NIGHT = /^(latest|\d{4}-\d{2}-\d{2}(_\d{6})?)$/;
 // all, vault, a database, or service/database: these land in a file a root script reads
 const WHAT = /^(all|vault|[a-z_][a-z0-9_]*|[a-z][a-z0-9-]*\/[a-z_][a-z0-9_]*)$/;
 
-export const RESTORE_MODES = ['check', 'rehearse', 'swap'];
+export const RESTORE_MODES = ['check', 'rehearse', 'swap', 'fresh'];
+/** the modes that end with the stack running on the night */
+export const ontoLive = (mode) => mode === 'swap' || mode === 'fresh';
 /** minutes all the restoring of a swap (or its rehearsal) may take when the request names none; restore.sh holds the same number */
 export const SWAP_RESTORE_MINUTES = 180;
 const limitOf = (limitMinutes) => {
@@ -96,23 +98,24 @@ const limitOf = (limitMinutes) => {
 };
 
 /** the request the poller hands to restore.sh; throws on anything but the plain values. `devices`: what the apps do
- *  once the stack runs on the night, so it is only part of a swap. `limitMinutes`: how long the restoring beside the
- *  live databases may take, so it is part of a swap and of its rehearsal; a check has limits of its own */
+ *  once the stack runs on the night, so it is only part of a swap or a fresh recovery. `limitMinutes`: how long the
+ *  restoring beside the live databases may take, so it is part of those two and of a rehearsal; a check has limits
+ *  of its own */
 export function restoreRequest({ id, night = 'latest', database = 'all', mode = 'check', devices = 'recover', limitMinutes } = {}) {
   if (!/^[0-9a-z]{6,20}$/.test(String(id ?? ''))) throw new Error('a restore request needs an id of digits and small letters');
   if (!NIGHT.test(night)) throw new Error(`"${night}" is not a night: latest, or a folder name like 2026-12-26`);
   if (!WHAT.test(database)) throw new Error(`"${database}" names nothing to restore: all, vault, a database, or service/database`);
-  if (!RESTORE_MODES.includes(mode)) throw new Error(`"${mode}" is not a mode: check, rehearse or swap`);
+  if (!RESTORE_MODES.includes(mode)) throw new Error(`"${mode}" is not a mode: check, rehearse, swap or fresh`);
   if (devices !== 'recover' && devices !== 'rollback') throw new Error(`"${devices}" is no word for the apps: recover or rollback`);
   const limit = limitOf(limitMinutes);
-  return `ID=${id}\nNIGHT=${night}\nDATABASE=${database}\nMODE=${mode}\n${mode === 'swap' ? `DEVICES=${devices}\n` : ''}${mode !== 'check' && limit ? `LIMIT=${limit}\n` : ''}`;
+  return `ID=${id}\nNIGHT=${night}\nDATABASE=${database}\nMODE=${mode}\n${ontoLive(mode) ? `DEVICES=${devices}\n` : ''}${mode !== 'check' && limit ? `LIMIT=${limit}\n` : ''}`;
 }
 
 /** minutes a run gives the NAS for the work of a request, a little over what the NAS allows itself
  *  (`restore.sh --limit`, the poller's hour for a check), so the NAS's own verdict comes first */
 export function restoreRunMinutes(mode, limitMinutes) {
   const limit = limitOf(limitMinutes) ?? SWAP_RESTORE_MINUTES;
-  if (mode === 'swap') return limit + 105;
+  if (ontoLive(mode)) return limit + 105;
   if (mode === 'rehearse') return limit + 15;
   return 70;
 }

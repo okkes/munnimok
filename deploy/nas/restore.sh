@@ -14,12 +14,17 @@
 #                Until the renames the stack runs on as it was: the long part happens beside it.
 # MODE=rehearse  a check on a throwaway postgres that waits for the disk as the live one does, under the swap's
 #                limit: it says how long a swap of this night would spend restoring, and touches nothing live.
-# LIMIT (swap and rehearse) is how many minutes the restoring of all the dumps together may take: a live server
+# MODE=fresh     for a server that was made anew (a replacement NAS, a lost volume) and holds what a first deploy
+#                gave it. The roles kept with the night go into the server FIRST: what a dump grants names them,
+#                and a service signs in with the password its own database remembers. The server's own superuser
+#                stays as the new stack made it. Then everything goes as in a swap, and a database the new server
+#                does not have yet is simply put in its place. A swap never touches a server's roles.
+# LIMIT (swap, fresh and rehearse) is how many minutes the restoring of all the dumps together may take: a live server
 #   waits for the disk at every statement, and a database of very many tables needs most of an hour for that on a
 #   NAS. None named: 180. What comes after it (stopping, renaming, starting) keeps its own short limits.
 #   `restore.sh --limit <request folder>` prints the seconds the whole request may need, for whoever runs it
 #   under a limit of their own (the poller).
-# DEVICES (swap only) says what the apps do once they meet the night:
+# DEVICES (swap and fresh) says what the apps do once they meet the night:
 #   recover   (when the request names none) they send back every change they still hold and the night lacks
 #   rollback  the newer state was put away on purpose: they take the night as it is and send nothing back
 # a root task can start with a short PATH: the usual folders go BEHIND what the caller gave, never in front of it
@@ -40,7 +45,7 @@ if [ "${1:-}" = --limit ]; then
   mode="$(sed -n 's/^MODE=//p' "${2:-.}/request.conf" 2>/dev/null | head -n 1 | tr -d '\r')"
   case "$mode" in
     # after the restoring: the services stop, the vault's data moves, the services start, each within DUMP_LIMIT
-    swap) echo $(( $(minutes_of "$2") * 60 + 3 * DUMP_LIMIT + 600 )) ;;
+    swap|fresh) echo $(( $(minutes_of "$2") * 60 + 3 * DUMP_LIMIT + 600 )) ;;
     rehearse) echo $(( $(minutes_of "$2") * 60 + 600 )) ;;
     *) echo 0 ;;
   esac
@@ -144,10 +149,13 @@ trap 'rm -rf "$WORK"; docker rm -f -v "$DRILL" >/dev/null 2>&1' EXIT
 
 rm -rf "$WORK"
 mkdir -p "$WORK" || { say "the work folder could not be made"; finish failed; exit 1; }
-case "$MODE" in check|rehearse|swap) ;; *) say "the request names no mode (check, rehearse or swap): nothing done"; finish failed; exit 1 ;; esac
+case "$MODE" in check|rehearse|swap|fresh) ;; *) say "the request names no mode (check, rehearse, swap or fresh): nothing done"; finish failed; exit 1 ;; esac
+# a swap and a fresh recovery both end with the stack running on the night
+ONTO_LIVE=0
+case "$MODE" in swap|fresh) ONTO_LIVE=1 ;; esac
 case "$DEVICES" in recover|rollback) ;; *) say "the request names no known word for the apps (recover or rollback): nothing done"; finish failed; exit 1 ;; esac
 say "restore request $ID for $STACK: mode $MODE, night ${NIGHT:-latest}, what: $WANTED"
-[ "$MODE" = swap ] && say "the apps: $DEVICES"
+[ "$ONTO_LIVE" -eq 1 ] && say "the apps: $DEVICES"
 [ "$MODE" = check ] || say "the limit for all the restoring: $SWAP_MINUTES min"
 [ -s "$KEY" ] || { say "the request holds no key: nothing done"; finish failed; exit 1; }
 command -v openssl >/dev/null 2>&1 || { say "no openssl on this NAS: nothing can be opened"; finish failed; exit 1; }
@@ -298,8 +306,43 @@ drop_sides() {
     psql_live "${entry%%/*}" postgres "drop database if exists \"${entry#*/}__restored_$ID\" with (force)" >/dev/null || true
   done
 }
+# fresh: the night's roles on a server that was made anew. Never its superuser: the scripts and every service of the
+# new stack sign in with the password the new stack gave it, and the night holds the one of the server that is gone
+roles_onto_live() { # roles_onto_live SERVICE
+  rc=0
+  open "$1.roles.sql" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    say "$1: the file with its roles $(why "$rc")"
+    return 1
+  fi
+  grep -v -E '^(CREATE|ALTER|DROP) ROLE "?munni"?( |;)' "$WORK/$1.roles.sql" > "$WORK/$1.roles.live.sql"
+  names="$(sed -n 's/^CREATE ROLE "\{0,1\}\([A-Za-z0-9_]*\)"\{0,1\};$/\1/p' "$WORK/$1.roles.live.sql" | tr '\n' ' ')"
+  # a role that is there already answers "already exists" and takes the night's password and rights from the next line
+  bounded_from "$WORK/$1.roles.live.sql" "$CALL_LIMIT" compose exec -T "$1" psql -U munni -d postgres -q >>"$LOG" 2>&1 || true
+  wanted_roles=0
+  list=""
+  for name in $names; do wanted_roles=$(( wanted_roles + 1 )); list="$list${list:+, }'$name'"; done
+  if [ "$wanted_roles" -gt 0 ]; then
+    there="$(psql_live "$1" postgres "select count(*) from pg_roles where rolname in ($list)")" || there=""
+    if [ "$there" != "$wanted_roles" ]; then
+      say "$1: THE ROLES OF THE NIGHT COULD NOT BE MADE ON THIS SERVER ($wanted_roles kept with the night, ${there:-none} there)"
+      return 1
+    fi
+  fi
+  say "$1: the $wanted_roles roles kept with the night are on this server, with the passwords and rights they had; its own superuser is left as it is"
+}
 # swap, second half: nobody is connected any more, so two renames put the restored database in the live one's place
 swap_database() { # swap_database SERVICE DATABASE
+  # fresh: a server made anew may not have this database yet; there is nothing to set aside then
+  if [ "$MODE" = fresh ] && [ "$(psql_live "$1" postgres "select count(*) from pg_database where datname = '$2'")" = 0 ]; then
+    psql_live "$1" postgres "select pg_terminate_backend(pid) from pg_stat_activity where datname = '${2}__restored_$ID' and pid <> pg_backend_pid()" >/dev/null || true
+    if psql_live "$1" postgres "alter database \"${2}__restored_$ID\" rename to \"$2\"" >/dev/null; then
+      say "$1/$2: PUT IN PLACE; this server had no database of that name"
+      return 0
+    fi
+    say "$1/$2: THE RESTORED DATABASE COULD NOT TAKE ITS PLACE"
+    return 1
+  fi
   # a console or a pooled connection may come straight back: its sessions are ended and the rename tried three times
   aside=1
   for _ in 1 2 3; do
@@ -321,6 +364,15 @@ swap_database() { # swap_database SERVICE DATABASE
 # a later database that could not be swapped puts the earlier ones back: the stack never runs on a mix of nights
 unswap_database() { # unswap_database SERVICE DATABASE
   psql_live "$1" postgres "select pg_terminate_backend(pid) from pg_stat_activity where datname in ('$2', '${2}__before_$ID') and pid <> pg_backend_pid()" >/dev/null || true
+  # fresh: a database that was put in place where the server had none is taken away again, and that is all
+  if [ "$MODE" = fresh ] && [ "$(psql_live "$1" postgres "select count(*) from pg_database where datname = '${2}__before_$ID'")" = 0 ]; then
+    if psql_live "$1" postgres "alter database \"$2\" rename to \"${2}__restored_$ID\"" >/dev/null; then
+      say "$1/$2: taken away again; this server had none before"
+    else
+      say "$1/$2: COULD NOT BE TAKEN AWAY AGAIN; it holds the night"
+    fi
+    return 0
+  fi
   if psql_live "$1" postgres "alter database \"$2\" rename to \"${2}__restored_$ID\"" >/dev/null && psql_live "$1" postgres "alter database \"${2}__before_$ID\" rename to \"$2\"" >/dev/null; then
     say "$1/$2: put back as it was"
   else
@@ -355,7 +407,7 @@ if grep -q '^  vaultwarden:' "$COMPOSE_FILE" && grep -q '  vault\.tar\.gz\.cms$'
     FAILED=1
   elif tar -tzf "$WORK/vault.tar.gz" > "$WORK/vault.list" 2>>"$LOG" && grep -q 'sqlite3$' "$WORK/vault.list"; then
     VAULT=1
-    [ "$MODE" = swap ] || say "vault: CAN BE READ, $(wc -l < "$WORK/vault.list" | tr -d ' ') entries with its database"
+    [ "$ONTO_LIVE" -eq 1 ] || say "vault: CAN BE READ, $(wc -l < "$WORK/vault.list" | tr -d ' ') entries with its database"
   else
     say "vault: OPENED BUT IT IS NO ARCHIVE WITH A DATABASE"
     FAILED=1
@@ -366,7 +418,7 @@ if [ -z "$TODO" ] && [ "$VAULT" -eq 0 ] && [ "$FAILED" -eq 0 ]; then
   FAILED=1
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$MODE" != swap ]; then
+if [ "$FAILED" -eq 0 ] && [ "$ONTO_LIVE" -eq 0 ]; then
   RESTORING_SINCE="$(date +%s)"
   for svc in $PG_SERVICES; do
     echo "$TODO" | grep -q " $svc/" || continue
@@ -395,7 +447,15 @@ if [ "$FAILED" -eq 0 ] && [ "$MODE" != swap ]; then
   fi
 fi
 
-if [ "$FAILED" -eq 0 ] && [ "$MODE" = swap ]; then
+if [ "$FAILED" -eq 0 ] && [ "$MODE" = fresh ]; then
+  for svc in $PG_SERVICES; do
+    echo "$TODO" | grep -q " $svc/" || continue
+    roles_onto_live "$svc" || FAILED=1
+  done
+  [ "$FAILED" -eq 0 ] || say "nothing was restored: no database of this server was touched"
+fi
+
+if [ "$FAILED" -eq 0 ] && [ "$ONTO_LIVE" -eq 1 ]; then
   RESTORING_SINCE="$(date +%s)"
   for entry in $TODO; do
     prepare_database "${entry%%/*}" "${entry#*/}" || { FAILED=1; break; }

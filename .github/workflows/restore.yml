@@ -6,6 +6,9 @@
 #             beside it (<database>__before_<id>, before-<id> in the vault). Nothing is ever deleted.
 #             The apps learn that the database was put back and, by default, send back what they still hold and the
 #             night lacks (recover). A night chosen to undo something says rollback: the apps then take it as it is.
+#   fresh:    for a server that was made anew (a replacement NAS): the roles kept with the night go into it first,
+#             then everything goes as in a swap. A swap never touches a server's roles. deploy/nas/README.md has
+#             the whole recovery, step by step.
 # The restoring of a swap happens beside the running stack and has a limit of its own (minutes): the "limit" input,
 # else the variable RESTORE_LIMIT_MINUTES, else 180 (deploy/nas/restore.sh). The stack stops only for the renames.
 # The key that opens the nights travels with the request and leaves the shared folder before anything runs.
@@ -21,9 +24,9 @@ on:
         type: string
         required: true
       mode:
-        description: 'check = prove the night restores · rehearse = time what a swap would need · swap = the stack runs on the night'
+        description: 'check = prove the night restores · rehearse = time what a swap would need · swap = the stack runs on the night · fresh = swap onto a server made anew, its roles first'
         type: choice
-        options: [check, rehearse, swap]
+        options: [check, rehearse, swap, fresh]
         default: check
       night:
         description: 'latest, or a night''s folder name (2026-12-26)'
@@ -34,16 +37,16 @@ on:
         type: string
         default: all
       confirm:
-        description: 'For a swap: the stack''s name once more'
+        description: 'For a swap or a fresh recovery: the stack''s name once more'
         type: string
         default: ''
       devices:
-        description: 'For a swap: recover = the apps send back what they still hold · rollback = the apps take the night as it is'
+        description: 'For a swap or a fresh recovery: recover = the apps send back what they still hold · rollback = the apps take the night as it is'
         type: choice
         options: [recover, rollback]
         default: recover
       limit:
-        description: 'For a swap or a rehearsal: minutes all the restoring may take (10 to 300; empty = RESTORE_LIMIT_MINUTES, else 180)'
+        description: 'For a swap, a fresh recovery or a rehearsal: minutes all the restoring may take (10 to 300; empty = RESTORE_LIMIT_MINUTES, else 180)'
         type: string
         default: ''
 

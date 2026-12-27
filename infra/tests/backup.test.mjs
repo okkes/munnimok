@@ -161,6 +161,8 @@ test('a restore request can name how long the restoring may take: for a swap and
   assert.ok(!restoreRequest({ id: 'abc123', mode: 'check', limitMinutes: 45 }).includes('LIMIT'), 'a variable that holds a limit for every run does not reach a check');
   for (const bad of [9, 301, '45.5', '1e2', '45\nMODE=swap', '045x', -30]) assert.throws(() => restoreRequest({ id: 'abc123', mode: 'swap', limitMinutes: bad }), /is no limit for the restoring/, String(bad));
   assert.equal(SWAP_RESTORE_MINUTES, 180);
+  // a fresh recovery ends with the stack on the night, as a swap does: the same word for the apps, the same limit
+  assert.equal(restoreRequest({ id: 'abc123', mode: 'fresh', limitMinutes: 60 }), 'ID=abc123\nNIGHT=latest\nDATABASE=all\nMODE=fresh\nDEVICES=recover\nLIMIT=60\n');
 });
 
 test('the workflows: every deploy carries both scripts and the certificate, the Bootstrap carries the key into the vault; the check runs every morning and by hand, the restore by hand only and never beside a deploy of its stack', () => {
@@ -181,7 +183,7 @@ test('the workflows: every deploy carries both scripts and the certificate, the 
   assert.match(restore, /^on:\n {2}workflow_dispatch:$/m);
   assert.ok(!/^ {2}(schedule|push|workflow_run|pull_request):/m.test(restore), 'somebody starts it');
   assert.match(restore, /^ {6}group: deploy-\$\{\{ matrix\.stack \}\}$/m);
-  assert.match(restore, /^ {8}options: \[check, rehearse, swap\]\n {8}default: check$/m, 'the careful mode unless somebody picks another');
+  assert.match(restore, /^ {8}options: \[check, rehearse, swap, fresh\]\n {8}default: check$/m, 'the careful mode unless somebody picks another');
   assert.match(restore, /^ {10}LIMIT: \$\{\{ inputs\.limit \|\| vars\.RESTORE_LIMIT_MINUTES \}\}$/m, 'the limit of this run, else the repository\'s, else the script\'s own');
   assert.match(restore, /node infra\/ci\/backup\.mjs restore .* --limit-minutes "\$LIMIT"$/m);
   for (const wf of [backup, restore]) {
@@ -262,6 +264,11 @@ test('a restore job that is started again follows the request of its first attem
   assert.equal(rehearsal.sent.RESTORE_NAS_PROD, `ID=run${RUN}\nNIGHT=latest\nDATABASE=all\nMODE=rehearse\nLIMIT=45\n`);
   assert.match(rehearsal.log, /would spend about 37 min 12 s restoring/);
   assert.match(rehearsal.log, /Done: the lines above say how long a swap of this night would spend restoring\. Nothing live was touched\./);
+
+  const unsure = await ask('restore', () => ({}), ['--mode', 'fresh'], RUN);
+  assert.equal(unsure.status, 1);
+  assert.match(unsure.log, /::error title=Restore of munni-nas-prod::a fresh recovery replaces live data: type the stack's name \(munni-nas-prod\) in "confirm" to mean it/);
+  assert.deepEqual(Object.keys(unsure.sent), []);
 
   const odd = await ask('restore', () => ({}), ['--mode', 'swap', '--confirm', 'munni-nas-prod', '--limit-minutes', '5'], RUN);
   assert.notEqual(odd.status, 0);

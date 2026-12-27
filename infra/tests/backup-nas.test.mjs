@@ -21,6 +21,18 @@ const REAL_SLEEP = execFileSync('sh', ['-c', 'command -v sleep'], { encoding: 'u
 const PAIR = backupPair(STACK);
 const OTHER = backupPair('munni-nas-other');
 
+// what pg_dumpall --globals-only writes for a server whose sign-in service keeps roles of its own (made-up hashes)
+const ROLES = [
+  'CREATE ROLE logto_tenant_logto;',
+  'ALTER ROLE logto_tenant_logto WITH NOSUPERUSER INHERIT NOCREATEROLE NOCREATEDB NOLOGIN NOREPLICATION NOBYPASSRLS;',
+  'CREATE ROLE logto_tenant_logto_admin;',
+  'ALTER ROLE logto_tenant_logto_admin WITH NOSUPERUSER INHERIT NOCREATEROLE NOCREATEDB LOGIN NOREPLICATION NOBYPASSRLS PASSWORD \'SCRAM-SHA-256$4096:made-up\';',
+  'CREATE ROLE munni;',
+  'ALTER ROLE munni WITH SUPERUSER INHERIT CREATEROLE CREATEDB LOGIN REPLICATION BYPASSRLS PASSWORD \'SCRAM-SHA-256$4096:of-the-server-that-is-gone\';',
+  'GRANT logto_tenant_logto TO logto_tenant_logto_admin WITH INHERIT TRUE GRANTED BY munni;',
+  '',
+].join('\n');
+
 // docker as the scripts see it: a postgres service that lists its databases, dumps and counts them, a throwaway
 // server that counts what was restored into it, and a vault that hands its data out as an archive
 const FAKE_DOCKER = `#!/bin/sh
@@ -30,7 +42,7 @@ db=""; prev=""
 for a in "$@"; do [ "$prev" = "-d" ] && db="$a"; prev="$a"; done
 case "$*" in
   *"select datname from pg_database"*) cat "$D/databases" ;;
-  *pg_dumpall*) echo "CREATE ROLE munni;" ;;
+  *pg_dumpall*) cat "$D/roles.sql" ;;
   *query_to_xml*)
     f="$D/live.$db.counts"
     case "$*" in "exec munni-"*) [ -f "$D/drill.$db.counts" ] && f="$D/drill.$db.counts" ;; esac
@@ -42,8 +54,11 @@ case "$*" in
     printf 'PGDMP of %s\\n' "$db"
     [ -f "$D/live.$db.counts.next" ] && mv "$D/live.$db.counts.next" "$D/live.$db.counts"
     [ "$db" = "$FAKE_DUMP_FAILS" ] && exit 1 ;;
-  *" pg_restore "*) cat > /dev/null; if [ -n "$FAKE_RESTORE_HANGS" ]; then exec "$FAKE_REAL_SLEEP" 30; fi; [ -n "$FAKE_RESTORE_FAILS" ] && exit 1 ;;
+  *" pg_restore "*) cat > /dev/null; if [ -n "$FAKE_RESTORE_HANGS" ]; then exec "$FAKE_REAL_SLEEP" 30; fi; if [ -n "$FAKE_RESTORE_TAKES" ]; then "$FAKE_REAL_SLEEP" "$FAKE_RESTORE_TAKES"; fi; [ -n "$FAKE_RESTORE_FAILS" ] && exit 1 ;;
   "exec -i munni-"*"-drill-"*" psql -U munni -d postgres -q") cat > "$D/drill.roles" ;;
+  *"exec -T "*" psql -U munni -d postgres -q") cat > "$D/live.roles" ;;
+  *"from pg_roles where rolname in"*) if [ -n "$FAKE_ROLES_THERE" ]; then echo "$FAKE_ROLES_THERE"; else echo 2; fi ;;
+  *"from pg_database where datname ="*) case "$*" in *"'$FAKE_DB_ABSENT'"*) echo 0 ;; *) echo 1 ;; esac ;;
   *" ps -q "*|*" ps -a -q "*) echo c-1 ;;
   inspect*) echo postgres:18.6-alpine ;;
   *"tar -czf - -C /data"*) cat "$D/vault.tar.gz" ;;
@@ -73,6 +88,7 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
   writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nexit 0\n');
   for (const f of ['docker', 'sleep']) chmodSync(join(bin, f), 0o755);
   writeFileSync(join(fake, 'databases'), 'logto\nmunni\n');
+  writeFileSync(join(fake, 'roles.sql'), ROLES);
   writeFileSync(join(fake, 'live.munni.counts'), 'public.accounts 3\npublic."Odd Name" 2\npublic.payments 5000\n');
   writeFileSync(join(fake, 'live.logto.counts'), 'public.users 2\n');
   writeFileSync(join(fake, 'services'), `postgres-prod\napi-prod\n${vault ? 'vaultwarden\n' : ''}`);
@@ -85,7 +101,7 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
   }
   const log = join(root, 'docker.log');
   writeFileSync(log, '');
-  const env = (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_DIR: posix(fake), FAKE_DUMP_FAILS: '', FAKE_RESTORE_FAILS: '', FAKE_RESTORE_HANGS: '', FAKE_REAL_SLEEP: REAL_SLEEP, FAKE_RENAME_FAILS: '', FAKE_MARK_FAILS: '', MUNNI_BACKUP_DIR: posix(target), MUNNI_LIVE_DIR: posix(live), TAR_OPTIONS: '--force-local', ...extra });
+  const env = (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_DIR: posix(fake), FAKE_DUMP_FAILS: '', FAKE_RESTORE_FAILS: '', FAKE_RESTORE_HANGS: '', FAKE_RESTORE_TAKES: '', FAKE_REAL_SLEEP: REAL_SLEEP, FAKE_RENAME_FAILS: '', FAKE_MARK_FAILS: '', FAKE_ROLES_THERE: '', FAKE_DB_ABSENT: '', MUNNI_BACKUP_DIR: posix(target), MUNNI_LIVE_DIR: posix(live), TAR_OPTIONS: '--force-local', ...extra });
   const run = (script, args, extra) => {
     try { execFileSync('sh', [script, ...args], { cwd: dir, env: env(extra), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); return 0; } catch (e) { return e.status; }
   };
@@ -243,7 +259,7 @@ test('restore.sh check: the night is opened with the key, restored into a throwa
   const calls = n.calls();
   assert.ok(calls.some((c) => /^run -d --name munni-restore-drill-.* --network none /.test(c)));
   assert.ok(calls.some((c) => DRILL_WAITS_FOR_NO_DISK.test(c)));
-  assert.equal(readFileSync(join(n.fake, 'drill.roles'), 'utf8'), 'CREATE ROLE munni;\n', 'the throwaway server gets the roles kept with the night');
+  assert.equal(readFileSync(join(n.fake, 'drill.roles'), 'utf8'), ROLES, 'the throwaway server gets the roles kept with the night');
   const rolesAt = calls.findIndex((c) => /^exec -i munni-restore-drill-\S+ psql -U munni -d postgres -q$/.test(c));
   assert.ok(rolesAt >= 0 && rolesAt < calls.findIndex((c) => / pg_restore /.test(c)), 'before a dump that names them is restored into it');
   assert.ok(!calls.some((c) => /alter database|drop database|create database "?munni__| stop | up -d/.test(c)), 'the live server is not written to');
@@ -365,6 +381,12 @@ test('restore.sh swap: all the restoring beside the live databases has one limit
   n.clear();
   assert.equal(n.restore({ id: 'lim002', mode: 'swap' }), 0);
   assert.ok(said(n.restored(), /the limit for all the restoring: 180 min$/), 'no limit named');
+  // the stand-in sleep returns at once, so a limit counts looks, not seconds: twenty looks are over long before a
+  // restore that takes a second is done, the looks of 45 minutes are not
+  const slowDump = { MUNNI_BACKUP_DUMP_LIMIT: '20', FAKE_RESTORE_TAKES: '1' };
+  n.clear();
+  assert.equal(n.restore({ id: 'lim003', mode: 'swap', limitMinutes: 45 }, slowDump), 0, 'the limit of a swap\'s restoring is its own, not the one a single dump has elsewhere');
+  assert.equal(n.restore({ id: 'lim004', mode: 'check', database: 'munni' }, slowDump), 1, 'a check keeps the limit each dump has');
 
   n.clear();
   assert.equal(n.restore({ id: 'slow01', conf: 'ID=slow01\nNIGHT=latest\nDATABASE=all\nMODE=swap\nDEVICES=recover\nLIMIT=1\n' }, { FAKE_RESTORE_HANGS: '1' }), 1);
@@ -380,6 +402,7 @@ test('restore.sh swap: all the restoring beside the live databases has one limit
   assert.equal(n.needs(conf('swap')), 180 * 60 + 3 * 1800 + 600);
   assert.equal(n.needs(conf('swap', 45)), 45 * 60 + 3 * 1800 + 600);
   assert.equal(n.needs(conf('rehearse', 45)), 45 * 60 + 600);
+  assert.equal(n.needs(conf('fresh', 45)), n.needs(conf('swap', 45)), 'a fresh recovery restores as a swap does');
   assert.equal(n.needs(conf('check')), 0, 'a check keeps the limit of whoever runs it');
   assert.equal(n.needs(conf('swap', '9; reboot')), 180 * 60 + 3 * 1800 + 600, 'anything but a plain number is the default');
   // the run that follows a request waits a little longer than the NAS allows itself, so the NAS\'s own verdict comes first
@@ -387,6 +410,57 @@ test('restore.sh swap: all the restoring beside the live databases has one limit
     assert.equal(restoreRunMinutes(mode, limit), n.needs(conf(mode, limit)) / 60 + 5, `${mode} ${limit ?? 'default'}`);
   }
   assert.equal(restoreRunMinutes('check'), 70);
+  n.cleanup();
+});
+
+test('restore.sh fresh: for a server that was made anew the roles kept with the night go in first, without the server\'s own superuser; then the night is put back as a swap does, and a database the server does not have yet is put in its place; a swap never gives a server roles', () => {
+  const n = nas({ vault: true });
+  assert.equal(n.backup(), 0);
+  n.clear();
+  assert.equal(n.restore({ id: 'fre001', mode: 'fresh' }), 0);
+  const r = n.restored();
+  assert.deepEqual({ verdict: r.result.verdict, mode: r.result.mode }, { verdict: 'ok', mode: 'fresh' });
+  assert.ok(said(r, /postgres-prod: the 2 roles kept with the night are on this server, with the passwords and rights they had; its own superuser is left as it is/));
+  const fed = readFileSync(join(n.fake, 'live.roles'), 'utf8');
+  assert.ok(!/ROLE munni/.test(fed), 'the new server keeps the superuser password its own stack gave it');
+  assert.match(fed, /^CREATE ROLE logto_tenant_logto_admin;$/m);
+  assert.match(fed, /^ALTER ROLE logto_tenant_logto_admin WITH .* PASSWORD 'SCRAM-SHA-256\$4096:made-up';$/m, 'a service signs in with the password its restored database remembers');
+  assert.match(fed, /^GRANT logto_tenant_logto TO logto_tenant_logto_admin /m, 'who is a member of what');
+  const calls = n.calls();
+  const at = (pattern) => calls.findIndex((c) => pattern.test(c));
+  const FEED = /exec -T postgres-prod psql -U munni -d postgres -q$/;
+  const order = [
+    at(FEED),
+    at(/create database "logto__restored_fre001"/),
+    at(/pg_restore -U munni -d munni__restored_fre001/),
+    at(/ stop api-prod vaultwarden$/),
+    at(/alter database "munni" rename to "munni__before_fre001"/),
+    at(/alter database "munni__restored_fre001" rename to "munni"/),
+    at(/ up -d$/),
+  ];
+  assert.ok(order.every((i) => i >= 0), `every step ran: ${order}`);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'the roles before any dump that names them, the rest as in a swap');
+  assert.ok(said(r, /munni: SWAPPED; the database from before is kept as munni__before_fre001/), 'what the first deploy gave the new server is kept, not dropped');
+  assert.ok(said(r, /munni: marked as put back, the apps will recover/));
+  assert.ok(said(r, /vault: SWAPPED/));
+  assert.ok(!calls.some((c) => /drop database|DROP ROLE/.test(c)), 'nothing is dropped');
+
+  n.clear();
+  assert.equal(n.restore({ id: 'fre002', mode: 'fresh' }, { FAKE_DB_ABSENT: 'logto' }), 0);
+  assert.ok(said(n.restored(), /logto: PUT IN PLACE; this server had no database of that name/));
+  assert.ok(said(n.restored(), /munni: SWAPPED/));
+  assert.ok(!n.calls().some((c) => /alter database "logto" rename to "logto__before_fre002"/.test(c)), 'nothing to set aside');
+  assert.ok(n.calls().some((c) => /alter database "logto__restored_fre002" rename to "logto"/.test(c)));
+
+  n.clear();
+  assert.equal(n.restore({ id: 'fre003', mode: 'fresh' }, { FAKE_ROLES_THERE: '1' }), 1);
+  assert.ok(said(n.restored(), /postgres-prod: THE ROLES OF THE NIGHT COULD NOT BE MADE ON THIS SERVER \(2 kept with the night, 1 there\)/));
+  assert.ok(said(n.restored(), /nothing was restored: no database of this server was touched/));
+  assert.ok(!n.calls().some((c) => /create database|alter database| stop |pg_restore/.test(c)));
+
+  n.clear();
+  assert.equal(n.restore({ id: 'swp002', mode: 'swap' }), 0);
+  assert.ok(!n.calls().some((c) => FEED.test(c) || /pg_roles|ROLE /.test(c)), 'a swap leaves the roles of the server it finds alone');
   n.cleanup();
 });
 
