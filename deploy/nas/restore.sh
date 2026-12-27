@@ -309,11 +309,20 @@ fi
 if [ "$FAILED" -eq 0 ] && [ "$MODE" = check ]; then
   for svc in $PG_SERVICES; do
     echo "$TODO" | grep -q " $svc/" || continue
+    rc=0
+    open "$svc.roles.sql" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      say "$svc: the file with its roles $(why "$rc")"
+      FAILED=1
+      continue
+    fi
     if ! drill_start "$svc"; then
       say "$svc: the throwaway postgres did not start"
       FAILED=1
       continue
     fi
+    # what a dump grants or allows names roles of the server it came from: the throwaway one gets them first
+    bounded_from "$WORK/$svc.roles.sql" "$CALL_LIMIT" docker exec -i "$DRILL" psql -U munni -d postgres -q >>"$LOG" 2>&1 || true
     for entry in $TODO; do
       [ "${entry%%/*}" = "$svc" ] || continue
       check_database "$svc" "${entry#*/}" || FAILED=1
