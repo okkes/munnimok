@@ -1,10 +1,15 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json;
 using Connector.Kit.AgentProtocol;
 using Connector.Kit.Hosting;
 using Connector.Kit.Hosting.Challenges;
 using Connector.Kit.Hosting.Data;
+using Connector.Kit.Hosting.Endpoints;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -122,5 +127,33 @@ public class DatabaseOutageTests
         Assert.Empty(lines.At(LogLevel.Error));
         Assert.Empty(told.At(LogLevel.Error));
         Assert.Contains("service=connector-api kind=connect work=expiry-sweep", told.At(LogLevel.Warning)[0]);
+    }
+
+    [Fact]
+    public async Task An_agents_poll_is_told_later_in_the_envelope_and_nothing_is_reported()
+    {
+        var clock = new HandClock();
+        var told = new LevelLines<DatabaseOutage>();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton<TimeProvider>(clock).AddDatabaseOutage("connector-api").AddSingleton<ConnectorExceptionFilter>();
+        builder.Services.AddSingleton<ILogger<DatabaseOutage>>(told);
+        builder.Services.AddDbContext<ConnectorDbContext>(o => o.UseNpgsql(TestOutage.Nowhere()));
+        await using var app = builder.Build();
+        app.MapPost("/agent/v1/jobs/{jobId}/renew", async (string jobId, ConnectorDbContext db) => Results.Ok(await db.Jobs.AnyAsync(j => j.Id == jobId)))
+            .AddEndpointFilter<ConnectorExceptionFilter>();
+        await app.StartAsync();
+
+        var answer = await app.GetTestClient().PostAsync("/agent/v1/jobs/job_1/renew", null);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.StatusCode);
+        Assert.Equal("5", Assert.Single(answer.Headers.GetValues("Retry-After")));
+        var error = JsonDocument.Parse(await answer.Content.ReadAsStringAsync()).RootElement.GetProperty("error");
+        Assert.Equal("provider_unavailable", error.GetProperty("code").GetString());
+        Assert.True(error.GetProperty("retriable").GetBoolean());
+        Assert.Equal(5, error.GetProperty("retry_after_seconds").GetInt32());
+        Assert.Contains("work=POST:/agent/v1/jobs/{jobId}/renew", Assert.Single(told.At(LogLevel.Warning)));
+        Assert.Empty(told.At(LogLevel.Error));
     }
 }

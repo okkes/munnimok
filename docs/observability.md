@@ -82,12 +82,19 @@ is sent; the dev server traces at 1 when `VITE_GLITCHTIP_DSN` is set.
   `/sync/events`, `/heartbeat`.
 * **One outage, one issue.** When the database does not answer (it
   restarts, a deploy recreates it, the host is out of breath) every
-  loop and every request of those minutes notices in its own words.
-  The api and the control plane send all of them under the fingerprint
-  `database-unreachable` (`SentryNoise.Quiet`, `ConnectorNoise.Quiet`):
-  one issue per project whose count is the size of the outage. EF's own
-  "An error occurred using the connection" line never reports beside
-  the exception it announces, and an agent does not report a 5xx of its
+  loop and every request of those minutes notices. None of them reports:
+  each miss is a warning in the container's log, in one form whoever
+  noticed (`server/src/Shared/DatabaseOutage.cs`):
+  `database out of reach: at=<UTC, ms> service=munni-api|connector-api
+  kind=lookup|connect|timeout|lost work=<round, or METHOD:route>
+  since=<UTC> misses=<n>`, and the first round that gets through writes
+  `database answers again: at=… since=… last_miss=… away_seconds=…
+  misses=…`. The times lay beside the NAS's own record of what it was
+  doing. One error is filed when it lasts (five minutes and at least
+  three misses), and one when short ones keep coming back (ten within an
+  hour), both under the fingerprint `database-unreachable`. A request
+  meanwhile gets a 503 with `Retry-After`. EF's own error lines for the
+  connection, the query or the save an outage cut short are dropped, and an agent does not report a 5xx of its
   control plane by itself — its retry loops say what did not land in the
   end. A statement the server refused (a `PostgresException`) keeps its
   own issue, and so does one that ran past its command timeout — a slow

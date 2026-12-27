@@ -1,12 +1,18 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Text.Json;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Munni.Api.Auth;
 using Munni.Api.Data;
+using Munni.Api.Social;
+using Munni.Api.Sync;
 using Npgsql;
 
 namespace Munni.Api.Tests;
@@ -207,6 +213,118 @@ public class DatabaseOutageTests
         public void Forget()
         {
             // holds nothing
+        }
+    }
+
+    [Fact]
+    public async Task A_request_is_told_later_files_nothing_and_health_goes_on_answering()
+    {
+        await using var factory = new AwayApiFactory { Away = true };
+        var client = factory.Person();
+
+        var heads = await client.GetAsync("/sync/heads");
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, heads.StatusCode);
+        Assert.Equal("5", Assert.Single(heads.Headers.GetValues("Retry-After")));
+        Assert.Equal("database-unreachable", (await heads.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Contains("work=GET:/sync/heads", Assert.Single(factory.Lines.At(LogLevel.Warning)));
+
+        // as Docker, the apps and the cockpit ask: with no identity
+        var anyone = factory.CreateClient();
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await anyone.GetAsync("/health/ready")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await anyone.GetAsync("/health")).StatusCode);
+        Assert.Empty(factory.Lines.At(LogLevel.Error));
+
+        factory.Away = false;
+        // the heads first: the model's first use builds it, longer than readiness waits
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/sync/heads")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await anyone.GetAsync("/health/ready")).StatusCode);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_push_cut_off_at_its_save_is_whole_or_not_there_and_its_second_arrival_is_taken_once(bool afterTheCommit)
+    {
+        await using var factory = new AwayApiFactory();
+        var client = factory.Person();
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        SyncOpDto Op(string id) => new(
+            Guid.NewGuid().ToString(), spaceId, "category", id, new() { ["name"] = JsonSerializer.SerializeToElement("Food") }, "000000100-0000-devA");
+        var push = new PushRequest("dev1", [Op("c1"), Op("c2")]);
+        factory.Cut.At = afterTheCommit ? CutOff.Moment.AfterSave : CutOff.Moment.BeforeSave;
+
+        var first = await client.PostAsJsonAsync($"/sync/{spaceId}/push", push);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, first.StatusCode);
+        Assert.Equal(afterTheCommit ? 2 : 0, factory.OpsOf(spaceId));
+
+        var second = await client.PostAsJsonAsync($"/sync/{spaceId}/push", push);
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(afterTheCommit ? 0 : 2, (await second.Content.ReadFromJsonAsync<PushResponse>())!.Accepted);
+        Assert.Equal(2, factory.OpsOf(spaceId));
+    }
+
+    /// <summary>Loses the connection at the save that carries a push: before it, or with the commit's answer on its way.</summary>
+    public sealed class CutOff : SaveChangesInterceptor
+    {
+        public enum Moment { Never, BeforeSave, AfterSave }
+
+        public Moment At { get; set; }
+
+        private bool Takes(DbContextEventData data, Moment moment)
+        {
+            if (At != moment) return false;
+            // after the save the rows are no longer "added": the push's own are still tracked
+            if (!data.Context!.ChangeTracker.Entries<SyncOpRow>().Any()) return false;
+            At = Moment.Never;
+            return true;
+        }
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+            Takes(eventData, Moment.BeforeSave) ? throw TestOutage.Refused : ValueTask.FromResult(result);
+
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default) =>
+            Takes(eventData, Moment.AfterSave) ? throw TestOutage.Refused : ValueTask.FromResult(result);
+    }
+
+    private sealed class AwayApiFactory : SyncApiFactory
+    {
+        private readonly string _name = $"away-{Guid.NewGuid():N}";
+
+        public bool Away { get; set; }
+
+        public CutOff Cut { get; } = new();
+
+        public LevelLines<DatabaseOutage> Lines { get; } = new();
+
+        public HttpClient Person()
+        {
+            var client = CreateClient();
+            client.DefaultRequestHeaders.Add("X-User-Sub", "alice");
+            client.DefaultRequestHeaders.Add("X-Munni-Device", "test-device");
+            return client;
+        }
+
+        public int OpsOf(string spaceId)
+        {
+            using var scope = Services.CreateScope();
+            return scope.ServiceProvider.GetRequiredService<AppDbContext>().SyncOps.Count(o => o.SpaceId == spaceId);
+        }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.ConfigureServices(services =>
+            {
+                foreach (var d in services.Where(d => d.ServiceType.Name.Contains("IDbContextOptionsConfiguration") || d.ServiceType == typeof(DbContextOptions<AppDbContext>)).ToList()) services.Remove(d);
+                foreach (var d in services.Where(d => d.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) && d.ImplementationType?.Assembly == typeof(Program).Assembly).ToList()) services.Remove(d);
+                services.AddDbContext<AppDbContext>(o =>
+                {
+                    if (Away) o.UseNpgsql(TestOutage.Nowhere());
+                    else o.UseInMemoryDatabase(_name).AddInterceptors(Cut);
+                });
+                services.AddSingleton<ILogger<DatabaseOutage>>(Lines);
+            });
         }
     }
 }

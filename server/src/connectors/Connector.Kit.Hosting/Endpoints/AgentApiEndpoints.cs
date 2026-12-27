@@ -206,7 +206,8 @@ internal static class AgentApiEndpoints
             await ReconcileProfilesAsync(db, agent.Id, request.Profiles, ct);
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException ex)
+        // a database out of reach is no fault of the profiles: answered as such, and the next beat brings them again
+        catch (DbUpdateException ex) when (DatabaseOutage.KindOf(ex) is null)
         {
             // loud, not fatal: the committed heartbeat is what this endpoint owes; only which profiles the agent holds is stale
             loggers.CreateLogger("Connector.Kit.Hosting.Agents").LogError(

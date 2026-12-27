@@ -273,6 +273,7 @@ app.UseExceptionHandler(errorApp => errorApp.Run(async http =>
 }));
 
 app.UseCors();
+app.UseDatabaseOutageAnswer();
 app.UseAuthentication();
 // after authentication so the partition key is the OIDC sub, not the IP
 app.UseRateLimiter();

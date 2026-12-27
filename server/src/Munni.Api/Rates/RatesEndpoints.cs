@@ -39,9 +39,19 @@ public static class RatesEndpoints
         app.MapGet("/rates/range", RangeAsync).RequireAuthorization();
     }
 
-    /// <summary>The newest fixing day held, as the health answer names it; null before the first fetch.</summary>
-    public static async Task<string?> NewestDayTextAsync(AppDbContext db, CancellationToken ct) =>
-        await RateBook.NewestDayAsync(db, ct) is { } day ? Iso(day) : null;
+    /// <summary>The newest fixing day held, as the health answer names it; null before the first fetch, and while the database
+    /// is out of reach: Docker and the apps ask /health, which works without one.</summary>
+    public static async Task<string?> NewestDayTextAsync(AppDbContext db, CancellationToken ct)
+    {
+        try
+        {
+            return await RateBook.NewestDayAsync(db, ct) is { } day ? Iso(day) : null;
+        }
+        catch (Exception ex) when (DatabaseOutage.KindOf(ex) is not null)
+        {
+            return null;
+        }
+    }
 
     private static async Task<IResult> DayAsync(string? date, AppDbContext db, TimeProvider time, CancellationToken ct)
     {

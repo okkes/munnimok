@@ -10,7 +10,7 @@ using Microsoft.Extensions.Options;
 namespace Connector.Kit.Hosting.Endpoints;
 
 /// the outermost filter: no unmodelled failure gets past it, so "never a bare 500" is structural
-public sealed class ConnectorExceptionFilter(ILoggerFactory loggers) : IEndpointFilter
+public sealed class ConnectorExceptionFilter(DatabaseOutage outage, ILoggerFactory loggers) : IEndpointFilter
 {
     private readonly ILogger _logger = loggers.CreateLogger("Connector.Endpoints");
 
@@ -22,6 +22,12 @@ public sealed class ConnectorExceptionFilter(ILoggerFactory loggers) : IEndpoint
         try
         {
             return await next(context);
+        }
+        catch (Exception ex) when (outage.Note(ex, DatabaseOutage.WorkOf(context.HttpContext)))
+        {
+            if (!context.HttpContext.Response.HasStarted) return ConnectorResults.DatabaseAway(context.HttpContext);
+            context.HttpContext.Abort();
+            return null;
         }
         catch (Exception ex)
         {
