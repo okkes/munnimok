@@ -257,6 +257,14 @@ function linkedBlockFor(
   return t('txform.linkedOver', { amount: fmtCents(entry.linkedCents, entry.currency, lang) });
 }
 
+/** #693: what the loan still owes reads its own rows too; only a new payment asks */
+const asksDebtRows = (tx: unknown, adjustment: boolean, counter: { type?: string } | undefined): boolean =>
+  !tx && !adjustment && (counter?.type === 'loan' || counter?.type === 'mortgage');
+
+/** #348: the counterparty opens once the category makes the row a movement (or one is set) */
+const opensCounter = (linkedAccountId: string | null | undefined, catId: string | undefined, staged: readonly { catId: string }[] | null | undefined): boolean =>
+  !!linkedAccountId || !!specialCatType(catId) || !!staged?.some((e) => specialCatType(e.catId));
+
 /** what holds the stored payment's side or amount up as the form reads now; `elsewhere` is the most another space reads as paid back */
 const rowBlockFor = (
   t: TFunc,
@@ -938,8 +946,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const { cats: stagedCats, lostCatId } = reading;
   const { accountId: effectiveAccount, account: selectedAccount, currency: formCurrency, linkedAccount, bookedCounter, amountWrong, startGateBlocking } = reading;
   const cat = cats.byId(catId);
-  // #693: what the loan still owes reads its own rows too; only a new payment asks
-  const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (bookedCounter?.type === 'loan' || bookedCounter?.type === 'mortgage'));
+  const loanRows = useSpaceHistoryTransactions(asksDebtRows(tx, adjustment, bookedCounter));
   const legCounter = useLegCounter({ form, tx, account: bookedCounter, adjustment, cents, currency: formCurrency, date });
   const loanOverNote = loanOverNoteFor(t, lang, {
     editing: !!tx, adjustment, isExpense, cents, date, currency: formCurrency, loan: bookedCounter, rows: loanRows, rates: legCounter.rates,
@@ -1029,9 +1036,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   };
 
   // what another device writes meanwhile is no change of the person's
-  const dirty = open && (targetTyped || legCounter.touched || Object.values(touched).some(Boolean));
-  // #348: the counterparty opens once the category makes the row a movement (or one is set)
-  const counterRelevant = !!linkedAccountId || !!specialCatType(catId) || !!stagedCats?.some((e) => specialCatType(e.catId));
+  const dirty = open && [targetTyped, legCounter.touched, ...Object.values(touched)].some(Boolean);
+  const counterRelevant = opensCounter(linkedAccountId, catId, stagedCats);
   const empty = writable.length === 0 && !tx;
   const pickedEvent = events?.find((e) => e.id === eventId);
   const trySave = () => {
