@@ -842,9 +842,46 @@ describe('AdminApp (receipt reading, #567)', () => {
     fireEvent.change(screen.getByTestId('receipt-reading-daily'), { target: { value: '5' } });
     fireEvent.change(screen.getByTestId('receipt-reading-cap'), { target: { value: '' } });
     fireEvent.click(save);
-    await waitFor(() => expect(bodies).toEqual(['{"dailyPerUser":5,"monthlyCap":null,"model":"claude-haiku-5-5"}']));
+    await waitFor(() => expect(bodies).toEqual(['{"dailyPerUser":5,"monthlyCap":null,"model":"claude-haiku-5-5","priceIn":null,"priceOut":null}']));
     await waitFor(() => expect(screen.getByTestId('receipt-reading-month').textContent).toBe('42 receipts read this month · provider: anthropic.'));
     expect((screen.getByTestId('receipt-reading-model') as HTMLSelectElement).value).toBe('claude-haiku-5-5');
+  });
+
+  it('takes the price of the model in use — the known one stands behind empty fields, a half price is refused — and says what a read costs', async () => {
+    const prices: Record<string, { input: number; output: number; set: boolean }> = {
+      'claude-opus-5-6': { input: 4, output: 20, set: false },
+      'claude-sonnet-5-6': { input: 3, output: 12.5, set: true },
+    };
+    const bodies: unknown[] = [];
+    scriptFetch({
+      ...HAPPY_ROUTES(),
+      'GET /admin/receipt-reading': () => ({
+        body: { enabled: true, provider: 'anthropic', defaultModel: 'claude-opus-5-6', model: null, dailyPerUser: 20, monthlyCap: 1000, priceCurrency: 'USD', prices, perRead: 0.0312 },
+      }),
+      'PUT /admin/receipt-reading': (init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return { body: {} };
+      },
+    });
+    await openReceiptReading();
+    const field = (which: 'in' | 'out') => screen.getByTestId(`receipt-reading-price-${which}`) as HTMLInputElement;
+    const save = screen.getByTestId('receipt-reading-save') as HTMLButtonElement;
+    expect([field('in').value, field('in').placeholder, field('out').placeholder]).toEqual(['', '4', '20']);
+    expect(screen.getByTestId('receipt-reading-per-read').textContent).toContain('at most about 0.0312 USD');
+
+    // each model has its own price
+    fireEvent.change(screen.getByTestId('receipt-reading-model'), { target: { value: 'claude-sonnet-5-6' } });
+    expect([field('in').value, field('out').value]).toEqual(['3', '12.5']);
+    fireEvent.change(screen.getByTestId('receipt-reading-model'), { target: { value: 'claude-haiku-5-5' } });
+    expect([field('in').value, field('in').placeholder]).toEqual(['', 'none']);
+
+    fireEvent.change(field('in'), { target: { value: '0,5' } });
+    expect(screen.getByTestId('receipt-reading-price-invalid')).toBeTruthy();
+    expect(save.disabled).toBe(true);
+    fireEvent.change(field('out'), { target: { value: '2.5' } });
+    expect(screen.queryByTestId('receipt-reading-price-invalid')).toBeNull();
+    fireEvent.click(save);
+    await waitFor(() => expect(bodies).toEqual([{ dailyPerUser: 20, monthlyCap: 1000, model: 'claude-haiku-5-5', priceIn: 0.5, priceOut: 2.5 }]));
   });
 
   it('says when the environment has no key, keeps a model this list does not know, and says when the API does not know the screen', async () => {
