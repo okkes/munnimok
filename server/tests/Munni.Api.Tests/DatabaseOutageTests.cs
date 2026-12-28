@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -134,6 +135,19 @@ public class DatabaseOutageTests
     private readonly LevelLines<DatabaseOutage> _log = new();
 
     private DatabaseOutage Outage() => new("munni-api", _clock, _log);
+
+    [Theory]
+    [InlineData("GET", "GET:-")]
+    [InlineData("delete", "DELETE:-")]
+    [InlineData("BREW", "OTHER:-")]
+    [InlineData("POST\tforged=1", "OTHER:-")]
+    public void A_requests_work_names_a_method_munni_knows_and_never_the_clients_own_text(string method, string work)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Method = method;
+
+        Assert.Equal(work, DatabaseOutage.WorkOf(http));
+    }
 
     [Fact]
     public void A_miss_is_one_warning_in_a_fixed_form_and_the_first_answer_says_how_long_it_was()

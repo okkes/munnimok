@@ -195,8 +195,21 @@ public sealed class DatabaseOutage(string service, TimeProvider time, ILogger<Da
     public static string WorkOf(HttpContext http)
     {
         ArgumentNullException.ThrowIfNull(http);
-        return $"{http.Request.Method}:{(http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "-"}";
+        return $"{MethodOf(http.Request.Method)}:{(http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "-"}";
     }
+
+    // a method is the client's own text: only a name from this list reaches the log
+    private static string MethodOf(string method) => method.ToUpperInvariant() switch
+    {
+        "GET" => "GET",
+        "POST" => "POST",
+        "PUT" => "PUT",
+        "PATCH" => "PATCH",
+        "DELETE" => "DELETE",
+        "HEAD" => "HEAD",
+        "OPTIONS" => "OPTIONS",
+        _ => "OTHER",
+    };
 
     // laid beside the NAS's own record of what it was doing, so to the millisecond and always UTC
     private static string Utc(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
