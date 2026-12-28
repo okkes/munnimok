@@ -3256,7 +3256,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'receipts.run.planLater': 'Şu anda okuma hakkı kalmadı. Okuma yeniden açılınca hepsi kendiliğinden okunur. Başlangıç: {when}.',
   'receipts.run.background': 'Hangi ekranda olursan ol, munni açık olduğu sürece arka planda devam eder.',
   'receipts.run.knownNote': 'munni’nin zaten bildiği bir ürün okuma harcamaz.',
-  'receipts.run.costNote': 'Üstten bir tahmin: munni’nin zaten bildiği bir ürün hiçbir şey tutmaz. Bunu okuyucuya, Claude’a, burada munni’yi işleten öder.',
+  'receipts.run.costNote': 'Tahmin yüksek tutuldu: munni’nin zaten bildiği bir ürün için ödeme yapılmaz. Okuyucuya (Claude) ödemeyi burada munni’yi işleten yapar.',
   'receipts.run.counting': 'Fişlerin ve okumaların sayılıyor…',
   'receipts.run.unknown': 'munni kaç okuman kaldığını soramadı. Bağlantını kontrol edip yeniden dene.',
   'receipts.run.retry': 'Yeniden dene',

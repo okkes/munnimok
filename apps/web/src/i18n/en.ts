@@ -3254,7 +3254,7 @@ export const en = {
   'receipts.run.planLater': 'There are no reads left now. They are all read by themselves when reading is back, from {when}.',
   'receipts.run.background': 'It goes on in the background while munni is open, whatever screen you are on.',
   'receipts.run.knownNote': 'A product munni already knows costs no read.',
-  'receipts.run.costNote': 'An estimate from above: a product munni already knows costs nothing. Whoever runs munni here pays it to the reader, Claude.',
+  'receipts.run.costNote': 'The estimate is on the high side: a product munni already knows costs nothing. Whoever runs munni here pays the reader, Claude.',
   'receipts.run.counting': 'Counting your receipts and your reads…',
   'receipts.run.unknown': 'munni could not ask how many reads you have left. Check your connection and try again.',
   'receipts.run.retry': 'Try again',

@@ -3256,7 +3256,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'receipts.run.planLater': 'Er zijn nu geen lezingen over. Ze worden allemaal vanzelf gelezen zodra lezen weer kan, vanaf {when}.',
   'receipts.run.background': 'Het gaat op de achtergrond door zolang munni open is, op welk scherm je ook bent.',
   'receipts.run.knownNote': 'Een product dat munni al kent kost geen lezing.',
-  'receipts.run.costNote': 'Een schatting naar boven: een product dat munni al kent kost niets. Wie munni hier beheert betaalt dit aan de lezer, Claude.',
+  'receipts.run.costNote': 'De schatting is aan de hoge kant: een product dat munni al kent kost niets. Wie munni hier beheert betaalt de lezer, Claude.',
   'receipts.run.counting': 'Je bonnetjes en lezingen worden geteld…',
   'receipts.run.unknown': 'munni kon niet vragen hoeveel lezingen je nog hebt. Controleer je verbinding en probeer het opnieuw.',
   'receipts.run.retry': 'Probeer opnieuw',
