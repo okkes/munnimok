@@ -257,6 +257,9 @@ function linkedBlockFor(
   return t('txform.linkedOver', { amount: fmtCents(entry.linkedCents, entry.currency, lang) });
 }
 
+/** what the form is open on: the payment it edits, a new one, or nothing while it is closed */
+const openedOn = (open: boolean, tx: { id: string } | undefined): string | null => (open ? (tx?.id ?? 'new') : null);
+
 /** #693: what the loan still owes reads its own rows too; only a new payment asks */
 const asksDebtRows = (tx: unknown, adjustment: boolean, counter: { type?: string } | undefined): boolean =>
   !tx && !adjustment && (counter?.type === 'loan' || counter?.type === 'mortgage');
@@ -869,7 +872,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const canEdit = useCanEdit();
   const cats = useCategories();
   const events = useEvents();
-  const form = useFormFill(open ? (tx?.id ?? 'new') : null);
+  const form = useFormFill(openedOn(open, tx));
   // held for the whole opening: neither midnight nor Mina's next step changes a form somebody is filling in
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const opening = useMemo(() => openingValues(prefill), [form.opening]);
