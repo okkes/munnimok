@@ -107,6 +107,8 @@ public class AccountDeletionTests : IClassFixture<AdminApiFactory>
             new Shopping.ReceiptProvenance { SpaceId = $"{prefix}-feed-solo", ReceiptId = "r1", ItemsStamp = "1", RanOn = "environment" },
             new Shopping.ReceiptProvenance { SpaceId = $"{prefix}-feed-shared", ReceiptId = "r2", ItemsStamp = "1", RanOn = "environment" });
 
+        db.ReceiptReadOutcomes.Add(new Shopping.ReceiptReadOutcome { UserId = leaver.Id, ReadId = "read-1", Asked = "mark", ReplyJson = "{}", At = DateTimeOffset.UtcNow });
+        db.ReceiptReadOutcomes.Add(new Shopping.ReceiptReadOutcome { UserId = friend.Id, ReadId = "read-1", Asked = "mark", ReplyJson = "{}", At = DateTimeOffset.UtcNow });
         db.PushSubscriptions.Add(new PushSubscriptionRow
         {
             Id = Guid.NewGuid(), UserId = leaver.Id, Endpoint = $"https://push/{prefix}",
@@ -271,6 +273,7 @@ public class AccountDeletionTests : IClassFixture<AdminApiFactory>
         Assert.True(sharedLink.Archived);
 
         Assert.False(await db.PushSubscriptions.AnyAsync(p => p.UserId == leaverId));
+        Assert.Equal([friendId], await db.ReceiptReadOutcomes.Where(o => o.UserId == leaverId || o.UserId == friendId).Select(o => o.UserId).ToListAsync());
         Assert.False(await db.Friendships.AnyAsync(f => f.UserAId == leaverId || f.UserBId == leaverId));
     }
 

@@ -44,14 +44,18 @@ internal sealed class ScriptedReceiptReader : IReceiptReader
     /// <summary>The model the answers name as theirs.</summary>
     public string AnsweredBy = "scripted-model";
 
-    public Task<ReaderLines?> AnswerLinesAsync(ReceiptContext receipt, IReadOnlyList<int> asked, ReaderCatalog catalog, string? model, CancellationToken ct)
+    /// <summary>Held open by a test that cuts the line while the reader is at work.</summary>
+    public Func<CancellationToken, Task> AtWork = _ => Task.CompletedTask;
+
+    public async Task<ReaderLines?> AnswerLinesAsync(ReceiptContext receipt, IReadOnlyList<int> asked, ReaderCatalog catalog, string? model, CancellationToken ct)
     {
         Reads++;
         LastModel = model;
         LastReceipt = receipt;
         LastAsked = asked;
         LastCatalog = catalog;
-        return Task.FromResult(Lines(receipt, asked) is { } said ? new ReaderLines(said, AnsweredBy) : null);
+        await AtWork(ct);
+        return Lines(receipt, asked) is { } said ? new ReaderLines(said, AnsweredBy) : null;
     }
 }
 

@@ -16,14 +16,15 @@ public sealed record ReceiptReadRequest(IReadOnlyList<string>? Images);
 public sealed record ReceiptReadReply(string State, ReceiptReadResult? Receipt, DateTimeOffset? Until);
 
 /// <summary><c>Lines</c>: the places in the receipt's items to answer, else every line without a current answer;
-/// <c>Ai</c>: the reader may be asked (and a read spent) for what is not known without it.</summary>
-public sealed record ReceiptLinesRequest(string? SpaceId, string? ReceiptId, IReadOnlyList<int>? Lines, bool Ai);
+/// <c>Ai</c>: the reader may be asked (and a read spent) for what is not known without it. <c>ReadId</c>: the device's id
+/// of this one read; asked again under it, the first answer comes back and nothing is spent.</summary>
+public sealed record ReceiptLinesRequest(string? SpaceId, string? ReceiptId, IReadOnlyList<int>? Lines, bool Ai, string? ReadId = null);
 
 /// ok: an outcome per line answered — once the reader was asked, one per asked line, failed where no valid answer came.
 /// limited / capped: nothing read, reading is back at Until. unavailable: the reader gave no usable answer, every line
 /// it was asked failed. Whatever the state, the lines the product memory knew come back answered (cached). More: lines
-/// were left for a next call.
-public sealed record ReceiptLinesReply(string State, string Catalog, IReadOnlyList<LineResult> Lines, bool More, DateTimeOffset? Until);
+/// were left for a next call. Spent: this answer cost one of the person's reads.
+public sealed record ReceiptLinesReply(string State, string Catalog, IReadOnlyList<LineResult> Lines, bool More, DateTimeOffset? Until, bool Spent = false);
 
 /// what a call to the reader needs from the host
 public sealed record ReaderServices(IReceiptReader Reader, ReceiptReadCounts Counts, ReaderCatalogSource Catalogs, AppDbContext Db, ILoggerFactory Logs);
@@ -176,13 +177,31 @@ public static class ReceiptReadEndpoints
     private static async Task<IResult> LinesAsync(ReceiptLinesRequest request, HttpContext http, [AsParameters] ReaderServices services, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.SpaceId) || string.IsNullOrWhiteSpace(request.ReceiptId)) return Results.BadRequest();
+        if (request.ReadId is { } id && !ReceiptReadOutcomes.IsReadId(id)) return Results.BadRequest();
         var db = services.Db;
         var row = await db.EntityRows.AsNoTracking()
             .FirstOrDefaultAsync(r => r.SpaceId == request.SpaceId && r.Entity == ReceiptFeeds.ReceiptEntity && r.EntityId == request.ReceiptId, ct);
         if (row is null || row.Deleted) return Results.NotFound();
         var user = http.GetUserId();
         if (!await MayWriteAsync(db, user, request.SpaceId)) return Results.Forbid();
+        if (!request.Ai || request.ReadId is not { } readId) return Results.Ok(await AnswerAsync(request, row, user, null, services, ct));
 
+        // a second arrival while the first is still being read waits for that answer
+        using var turn = await KeyedLock.AcquireAsync($"receipt-read:{user:N}:{readId}", ct);
+        var asked = ReceiptReadOutcomes.AskedMark(request.SpaceId, request.ReceiptId, request.Lines);
+        if (await db.ReceiptReadOutcomes.AsNoTracking().FirstOrDefaultAsync(o => o.UserId == user && o.ReadId == readId, ct) is { } kept)
+        {
+            return kept.Asked == asked ? Results.Ok(ReceiptReadOutcomes.ReplyOf(kept)) : Results.BadRequest();
+        }
+        // the device may be gone before the answer is: the read is paid for by then, so it is finished and kept
+        return Results.Ok(await AnswerAsync(request, row, user, new IdentifiedRead(readId, asked), services, CancellationToken.None));
+    }
+
+    private sealed record IdentifiedRead(string ReadId, string Asked);
+
+    private static async Task<ReceiptLinesReply> AnswerAsync(ReceiptLinesRequest request, EntityRow row, Guid user, IdentifiedRead? read, ReaderServices services, CancellationToken ct)
+    {
+        var db = services.Db;
         var catalog = await services.Catalogs.CurrentAsync(db, ct);
         var stored = ReceiptLineCats.Load(row.DataJson, catalog);
         var (asked, more) = stored.Ask(request.Lines);
@@ -191,10 +210,18 @@ public static class ReceiptReadEndpoints
         var remembered = await memory.RecallAsync(stored.Source, asked.Select(line => stored.Context.Lines[line]), catalog, ct);
         var open = asked.Except(remembered.Select(r => r.Line)).ToList();
         var call = new LinesCall(row, stored, open, remembered, catalog, user);
-        var outcome = open.Count == 0 || !request.Ai ? new LinesOutcome(Ok, [], null) : await AskReaderAsync(call, memory, services, ct);
-        await memory.SaveAsync(DateOnly.FromDateTime(services.Counts.Now.UtcDateTime), ct);
+        var month = services.Counts.MonthKey;
+        var outcome = open.Count == 0 || !request.Ai ? new LinesOutcome(Ok, [], null) : await AskReaderAsync(call, memory, month, services, ct);
         var lines = remembered.Concat(outcome.Lines).OrderBy(line => line.Line).ToList();
-        return Results.Ok(new ReceiptLinesReply(outcome.State, catalog.Version, lines, more, outcome.Until));
+        var reply = new ReceiptLinesReply(outcome.State, catalog.Version, lines, more, outcome.Until, outcome.Spent);
+        if (outcome.Spent)
+        {
+            if (read is not null) ReceiptReadOutcomes.Keep(db, user, read.ReadId, read.Asked, reply, services.Counts.Now);
+            await CountMonthAsync(db, month, ct);
+        }
+        await memory.SaveAsync(DateOnly.FromDateTime(services.Counts.Now.UtcDateTime), ct);
+        if (outcome.Spent && read is not null) await ReceiptReadOutcomes.ForgetOldAsync(db, services.Counts.Now, ct);
+        return reply;
     }
 
     /// <summary><c>Open</c>: the asked lines the memory did not know, the only ones the reader answers.</summary>
@@ -211,12 +238,12 @@ public static class ReceiptReadEndpoints
         }
     }
 
-    private sealed record LinesOutcome(string State, IReadOnlyList<LineResult> Lines, DateTimeOffset? Until);
+    /// <summary><c>Spent</c>: the provider was asked and answered, so the read is paid for, whatever it says.</summary>
+    private sealed record LinesOutcome(string State, IReadOnlyList<LineResult> Lines, DateTimeOffset? Until, bool Spent = false);
 
-    private static async Task<LinesOutcome> AskReaderAsync(LinesCall call, ProductCategoryCache memory, ReaderServices services, CancellationToken ct)
+    private static async Task<LinesOutcome> AskReaderAsync(LinesCall call, ProductCategoryCache memory, string month, ReaderServices services, CancellationToken ct)
     {
         var db = services.Db;
-        var month = services.Counts.MonthKey;
         var (refused, until) = await SpendAsync(db, services.Counts, month, call.User, ct);
         if (refused is not null) return new LinesOutcome(refused, [], until);
 
@@ -233,8 +260,7 @@ public static class ReceiptReadEndpoints
             return new LinesOutcome(Unavailable, AllFailed(call.Open), null);
         }
 
-        await CountMonthAsync(db, month, ct);
-        if (answer is null) return new LinesOutcome(Unavailable, AllFailed(call.Open), null);
+        if (answer is null) return new LinesOutcome(Unavailable, AllFailed(call.Open), null, Spent: true);
         var judged = ReceiptReadCheck.Answers(answer.Lines, call.Open, receipt, call.Catalog);
         if (await memory.MayLearnFromAsync(call.Row, ct))
         {
@@ -252,7 +278,7 @@ public static class ReceiptReadEndpoints
                 "receipt lines: asked {Asked}, answered {Answered}, missing {Missing}, duplicate {Duplicate}, invalid {Invalid}, not asked {Extra}, from memory {Remembered}",
                 tally.Asked, tally.Answered, tally.Missing, tally.Duplicate, tally.Invalid, tally.Extra, call.Remembered.Count);
         }
-        return new LinesOutcome(Ok, judged.Lines, null);
+        return new LinesOutcome(Ok, judged.Lines, null, Spent: true);
     }
 
     private static List<LineResult> AllFailed(IReadOnlyList<int> asked) => asked.Select(ReceiptReadCheck.FailedLine).ToList();
