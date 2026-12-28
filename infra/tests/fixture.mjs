@@ -90,7 +90,9 @@ export function fakeGh() {
  *  moment, by name; what is published lands in `sent` as name → content */
 export async function nasStub(files) {
   const asked = [];
-  const sent = {};
+  // a Map: an upload names itself, and a name must never reach an object's own machinery
+  const uploads = new Map();
+  const sentNow = () => Object.fromEntries(uploads);
   const server = createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
@@ -99,7 +101,7 @@ export async function nasStub(files) {
       const json = (value) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
       if ((req.headers['content-type'] ?? '').startsWith('multipart/form-data')) {
         const file = /filename="([^"]+)"\r\n(?:[^\r]+\r\n)*\r\n([\s\S]*?)\r\n--/.exec(body);
-        if (file) sent[file[1]] = file[2];
+        if (file) uploads.set(file[1], file[2]);
         return json({ success: true, data: {} });
       }
       const p = { ...Object.fromEntries(new URL(req.url, 'http://stub').searchParams), ...Object.fromEntries(new URLSearchParams(body)) };
@@ -108,12 +110,12 @@ export async function nasStub(files) {
       if (p.api !== 'SYNO.FileStation.Download') return json({ success: false, error: { code: 102 } });
       const name = JSON.parse(p.path)[0].split('/').pop();
       asked.push(name);
-      const text = files(sent)[name];
+      const text = files(sentNow())[name];
       if (text === undefined) { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<!DOCTYPE html><html><body>Not found</body></html>'); }
       res.writeHead(200, { 'content-type': 'text/plain' });
       return res.end(text);
     });
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { url: `http://127.0.0.1:${server.address().port}`, asked, sent, close: () => new Promise((resolve) => server.close(resolve)) };
+  return { url: `http://127.0.0.1:${server.address().port}`, asked, get sent() { return sentNow(); }, close: () => new Promise((resolve) => server.close(resolve)) };
 }
