@@ -166,20 +166,8 @@ export function SpendingTab({
         onOpenChange={(open) => setEditor((prev) => ({ ...prev, open }))}
         initial={editor.graph}
         builtIn={editor.builtIn}
-        onSave={(edit) => {
-          if (editor.builtIn) {
-            // the sheet keeps its built-in face while it slides away
-            setEditor((prev) => ({ ...prev, open: false }));
-            void allOps.setAccounts(edit, builtIn.name);
-            return;
-          }
-          setEditor({ open: false, graph: null, builtIn: false });
-          void ops.save(edit);
-        }}
-        onDelete={(id) => {
-          setEditor({ open: false, graph: null, builtIn: false });
-          void ops.remove(id);
-        }}
+        onSave={(edit) => (editor.builtIn ? allOps.setAccounts(edit, builtIn.name) : ops.save(edit))}
+        onDelete={ops.remove}
       />
     </>
   );

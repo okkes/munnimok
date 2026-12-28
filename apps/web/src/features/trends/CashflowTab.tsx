@@ -288,14 +288,8 @@ export function CashflowTab(shared: Readonly<CardShared>) {
         open={editor.open}
         onOpenChange={(open) => setEditor((prev) => ({ ...prev, open }))}
         initial={editor.graph}
-        onSave={(edit) => {
-          setEditor({ open: false, graph: null });
-          void ops.save(edit);
-        }}
-        onDelete={(id) => {
-          setEditor({ open: false, graph: null });
-          void ops.remove(id);
-        }}
+        onSave={ops.save}
+        onDelete={ops.remove}
       />
     </>
   );

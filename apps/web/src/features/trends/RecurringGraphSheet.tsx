@@ -12,7 +12,7 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { useFormField, useFormFill, useFormTicks } from '@/ui/formFill';
-import { useSingleFlight } from '@/lib/useSingleFlight';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { TickBox } from './GraphEditorSheet';
 import { usePick, withTicks } from './graphForm';
 import type { RecurringCatOption } from './RecurringTab';
@@ -64,8 +64,9 @@ export function RecurringGraphSheet({
   /** the graph as it was opened, null = a new one; the sheet itself follows what is stored of it */
   initial: RecurringGraph | null;
   options: readonly RecurringCatOption[];
-  onSave: (edit: GraphEdit<RecurringGraphDraft>) => void;
-  onDelete: (id: string) => void;
+  /** the write alone: the sheet closes itself once it is through */
+  onSave: (edit: GraphEdit<RecurringGraphDraft>) => Promise<unknown>;
+  onDelete: (id: string) => Promise<unknown>;
 }>) {
   const { t } = useLang();
   const { store, spaceId } = useData();
@@ -78,7 +79,9 @@ export function RecurringGraphSheet({
   const [luxury, setLuxury, luxuryTyped] = useFormField<Luxury>(form, initial?.luxury ?? 'all');
   const { picked: catPick, change: setCatPick, onto: catsOnto } = usePick(form, initial?.catIds ?? null, options.map((option) => option.id), true);
   const [confirming, setConfirming] = useState(false);
-  const once = useSingleFlight();
+  const { failed, save: saveForm } = useFormSave('trend-graph', form.opening);
+  const removal = useFormSave('trend-graph-remove', confirming);
+  const close = () => onOpenChange(false);
 
   const toggleCat = (id: string) => {
     const next = new Set(catPick ?? options.map((option) => option.id));
@@ -108,18 +111,14 @@ export function RecurringGraphSheet({
 
   const offered = { kinds: BOTH, cats: options.map((option) => option.id) };
 
-  const save = () => once(async () => {
-    if (!opened) {
-      onSave({ draft: changed(BLANK), base: null, offered });
-      return;
-    }
+  const write = async (): Promise<unknown> => {
+    if (!opened) return onSave({ draft: changed(BLANK), base: null, offered });
     // the changes go onto the graph as it is stored now, not onto the one that was opened: only they are written
     const now = draftOf(graphIn(await store.bySpace('graph', spaceId), opened));
     const draft = changed(now);
-    if (!complete(draft)) return;
-    if (isChanged(now)) onSave({ draft, base: now, offered });
-    else onOpenChange(false);
-  });
+    if (!complete(draft)) return false;
+    return isChanged(now) ? onSave({ draft, base: now, offered }) : undefined;
+  };
 
   return (
     <>
@@ -130,6 +129,8 @@ export function RecurringGraphSheet({
         size="tall"
         dirty={dirty}
         footer={
+          <>
+          <WriteFailedNote show={failed} testId="trends-rec-failed" className="pb-2" />
           <div className="flex gap-2">
             {initial && (
               <Button variant="danger" data-testid="trends-rec-delete" onClick={() => setConfirming(true)}>
@@ -140,11 +141,12 @@ export function RecurringGraphSheet({
               className="flex-1"
               data-testid="trends-rec-save"
               disabled={!canSave}
-              onClick={() => void save()}
+              onClick={() => void saveForm(write, close)}
             >
               {t('action.save')}
             </Button>
           </div>
+          </>
         }
       >
         <div className="flex flex-col gap-4 pt-1" data-testid="trends-rec-editor">
@@ -230,10 +232,16 @@ export function RecurringGraphSheet({
           confirmLabel={t('action.delete')}
           testId="trends-rec-delete"
           cooldown={0}
-          onConfirm={() => {
-            setConfirming(false);
-            onDelete(initial.id);
-          }}
+          error={removal.failed ? t('common.notSaved') : null}
+          onConfirm={() =>
+            void removal.save(
+              () => onDelete(initial.id),
+              () => {
+                setConfirming(false);
+                close();
+              },
+            )
+          }
         />
       )}
     </>

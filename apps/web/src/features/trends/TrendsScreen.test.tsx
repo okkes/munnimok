@@ -7,6 +7,7 @@ import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOffli
 import { graphsOf, putGraphs } from '@/test/graphs';
 import type { SpaceGraphs } from '@/test/graphs';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 import type { SpaceRow } from '@/db/types';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -216,6 +217,23 @@ describe('TrendsScreen (demo identity)', () => {
     await waitFor(() => expect(screen.queryByTestId(`trends-graph-${id}`)).toBeNull(), { timeout: 5000 });
     await waitFor(async () => expect((await readGraphs()).spending).toEqual([]));
   }, 20_000);
+
+  it('a graph the device cannot store stays in its editor with what was picked, which says so; the next press stores it', async () => {
+    renderApp('/trends');
+    await screen.findByTestId('trends-cat-chart');
+    fireEvent.click(screen.getByTestId('trends-graph-new'));
+    fireEvent.change(await screen.findByTestId('trends-graph-name'), { target: { value: 'Food' } });
+    fireEvent.click(screen.getByTestId('trends-graph-cat-consumption'));
+    const mend = refuseWrites('graph');
+    fireEvent.click(screen.getByTestId('trends-graph-save'));
+    expect((await screen.findByTestId('trends-graph-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('trends-graph-name') as HTMLInputElement).value).toBe('Food');
+    expect(screen.getByTestId('trends-graph-cat-consumption').getAttribute('aria-pressed')).toBe('true');
+    await mend();
+    fireEvent.click(screen.getByTestId('trends-graph-save'));
+    await screen.findByText('Food', {}, { timeout: 5000 });
+    expect((await readGraphs()).spending).toHaveLength(1);
+  }, 15_000);
 
   it('#531: a graph reads only the accounts ticked for it — the card names them, the door counts their rows, the graph keeps the ticks', async () => {
     renderApp('/trends');

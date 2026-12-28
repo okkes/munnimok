@@ -219,14 +219,8 @@ export function RecurringTab({
         onOpenChange={(open) => setEditor((prev) => ({ ...prev, open }))}
         initial={editor.graph}
         options={options}
-        onSave={(draft) => {
-          setEditor({ open: false, graph: null });
-          void ops.save(draft);
-        }}
-        onDelete={(id) => {
-          setEditor({ open: false, graph: null });
-          void ops.remove(id);
-        }}
+        onSave={ops.save}
+        onDelete={ops.remove}
       />
     </>
   );

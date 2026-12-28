@@ -16,7 +16,7 @@ import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { pressedOf } from '@/ui/TickBox';
 import { useFormField, useFormFill } from '@/ui/formFill';
-import { useSingleFlight } from '@/lib/useSingleFlight';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { AccountTicks, graphAccounts, liquidAccountIds } from './AccountTicks';
 import { usePick } from './graphForm';
 import type { GraphEdit, TrendGraphDraft } from './useTrendGraphs';
@@ -235,8 +235,9 @@ export function GraphEditorSheet({
   onOpenChange: (open: boolean) => void;
   /** the graph as it was opened, null = a new one; the sheet itself follows what is stored of it */
   initial: EditableGraph | null;
-  onSave: (edit: GraphEdit<TrendGraphDraft>) => void;
-  onDelete: (id: string) => void;
+  /** the write alone: the sheet closes itself once it is through */
+  onSave: (edit: GraphEdit<TrendGraphDraft>) => Promise<unknown>;
+  onDelete: (id: string) => Promise<unknown>;
   kind?: 'spending' | 'cashflow';
   /** the built-in card: only its accounts change; no delete */
   builtIn?: boolean;
@@ -261,7 +262,9 @@ export function GraphEditorSheet({
   const accountPick = usePick(form, initial ? (initial.accountIds ?? null) : startAccounts, accountIds, spending);
   const [confirming, setConfirming] = useState(false);
   const deletable = initial !== null && !builtIn;
-  const once = useSingleFlight();
+  const { failed, save: saveForm } = useFormSave('trend-graph', form.opening);
+  const removal = useFormSave('trend-graph-remove', confirming);
+  const close = () => onOpenChange(false);
 
   /** the person's changes on a graph as it is stored */
   const changed = (graph: TrendGraphDraft): TrendGraphDraft => ({
@@ -279,18 +282,14 @@ export function GraphEditorSheet({
 
   const partsOf = (catId: string) => cats.childrenOf(catId).map((sub) => sub.id);
 
-  const save = () => once(async () => {
-    if (!opened) {
-      onSave({ draft: changed(blank), base: null, offered: { accounts: accountIds }, partsOf });
-      return;
-    }
+  const write = async (): Promise<unknown> => {
+    if (!opened) return onSave({ draft: changed(blank), base: null, offered: { accounts: accountIds }, partsOf });
     // the changes go onto the graph as it is stored now, not onto the one that was opened: only they are written
     const now = draftOf(graphIn(await readStored(), opened, held));
     const draft = changed(now);
-    if (!complete(draft)) return;
-    if (isChanged(now)) onSave({ draft, base: now, offered: { accounts: accountIds }, partsOf });
-    else onOpenChange(false);
-  });
+    if (!complete(draft)) return false;
+    return isChanged(now) ? onSave({ draft, base: now, offered: { accounts: accountIds }, partsOf }) : undefined;
+  };
 
   const canSave = complete(changed(shown)) && (builtIn || name.trim().length > 0);
 
@@ -303,6 +302,8 @@ export function GraphEditorSheet({
         size="tall"
         dirty={dirty}
         footer={
+          <>
+          <WriteFailedNote show={failed} testId="trends-graph-failed" className="pb-2" />
           <div className="flex gap-2">
             {deletable && (
               <Button variant="danger" data-testid="trends-graph-delete" onClick={() => setConfirming(true)}>
@@ -313,11 +314,12 @@ export function GraphEditorSheet({
               className="flex-1"
               data-testid="trends-graph-save"
               disabled={!canSave}
-              onClick={() => void save()}
+              onClick={() => void saveForm(write, close)}
             >
               {t('action.save')}
             </Button>
           </div>
+          </>
         }
       >
         <div className="flex flex-col gap-4 pt-1">
@@ -366,10 +368,16 @@ export function GraphEditorSheet({
           confirmLabel={t('action.delete')}
           testId="trends-graph-delete"
           cooldown={0}
-          onConfirm={() => {
-            setConfirming(false);
-            onDelete(initial.id);
-          }}
+          error={removal.failed ? t('common.notSaved') : null}
+          onConfirm={() =>
+            void removal.save(
+              () => onDelete(initial.id),
+              () => {
+                setConfirming(false);
+                close();
+              },
+            )
+          }
         />
       )}
     </>
