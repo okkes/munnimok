@@ -13,6 +13,7 @@ import { Button } from '@/ui/Button';
 import { Collapse } from '@/ui/Collapse';
 import { Icon } from '@/ui/Icon';
 import { Tile } from '@/ui/primitives';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { useInsightText } from './insightText';
 
 const SEVERITY_COLOR: Record<InsightSeverity, string> = {
@@ -45,6 +46,7 @@ export function InsightsScreen() {
   const { store, spaceId } = useData();
   const insights = useInsights();
   const ops = useInsightOps();
+  const failure = useWriteFailure('insight-dismiss');
   const canEdit = useCanEdit(); // #505: a dismissal hides the card for every member
   useInsightDigest(insights);
   // #614: the bell's digest row counts what waits here now, and goes with the last insight
@@ -132,7 +134,7 @@ export function InsightsScreen() {
               {canEdit && (
                 <button
                   data-testid="insight-dismiss"
-                  onClick={() => void ops.dismiss(group.members.map((m) => m.id))}
+                  onClick={() => void failure.run(() => ops.dismiss(group.members.map((m) => m.id)))}
                   className="m-tap border-none bg-transparent text-[12px] text-ink-3"
                 >
                   {t(single ? 'action.dismiss' : 'ins.dismissAll')}
@@ -158,6 +160,7 @@ export function InsightsScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
         <p className="px-1 pb-3 text-[12px] text-ink-3">{t('ins.freshness')}</p>
+        <WriteFailedNote show={failure.failed} testId="insight-dismiss-failed" className="pb-3" />
         {(insights ?? []).length > 0 && <div className="flex flex-col gap-2.5">{(insights ?? []).map(renderCard)}</div>}
         {insights?.length === 0 && (
           <div className="flex flex-col items-center gap-2 px-6 pt-16 text-center" data-testid="insights-empty">

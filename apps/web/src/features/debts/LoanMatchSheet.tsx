@@ -4,19 +4,23 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
-import { withManualBalance } from '@/db/joined';
-import { useSpaceHistoryTransactions, useTxTransform } from '@/application/transactions';
+import { withManualBalance, writeTxTransform } from '@/db/joined';
+import type { Repo } from '@/db/repo';
+import { logActivity } from '@/application/activity';
+import { useSpaceHistoryTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { countsTowardLoan } from '@/application/loanBalance';
 import { REIMBURSED_ID, autoSubFor } from '@/domain/categories';
 import { minorOfMajor } from '@/domain/currency';
 import { normalizeIban } from '@/domain/feedIds';
 import type { AccountRow } from '@/db/types';
+import { txTitle } from '@/lib/text';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { Button } from '@/ui/Button';
 import { Sheet } from '@/ui/Sheet';
 import { Switch } from '@/ui/Switch';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 /** matching knobs — amounts within 10% (or half a unit of the loan's currency) read as "the payment" */
 const AMOUNT_TOLERANCE = (paymentCents: number, currency: string) => Math.max(minorOfMajor(0.5, currency), Math.round(paymentCents * 0.1));
@@ -111,24 +115,13 @@ function seedSelections(
 
 // every pick links as a debt payment: the #133 r5 bijection files the source leg, the choke point mints the loan mirror
 // a pre-anchor opt-in carries loanCounted on the same write so its mint moves the balance
-async function applyLinks(
-  transform: ReturnType<typeof useTxTransform>,
-  accountId: string,
-  candidates: readonly Scored[],
-  picked: ReadonlySet<string>,
-  counted: ReadonlySet<string>,
-): Promise<void> {
-  for (const { tx, preAnchor } of candidates) {
-    if (!picked.has(tx.id)) continue;
-    await transform(
-      tx,
-      {
-        linkedAccountId: accountId,
-        catId: autoSubFor('debtPayment', tx.amountCents),
-        ...(preAnchor && counted.has(tx.id) ? { loanCounted: 1 as const } : {}),
-      },
-      'txLink',
-    );
+async function applyLinks(set: Repo, accountId: string, chosen: readonly Scored[], counted: ReadonlySet<string>): Promise<void> {
+  for (const { tx, preAnchor } of chosen) {
+    await writeTxTransform(set, tx, {
+      linkedAccountId: accountId,
+      catId: autoSubFor('debtPayment', tx.amountCents),
+      ...(preAnchor && counted.has(tx.id) ? { loanCounted: 1 as const } : {}),
+    });
   }
 }
 
@@ -256,8 +249,7 @@ function MatchFooter({
 // rows older than the balance date move it only with deduct on
 export function LoanMatchSheet({ accountId, onClose }: Readonly<{ accountId: string | null; onClose: () => void }>) {
   const { t } = useLang();
-  const { store } = useData();
-  const transform = useTxTransform();
+  const { store, repo, spaceId } = useData();
   const txs = useSpaceHistoryTransactions();
   const account = useQuery(
     store,
@@ -270,6 +262,7 @@ export function LoanMatchSheet({ accountId, onClose }: Readonly<{ accountId: str
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [counted, setCounted] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const { failed, save } = useFormSave('loan-match', accountId);
 
   const candidates = useMemo<Scored[]>(
     () => (account && txs ? loanMatchCandidates(account, txs) : []),
@@ -297,12 +290,12 @@ export function LoanMatchSheet({ accountId, onClose }: Readonly<{ accountId: str
   const apply = async () => {
     if (!accountId || busy) return;
     setBusy(true);
-    try {
-      await applyLinks(transform, accountId, candidates, picked, counted);
-      onClose();
-    } finally {
-      setBusy(false);
-    }
+    const chosen = candidates.filter((candidate) => picked.has(candidate.tx.id));
+    await save(async () => {
+      await repo.atomic((set) => applyLinks(set, accountId, chosen, counted));
+      for (const { tx } of chosen) void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
+    }, onClose);
+    setBusy(false);
   };
 
   const totals = deductTotals(candidates, picked, counted, account?.balanceCents ?? 0);
@@ -319,6 +312,8 @@ export function LoanMatchSheet({ accountId, onClose }: Readonly<{ accountId: str
       // the list scrolls inside the fixed-height sheet while this footer stays pinned
       footer={
         candidates.length > 0 && account ? (
+          <>
+          <WriteFailedNote show={failed} testId="loanmatch-failed" className="pb-2" />
           <MatchFooter
             count={picked.size}
             deductSumCents={totals.deductSumCents}
@@ -328,6 +323,7 @@ export function LoanMatchSheet({ accountId, onClose }: Readonly<{ accountId: str
             busy={busy}
             onApply={() => void apply()}
           />
+          </>
         ) : undefined
       }
     >

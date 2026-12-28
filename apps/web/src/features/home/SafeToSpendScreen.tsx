@@ -22,7 +22,7 @@ import { Icon } from '@/ui/Icon';
 import { HeroCard, Row, Tile } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { enterToggles } from '@/ui/TickBox';
-import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { safeToSpendColor, useSafeToSpend } from './useSafeToSpend';
 
 const SET_ASIDE_LABEL: Record<SpendSetAside, TranslationKey> = {
@@ -48,6 +48,7 @@ export function SafeToSpendScreen() {
   const { fmt, fmtSensitive, hideSensitive } = useDisplayMoney();
   const { forecast, accounts, space, currency } = useSafeToSpend();
   const [pickOpen, setPickOpen] = useState(false);
+  const asideFailure = useWriteFailure('spend-set-asides');
   const fmtDate = (iso: string) => parseLocalDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short' });
 
   return (
@@ -71,10 +72,11 @@ export function SafeToSpendScreen() {
             hidden={hideSensitive}
             canEdit={canEdit}
             onPick={() => setPickOpen(true)}
-            onToggle={(kind) => void ops.toggleSetAside(kind)}
+            onToggle={(kind) => void asideFailure.run(() => ops.toggleSetAside(kind))}
             onPlan={() => void navigate({ to: '/planning' })}
           />
         )}
+        <WriteFailedNote show={asideFailure.failed} testId="cashflow-aside-failed" className="pt-2" />
       </div>
       {/* a sibling, never nested (#241) */}
       <SpendAccountsSheet open={pickOpen} onOpenChange={setPickOpen} accounts={accounts ?? []} space={space} onSave={ops.setAccounts} />

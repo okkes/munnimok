@@ -237,11 +237,13 @@ function PaymentSheet({
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
   // one id per sheet: the server knows a payment by it, so a save tried again after a lost answer is the same payment
   const newId = useRef(uuidv7());
   useEffect(() => {
     if (!start) return;
     newId.current = uuidv7();
+    setFailed(false);
     setFrom(start.fromUserId);
     setTo(start.toUserId);
     setAmount(start.amountCents > 0 ? centsToInput(start.amountCents, detail.split.currency, lang) : '');
@@ -249,6 +251,7 @@ function PaymentSheet({
   const cents = parseCents(amount, detail.split.currency, lang) ?? 0;
   const save = async () => {
     setBusy(true);
+    setFailed(false);
     const saved = await api.addEntry(detail.split.id, {
       id: newId.current,
       kind: 'settlement',
@@ -260,7 +263,10 @@ function PaymentSheet({
       shares: [{ userId: to, cents }],
     });
     setBusy(false);
-    if (!saved) return;
+    if (!saved) {
+      setFailed(true);
+      return;
+    }
     onOpenChange(false);
     onSaved();
   };
@@ -292,6 +298,11 @@ function PaymentSheet({
           onChange={(e) => setAmount(e.target.value)}
           className="m-num h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none"
         />
+        {failed && (
+          <p className="text-[12px] text-negative" role="alert" data-testid="split-payment-failed">
+            {t('splits.saveFailed')}
+          </p>
+        )}
         <Button data-testid="split-payment-save" disabled={busy || cents <= 0 || !from || !to || from === to} onClick={() => void save()}>
           {t('action.save')}
         </Button>

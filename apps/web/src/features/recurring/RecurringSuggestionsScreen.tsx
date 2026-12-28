@@ -14,6 +14,7 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Tile } from '@/ui/primitives';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 
@@ -25,6 +26,7 @@ export function RecurringSuggestionsScreen() {
   // the FULL stored history: a yearly subscription only shows a pattern in the long tail; accepting links only visible rows
   const txs = useSpaceHistoryTransactions();
   const ops = useRecurringOps();
+  const failure = useWriteFailure('recurring-dismiss');
   const canEdit = useCanEdit(); // #505
   const [formInitial, setFormInitial] = useState<FormState | null>(null);
   // #257: the accepted suggestion hands its saved id to the occurrence review, where the user picks which charges belong
@@ -69,6 +71,7 @@ export function RecurringSuggestionsScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
         <ReadOnlyNote className="mt-3" testId="recsuggest-readonly-note" />
+        <WriteFailedNote show={failure.failed} testId="recsuggest-failed" className="mt-3" />
         {suggestions.map((s) => (
           <div key={s.key} className="mt-3 overflow-hidden rounded-card border border-line bg-surface" data-testid={`recsuggest-card-${s.merchantKey}`}>
             <div className="flex items-center gap-3 px-4 pt-3.5">
@@ -109,7 +112,7 @@ export function RecurringSuggestionsScreen() {
                 variant="outline"
                 size="sm"
                 className="flex-1"
-                onClick={() => void ops.dismissSuggestion(s.key)}
+                onClick={() => void failure.run(() => ops.dismissSuggestion(s.key))}
               >
                 {t('recurring.notRecurring')}
               </Button>

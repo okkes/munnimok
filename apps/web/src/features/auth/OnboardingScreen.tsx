@@ -23,6 +23,7 @@ import { Logo } from '@/ui/Logo';
 import { Sheet } from '@/ui/Sheet';
 import { SearchField } from '@/ui/SearchField';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 const countryLabel = (code: string, lang: Lang) => {
   const c = COUNTRIES.find((x) => x.code === code);
@@ -122,6 +123,7 @@ export function OnboardingScreen() {
     return COUNTRIES.filter((c) => !q || c[lang].toLowerCase().includes(q) || c.native.toLowerCase().includes(q));
   }, [query, lang]);
 
+  const { failed, save: saveForm } = useFormSave('onboarding', step);
   const applyProfile = async () => {
     const trimmed = name.trim();
     if (!trimmed) return;
@@ -141,16 +143,22 @@ export function OnboardingScreen() {
       return;
     }
     if (identity?.kind === 'offline') updateOfflineProfile(identity.profileId, { name: trimmed, picture });
-    // the personal space was auto-named before the user could type: an offline rename follows into it
-    const space = await store.get('space', spaceId);
-    if (space && identity?.kind === 'offline' && space.kind === 'personal') {
-      await repo.upsert('space', spaceId, spaceId, { name: trimmed });
-    }
-    setPredictionCountry(country);
-    // cleared here: leaving the app mid-flow must not loop onboarding
-    await store.metaDelete('needsOnboarding');
-    setAttempted(false);
-    setStep(2);
+    void saveForm(
+      async () => {
+        // the personal space was auto-named before the user could type: an offline rename follows into it
+        const space = await store.get('space', spaceId);
+        if (space && identity?.kind === 'offline' && space.kind === 'personal') {
+          await repo.upsert('space', spaceId, spaceId, { name: trimmed });
+        }
+        // cleared here: leaving the app mid-flow must not loop onboarding
+        await store.metaDelete('needsOnboarding');
+      },
+      () => {
+        setPredictionCountry(country);
+        setAttempted(false);
+        setStep(2);
+      },
+    );
   };
 
   const finish = async () => {
@@ -266,6 +274,7 @@ export function OnboardingScreen() {
             </Button>
             <FormBlockerNote show={refused} text={t('profile.saveRefused')} testId="onboarding-save-refused" />
             <FormBlockerNote show={saveFailed} text={t('profile.saveFailed')} testId="onboarding-save-failed" />
+            <WriteFailedNote show={failed && !saveFailed} testId="onboarding-write-failed" />
           </div>
         )}
 
