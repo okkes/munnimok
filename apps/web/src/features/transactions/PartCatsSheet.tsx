@@ -2,8 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { centsToInput, decimalToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
-import { nextAmountEntry } from '@/lib/amountRegister';
-import type { AmountEntryMode } from '@/lib/amountRegister';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { counterTypesFor, movementCatFor, movementCatsForCounter } from '@/domain/txType';
@@ -23,6 +21,7 @@ import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
+import { SplitAmountField } from './SplitAmountField';
 
 /** link fields are SINGLE-entry only (#228): the lone entry's counterparty goes out to the caller */
 interface CatEntry {
@@ -242,7 +241,6 @@ export function CatsSheet({
   const [counterFor, setCounterFor] = useState<number | null>(null);
   const rollbackRef = useRef<{ index: number; catId: string; linkedAccountId?: string; transferPeerId?: string } | null>(null);
   const [focusStash, setFocusStash] = useState<{ index: number; amount: string } | null>(null);
-  const [entryMode, setEntryMode] = useState<AmountEntryMode>('register');
   // the pill's pointerdown runs before the focused field blurs: capture which field was meant (#130)
   const pendingTarget = useRef<number | null>(null);
 
@@ -337,19 +335,8 @@ export function CatsSheet({
     setEntries(entries.map((row, i) => ({ ...row, amount: centsToInput(Math.abs(resolved[i]?.amountCents ?? 0), currency, lang) })));
   };
 
-  const onAmount = (index: number, raw: string) => {
-    // register-style entry is a euros affordance; percentages type plain
-    if (mode === 'pct') {
-      patchEntry(index, { amount: raw });
-      return;
-    }
-    const next = nextAmountEntry(entryMode, entries[index]?.amount ?? '', raw, currency, lang);
-    setEntryMode(next.mode);
-    patchEntry(index, { amount: next.text });
-  };
   const onFocus = (index: number, el?: HTMLInputElement) => {
     // iOS WebKit stalls the caret when the value swaps in the same beat as focus: the field empties one frame later (#134)
-    setEntryMode('register');
     const amount = entries[index]?.amount ?? '';
     requestAnimationFrame(() => {
       // another editable already took focus: stand down (a synthetic test focus leaves activeElement on body)
@@ -495,14 +482,15 @@ export function CatsSheet({
                 />
                 <span className="truncate">{catParts(cats.byId(entry.catId), cats, t).name}</span>
               </button>
-              <input
-                data-testid={`part-cat-amount-${i}`}
+              <SplitAmountField
+                testId={`part-cat-amount-${i}`}
+                pct={mode === 'pct'}
+                currency={currency}
+                label={catParts(cats.byId(entry.catId), cats, t).name}
                 value={entry.amount}
-                onChange={(e) => onAmount(i, e.target.value)}
+                onValue={(amount) => patchEntry(i, { amount })}
                 onFocus={(e) => onFocus(i, e.currentTarget)}
                 onBlur={() => onBlur(i)}
-                inputMode="decimal"
-                className="h-11 w-24 rounded-input border border-line bg-surface px-3 text-right text-[14px] text-ink outline-none"
               />
               {entries.length > 1 && (
                 <button

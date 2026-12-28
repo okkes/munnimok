@@ -3,9 +3,7 @@ import { useData } from '@/app/data';
 import type { SpaceTx } from '@/application/transactions';
 import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
-import { centsToInput, decimalToInput, evalAmountCents, fmtCents, parseCents, parsePct } from '@/lib/money';
-import { nextAmountEntry } from '@/lib/amountRegister';
-import type { AmountEntryMode } from '@/lib/amountRegister';
+import { centsToInput, decimalToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
 import { txTitle } from '@/lib/text';
 import { balanceTargetIndex, pctRemainder, splitRemainderCents, splitsArePct, validatePctSplits, validateSplits } from '@/domain/splits';
 import { centsAsPcts, resolvePctParts } from '@/domain/txSlices';
@@ -17,6 +15,7 @@ import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { SplitAmountField } from './SplitAmountField';
 
 // the partition must always add up, a lone row included (it means "no split"; 50% on one row held Done armed, #126)
 // parts may share a category: two sub-transactions differ by note/event/identity
@@ -72,13 +71,6 @@ const newRow = (catId: string, amount: string, part?: Partial<Omit<Row, 'key'>>)
 const defaultLabel = (title: string, index: number, t: ReturnType<typeof useLang>['t']): string =>
   `${title} – ${t('split.partN', { n: index + 1 })}`;
 
-function blurredAmount(raw: string, stashed: string | undefined, amountMode: boolean, currency: string, lang: Lang): string | null {
-  if (stashed !== undefined && raw.trim() === '') return stashed;
-  if (!amountMode) return null;
-  const evaluated = evalAmountCents(raw, currency, lang);
-  return evaluated !== null && evaluated >= 0 ? centsToInput(evaluated, currency, lang) : null;
-}
-
 const partFields = (r: Row): Partial<TxSplit> => ({
   ...(r.id ? { id: r.id } : {}),
   ...(r.label.trim() ? { label: r.label.trim() } : {}),
@@ -132,6 +124,8 @@ function ValuesRow({
   index,
   removable,
   title,
+  pct,
+  currency,
   onLabel,
   handlers,
 }: Readonly<{
@@ -139,6 +133,8 @@ function ValuesRow({
   index: number;
   removable: boolean;
   title: string;
+  pct: boolean;
+  currency: string;
   onLabel: (index: number, label: string) => void;
   handlers: EntryHandlers;
 }>) {
@@ -152,14 +148,15 @@ function ValuesRow({
         onChange={(e) => onLabel(index, e.target.value)}
         className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
       />
-      <input
-        data-testid={`split-amount-${index}`}
+      <SplitAmountField
+        testId={`split-amount-${index}`}
+        pct={pct}
+        currency={currency}
+        label={row.label || defaultLabel(title, index, t)}
         value={row.amount}
-        onChange={(e) => handlers.onAmount(index, e.target.value)}
+        onValue={(amount) => handlers.onAmount(index, amount)}
         onFocus={(e) => handlers.onAmountFocus(index, e.currentTarget)}
         onBlur={() => handlers.onAmountBlur(index)}
-        inputMode="decimal"
-        className="h-11 w-24 rounded-input border border-line bg-surface px-3 text-right text-[14px] text-ink outline-none"
       />
       {removable && (
         <button
@@ -232,7 +229,6 @@ export function SplitEditorSheet({
   const [rows, setRows] = useState<Row[]>([]);
   const [mode, setMode] = useState<'amount' | 'pct'>('amount');
   const [focusStash, setFocusStash] = useState<{ index: number; amount: string } | null>(null);
-  const [entryMode, setEntryMode] = useState<AmountEntryMode>('register');
   // the pill's pointerdown runs before the focused field blurs: capture which field was meant (#130)
   const pendingBalanceTarget = useRef<number | null>(null);
   const armBalance = () => {
@@ -363,24 +359,13 @@ export function SplitEditorSheet({
     setRows((r) => [...r, newRow(UNCATEGORIZED_ID, mode === 'amount' ? centsToInput(Math.max(remainder, 0), currency, lang) : decimalToInput(Math.max(remainder, 0), lang))]);
 
   const blurEntry = (index: number) => {
-    const stashed = focusStash?.index === index ? focusStash?.amount : undefined;
-    const next = blurredAmount(entryAmount(index), stashed, mode === 'amount', currency, lang);
-    if (next !== null) patchAmount(index, next);
+    if (focusStash?.index === index && entryAmount(index).trim() === '') patchAmount(index, focusStash.amount);
     setFocusStash(null);
   };
 
   const entryHandlers: EntryHandlers = {
-    onAmount: (index, raw) => {
-      if (mode !== 'amount') {
-        patchAmount(index, raw);
-        return;
-      }
-      const next = nextAmountEntry(entryMode, entryAmount(index), raw, currency, lang);
-      setEntryMode(next.mode);
-      patchAmount(index, next.text);
-    },
+    onAmount: patchAmount,
     onAmountFocus: (index, el) => {
-      setEntryMode('register');
       // iOS WebKit stalls the caret when the value swaps in the same beat as focus: the field empties one frame later (#134)
       const amount = entryAmount(index);
       requestAnimationFrame(() => {
@@ -419,6 +404,8 @@ export function SplitEditorSheet({
             index={i}
             removable={rows.length > (seedSingle ? 1 : 2)}
             title={txTitle(tx)}
+            pct={mode === 'pct'}
+            currency={currency}
             onLabel={setRowLabel}
             handlers={entryHandlers}
           />

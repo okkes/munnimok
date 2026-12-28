@@ -71,20 +71,15 @@ describe('TxFormSheet (demo identity)', () => {
     // 15s cap: a coverage-load flake at the 5s default; a second flake means reworking, not re-timing
   }, 15_000);
 
-  it('register-style amount entry: bare digits fill cents from the right (user request)', async () => {
+  it('digits typed in the amount are whole units, and the decimal mark starts the cents', async () => {
     await openForm();
     const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
-    fireEvent.focus(amount);
-    fireEvent.change(amount, { target: { value: '5' } });
-    expect(amount.value).toBe('0.05');
-    fireEvent.change(amount, { target: { value: '0.055' } });
-    expect(amount.value).toBe('0.55');
-    fireEvent.change(amount, { target: { value: '0.550' } });
-    expect(amount.value).toBe('5.50');
-    fireEvent.change(amount, { target: { value: '5.50,' } });
-    expect(amount.value).toBe('550.');
-    fireEvent.change(amount, { target: { value: '550.7' } });
-    expect(amount.value).toBe('550.7');
+    const shown: string[] = [];
+    for (const key of '550.755') {
+      fireEvent.change(amount, { target: { value: amount.value + key } });
+      shown.push(amount.value);
+    }
+    expect(shown).toEqual(['5', '55', '550', '550.', '550.7', '550.75', '550.75']);
   });
 
   it('#348: adding is a screen of its own — the saved expense opens as its own page', async () => {
@@ -353,7 +348,14 @@ describe('TxFormSheet (demo identity)', () => {
     expect((screen.getByTestId('txform-amount') as HTMLInputElement).value).toBe('52,40');
   });
 
-  it('register-style entry fills the account currency own decimals: yen, euro and dinar', async () => {
+  /** typed key by key over whatever stands in the field, the first key replacing it whole */
+  const typeAmountKeys = ([first, ...keys]: string) => {
+    const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
+    fireEvent.change(amount, { target: { value: first } });
+    for (const key of keys) fireEvent.change(amount, { target: { value: amount.value + key } });
+  };
+
+  it('the amount takes the decimals of the account’s currency and no more: yen, euro and dinar', async () => {
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
     const [{ MunniDB }, { DexieBackend }, { Repo }, { HlcClock }, { localToday }] = await Promise.all([
@@ -366,9 +368,9 @@ describe('TxFormSheet (demo identity)', () => {
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('reg'), { trackOutbox: false });
     const cases = [
-      { currency: 'JPY', shown: '1234', next: '12345', fresh: '5' },
-      { currency: 'EUR', shown: '12.34', next: '123.45', fresh: '0.05' },
-      { currency: 'KWD', shown: '1.234', next: '12.345', fresh: '0.005' },
+      { currency: 'JPY', shown: '1234', next: '12345', typed: '15678', left: '15678' },
+      { currency: 'EUR', shown: '12.34', next: '12.34', typed: '1.56', left: '1.56' },
+      { currency: 'KWD', shown: '1.234', next: '1.234', typed: '1.567', left: '1.567' },
     ];
     for (const { currency } of cases) {
       await repo.upsert('account', 'demo_space', `acc-${currency}`, { name: `Pot ${currency}`, type: 'checking', source: 'manual', balanceCents: 0, currency });
@@ -377,7 +379,7 @@ describe('TxFormSheet (demo identity)', () => {
       });
     }
     db.close();
-    for (const { currency, shown, next, fresh } of cases) {
+    for (const { currency, shown, next, typed, left } of cases) {
       cleanup();
       renderApp(`/transactions/tx-${currency}`);
       fireEvent.click(await screen.findByTestId('tx-detail-edit'));
@@ -386,12 +388,12 @@ describe('TxFormSheet (demo identity)', () => {
       expect(amount.value, currency).toBe(shown);
       expect(amount.getAttribute('aria-label')).toBe(`Amount (${currency})`);
       expect(screen.getByTestId('currency-of-txform-amount').textContent).toBe(currency);
-      fireEvent.focus(amount);
       fireEvent.change(amount, { target: { value: `${shown}5` } });
       expect(amount.value, currency).toBe(next);
-      fireEvent.change(amount, { target: { value: '' } });
-      fireEvent.change(amount, { target: { value: '5' } });
-      expect(amount.value, currency).toBe(fresh);
+      typeAmountKeys('1.5678');
+      expect(amount.value, currency).toBe(typed);
+      fireEvent.blur(amount);
+      expect(amount.value, currency).toBe(left);
     }
   }, 40_000);
 
@@ -414,11 +416,6 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.click(screen.getByTestId('txform-account'));
     fireEvent.click(await screen.findByTestId(`txform-account-${id}`));
   };
-  const typeAmountKeys = (keys: string) => {
-    const amount = screen.getByTestId('txform-amount') as HTMLInputElement;
-    for (const key of keys) fireEvent.change(amount, { target: { value: amount.value + key } });
-  };
-
   it('another account in another currency keeps the typed amount as typed and reads it in that currency, both ways', async () => {
     const { db } = await seedYenAccount();
     cleanup();
@@ -426,8 +423,8 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('tx-add'));
     await screen.findByTestId('txform-save');
     await pickAccount('demo_main');
-    fireEvent.focus(screen.getByTestId('txform-amount'));
-    typeAmountKeys('550');
+    typeAmountKeys('5.5');
+    fireEvent.blur(screen.getByTestId('txform-amount'));
     fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Noodle bar' } });
     await pickAccount('acc-yen');
     const amount = screen.getByTestId('txform-amount') as HTMLInputElement;

@@ -2634,9 +2634,9 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
 
   it('a new split part starts and fills in the currency of the payment: yen, euro and dinar', async () => {
     const cases = [
-      { currency: 'JPY', whole: '1234', zero: '0', typed: '5' },
-      { currency: 'EUR', whole: '12.34', zero: '0.00', typed: '0.05' },
-      { currency: 'KWD', whole: '1.234', zero: '0.000', typed: '0.005' },
+      { currency: 'JPY', whole: '1234', zero: '0', left: '5' },
+      { currency: 'EUR', whole: '12.34', zero: '0.00', left: '5.00' },
+      { currency: 'KWD', whole: '1.234', zero: '0.000', left: '5.000' },
     ];
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
@@ -2649,7 +2649,7 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
       });
     }
     seed.close();
-    for (const { currency, whole, zero, typed } of cases) {
+    for (const { currency, whole, zero, left } of cases) {
       cleanup();
       renderApp(`/transactions/sp-${currency}`);
       fireEvent.click(await screen.findByTestId('tx-detail-split-row'));
@@ -2662,7 +2662,9 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
       fireEvent.focus(second);
       await waitFor(() => expect(second.value).toBe(''));
       fireEvent.change(second, { target: { value: '5' } });
-      expect(second.value, currency).toBe(typed);
+      expect(second.value, currency).toBe('5');
+      fireEvent.blur(second);
+      expect(second.value, currency).toBe(left);
 
       cleanup();
       renderApp(`/transactions/sp-${currency}`);
@@ -2675,7 +2677,9 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
       fireEvent.focus(part);
       await waitFor(() => expect(part.value).toBe(''));
       fireEvent.change(part, { target: { value: '5' } });
-      expect(part.value, currency).toBe(typed);
+      expect(part.value, currency).toBe('5');
+      fireEvent.blur(part);
+      expect(part.value, currency).toBe(left);
     }
   }, 40_000);
 

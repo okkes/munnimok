@@ -15,7 +15,7 @@ import { logActivity } from '@/application/activity';
 import { isPristineLoan } from '@/application/loanBalance';
 import { openingDateOf } from '@/domain/manualBalance';
 import { CURRENCIES } from '@/domain/countries';
-import { amountPlaceholder, centsToInput, decimalPlaceholder, evalAmountCents, fieldCents, finerThanCurrency, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, centsToInput, decimalPlaceholder, fieldCents, finerThanCurrency, parseDecimal } from '@/lib/money';
 import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
 import { ACCOUNT_TYPES, isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
 import { Button } from '@/ui/Button';
@@ -165,15 +165,6 @@ export function AddAccountChooser({
     if (step === 'manual' && newType && !name) setName(minaSuggestedAccountName() ?? '');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, newType]);
-
-  // amount fields evaluate small arithmetic ("3*250+100") on blur
-  const evalField = (raw: string, set: (next: string) => void) => {
-    if (!/[+*/]|.-/.test(raw)) return; // plain numbers pass through
-    // a number finer than the currency stays as typed and shows as invalid: a sum would round it away
-    if (finerThanCurrency(raw, effectiveCurrency, lang)) return;
-    const cents = evalAmountCents(raw, effectiveCurrency, lang);
-    if (cents !== null) set(centsToInput(cents, effectiveCurrency, lang));
-  };
 
   // a loan/mortgage tracks what is owed: its current value is required, no zero default
   const balanceRequired = newType === 'loan' || newType === 'mortgage';
@@ -369,7 +360,6 @@ export function AddAccountChooser({
                   currency={effectiveCurrency}
                   value={balance}
                   onValue={setBalance}
-                  onBlur={() => evalField(balance, setBalance)}
                   // a liability's balance is what is owed right now: "Initial balance" beside "Original amount" read as the same thing twice
                   label={t(isLiability(newType) ? 'debts.current' : 'acct.initialBalance')}
                   placeholder={t(isLiability(newType) ? 'debts.current' : 'acct.initialBalance')}
@@ -408,7 +398,6 @@ export function AddAccountChooser({
                         label={t('debts.original')}
                         value={original}
                         onValue={setOriginal}
-                        onBlur={() => evalField(original, setOriginal)}
                         placeholder={amountPlaceholder(effectiveCurrency, lang)}
                         wrapClassName="mt-1"
                         className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
@@ -447,7 +436,6 @@ export function AddAccountChooser({
                           label={t('debts.payment')}
                           value={payment}
                           onValue={setPayment}
-                          onBlur={() => evalField(payment, setPayment)}
                           placeholder={amountPlaceholder(effectiveCurrency, lang)}
                           wrapClassName="mt-1"
                           className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"

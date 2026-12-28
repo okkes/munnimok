@@ -1100,7 +1100,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
             <AmountInput
               key={`${open}:${tx?.id ?? ''}`}
               testId="txform-amount"
-              entry="register"
+              entry="decimal"
               label={t('txform.amount')}
               currency={formCurrency}
               value={amount}
