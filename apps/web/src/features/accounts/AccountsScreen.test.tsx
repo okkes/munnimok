@@ -10,6 +10,7 @@ import { statedBalance } from './accountTypes';
 import { shownBalance } from '@/test/balances';
 import { settingsArrived } from '@/lib/settingsBus';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 import { MunniDB, identityDbName } from '@/db/schema';
 import type { AccountRow } from '@/db/types';
 
@@ -1460,25 +1461,42 @@ describe('AccountsScreen (demo identity)', () => {
   }, 15_000);
 
   it('a balance edit the device cannot store keeps the sheet open, says so and leaves no adjustment row', async () => {
-    const { Repo } = await import('@/db/repo');
-    const refused = vi.spyOn(Repo.prototype, 'atomic').mockRejectedValueOnce(new Error('storage full'));
     renderApp('/accounts');
     await openDemoCluster();
     fireEvent.click(await screen.findByTestId('account-row-defaultacct_cash_demo_space'));
     await screen.findByTestId('acctedit-name');
 
+    const mend = refuseWrites('transaction');
     fireEvent.change(screen.getByTestId('acctedit-balance'), { target: { value: '25' } });
     fireEvent.click(screen.getByTestId('acctedit-save'));
 
     expect(await screen.findByTestId('acctedit-save-failed')).toBeTruthy();
-    expect(screen.getByTestId('acctedit-name')).toBeTruthy();
-    refused.mockRestore();
+    expect((screen.getByTestId('acctedit-balance') as HTMLInputElement).value).toBe('25');
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB('munni_demo');
-    const adjustment = await db.transactions
-      .filter((t) => t.accountId === 'defaultacct_cash_demo_space' && t.catId === 'balanceAdjustment')
-      .first();
-    expect(adjustment).toBeUndefined();
+    const adjustments = () => db.transactions.filter((t) => t.accountId === 'defaultacct_cash_demo_space' && t.catId === 'balanceAdjustment').count();
+    expect(await adjustments()).toBe(0);
+    await mend();
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    await waitFor(() => expect(screen.queryByTestId('acctedit-save-failed')).toBeNull());
+    await waitFor(async () => expect(await adjustments()).toBe(1));
+    db.close();
+  }, 15_000);
+
+  it('an account the device cannot remove stays, and so does the question about it, which says so', async () => {
+    renderApp('/accounts');
+    await openDemoCluster();
+    fireEvent.click(await screen.findByTestId('account-row-defaultacct_cash_demo_space'));
+    fireEvent.click(await screen.findByTestId('acctedit-delete'));
+    const mend = refuseWrites('account');
+    fireEvent.click(await screen.findByTestId('acctedit-remove-confirm'));
+    expect((await screen.findByTestId('acctedit-remove-error')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    expect(await db.activities.filter((a) => a.kind === 'accountRemove').count()).toBe(0);
+    await mend();
+    fireEvent.click(screen.getByTestId('acctedit-remove-confirm'));
+    await waitFor(async () => expect((await db.accounts.get('defaultacct_cash_demo_space'))?.deleted).toBe(1));
     db.close();
   }, 15_000);
 
@@ -2449,6 +2467,46 @@ describe('the sheet of an attached account while another device changes the same
     // saved, the sheet is still open: a later change elsewhere shows again
     await elsewhere({ name: 'Shared bank' });
     await waitFor(() => expect(field().value).toBe('Shared bank'));
+    db.close();
+  }, 20_000);
+
+  it('a name the device cannot store stays in the open sheet and says so; the next try stores it', async () => {
+    const { db, row } = await openSheet();
+    const mend = refuseWrites('account');
+    type('My bank');
+    fireEvent.blur(field());
+    expect((await screen.findByTestId('attach-name-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(field().value).toBe('My bank');
+    expect((await row()).name).toBe('Main bank');
+    expect(await db.activities.count()).toBe(0);
+    await mend();
+    fireEvent.blur(field());
+    await waitFor(async () => expect((await row()).name).toBe('My bank'));
+    await waitFor(() => expect(screen.queryByTestId('attach-name-failed')).toBeNull());
+    expect(field().value).toBe('My bank');
+    db.close();
+  }, 20_000);
+
+  it('left with a name the device cannot store, the sheet is back with that name; left again it asks before letting go', async () => {
+    const { db, row } = await openSheet();
+    const mend = refuseWrites('account');
+    type('My bank');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await screen.findByTestId('attach-name-failed')).toBeTruthy();
+    expect(field().value).toBe('My bank');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(await screen.findByTestId('sheet-discard')).toBeTruthy();
+    await mend();
+    expect((await row()).name).toBe('Main bank');
+    db.close();
+  }, 20_000);
+
+  it('a name typed and left at once is stored, and the sheet goes', async () => {
+    const { db, row } = await openSheet();
+    type('My bank');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(async () => expect((await row()).name).toBe('My bank'));
+    await waitFor(() => expect(screen.queryByTestId('attach-name')).toBeNull());
     db.close();
   }, 20_000);
 

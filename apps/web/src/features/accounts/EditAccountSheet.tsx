@@ -34,6 +34,7 @@ import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { useFormField, useFormFill } from '@/ui/formFill';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 
 // #348: manual accounts delete, the cash wallet included; the other defaults are the space's fixtures
 const stressLabel = (t: (key: 'debtplan.stress1' | 'debtplan.stress5') => string, level: number): string => {
@@ -125,9 +126,11 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
   const [stress, setStress, stressTyped] = useFormField(form, stored.stress);
   const [currency, setCurrency] = useFormField(form, '');
   const [attempted, setAttempted] = useFormField(form, false);
-  const [saveFailed, setSaveFailed] = useFormField(form, false);
+  const { failed, save: saveForm } = useFormSave('account-edit', form.opening);
+  const logoFailure = useWriteFailure('account-logo');
   const [logoOpen, setLogoOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const removal = useFormSave('account-remove', confirmRemove);
   const [confirmCurrency, setConfirmCurrency] = useState(false);
   const edits = typedEdits(
     { name, balance, iban, original, apr, payment, payDay, cadence, noPlan, note, track, stress },
@@ -193,7 +196,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
       return { name: changes.name ?? now.name, wrote: changed || delta !== null, delta, fromCents: now.balanceCents };
     });
 
-  const save = async (sure = false) => {
+  const save = (sure = false) => {
     if (!account || !name.trim()) return;
     if (anyUnread) {
       setAttempted(true);
@@ -205,36 +208,36 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
       return;
     }
     setConfirmCurrency(false);
-    setSaveFailed(false);
-    let saved: Awaited<ReturnType<typeof writeEdits>>;
-    try {
-      saved = await writeEdits(account);
-    } catch {
-      setSaveFailed(true);
-      return;
-    }
-    if (named) void nameRowCurrencies(store, repo);
-    if (saved.wrote) {
-      // #509: an original amount that now matches a loan nobody paid on lifts its date too
-      if (liability && manual) void settlePristineLoan(store, repo, account.id);
-      void logActivity(store, repo, account.spaceId, 'accountEdit', saved.name);
-    }
-    if (saved.delta !== null) {
-      void logActivity(store, repo, account.spaceId, 'balanceAdjust', saved.name, {
-        fromCents: saved.fromCents,
-        amountCents: saved.fromCents + saved.delta,
-      });
-    }
-    onClose();
+    void saveForm(async () => {
+      const saved = await writeEdits(account);
+      if (named) void nameRowCurrencies(store, repo);
+      if (saved.wrote) {
+        // #509: an original amount that now matches a loan nobody paid on lifts its date too
+        if (liability && manual) void settlePristineLoan(store, repo, account.id);
+        void logActivity(store, repo, account.spaceId, 'accountEdit', saved.name);
+      }
+      if (saved.delta !== null) {
+        void logActivity(store, repo, account.spaceId, 'balanceAdjust', saved.name, {
+          fromCents: saved.fromCents,
+          amountCents: saved.fromCents + saved.delta,
+        });
+      }
+    }, onClose);
   };
 
   const remove = () => {
     if (!account) return;
-    // #544: the rows that named it as their counterparty let go with it
-    void removeManualAccount(store, repo, account);
-    void logActivity(store, repo, account.spaceId, 'accountRemove', account.name);
-    setConfirmRemove(false);
-    onClose();
+    void removal.save(
+      async () => {
+        // #544: the rows that named it as their counterparty let go with it
+        await repo.atomic((set) => removeManualAccount(set.store, set, account));
+        void logActivity(store, repo, account.spaceId, 'accountRemove', account.name);
+      },
+      () => {
+        setConfirmRemove(false);
+        onClose();
+      },
+    );
   };
 
   return (
@@ -264,6 +267,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
             <span className="flex-1">{t('acct.changeIcon')}</span>
             <Icon name="chevron-right" size={18} color="var(--m-ink-4)" />
           </button>
+          <WriteFailedNote show={logoFailure.failed} testId="acctedit-icon-failed" />
           {account && (
             <>
               <AccountTypeRow account={account} />
@@ -448,12 +452,8 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
           )}
           <ReadOnlyNote spaceId={account?.spaceId} testId="acctedit-readonly-note" />
           <FormBlockerNote show={marked(anyUnread)} text={t('form.needFields')} testId="acctedit-save-blocker" />
-          {saveFailed && (
-            <p className="px-1 text-[12px] leading-snug text-negative" role="alert" data-testid="acctedit-save-failed">
-              {t('acct.saveFailed')}
-            </p>
-          )}
-          <Button data-testid="acctedit-save" onClick={() => void save()} disabled={!name.trim() || !canEdit}>
+          <WriteFailedNote show={failed} testId="acctedit-save-failed" />
+          <Button data-testid="acctedit-save" onClick={() => save()} disabled={!name.trim() || !canEdit}>
             {t('action.save')}
           </Button>
           {/* #221: default accounts are the space's fixtures, no delete; #348: the cash wallet is deletable */}
@@ -470,8 +470,10 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
         initialQuery={account?.name ?? ''}
         onPick={({ logo: picked }) => {
           if (account) {
-            void repo.upsert('account', account.spaceId, account.id, { logo: picked ?? (null as never) });
-            void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
+            void logoFailure.run(async () => {
+              await repo.upsert('account', account.spaceId, account.id, { logo: picked ?? (null as never) });
+              void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
+            });
           }
           setLogoOpen(false);
         }}
@@ -481,7 +483,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
         onOpenChange={setConfirmCurrency}
         title={t('acct.currencyConfirmTitle', { currency: named ?? '' })}
         body={t('acct.currencyConfirmBody')}
-        onConfirm={() => void save(true)}
+        onConfirm={() => save(true)}
         testId="acctedit-currency-confirm"
         cooldown={0}
       />
@@ -490,6 +492,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
         onOpenChange={setConfirmRemove}
         title={t('acct.deleteConfirmTitle')}
         body={t('acct.deleteManualBody')}
+        error={removal.failed ? t('common.notSaved') : null}
         onConfirm={remove}
         testId="acctedit-remove"
       />

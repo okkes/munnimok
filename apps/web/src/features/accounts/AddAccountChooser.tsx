@@ -28,6 +28,7 @@ import { Sheet } from '@/ui/Sheet';
 import type { SheetSize } from '@/ui/Sheet';
 import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 // the ONE "Add an account" entry, routing by intent; the manual form is embedded and liability types add the debt story
 const anyManualFieldFilled = (fields: readonly string[]): boolean => fields.some((field) => field !== '');
@@ -131,7 +132,7 @@ export function AddAccountChooser({
   const [noPlan, setNoPlan] = useState(false);
   const [note, setNote] = useState('');
   const [attempted, setAttempted] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const { failed, save } = useFormSave('account-add', open);
   const effectiveCurrency = currency ?? space?.currency ?? 'EUR';
   const offeredCurrencies = currenciesOffered(effectiveCurrency);
 
@@ -154,7 +155,6 @@ export function AddAccountChooser({
       setNoPlan(false);
       setNote('');
       setAttempted(false);
-      setSaveFailed(false);
     }
   };
 
@@ -213,7 +213,7 @@ export function AddAccountChooser({
     };
   };
 
-  const createManual = async () => {
+  const createManual = () => {
     // #342: funding pots always start at zero — the field is not shown
     const cents = newType === 'funding' ? 0 : fieldCents(balance || '0', effectiveCurrency, lang);
     if (!newType || saveDisabled || cents === null) return;
@@ -223,27 +223,27 @@ export function AddAccountChooser({
     // #509: a loan typed at its original amount holds no payment yet: no date, every linked payment counts
     const asOf = isPristineLoan({ originalCents: story.originalCents, balanceCents }) ? undefined : manualBalanceDate();
     const openingDate = asOf ? openingDateOf({ balanceAsOf: asOf }, isLiability(newType)) : undefined;
-    setSaveFailed(false);
-    try {
-      // the typed balance is the opening its rows add to from that day on
-      await repo.upsert('account', spaceId, id, {
-        name: name.trim(),
-        type: newType,
-        source: 'manual',
-        currency: effectiveCurrency,
-        balanceCents,
-        openingCents: balanceCents,
-        ...(asOf ? { balanceAsOf: asOf } : {}),
-        ...(openingDate ? { openingDate } : {}),
-        ...story,
-      });
-    } catch {
-      setSaveFailed(true);
-      return;
-    }
-    void logActivity(store, repo, spaceId, 'accountAdd', name.trim());
-    onCreated?.({ id, type: newType });
-    close(false);
+    void save(
+      async () => {
+        // the typed balance is the opening its rows add to from that day on
+        await repo.upsert('account', spaceId, id, {
+          name: name.trim(),
+          type: newType,
+          source: 'manual',
+          currency: effectiveCurrency,
+          balanceCents,
+          openingCents: balanceCents,
+          ...(asOf ? { balanceAsOf: asOf } : {}),
+          ...(openingDate ? { openingDate } : {}),
+          ...story,
+        });
+        void logActivity(store, repo, spaceId, 'accountAdd', name.trim());
+      },
+      () => {
+        onCreated?.({ id, type: newType });
+        close(false);
+      },
+    );
   };
 
   // a filled manual form asks "discard?" before a stray backdrop tap drops it; the intent step never asks
@@ -468,11 +468,7 @@ export function AddAccountChooser({
                   />
                 </>
               )}
-              {saveFailed && (
-                <p className="px-1 text-[12px] leading-snug text-negative" role="alert" data-testid="chooser-acctform-save-failed">
-                  {t('acct.saveFailed')}
-                </p>
-              )}
+              <WriteFailedNote show={failed} testId="chooser-acctform-save-failed" />
               <Button
                 data-testid="chooser-acctform-save"
                 onClick={() => {
@@ -480,7 +476,7 @@ export function AddAccountChooser({
                     setAttempted(true);
                     return;
                   }
-                  void createManual();
+                  createManual();
                 }}
               >
                 {t('action.add')}

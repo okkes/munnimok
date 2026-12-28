@@ -9,6 +9,7 @@ import { partyName } from '@/features/connectors/logos';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { useFormSave } from '@/ui/WriteFailedNote';
 import { ACCOUNT_TYPES, typeDef } from './accountTypes';
 
 // #212: changing the type resets the affected transactions to review; balances, links and pairs survive
@@ -22,21 +23,29 @@ export function AccountTypeRow({
   const { store, repo, spaceId } = useData();
   const [pickOpen, setPickOpen] = useState(false);
   const [pendingType, setPendingType] = useState<AccountType | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { failed, save } = useFormSave('account-type', pendingType);
   const current = link ? (link.type ?? account.type) : account.type;
 
-  const confirm = async () => {
-    if (!pendingType || busy) return;
+  const [busy, setBusy] = useState(false);
+  const change = async (type: AccountType) => {
     setBusy(true);
     try {
-      if (link) await changeLinkedAccountType(store, repo, spaceId, link, pendingType);
-      else await changeAccountType(store, repo, account, pendingType);
-      void logActivity(store, repo, spaceId, 'accountEdit', `${account.name} → ${t(typeDef(pendingType).labelKey)}`);
-      setPendingType(null);
-      setPickOpen(false);
+      // the type and what it does to the account's rows stand or fall together
+      await repo.atomic((set) => (link ? changeLinkedAccountType(set.store, set, spaceId, link, type) : changeAccountType(set.store, set, account, type)));
+      void logActivity(store, repo, spaceId, 'accountEdit', `${account.name} → ${t(typeDef(type).labelKey)}`);
     } finally {
       setBusy(false);
     }
+  };
+  const confirm = () => {
+    if (!pendingType) return;
+    void save(
+      () => change(pendingType),
+      () => {
+        setPendingType(null);
+        setPickOpen(false);
+      },
+    );
   };
 
   // #536: an attached account whose party says what it is has one type to be; one attached before that was known can still move to it
@@ -96,7 +105,8 @@ export function AccountTypeRow({
         body={t('acct.typeChangeBody', { type: pendingType ? t(typeDef(pendingType).labelKey) : '' })}
         confirmLabel={t('acct.typeChangeGo')}
         busy={busy}
-        onConfirm={() => void confirm()}
+        error={failed ? t('common.notSaved') : null}
+        onConfirm={confirm}
         testId="account-type-confirm"
       />
     </>

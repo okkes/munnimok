@@ -20,6 +20,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { HeroCard, ProgressBar } from '@/ui/primitives';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { LoanTile } from './DebtsScreen';
 import { paymentLabelKey } from './loanFacts';
 import { LoanMatchSheet } from './LoanMatchSheet';
@@ -35,7 +36,7 @@ export function DebtDetailScreen() {
   const txs = useSpaceHistoryTransactions();
   const [editing, setEditing] = useState(false);
   const [matchOpen, setMatchOpen] = useState(false);
-  const [wayOutFailed, setWayOutFailed] = useState(false);
+  const wayOutFailure = useWriteFailure('loan-way-out');
   const canEdit = useCanEdit(); // #505
   const loanWritable = useLoanWritable();
 
@@ -70,13 +71,7 @@ export function DebtDetailScreen() {
   const isCredit = account.type === 'credit';
   const wayOut = async () => {
     const fields = isCredit ? { trackAsDebt: 0 as const } : { archived: account.archived === 1 ? (0 as const) : (1 as const) };
-    setWayOutFailed(false);
-    try {
-      await repo.upsert('account', account.spaceId, account.id, fields);
-    } catch {
-      setWayOutFailed(true);
-      return;
-    }
+    await repo.upsert('account', account.spaceId, account.id, fields);
     void logActivity(store, repo, account.spaceId, 'accountEdit', account.name);
   };
   const wayOutLabel = () => {
@@ -203,15 +198,11 @@ export function DebtDetailScreen() {
         )}
 
         {canChange && (
-          <Button variant="outline" className="mt-5 w-full" data-testid="debtdetail-archive" onClick={() => void wayOut()}>
+          <Button variant="outline" className="mt-5 w-full" data-testid="debtdetail-archive" onClick={() => void wayOutFailure.run(wayOut)}>
             <Icon name={isCredit ? 'eye-off-outline' : 'flag-checkered'} size={16} /> {wayOutLabel()}
           </Button>
         )}
-        {wayOutFailed && (
-          <p className="mt-2 px-1 text-[12px] leading-snug text-negative" role="alert" data-testid="debtdetail-archive-failed">
-            {t('acct.saveFailed')}
-          </p>
-        )}
+        <WriteFailedNote show={wayOutFailure.failed} testId="debtdetail-archive-failed" className="mt-2" />
         {canEdit && !canChange && <OthersLoanNote account={account} testId="debtdetail-owner-note" className="mt-5 px-1 text-center" />}
       </div>
       <EditAccountSheet account={editing ? account : null} onClose={() => setEditing(false)} />

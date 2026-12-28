@@ -44,6 +44,8 @@ import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { useFormField, useFormFill } from '@/ui/formFill';
+import { WriteFailedNote, useFieldSave } from '@/ui/WriteFailedNote';
 
 interface AttachedAccountEntry {
   key: string;
@@ -292,6 +294,19 @@ export function SpaceAccountsScreen() {
     }
   };
 
+  // #239: this SPACE's own name for the account; the global name stays untouched, clearing falls back to it. Read from
+  // the live row: the sheet itself shows the entry as it was opened
+  const infoLink = entries?.find((entry) => entry.key === info?.key)?.link ?? info?.link;
+  const nameForm = useFormFill(info?.key ?? null);
+  const [spaceName, setSpaceName] = useFormField(nameForm, infoLink?.displayName ?? '');
+  const renamed = !readOnly && !!infoLink && spaceName.trim() !== (infoLink.displayName ?? '');
+  const renameInSpace = async () => {
+    const trimmed = spaceName.trim();
+    await repo.upsert('accountLink', spaceId, infoLink!.id, { displayName: (trimmed || null) as never });
+    void logActivity(store, repo, spaceId, 'accountEdit', trimmed || (info?.account?.name ?? ''));
+  };
+  const nameSave = useFieldSave('account-space-name', { openOn: nameForm.opening, open: info !== null, close: () => setInfo(null) }, renamed ? renameInSpace : null, nameForm.saved);
+
   const archived = (entries ?? []).filter((entry) => entry.archived);
   // the figure the space counts with: the bank's balance plus what was typed in on top (#547)
   const counted = useQuery(store, async () => new Map((await visibleAccounts(store, spaceId)).map((a) => [a.id, a.balanceCents])), [spaceId]);
@@ -438,7 +453,7 @@ export function SpaceAccountsScreen() {
       <AddAccountChooser open={addOpen} onOpenChange={setAddOpen} onConnect={() => setBankConnectOpen(true)} />
       {syncing && <BankConnect open={bankConnectOpen} onOpenChange={setBankConnectOpen} />}
 
-      <Sheet open={info !== null} onOpenChange={(next) => !next && setInfo(null)} title={info?.name} size="form">
+      <Sheet open={nameSave.open} onOpenChange={(next) => !next && nameSave.leave()} title={info?.name} size="form" dirty={nameSave.failed}>
         {info && (
           <div className="flex flex-col gap-3 pt-1" data-testid="space-account-info">
             <div className="flex items-center gap-2 text-[13px] text-ink-2">
@@ -456,28 +471,21 @@ export function SpaceAccountsScreen() {
                 actionTestId="space-account-reconnect"
               />
             )}
-            {/* #239: this SPACE's own name for the account; the global name stays untouched, clearing falls back to it */}
             {info.link && (
               <label className="flex items-center gap-3 text-[13px] text-ink-2">
                 {t('acct.spaceName')}
                 <input
                   data-testid="space-account-rename"
-                  defaultValue={info.link.displayName ?? ''}
+                  value={spaceName}
+                  onChange={(e) => setSpaceName(e.target.value)}
                   placeholder={info.account?.name ?? ''}
                   readOnly={readOnly}
-                  onBlur={(e) => {
-                    if (readOnly) return;
-                    const trimmed = e.target.value.trim();
-                    if (trimmed === (info.link!.displayName ?? '')) return;
-                    void repo.upsert('accountLink', spaceId, info.link!.id, {
-                      displayName: (trimmed || null) as never,
-                    });
-                    void logActivity(store, repo, spaceId, 'accountEdit', trimmed || (info.account?.name ?? ''));
-                  }}
+                  onBlur={nameSave.blur}
                   className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none placeholder:text-ink-3"
                 />
               </label>
             )}
+            <WriteFailedNote show={nameSave.failed} testId="space-account-rename-failed" />
             {/* #212: the type is this space's own fact; changing re-reviews THIS space only (#284: readers don't) */}
             {info.link && info.account && !readOnly && <AccountTypeRow account={info.account} link={info.link} />}
             {/* #780: only where this space reads the account as something owed */}
