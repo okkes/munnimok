@@ -9,7 +9,8 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { SplitRef } from '@/db/types';
 import { netPositions } from '@/domain/splitLedger';
 import { EVENT_PICTURES } from '@/features/events/EventsScreen';
-import { amountPlaceholder, centsToInput, fmtCents, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fieldCents, fmtCents } from '@/lib/money';
+import { AmountInput } from '@/ui/AmountInput';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -248,7 +249,7 @@ function PaymentSheet({
     setTo(start.toUserId);
     setAmount(start.amountCents > 0 ? centsToInput(start.amountCents, detail.split.currency, lang) : '');
   }, [start]);
-  const cents = parseCents(amount, detail.split.currency, lang) ?? 0;
+  const cents = fieldCents(amount, detail.split.currency, lang) ?? 0;
   const save = async () => {
     setBusy(true);
     setFailed(false);
@@ -290,12 +291,14 @@ function PaymentSheet({
             </ScrollRow>
           </div>
         ))}
-        <input
-          data-testid="split-payment-amount"
-          inputMode="decimal"
+        <AmountInput
+          testId="split-payment-amount"
+          entry="decimal"
+          currency={detail.split.currency}
+          label={t('splits.entry.amount')}
           placeholder={amountPlaceholder(detail.split.currency, lang)}
           value={amount}
-          onChange={(e) => setAmount(e.target.value)}
+          onValue={setAmount}
           className="m-num h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none"
         />
         {failed && (

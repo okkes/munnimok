@@ -9,7 +9,8 @@ import { unplannedKey } from '@/domain/planning';
 import type { UnplannedMain, UnplannedRow } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { markEstimated } from '@/features/currency/NotCountedNote';
-import { centsToInput, parseCents } from '@/lib/money';
+import { centsToInput, fieldCents } from '@/lib/money';
+import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Row, Tile } from '@/ui/primitives';
@@ -54,7 +55,7 @@ function OneOffFunding({
   const funded = row.fundedCents ?? 0;
   const [draft, setDraft] = useState(centsToInput(funded, currency, lang));
   useEffect(() => setDraft(centsToInput(funded, currency, lang)), [funded, currency, lang]);
-  const typed = parseCents(draft, currency, lang);
+  const typed = fieldCents(draft, currency, lang);
   const { failed, save: saveForm } = useFormSave('plan-one-off', unplannedKey(row));
   const dirty = typed !== null && typed >= 0 && typed !== funded;
   const save = () => {
@@ -76,14 +77,17 @@ function OneOffFunding({
           <div className={`m-num text-[15px] font-semibold ${needed > 0 ? 'text-negative' : 'text-accent-deep'}`}>{fmt(needed, currency)}</div>
         </div>
       </div>
-      <div className="m-cap px-1">{t('plan.oneOff.title', { currency })}</div>
+      <div className="m-cap px-1">{t('plan.oneOff.title')}</div>
       <div className="flex gap-2">
-        <input
-          data-testid="plan-oneoff-input"
-          inputMode="decimal"
+        <AmountInput
+          testId="plan-oneoff-input"
+          entry="decimal"
+          currency={currency}
+          label={t('plan.oneOff.title')}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none"
+          onValue={setDraft}
+          wrapClassName="min-w-0 flex-1"
+          className="h-11 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none"
         />
         <Button size="sm" data-testid="plan-oneoff-save" disabled={!dirty} onClick={save}>
           {t('action.save')}

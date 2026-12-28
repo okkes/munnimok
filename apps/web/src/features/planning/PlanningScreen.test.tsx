@@ -175,6 +175,13 @@ describe('Planning (demo identity)', () => {
     await screen.findByTestId('plan-editor');
     fireEvent.change(screen.getByTestId('plan-editor-name'), { target: { value: 'Housing' } });
     fireEvent.click(screen.getByTestId('plan-editor-cat-housing'));
+    const editorNotes = () => screen.queryAllByTestId('plan-editor-blocker').map((note) => note.textContent);
+    fireEvent.click(screen.getByTestId('plan-editor-save'));
+    expect(editorNotes()).toEqual(['Enter a target — 0 is fine while you do not know yet.']);
+    // a target that stands there but is no amount is the field's to say
+    fireEvent.change(screen.getByTestId('plan-editor-target'), { target: { value: '1.2.3' } });
+    expect(await screen.findByTestId('unreadable-plan-editor-target')).toBeTruthy();
+    expect(editorNotes()).toEqual([]);
     fireEvent.change(screen.getByTestId('plan-editor-target'), { target: { value: '500' } });
     const mend = refuseWrites('planSubject');
     fireEvent.click(screen.getByTestId('plan-editor-save'));

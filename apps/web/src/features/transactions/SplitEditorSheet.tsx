@@ -3,7 +3,7 @@ import { useData } from '@/app/data';
 import type { SpaceTx } from '@/application/transactions';
 import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
-import { centsToInput, decimalToInput, fmtCents, parseCents, parsePct } from '@/lib/money';
+import { centsToInput, decimalToInput, fieldCents, fmtCents, parsePct } from '@/lib/money';
 import { txTitle } from '@/lib/text';
 import { balanceTargetIndex, pctRemainder, splitRemainderCents, splitsArePct, validatePctSplits, validateSplits } from '@/domain/splits';
 import { centsAsPcts, resolvePctParts } from '@/domain/txSlices';
@@ -15,7 +15,7 @@ import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
-import { SplitAmountField } from './SplitAmountField';
+import { SplitAmountField } from '@/ui/SplitAmountField';
 
 // the partition must always add up, a lone row included (it means "no split"; 50% on one row held Done armed, #126)
 // parts may share a category: two sub-transactions differ by note/event/identity
@@ -82,8 +82,8 @@ const partFields = (r: Row): Partial<TxSplit> => ({
 
 /** a kept spread: amount = the spread's sum, catId = the largest entry as compat shadow */
 function rowToSplit(r: Row, currency: string, lang: Lang): TxSplit {
-  const main = { catId: r.catId, amountCents: parseCents(r.amount, currency, lang) ?? 0 };
-  const extras = r.extraCats.map((x) => ({ catId: x.catId, amountCents: parseCents(x.amount, currency, lang) ?? 0 }));
+  const main = { catId: r.catId, amountCents: fieldCents(r.amount, currency, lang) ?? 0 };
+  const extras = r.extraCats.map((x) => ({ catId: x.catId, amountCents: fieldCents(x.amount, currency, lang) ?? 0 }));
   if (extras.length === 0) return { ...main, ...partFields(r) };
   const entries = [main, ...extras];
   const primary = entries.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), entries[0]);
@@ -275,8 +275,8 @@ export function SplitEditorSheet({
 
   const rowValue = (r: Row): number => {
     if (mode === 'pct') return parsePct(r.amount);
-    const main = parseCents(r.amount, currency, lang) ?? 0;
-    return main + r.extraCats.reduce((sum, x) => sum + (parseCents(x.amount, currency, lang) ?? 0), 0);
+    const main = fieldCents(r.amount, currency, lang) ?? 0;
+    return main + r.extraCats.reduce((sum, x) => sum + (fieldCents(x.amount, currency, lang) ?? 0), 0);
   };
   const splits: TxSplit[] =
     mode === 'pct'

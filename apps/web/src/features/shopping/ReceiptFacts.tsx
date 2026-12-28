@@ -1,7 +1,8 @@
 import { useLang } from '@/i18n';
 import { localToday } from '@/application/recurring';
 import type { ReceiptRow } from '@/db/types';
-import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fieldCents } from '@/lib/money';
+import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
@@ -28,7 +29,7 @@ export function ReceiptFacts({
   const [date, setDate] = useFormField(fill, receipt.date);
   const { failed, save } = useFormSave('receipt-facts', fill.opening);
 
-  const cents = parseCents(amount, currency, lang);
+  const cents = fieldCents(amount, currency, lang);
   const valid = cents !== null && cents > 0 && date !== '' && date <= localToday();
   const changed = cents !== receipt.totalCents || date !== receipt.date || shop.trim() !== (receipt.merchant ?? '');
 
@@ -39,13 +40,15 @@ export function ReceiptFacts({
       </Field>
       <div className="grid grid-cols-2 gap-2.5">
         <Field label={t('receipt.facts.amount')} htmlFor="receipt-facts-amount">
-          <input
+          <AmountInput
             id="receipt-facts-amount"
-            data-testid="receipt-facts-amount"
-            inputMode="decimal"
+            testId="receipt-facts-amount"
+            entry="decimal"
+            currency={currency}
+            label={t('receipt.facts.amount')}
             placeholder={amountPlaceholder(currency, lang)}
             value={amount}
-            onChange={(e) => setAmount(e.target.value)}
+            onValue={setAmount}
             className={`${INPUT} m-num`}
           />
         </Field>

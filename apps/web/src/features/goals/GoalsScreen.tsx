@@ -17,7 +17,8 @@ import { localToday } from '@/application/recurring';
 import { goalOverview, goalProgress, monthsLeft, paceCentsPerPeriod, periodUnitKey, poolAccounts } from '@/domain/goals';
 import type { GoalRow, SpaceRow } from '@/db/types';
 import type { SpaceAccount } from '@/db/joined';
-import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
+import { amountPlaceholder, centsToInput, fieldCents } from '@/lib/money';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -33,7 +34,7 @@ import { IconPicker } from '@/ui/IconPicker';
 import { ProgressBar, Tile } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 
 export const GOAL_ICONS = ['home-outline', 'car-outline', 'airplane', 'shield-check-outline', 'laptop', 'ring', 'sail-boat', 'school-outline'] as const;
 
@@ -84,11 +85,11 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => uploadRef.current?.click(), name.trim());
 
   // a target nobody typed over is the stored one, also while the currency to write it in is still read
-  const targetIn = (money: string): number | null => (editing && !targetTyped ? editing.targetCents : parseCents(target, money, lang));
-  const targetCents = targetIn(currency);
+  const targetIn = (money: string): number | null => (editing && !targetTyped ? editing.targetCents : fieldCents(target, money, lang));
   const nameMissing = name.trim().length === 0;
-  const amountMissing = targetCents === null || targetCents <= 0;
-  const valid = !nameMissing && !amountMissing;
+  const storedStands = !!editing && !targetTyped && editing.targetCents > 0;
+  const targetWrong = storedStands ? null : amountProblem(target, { currency, lang });
+  const valid = !nameMissing && !targetWrong;
 
   const write = async () => {
     // a save made before the space is read waits for its currency
@@ -189,15 +190,18 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
         />
         <FormBlockerNote show={attempted && nameMissing} text={t('form.needName')} testId="goalform-save-blocker" />
         <div className="m-cap px-1">{t('goals.target')}</div>
-        <DecimalInput
-          data-testid="goalform-target"
+        <AmountInput
+          testId="goalform-target"
+          entry="decimal"
+          currency={currency}
+          label={t('goals.target')}
           value={target}
           onValue={setTarget}
           placeholder={amountPlaceholder(currency, lang)}
-          aria-invalid={attempted && amountMissing}
-          className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && amountMissing)}`}
+          invalid={attempted && !!targetWrong}
+          className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !!targetWrong)}`}
         />
-        <FormBlockerNote show={attempted && !nameMissing && amountMissing} text={t('form.needAmount')} testId="goalform-save-blocker" />
+        <FormBlockerNote show={attempted && !nameMissing} text={amountSays(t, targetWrong)} testId="goalform-save-blocker" />
         <label className="flex items-center gap-3 text-[13px] text-ink-2">
           {t('goals.targetDate')}
           <input

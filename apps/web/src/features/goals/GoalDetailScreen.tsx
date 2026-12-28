@@ -16,7 +16,8 @@ import { goalOverview, goalProgress, paceCentsPerPeriod, periodUnitKey, periodsL
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import type { GoalRow, SpaceRow } from '@/db/types';
-import { amountPlaceholder, parseCents } from '@/lib/money';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
+import { amountPlaceholder, fieldCents } from '@/lib/money';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -27,7 +28,7 @@ import { HeroCard, ProgressBar, Tile } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
 import { GoalFormSheet } from './GoalsScreen';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 
 function paceLineOf(
@@ -204,8 +205,9 @@ export function GoalDetailScreen() {
   const periods = periodsLeft(space, goal.targetDate, localToday());
   const reached = goal.allocatedCents >= goal.targetCents;
 
-  const fundCents = parseCents(amount, currency, lang);
-  const fundBad = fundCents === null || fundCents <= 0;
+  const fundCents = fieldCents(amount, currency, lang);
+  const fundWrong = amountProblem(amount, { currency, lang });
+  const fundBad = fundWrong !== null;
   // #368: funding draws from the unallocated savings pool; a negative pool funds nothing until back at zero
   const pool = goalOverview(goals ?? [], accounts ?? [], { currency, book }, space);
   const available = pool.unallocatedCents;
@@ -215,7 +217,7 @@ export function GoalDetailScreen() {
     // a save made before the space is read waits for its currency: an amount is never read as euro for want of it
     const read = space ?? (await store.get('space', spaceId));
     const money = read?.currency ?? 'EUR';
-    const cents = parseCents(amount, money, lang);
+    const cents = fieldCents(amount, money, lang);
     if (!fundOpen || cents === null || cents <= 0) return false;
     if (fundOpen === 'fund' && cents > goalOverview(goals ?? [], accounts ?? [], { currency: money, book }, read).unallocatedCents) {
       setAttempted(true);
@@ -335,15 +337,18 @@ export function GoalDetailScreen() {
         size="form"
       >
         <div className="flex flex-col gap-3 pt-1">
-          <DecimalInput
-            data-testid="goalfund-amount"
+          <AmountInput
+            testId="goalfund-amount"
+            entry="decimal"
+            currency={currency}
+            label={t(fundOpen === 'withdraw' ? 'goals.withdraw' : 'goals.fund')}
             value={amount}
             onValue={setAmount}
             placeholder={amountPlaceholder(currency, lang)}
-            aria-invalid={attempted && fundBad}
+            invalid={attempted && fundBad}
             className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && fundBad)}`}
           />
-          <FormBlockerNote show={attempted && fundBad} text={t('form.needAmount')} testId="goalfund-save-blocker" />
+          <FormBlockerNote show={attempted} text={amountSays(t, fundWrong)} testId="goalfund-save-blocker" />
           {fundOpen === 'fund' && (
             <p className="px-1 text-[12px] text-ink-3" data-testid="goalfund-pool">
               {t('goals.poolAvailable', { amount: markEstimated(balance(Math.max(0, available)), pool.estimated) })}

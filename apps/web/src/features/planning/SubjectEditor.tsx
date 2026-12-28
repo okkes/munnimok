@@ -7,7 +7,9 @@ import { reservationConflicts, subjectFamily } from '@/domain/planning';
 import type { Reservation } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Cat } from '@/features/categories/useCategories';
-import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { amountProblem } from '@/lib/amountProblem';
+import { amountPlaceholder, centsToInput, fieldCents } from '@/lib/money';
+import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { ColorPicker } from '@/ui/ColorPicker';
@@ -227,7 +229,8 @@ export function SubjectEditor({
   const family = useMemo(() => subjectFamily({ catIds: [...draft.catIds], excludeCatIds: [...draft.excludeIds] }, model.data.catalog), [draft.catIds, draft.excludeIds, model]);
   const conflicts = useMemo(() => reservationConflicts(family, model.reservationsOf(plan), subject?.id), [family, model, plan, subject?.id]);
   const estimate = useMemo(() => model.estimate(family), [family, model]);
-  const target = parseCents(draft.target, currency, lang);
+  const target = fieldCents(draft.target, currency, lang);
+  const targetWrong = amountProblem(draft.target, { currency, lang, allows: (cents) => cents >= 0 });
   const blocker = blockerOf(draft, target);
   // first come keeps its place (#535): a category another subject — an expense or a budget — holds blocks the save
   const anyConflict = conflicts.size > 0;
@@ -321,17 +324,20 @@ export function SubjectEditor({
         <FormBlockerNote show={attempted && !blocker && anyConflict} text={t('plan.subject.blockerConflict')} testId="plan-editor-blocker" />
 
         <div className="m-cap px-1">{t('plan.target')}</div>
-        <input
-          data-testid="plan-editor-target"
-          inputMode="decimal"
+        <AmountInput
+          testId="plan-editor-target"
+          entry="decimal"
+          currency={currency}
+          label={t('plan.target')}
+          invalid={attempted && blocker === 'target'}
           value={draft.target}
-          onChange={(e) => patch({ target: e.target.value })}
+          onValue={(typed) => patch({ target: typed })}
           placeholder={amountPlaceholder(currency, lang)}
           className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && blocker === 'target')}`}
         />
         {/* the note keeps its room: when it went away the field jumped under the caret */}
         <div className="min-h-[18px]">
-          <FormBlockerNote show={attempted && blocker === 'target'} text={t(BLOCKER_KEY.target)} testId="plan-editor-blocker" />
+          <FormBlockerNote show={attempted && blocker === 'target' && targetWrong === 'missing'} text={t(BLOCKER_KEY.target)} testId="plan-editor-blocker" />
         </div>
         <AmountSuggestions
           items={[

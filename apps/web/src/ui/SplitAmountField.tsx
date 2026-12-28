@@ -12,6 +12,7 @@ export function SplitAmountField({
   label,
   value,
   onValue,
+  placeholder,
   onFocus,
   onBlur,
 }: Readonly<{
@@ -21,10 +22,11 @@ export function SplitAmountField({
   label: string;
   value: string;
   onValue: (text: string) => void;
-  onFocus: (e: FocusEvent<HTMLInputElement>) => void;
-  onBlur: () => void;
+  placeholder?: string;
+  onFocus?: (e: FocusEvent<HTMLInputElement>) => void;
+  onBlur?: () => void;
 }>) {
-  const shared = { value, onValue, onFocus, onBlur };
+  const shared = { value, onValue, placeholder, onFocus, onBlur };
   if (pct) return <DecimalInput {...shared} data-testid={testId} aria-label={`${label} (%)`} className={`${FACE} w-32 shrink-0`} />;
   return <AmountInput {...shared} testId={testId} entry="sum" currency={currency} label={label} wrapClassName="w-32 shrink-0" className={`${FACE} w-full`} />;
 }

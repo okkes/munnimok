@@ -15,12 +15,12 @@ import { markEstimated } from '@/features/currency/NotCountedNote';
 import { eventBudgetIn } from '@/domain/events';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useFormField, useFormFill } from '@/ui/formFill';
-import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fieldCents } from '@/lib/money';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Collapse } from '@/ui/Collapse';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 import { Icon } from '@/ui/Icon';
 import { Row } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
@@ -79,7 +79,7 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
   const fill = useFormFill(view.subject.id);
   const [draft, setDraft] = useFormField(fill, centsText(own, currency, lang));
   const { failed, save } = useFormSave('plan-event-total', fill.opening);
-  const typed = draft.trim() ? parseCents(draft, currency, lang) : null;
+  const typed = draft.trim() ? fieldCents(draft, currency, lang) : null;
   const valid = draft.trim() === '' || (typed !== null && typed >= 0);
   // the estimate keeps the currency it was set in: read in the plan's money, or named as it stands where there is no rate
   const seen = event ? eventBudgetIn(event, model.lens.currency, model.lens.book) : null;
@@ -90,15 +90,18 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
   else if (estimate !== null) note = t('plan.event.fromEstimate', { amount: markEstimated(fmt(estimate, currency), seen?.estimated === true) });
   return (
     <div data-testid="plan-event-total">
-      <div className="px-1 text-[13px] font-semibold text-ink-2">{t('plan.event.total', { currency })}</div>
+      <div className="px-1 text-[13px] font-semibold text-ink-2">{t('plan.event.total')}</div>
       <div className="mt-1.5 flex gap-2">
-        <input
-          data-testid="plan-event-total-input"
-          inputMode="decimal"
+        <AmountInput
+          testId="plan-event-total-input"
+          entry="decimal"
+          currency={currency}
+          label={t('plan.event.total')}
           value={draft}
           placeholder={estimate === null ? amountPlaceholder(currency, lang) : centsText(estimate, currency, lang)}
-          onChange={(e) => setDraft(e.target.value)}
-          className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
+          onValue={setDraft}
+          wrapClassName="min-w-0 flex-1"
+          className="h-11 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
         />
         <Button size="sm" variant="outline" data-testid="plan-event-total-save" disabled={!valid || typed === own} onClick={() => void save(() => ops.setOwnTarget(view.subject.id, typed), fill.saved)}>
           {t('action.save')}
@@ -391,7 +394,7 @@ export function SubjectScreen({
   const canMove = editability !== 'readOnly';
   const canEdit = editability === 'full';
   const money: Money = (cents) => fmt(cents, currency);
-  const typed = parseCents(draft, currency, lang);
+  const typed = fieldCents(draft, currency, lang);
   const amount = typed ?? view.fundedCents;
   // only where the money leaves in a later period: due in this one, all of it is wanted now and there is nothing to choose
   const offers = view.orphaned || view.inPool ? null : paceOffers(view.setAside);
@@ -457,15 +460,20 @@ export function SubjectScreen({
             )}
             <label className="mt-1.5 flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-3.5 focus-within:border-accent">
               <span className="text-[22px] font-medium text-ink-3">{currencySign(currency, LOCALES[lang])}</span>
-              <DecimalInput
-                data-testid="plan-fund-input"
+              <AmountInput
+                testId="plan-fund-input"
+                entry="decimal"
+                currency={currency}
+                label={t('plan.fund.amount')}
+                // the sign stands large before the figure
+                showCode={false}
                 // the card's border is the focus cue
                 data-quiet-focus
-                aria-label={t('plan.fund.amount', { currency })}
                 value={draft}
                 onValue={setDraft}
                 readOnly={!canMove}
-                className="m-num min-w-0 flex-1 border-none bg-transparent p-0 text-[28px] leading-tight font-semibold text-ink outline-none"
+                wrapClassName="min-w-0 flex-1"
+                className="m-num w-full border-none bg-transparent p-0 text-[28px] leading-tight font-semibold text-ink outline-none"
               />
             </label>
             {canMove && <AmountChips view={view} model={model} fmt={fmt} currency={currency} selectedCents={typed} onPick={(cents) => setDraft(centsText(cents, currency, lang))} />}

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
+import { amountPlaceholder, centsToInput, fieldCents } from '@/lib/money';
 import { useQuery } from '@/db/useQuery';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
@@ -31,7 +32,7 @@ import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import type { Lang, TranslationKey } from '@/i18n';
 import { BUDGET_ICONS } from './budgetUi';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 
 /** #534: why a warning cannot reach the person, and how it could */
 const NOTIFY_BLOCKED: Record<Exclude<PushState, 'on'>, TranslationKey> = {
@@ -163,9 +164,9 @@ export function BudgetFormScreen() {
 
   // an amount nobody typed over is the stored one, also while the space's currency to write it in is still read
   const amountsIn = (money: string): { amountCents: number; periodMaxCents: number } => ({
-    amountCents: (editing && !amountTyped ? editing.amountCents : parseCents(amount, money, lang)) ?? Number.NaN,
+    amountCents: (editing && !amountTyped ? editing.amountCents : fieldCents(amount, money, lang)) ?? Number.NaN,
     // #534: the maximum is the most a period may hold — one that leaves nothing above the amount would pile nothing up
-    periodMaxCents: (editing && !carryCapTyped ? periodMaxOf(editing) : parseCents(carryCap, money, lang)) ?? Number.NaN,
+    periodMaxCents: (editing && !carryCapTyped ? periodMaxOf(editing) : fieldCents(carryCap, money, lang)) ?? Number.NaN,
   });
   const { amountCents, periodMaxCents } = amountsIn(currency);
   const capped = carryOver && carryMode === 'cap';
@@ -176,13 +177,15 @@ export function BudgetFormScreen() {
   const valid = name.trim().length > 0 && catIds.length > 0 && !!anchor && amountsPass;
   const [attempted, setAttempted] = useState(false);
   const { failed, save: saveForm } = useFormSave('budget-save', fill.opening);
+  const amountWrong = amountCents > 0 ? null : amountProblem(amount, { currency, lang });
+  const capWrong = periodMaxCents > amountCents ? null : amountProblem(carryCap, { currency, lang, allows: () => false });
   const [blockerField, blockerText] = ((): [string, string] => {
     if (!attempted || valid) return ['', ''];
     if (!name.trim()) return ['name', t('form.needName')];
-    if (!Number.isFinite(amountCents) || amountCents <= 0) return ['amount', t('form.needAmount')];
+    if (amountWrong) return ['amount', amountSays(t, amountWrong)];
     if (catIds.length === 0) return ['cats', t('form.needCategory')];
     if (!anchor) return ['anchor', t('form.needFields')];
-    return ['carrycap', t('budgets.carryCapNeedsRoom')];
+    return ['carrycap', amountSays(t, capWrong, t('budgets.carryCapNeedsRoom'))];
   })();
   const draft: StoredBudget = { name, icon, amount, every, anchor, resetDayText, catIds, carryOver, carryMode, carryPeriods, carryCap, notifyAtPct };
   const formDirty = (Object.keys(draft) as (keyof StoredBudget)[]).some((field) => JSON.stringify(draft[field]) !== JSON.stringify(stored[field]));
@@ -297,9 +300,13 @@ export function BudgetFormScreen() {
           <div className="m-cap px-1">{t('budgets.icon')}</div>
           <IconPicker value={icon} onChange={setIcon} featured={BUDGET_ICONS} query={iconQuery} onQuery={setIconQuery} testIdPrefix="budgetform-icon" />
 
-          <div className="m-cap px-1">{t('budgets.amount', { currency })}</div>
-          <DecimalInput
-            data-testid="budgetform-amount"
+          <div className="m-cap px-1">{t('budgets.amount')}</div>
+          <AmountInput
+            testId="budgetform-amount"
+            entry="decimal"
+            currency={currency}
+            label={t('budgets.amount')}
+            invalid={blockerField === 'amount'}
             value={amount}
             onValue={setAmount}
             placeholder={amountPlaceholder(currency, lang)}
@@ -445,12 +452,17 @@ export function BudgetFormScreen() {
                   className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none"
                 />
               ) : (
-                <DecimalInput
-                  data-testid="budgetform-carrycap"
+                <AmountInput
+                  testId="budgetform-carrycap"
+                  entry="decimal"
+                  currency={currency}
+                  label={t('budgets.carryCap')}
+                  invalid={blockerField === 'carrycap'}
+                  wrapClassName="w-36"
                   value={carryCap}
                   onValue={setCarryCap}
                   placeholder={amountPlaceholder(currency, lang)}
-                  className="h-10 w-28 rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
+                  className="h-10 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
                 />
               )}
               <FormBlockerNote show={blockerField === 'carrycap'} text={blockerText} testId="budgetform-carrycap-blocker" />

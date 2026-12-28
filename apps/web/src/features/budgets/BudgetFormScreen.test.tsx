@@ -135,9 +135,11 @@ describe('the budget form, signed in', () => {
     fireEvent.click(screen.getByTestId('budgetform-carry'));
     fireEvent.click(await screen.findByTestId('budgetform-carrymode-cap'));
     // #534: the field is the most a period may hold — a maximum that leaves nothing above the amount is refused by name
-    fireEvent.change(screen.getByTestId('budgetform-carrycap'), { target: { value: '50' } });
     fireEvent.click(chip(90));
     fireEvent.click(screen.getByTestId('budgetform-save'));
+    expect((await screen.findByTestId('budgetform-carrycap-blocker')).textContent).toBe('Enter an amount first');
+    fireEvent.change(screen.getByTestId('budgetform-carrycap'), { target: { value: '50' } });
+    expect(screen.getByTestId('budgetform-carrycap-blocker').textContent).toContain('more than the budget itself');
     expect(await screen.findByTestId('budgetform-carrycap-blocker')).toBeTruthy();
     expect(screen.queryByTestId('screen-budgets')).toBeNull();
     fireEvent.change(screen.getByTestId('budgetform-carrycap'), { target: { value: '150' } });

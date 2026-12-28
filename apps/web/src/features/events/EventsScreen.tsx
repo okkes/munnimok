@@ -21,7 +21,8 @@ import type { ImageFocus } from '@/lib/imageFocus';
 import { ImageFocusFrame } from '@/ui/ImageFocusFrame';
 import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
-import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { amountProblem } from '@/lib/amountProblem';
+import { amountPlaceholder, centsToInput, fieldCents } from '@/lib/money';
 import { useRateBook } from '@/application/fxBook';
 import { inSpaceAt } from '@/domain/trends';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
@@ -36,7 +37,7 @@ import { Icon } from '@/ui/Icon';
 import { Pill, ProgressBar } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
 import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 /** bundled, offline-ready defaults (public/events/*.jpg, Unsplash license) */
@@ -140,10 +141,17 @@ export function EventFormSheet({
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => uploadRef.current?.click(), name.trim());
 
-  const write = async (): Promise<void> => {
+  // an estimate may stay empty; one that reads as no amount is never dropped in silence
+  const estimateWrongIn = (money: string) => estimateTyped && estimate.trim() !== '' && amountProblem(estimate, { currency: money, lang, allows: () => true }) !== null;
+  const estimateWrong = estimateWrongIn(budgetCurrency);
+  const write = async (): Promise<void | false> => {
     // a save made before the space is read waits for its currency
     const savedIn = knownCurrency ?? (await store.get('space', spaceId))?.currency ?? 'EUR';
-    const budgetCents = estimateTyped ? parseCents(estimate, savedIn, lang) : editing?.budgetCents;
+    if (estimateWrongIn(savedIn)) {
+      setAttempted(true);
+      return false;
+    }
+    const budgetCents = estimateTyped ? fieldCents(estimate, savedIn, lang) : editing?.budgetCents;
     // null, not undefined: JSON drops an undefined field, so a cleared value would come back from the person's other devices
     const cleared = editing ? (null as never) : undefined;
     const savedId = await ops.save(editing?.id ?? null, {
@@ -258,13 +266,17 @@ export function EventFormSheet({
         </div>
         <label className="text-[12px] text-ink-3">
           {t('events.estimate')}
-          {!space || budgetCurrency === space.currency ? null : <span data-testid="eventform-budget-currency">{` · ${budgetCurrency}`}</span>}
-          <DecimalInput
-            data-testid="eventform-budget"
+          <AmountInput
+            testId="eventform-budget"
+            entry="decimal"
+            currency={budgetCurrency}
+            label={t('events.estimate')}
+            invalid={attempted && estimateWrong}
+            wrapClassName="mt-1"
             value={estimate}
             onValue={setEstimate}
             placeholder={amountPlaceholder(budgetCurrency, lang)}
-            className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
+            className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
         </label>
         <label className="text-[12px] text-ink-3">
@@ -291,7 +303,7 @@ export function EventFormSheet({
         <Button
           data-testid="eventform-save"
           onClick={() => {
-            if (!name.trim()) {
+            if (!name.trim() || estimateWrong) {
               setAttempted(true);
               return;
             }

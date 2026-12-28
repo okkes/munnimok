@@ -132,6 +132,21 @@ describe('Events (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('an estimate that reads as no amount is refused with the reason, never dropped; an empty one is no estimate', async () => {
+    renderApp('/events');
+    fireEvent.click(await screen.findByTestId('events-add'));
+    fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Ski trip' } });
+    typeInForm('budget', '1.2.3');
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    expect(await screen.findByTestId('unreadable-eventform-budget')).toBeTruthy();
+    const db = new MunniDB('munni_demo');
+    expect(await db.tableFor('eventInfo').count()).toBe(0);
+    typeInForm('budget', '');
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    await waitFor(async () => expect(await db.tableFor('eventInfo').count()).toBe(1));
+    db.close();
+  }, 15_000);
+
   it('an event the device cannot take away stays, and its history does not say otherwise', async () => {
     renderApp('/events');
     await createEvent('Ski trip');

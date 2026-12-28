@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { amountPlaceholder, centsToInput, fieldCents } from '@/lib/money';
 import { amountProblem, amountSays } from '@/lib/amountProblem';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang, type Lang, type TFunc } from '@/i18n';
@@ -247,7 +247,7 @@ interface RecurringFormSheetProps {
 
 /** the recurring's amount and rhythm are the loan's PAYMENT plan, not its original size; #190: the due day rides along */
 function debtHandoffFrom(form: FormState, currency: string, lang: Lang) {
-  const cents = parseCents(form.amount, currency, lang) ?? Number.NaN;
+  const cents = fieldCents(form.amount, currency, lang) ?? Number.NaN;
   return {
     name: form.name.trim() || undefined,
     paymentCents: Number.isFinite(cents) && cents > 0 ? cents : undefined,
@@ -319,7 +319,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
       setAttempted(true);
       return false;
     }
-    const amountCents = parseCents(saving.amount, money, lang) ?? 0;
+    const amountCents = fieldCents(saving.amount, money, lang) ?? 0;
     const fields = row ? changedParts(saving, amountCents, { form: stored, cents: row.amountCents }, spaceMoney) : newCost(saving, amountCents, spaceMoney);
     const savedId = row && Object.keys(fields).length === 0 ? row.id : await ops.save(saving.id, fields);
     // the recurring OWNS its transactions' category: a change re-files every linked tx; #274: a changed counterparty rides

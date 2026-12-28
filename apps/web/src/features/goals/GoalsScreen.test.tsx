@@ -97,6 +97,24 @@ describe('Goals (demo identity)', () => {
     await waitFor(() => expect(screen.queryByTestId('goalform-save-failed')).toBeNull());
   }, 15_000);
 
+  it('each thing wrong with a target is said once, and an amount is asked for only where none stands', async () => {
+    renderApp('/goals');
+    await screen.findByTestId('goals-empty');
+    fireEvent.click(await screen.findByTestId('goals-add'));
+    fireEvent.change(await screen.findByTestId('goalform-name'), { target: { value: 'New car' } });
+    const target = screen.getByTestId('goalform-target');
+    fireEvent.click(screen.getByTestId('goalform-save'));
+    const said = () => ['goalform-save-blocker', 'decimals-goalform-target', 'unreadable-goalform-target'].flatMap((id) => screen.queryAllByTestId(id).map((note) => note.textContent));
+    expect(said()).toEqual(['Enter an amount first']);
+    for (const [text, note] of [['0', 'Enter an amount above zero'], ['0.125', 'EUR has at most 2 decimals.'], ['1.2.3', "This can't be read as an amount."], [',', "This can't be read as an amount."]]) {
+      fireEvent.change(target, { target: { value: '' } });
+      fireEvent.change(target, { target: { value: text } });
+      expect(said(), text).toEqual([note]);
+    }
+    fireEvent.change(target, { target: { value: '1000' } });
+    expect(said()).toEqual([]);
+  }, 15_000);
+
   it('money set aside that the device cannot store counts for nothing, and once after the next press', async () => {
     renderApp('/goals');
     fireEvent.click(await createGoal('New car', '1000'));
