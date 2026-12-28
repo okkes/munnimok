@@ -132,7 +132,7 @@ async function readAnswered(store: StorageBackend, receiptId: string, id: string
   });
 }
 
-interface Due {
+export interface Due {
   receipt: ReceiptRow;
   lines: number[];
   ai: boolean;
@@ -172,7 +172,7 @@ async function keepAnswers(store: StorageBackend, repo: Repo, asked: ReceiptRow,
 
 // whatever the reply's state, its lines are kept as each says: a stopped or unavailable reader can still hand back
 // answers known for a product, and only a line the reply names as failed counts a try
-async function askOne(store: StorageBackend, repo: Repo, ask: AskLines, { receipt, lines, ai }: Due, version: string): Promise<{ reply: LinesAnswer; answered: boolean }> {
+export async function askOne(store: StorageBackend, repo: Repo, ask: AskLines, { receipt, lines, ai }: Due, version: string): Promise<{ reply: LinesAnswer; answered: boolean }> {
   const asked = lines.slice(0, CALL_LINES);
   const readId = ai ? await readIdFor(store, receipt, asked) : null;
   const reply = await ask(receipt.spaceId, receipt.id, asked, ai, readId);
@@ -184,7 +184,7 @@ async function askOne(store: StorageBackend, repo: Repo, ask: AskLines, { receip
 }
 
 /** a limit the reader states is kept, so every automatic pass waits for it */
-const pauseUntil = (store: StorageBackend, until: string): Promise<void> => store.metaPut(PAUSED_META, until);
+export const pauseUntil = (store: StorageBackend, until: string): Promise<void> => store.metaPut(PAUSED_META, until);
 
 async function stoppedBy(store: StorageBackend, outcome: CategoriseOutcome, reply: LinesReply): Promise<CategoriseOutcome> {
   if (reply.state === 'unavailable') return { ...outcome, state: 'unavailable', more: true };
@@ -217,6 +217,9 @@ export async function categoriseReceipts(store: StorageBackend, repo: Repo, rece
   }
   return outcome;
 }
+
+/** the receipts a person's own word would have asked now, in the order they are asked */
+export const dueNow = (repo: Repo, receipts: readonly ReceiptRow[], options: PassOptions): Due[] => dueOf(repo, receipts, options, Date.now(), {});
 
 /** a receipt the shop handed over on or after a day (yyyy-mm-dd): told by when the row was first written, since a
  *  purchase from before that day can still arrive after it. The day is one of the person's own calendar, so the

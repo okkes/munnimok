@@ -2093,38 +2093,6 @@ describe('The person’s own receipts (#648)', () => {
     }
   }, 20_000);
 
-  it('“categorise the receipts you have” asks the reader about the lines without an answer, one receipt per call, and says how many receipts got answers', async () => {
-    const api = await import('@/lib/api');
-    const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
-    // the consent is the account's own: given while it is signed in
-    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
-    setReceiptAiChoice('yes');
-    await seedConnection('c-cat', { lastSyncAt: new Date().toISOString() });
-    const feed = await seedReceipts('c-cat');
-    const asked: unknown[] = [];
-    try {
-      renderAppAsUser('/connections/receipts', { api: { ...catalogue, ...granting(feed), 'POST /receipts/lines': readerSays('groceryDairy', asked) } });
-      await screen.findByTestId('receipt-row-rcp2:mock:c-cat:1', {}, { timeout: 5000 });
-      const row = await screen.findByTestId('receipts-categorise-all');
-      expect(row.textContent).toContain('only the lines without an answer');
-      fireEvent.click(row);
-      await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('1 receipt has suggested categories now.'), { timeout: 5000 });
-      // the receipt by its place alone: the server holds its lines, no space's categories go with it
-      expect(asked).toEqual([{ spaceId: feed, receiptId: 'rcp2:mock:c-cat:1', lines: [0], ai: true, readId: expect.any(String) }]);
-      const db = await userDb();
-      expect((await db.receipts.get('rcp2:mock:c-cat:1'))?.lineCats?.['0']).toMatchObject({ s: 'cat', k: 'groceryDairy', v: 'c1' });
-      db.close();
-
-      // every line has an answer now: a second tap asks nothing
-      fireEvent.click(screen.getByTestId('receipts-categorise-all'));
-      await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('every line has an answer'));
-      expect(asked).toHaveLength(1);
-    } finally {
-      caps.mockRestore();
-    }
-  }, 20_000);
-
   it('a fetched receipt of mine offers the reader’s categories for its lines; the lines then show them and the offer is gone', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');

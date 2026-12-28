@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { LinesAnswer, LinesReply } from '@/application/receiptCategorise';
+import type { Allowance } from '@/application/receiptRun';
 import type { FigureSure, LineCat, ReceiptItem } from '@/db/types';
 import { NO_CATALOG, answeredLineCat } from '@/domain/receiptLineCats';
 import type { LineSaid } from '@/domain/receiptLineCats';
@@ -105,6 +106,12 @@ export async function askLines(spaceId: string, receiptId: string, lines: readon
   if (res && NOT_THERE.has(res.status)) return 'missing';
   if (!res?.ok) return null;
   return (await res.json()) as LinesReply;
+}
+
+/** what this person may still have read, as the server counts it; null: it could not be asked */
+export async function askAllowance(): Promise<Allowance | null> {
+  const res = await apiFetch('/receipts/allowance').catch(() => null);
+  return res?.ok ? ((await res.json()) as Allowance) : null;
 }
 
 // #700: the consent and the three standing orders below follow the account (application/accountSettings) and are kept

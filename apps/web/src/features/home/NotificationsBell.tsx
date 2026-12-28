@@ -127,6 +127,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   receiptDelete: { key: 'act.receiptDelete', icon: 'receipt-text-remove-outline', bare: 'act.receiptDeleteBare' },
   receiptRetake: { key: 'act.receiptRetake', icon: 'camera-retake-outline', bare: 'act.receiptRetakeBare' },
   receiptScan: { key: 'act.receiptScan', icon: 'camera-outline', bare: 'act.receiptScanBare' },
+  receiptsRead: { key: 'act.receiptsRead', icon: 'shape-plus-outline' },
   receiptRescan: { key: 'act.receiptRescan', icon: 'content-duplicate', bare: 'act.receiptRescanBare' },
   spaceEdit: { key: 'act.spaceEdit', icon: 'cog-outline' },
   spaceShare: { key: 'act.spaceShare', icon: 'share-variant-outline' },
@@ -167,7 +168,7 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
 };
 const GENERIC_VISUAL: { key: TranslationKey; icon: string } = { key: 'act.generic', icon: 'history' };
 
-const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debts' | '/insights' | '/planning' | '/connections' | '/accounts' }> = {
+const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debts' | '/insights' | '/planning' | '/connections' | '/connections/receipts' | '/accounts' }> = {
   whatsnew: { icon: 'bullhorn-variant-outline' },
   recurringDue: { icon: 'autorenew', to: '/recurring' },
   recurringRefiled: { icon: 'autorenew', to: '/recurring' },
@@ -177,6 +178,7 @@ const INBOX_VISUAL: Record<InboxKind, { icon: string; to?: '/recurring' | '/debt
   syncFailed: { icon: 'sync-alert', to: '/connections' },
   rowsReplaced: { icon: 'source-merge' },
   sourceSwitched: { icon: 'swap-horizontal', to: '/accounts' },
+  receiptsRead: { icon: 'shape-plus-outline', to: '/connections/receipts' },
 };
 
 /** #614: the name of a part of the list — "General", then the open space */
@@ -226,6 +228,7 @@ function inboxLine(t: TFunc, entry: InboxEntry): string {
   if (entry.kind === 'syncFailed') return t('notif.syncFailedRow', { name: p.name ?? '', what: t(errorKey(p.code)) });
   if (entry.kind === 'rowsReplaced') return t('notif.rowsReplacedRow', { from: p.from ?? '', to: p.to ?? '' });
   if (entry.kind === 'sourceSwitched') return t(switchedKey(p.reason), { account: p.account ?? '', from: p.from ?? '', to: p.to ?? '' });
+  if (entry.kind === 'receiptsRead') return t('notif.receiptsReadRow', { n: p.n ?? '', total: p.total ?? '' });
   return t('ins.digestBody', { n: p.n ?? '' });
 }
 

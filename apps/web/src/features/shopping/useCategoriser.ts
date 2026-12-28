@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useData } from '@/app/data';
 import { connectorsAvailable } from '@/application/connections';
-import { categoriseReceipts, handedOverOnOrAfter, myOwnReceipts, passReceipts } from '@/application/receiptCategorise';
+import { categoriseReceipts, handedOverOnOrAfter, passReceipts } from '@/application/receiptCategorise';
 import type { CategoriseOutcome } from '@/application/receiptCategorise';
 import type { ReceiptRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
@@ -28,13 +28,6 @@ export function useCategoriser(): (receipts: readonly ReceiptRow[]) => Promise<C
     },
     [store, repo, cats],
   );
-}
-
-/** one tap on "categorise what I have": the person's own receipts, a pass's worth of them, oldest first */
-export function useCategoriseAll(): () => Promise<CategoriseOutcome> {
-  const { store } = useData();
-  const categorise = useCategoriser();
-  return useCallback(async () => categorise(await myOwnReceipts(store)), [store, categorise]);
 }
 
 const AUTO_CATEGORISE_MS = 10 * 60 * 1000;

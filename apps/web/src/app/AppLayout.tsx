@@ -10,6 +10,7 @@ import { useAccountSettingsSync } from '@/application/accountSettings';
 import { useRecurringReminders } from '@/application/recurring';
 import { useConnectionKeepAlive } from '@/application/connections';
 import { useReceiptAutoCategorise } from '@/features/shopping/useCategoriser';
+import { useReceiptRunner } from '@/features/shopping/useReceiptRun';
 import { useReviewSuggestionTriggers } from '@/application/reviewSuggestions';
 import { collectBudgetAlerts } from '@/sync/swBudgets';
 import { osNotifyAllowed } from '@/application/spaceNotifications';
@@ -159,6 +160,7 @@ function AccountSettingsSync() {
 function StoreKeepAlive() {
   useConnectionKeepAlive();
   useReceiptAutoCategorise();
+  useReceiptRunner();
   return null;
 }
 
