@@ -389,6 +389,9 @@ export function ConnectionHub({
     const kind = kindOf(view);
     if (kind === 'registry') return null;
     const range = kind === 'bank' ? mergedRange(ranges, fetchedBy(view).map((entry) => entry.account.id)) : ranges?.[view.meta.id];
+    // the server tells of its run over the older receipts before this device has pulled its first: "nothing fetched" beside it contradicts it
+    const running = histories.get(view.meta.id);
+    if (!range?.count && running && running.state !== 'done') return null;
     return (
       <span className="block text-[11px] text-ink-3" data-testid={`conn-range-${view.meta.id}`}>
         {rangeLine(range, t, lang)}

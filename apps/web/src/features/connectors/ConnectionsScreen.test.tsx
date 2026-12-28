@@ -926,11 +926,14 @@ describe('Connections hub (signed-in user)', () => {
       await waitFor(() => expect(screen.getByTestId('conn-history-c-new').textContent).toBe('Older receipts are still coming in · back to 2 Aug 2026 so far'), { timeout: 5000 });
       expect(screen.getByTestId('conn-state-c-new').textContent).toContain('Synced');
       expect(screen.getByTestId('conn-sync-c-new')).toBeTruthy();
+      // this device has pulled none of them yet: the card does not say "nothing fetched" beside "still coming in"
+      expect(screen.queryByTestId('conn-range-c-new')).toBeNull();
 
       history = { state: 'filling', until: '2026-02-03' };
       await waitFor(() => expect(screen.getByTestId('conn-history-c-new').textContent).toContain('back to 3 Feb 2026'));
       history = { state: 'done', until: null };
       await waitFor(() => expect(screen.getByTestId('conn-history-c-new').textContent).toBe('All older receipts are in'));
+      expect(screen.getByTestId('conn-range-c-new').textContent).toMatch(/Nothing fetched yet/);
     }, 15_000);
 
     it('one that stopped says what follows, beside the sign-in the connection asks for', async () => {
