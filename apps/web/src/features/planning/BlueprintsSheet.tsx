@@ -8,6 +8,7 @@ import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 
 function brokenCount(model: PlanningModel, blueprint: PlanRow): number {
   return brokenSubjects(model.subjectsOf(blueprint), {
@@ -31,12 +32,17 @@ function BlueprintRow({
   const { t } = useLang();
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState(blueprint.name ?? '');
+  const renameSave = useFormSave('plan-blueprint-rename', renaming);
+  const using = useWriteFailure('plan-blueprint');
   const broken = brokenCount(model, blueprint);
   const count = model.subjectsOf(blueprint).length;
-  const rename = async () => {
-    if (name.trim()) await ops.renameBlueprint(blueprint.id, name.trim());
-    setRenaming(false);
-  };
+  const rename = () =>
+    renameSave.save(
+      async () => {
+        if (name.trim()) await ops.renameBlueprint(blueprint.id, name.trim());
+      },
+      () => setRenaming(false),
+    );
   return (
     <div className="border-b border-line-2 px-4 py-3 last:border-0" data-testid={`plan-bp-row-${blueprint.id}`}>
       <div className="flex items-center gap-2">
@@ -72,15 +78,16 @@ function BlueprintRow({
           <Icon name="delete-outline" size={18} />
         </button>
       </div>
+      <WriteFailedNote show={renameSave.failed || using.failed} testId={`plan-bp-failed-${blueprint.id}`} className="mt-1" />
       {broken > 0 && (
         <p className="mt-1 flex items-center gap-2 text-[11px] text-warning" data-testid={`plan-bp-broken-${blueprint.id}`}>
           {t('plan.blueprints.broken', { n: broken })}
-          <button data-testid={`plan-bp-repair-${blueprint.id}`} onClick={() => void ops.repairBlueprint(blueprint.id)} className="m-tap border-none bg-transparent p-0 font-semibold text-accent-deep">
+          <button data-testid={`plan-bp-repair-${blueprint.id}`} onClick={() => void using.run(() => ops.repairBlueprint(blueprint.id))} className="m-tap border-none bg-transparent p-0 font-semibold text-accent-deep">
             {t('plan.blueprints.repair')}
           </button>
         </p>
       )}
-      <Button size="sm" variant="outline" className="mt-2" data-testid={`plan-bp-apply-${blueprint.id}`} onClick={() => void ops.applyBlueprint(blueprint.id, target, alsoAhead)}>
+      <Button size="sm" variant="outline" className="mt-2" data-testid={`plan-bp-apply-${blueprint.id}`} onClick={() => void using.run(() => ops.applyBlueprint(blueprint.id, target, alsoAhead))}>
         {t('plan.blueprints.apply')}
       </Button>
     </div>
@@ -99,15 +106,21 @@ export function BlueprintsSheet({
   const [same, setSame] = useState<{ name: string; id: string } | null>(null);
   const [alsoAhead, setAlsoAhead] = useState(false);
   const [deleting, setDeleting] = useState<PlanRow | null>(null);
-  const save = async (overrideId?: string) => {
+  const { failed, save: saveForm } = useFormSave('plan-blueprint-save', open);
+  const removing = useFormSave('plan-blueprint-remove', deleting);
+  const save = (overrideId?: string) => {
     if (!name.trim()) return;
-    const result = await ops.saveBlueprint(plan, name.trim(), overrideId);
-    if (result.ok) {
-      setName('');
-      setSame(null);
-    } else {
-      setSame({ name: result.sameAs, id: result.sameId });
-    }
+    void saveForm(
+      () => ops.saveBlueprint(plan, name.trim(), overrideId),
+      (result) => {
+        if (result.ok) {
+          setName('');
+          setSame(null);
+        } else {
+          setSame({ name: result.sameAs, id: result.sameId });
+        }
+      },
+    );
   };
   return (
     <>
@@ -128,14 +141,15 @@ export function BlueprintsSheet({
                   placeholder={t('plan.blueprints.name')}
                   className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
                 />
-                <Button size="sm" data-testid="plan-bp-save" disabled={!name.trim()} onClick={() => void save()}>
+                <Button size="sm" data-testid="plan-bp-save" disabled={!name.trim()} onClick={() => save()}>
                   {t('action.save')}
                 </Button>
               </div>
+              <WriteFailedNote show={failed} testId="plan-bp-save-failed" className="mt-2" />
               {same && (
                 <p className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-warning" data-testid="plan-bp-same">
                   {t('plan.blueprints.same', { name: same.name })}
-                  <button data-testid="plan-bp-override" onClick={() => void save(same.id)} className="m-tap border-none bg-transparent p-0 font-semibold text-accent-deep">
+                  <button data-testid="plan-bp-override" onClick={() => save(same.id)} className="m-tap border-none bg-transparent p-0 font-semibold text-accent-deep">
                     {t('plan.blueprints.override')}
                   </button>
                 </p>
@@ -167,9 +181,8 @@ export function BlueprintsSheet({
         body={t('plan.blueprints.deleteBody')}
         confirmLabel={t('action.delete')}
         testId="plan-bp-delete-confirm"
-        onConfirm={() => {
-          if (deleting) void ops.deleteBlueprint(deleting.id).then(() => setDeleting(null));
-        }}
+        error={removing.failed ? t('common.notSaved') : null}
+        onConfirm={() => deleting && void removing.save(() => ops.deleteBlueprint(deleting.id), () => setDeleting(null))}
       />
     </>
   );

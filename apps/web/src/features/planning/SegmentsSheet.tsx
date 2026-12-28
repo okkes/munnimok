@@ -6,6 +6,7 @@ import { BlockListEditor } from '@/features/customize/BlockListEditor';
 import { Button } from '@/ui/Button';
 import { useFormField, useFormFill, useFormTicks } from '@/ui/formFill';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { SEGMENT_META } from './planningUi';
 
 // a segment switched off leaves with its subjects, their money returns to the pool;
@@ -25,10 +26,7 @@ export function SegmentsSheet({
   const [order, setOrder] = useFormField(fill, stored.map((s) => s.kind));
   const placed = [...order.flatMap((kind) => stored.find((s) => s.kind === kind) ?? []), ...stored.filter((s) => !order.includes(s.kind))];
   const rows = placed.map((s): PlanSegmentConfig => ((s.hidden === 1) === hidden.has(s.kind) ? s : { ...s, hidden: hidden.has(s.kind) ? 1 : 0 }));
-  const save = async () => {
-    await ops.setSegments(plan, rows);
-    onOpenChange(false);
-  };
+  const { failed, save } = useFormSave('plan-segments', open);
   return (
     <Sheet
       open={open}
@@ -36,9 +34,12 @@ export function SegmentsSheet({
       title={t('plan.segmentsTitle')}
       size="form"
       footer={
-        <Button className="w-full" data-testid="plan-segments-save" onClick={() => void save()}>
-          {t('action.save')}
-        </Button>
+        <>
+          <WriteFailedNote show={failed} testId="plan-segments-failed" className="pb-2" />
+          <Button className="w-full" data-testid="plan-segments-save" onClick={() => void save(() => ops.setSegments(plan, rows), () => onOpenChange(false))}>
+            {t('action.save')}
+          </Button>
+        </>
       }
     >
       <p className="mb-2 text-[12px] text-ink-3">{t('plan.segmentsHint')}</p>

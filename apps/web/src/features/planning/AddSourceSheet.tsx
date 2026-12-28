@@ -12,6 +12,7 @@ import { Icon } from '@/ui/Icon';
 import { Button } from '@/ui/Button';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { SourceTile } from './SourceTile';
 import { SEGMENT_META } from './planningUi';
 
@@ -49,6 +50,8 @@ export function budgetOverlaps(model: PlanningModel, plan: PlanRow, budgetId: st
 function BlockedNote({ overlap, model, ops }: Readonly<{ overlap: Overlap; model: PlanningModel; ops: PlanningOps }>) {
   const { t } = useLang();
   const { holder } = overlap;
+  const failure = useWriteFailure('plan-free-category');
+  const free = () => (holder.segment === 'expenses' ? ops.freeCategories(holder.subjectId, overlap.catIds) : ops.removeSubject(holder.subjectId));
   const names = overlap.catIds.map((id) => catName(model.data.catalog.byId(id), t)).join(', ');
   return (
     <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-warning" data-testid={`plan-add-source-blocked-${holder.subjectId}`}>
@@ -56,11 +59,12 @@ function BlockedNote({ overlap, model, ops }: Readonly<{ overlap: Overlap; model
       <button
         type="button"
         data-testid={`plan-add-source-free-${holder.subjectId}`}
-        onClick={() => void (holder.segment === 'expenses' ? ops.freeCategories(holder.subjectId, overlap.catIds) : ops.removeSubject(holder.subjectId))}
+        onClick={() => void failure.run(free)}
         className="m-tap border-none bg-transparent p-0 font-semibold text-accent-deep"
       >
         {holder.segment === 'expenses' ? t('plan.overlapTake', { name: holder.name }) : t('plan.overlapRemove', { name: holder.name })}
       </button>
+      <WriteFailedNote show={failure.failed} testId={`plan-add-source-free-failed-${holder.subjectId}`} className="w-full" />
     </span>
   );
 }
@@ -74,7 +78,7 @@ export function AddSourceSheet({
 }: Readonly<{ segment: Exclude<PlanSegmentKind, 'expenses'> | null; model: PlanningModel; plan: PlanRow; ops: PlanningOps; onClose: () => void }>) {
   const { t } = useLang();
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const [busy, setBusy] = useState(false);
+  const { failed, save } = useFormSave('plan-add-source', segment);
   const candidates = useMemo(() => (segment ? mirrorCandidates(model, plan, segment) : []), [model, plan, segment]);
   // first come keeps its place (#535): a budget whose categories the plan already counts elsewhere cannot be added until freed
   const blocked = useMemo(
@@ -94,16 +98,9 @@ export function AddSourceSheet({
       else next.add(id);
       return next;
     });
-  const add = async () => {
+  const add = () => {
     const sources = open.filter((c) => picked.has(c.id));
-    if (sources.length === 0 || busy) return;
-    setBusy(true);
-    try {
-      for (const source of sources) await ops.addMirrored(plan.id, segment, source);
-      onClose();
-    } finally {
-      setBusy(false);
-    }
+    if (sources.length > 0) void save(() => ops.addAllMirrored(plan.id, segment, sources), onClose);
   };
   return (
     <Sheet
@@ -112,9 +109,12 @@ export function AddSourceSheet({
       title={t(meta.addKey)}
       size="tall"
       footer={
-        <Button className="w-full" data-testid="plan-add-source-save" disabled={pickedHere === 0 || busy} onClick={() => void add()}>
-          {t('plan.addSourceCount', { n: pickedHere })}
-        </Button>
+        <>
+          <WriteFailedNote show={failed} testId="plan-add-source-failed" className="pb-2" />
+          <Button className="w-full" data-testid="plan-add-source-save" disabled={pickedHere === 0} onClick={add}>
+            {t('plan.addSourceCount', { n: pickedHere })}
+          </Button>
+        </>
       }
     >
       <div data-testid="plan-add-source">

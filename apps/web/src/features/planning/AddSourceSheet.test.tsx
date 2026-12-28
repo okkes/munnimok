@@ -22,7 +22,7 @@ const plan = { id: 'plan-1' } as PlanRow;
 
 describe('AddSourceSheet (user ss 2026-10-07: "4 of 1")', () => {
   it('the pick belongs to the segment it was made in: switching to another segment starts from nothing', () => {
-    const ops = { addMirrored: vi.fn(async () => 'id') } as unknown as PlanningOps;
+    const ops = { addAllMirrored: vi.fn(async () => undefined) } as unknown as PlanningOps;
     const { rerender } = renderWithProviders(<AddSourceSheet segment="recurring" model={model} plan={plan} ops={ops} onClose={() => undefined} />);
     fireEvent.click(screen.getByTestId('plan-add-source-r1'));
     fireEvent.click(screen.getByTestId('plan-add-source-r2'));
@@ -35,12 +35,11 @@ describe('AddSourceSheet (user ss 2026-10-07: "4 of 1")', () => {
 
     fireEvent.click(screen.getByTestId('plan-add-source-g1'));
     fireEvent.click(screen.getByTestId('plan-add-source-save'));
-    expect(ops.addMirrored).toHaveBeenCalledTimes(1);
-    expect(ops.addMirrored).toHaveBeenCalledWith('plan-1', 'goals', expect.objectContaining({ id: 'g1' }));
+    expect(ops.addAllMirrored).toHaveBeenCalledExactlyOnceWith('plan-1', 'goals', [expect.objectContaining({ id: 'g1' })]);
   });
 
   it('a recurring cost with a brand logo wears it in the list the way the recurring list does; one without keeps the plan’s tile (user 2026-10-09)', () => {
-    const ops = { addMirrored: vi.fn(async () => 'id') } as unknown as PlanningOps;
+    const ops = { addAllMirrored: vi.fn(async () => undefined) } as unknown as PlanningOps;
     renderWithProviders(<AddSourceSheet segment="recurring" model={model} plan={plan} ops={ops} onClose={() => undefined} />);
     expect(screen.getByTestId('plan-add-source-logo-r1').querySelector('img')?.getAttribute('src')).toBe('brands/netflix.svg');
     expect(screen.queryByTestId('plan-add-source-logo-r2')).toBeNull();
@@ -82,7 +81,7 @@ describe('AddSourceSheet (user ss 2026-10-07: "4 of 1")', () => {
         ],
       },
     } as unknown as PlanningModel;
-    const ops = { addMirrored: vi.fn(async () => 'id'), freeCategories: vi.fn(async () => undefined), removeSubject: vi.fn(async () => undefined) } as unknown as PlanningOps;
+    const ops = { addAllMirrored: vi.fn(async () => undefined), freeCategories: vi.fn(async () => undefined), removeSubject: vi.fn(async () => undefined) } as unknown as PlanningOps;
     renderWithProviders(<AddSourceSheet segment="budgets" model={withBudgets} plan={plan} ops={ops} onClose={() => undefined} />);
     expect(screen.getByTestId('plan-add-source-blocked-s1').textContent).toMatch(/Consumption came first and counts Groceries/);
     expect(screen.getByTestId('plan-add-source-all').textContent).toContain('0 of 1');
@@ -92,7 +91,7 @@ describe('AddSourceSheet (user ss 2026-10-07: "4 of 1")', () => {
   });
 
   it('Select all ticks every candidate and the button counts them', () => {
-    const ops = { addMirrored: vi.fn(async () => 'id') } as unknown as PlanningOps;
+    const ops = { addAllMirrored: vi.fn(async () => undefined) } as unknown as PlanningOps;
     renderWithProviders(<AddSourceSheet segment="recurring" model={model} plan={plan} ops={ops} onClose={() => undefined} />);
     fireEvent.click(screen.getByTestId('plan-add-source-all'));
     expect(screen.getByTestId('plan-add-source-save').textContent).toContain('2');

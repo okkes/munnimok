@@ -6,6 +6,7 @@ import { amountPlaceholder, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Row } from '@/ui/primitives';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { periodLabel } from './AheadSheet';
 
 export function StartPlanCard({ model, ops, currency }: Readonly<{ model: PlanningModel; ops: PlanningOps; currency: string }>) {
@@ -13,14 +14,12 @@ export function StartPlanCard({ model, ops, currency }: Readonly<{ model: Planni
   const cats = useCategories();
   const [income, setIncome] = useState('');
   const [busy, setBusy] = useState(false);
+  const { failed, save } = useFormSave('plan-start', model.period.start);
   const start = async (from: PlanStart) => {
-    if (busy) return;
     setBusy(true);
-    try {
-      await ops.startPlan(model.period, from);
-    } finally {
-      setBusy(false);
-    }
+    // the card goes by itself once there is a plan
+    await save(() => ops.startPlan(model.period, from), () => undefined);
+    setBusy(false);
   };
   const recommend = () =>
     start({ kind: 'recommendation', nameOf: (catId) => catName(cats.byId(catId), t), incomeCents: income.trim() ? parseCents(income, currency, lang) : null });
@@ -71,6 +70,7 @@ export function StartPlanCard({ model, ops, currency }: Readonly<{ model: Planni
         />
         <p className="mt-1 px-1 text-[11px] text-ink-3">{t('plan.start.incomeHint')}</p>
       </div>
+      <WriteFailedNote show={failed} testId="plan-start-failed" className="mt-2" />
       {busy && (
         <Button size="sm" variant="ghost" disabled className="mt-2">
           …

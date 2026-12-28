@@ -8,6 +8,7 @@ import { Button } from '@/ui/Button';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useFormFill, useFormTicks } from '@/ui/formFill';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import type { MoneyFmt } from './SegmentSection';
 
 // a credit card pays like a checking account (#532), so it may join the pool
@@ -33,10 +34,7 @@ export function PoolSheet({
   const sameAsDefault = ticks.size === defaults.size && [...ticks].every((id) => defaults.has(id));
   // each balance at the newest rate into the space's currency; one without a rate is left out and counted
   const total = poolTotal(candidates, { planPoolAccountIds: [...ticks] }, model.lens);
-  const save = async () => {
-    await ops.setPoolAccounts(sameAsDefault ? null : [...ticks]);
-    onOpenChange(false);
-  };
+  const { failed, save } = useFormSave('plan-pool', open);
   return (
     <Sheet
       open={open}
@@ -44,9 +42,12 @@ export function PoolSheet({
       title={t('plan.poolTitle')}
       size="tall"
       footer={
-        <Button className="w-full" data-testid="plan-pool-save" onClick={() => void save()}>
-          {t('action.save')}
-        </Button>
+        <>
+          <WriteFailedNote show={failed} testId="plan-pool-failed" className="pb-2" />
+          <Button className="w-full" data-testid="plan-pool-save" onClick={() => void save(() => ops.setPoolAccounts(sameAsDefault ? null : [...ticks]), () => onOpenChange(false))}>
+            {t('action.save')}
+          </Button>
+        </>
       }
     >
       <div className="flex flex-col gap-3" data-testid="plan-pool">

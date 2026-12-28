@@ -8,7 +8,6 @@ import type { Reservation } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Cat } from '@/features/categories/useCategories';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
-import { useSingleFlight } from '@/lib/useSingleFlight';
 import { Button } from '@/ui/Button';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { ColorPicker } from '@/ui/ColorPicker';
@@ -18,6 +17,7 @@ import { IconPicker } from '@/ui/IconPicker';
 import { Sheet } from '@/ui/Sheet';
 import { pressedOf } from '@/ui/TickBox';
 import type { TickState } from '@/ui/TickBox';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { SUBJECT_COLORS, SUBJECT_ICONS } from './planningUi';
 import type { MoneyFmt } from './SegmentSection';
 import { AmountSuggestions } from './AmountSuggestions';
@@ -258,9 +258,10 @@ export function SubjectEditor({
     patch({ catIds, excludeIds });
   };
 
-  // the sheet stays up until the write is through: a second tap would add the subject twice
-  const once = useSingleFlight();
-  const save = async () => {
+  const { failed, save: saveForm } = useFormSave('plan-subject', open);
+  // a category another subject holds is freed from right here
+  const freeing = useWriteFailure('plan-free-category');
+  const save = () => {
     setAttempted(true);
     if (blocker || target === null || anyConflict) return;
     const fields = {
@@ -271,11 +272,10 @@ export function SubjectEditor({
       excludeCatIds: [...draft.excludeIds],
       targetCents: target,
     };
-    await once(async () => {
-      if (subject) await ops.updateSubject(subject.id, fields);
-      else await ops.addExpense(plan.id, fields);
-      onOpenChange(false);
-    });
+    void saveForm<unknown>(
+      () => (subject ? ops.updateSubject(subject.id, fields) : ops.addExpense(plan.id, fields)),
+      () => onOpenChange(false),
+    );
   };
 
   return (
@@ -286,9 +286,12 @@ export function SubjectEditor({
       size="tall"
       dirty={draft.name !== (subject?.name ?? '')}
       footer={
-        <Button className="w-full" data-testid="plan-editor-save" onClick={() => void save()}>
-          {t('plan.subject.save')}
-        </Button>
+        <>
+          <WriteFailedNote show={failed} testId="plan-editor-failed" className="pb-2" />
+          <Button className="w-full" data-testid="plan-editor-save" onClick={save}>
+            {t('plan.subject.save')}
+          </Button>
+        </>
       }
     >
       <div className="flex flex-col gap-3" data-testid="plan-editor">
@@ -310,9 +313,10 @@ export function SubjectEditor({
           conflicts={conflicts}
           onToggleMain={toggleMain}
           onToggleSub={toggleSub}
-          onTakeOver={(reservation, catId) => void ops.freeCategories(reservation.subjectId, [catId])}
-          onRemoveHolder={(reservation) => void ops.removeSubject(reservation.subjectId)}
+          onTakeOver={(reservation, catId) => void freeing.run(() => ops.freeCategories(reservation.subjectId, [catId]))}
+          onRemoveHolder={(reservation) => void freeing.run(() => ops.removeSubject(reservation.subjectId))}
         />
+        <WriteFailedNote show={freeing.failed} testId="plan-editor-free-failed" />
         <FormBlockerNote show={attempted && blocker === 'cats'} text={t(BLOCKER_KEY.cats)} testId="plan-editor-blocker" />
         <FormBlockerNote show={attempted && !blocker && anyConflict} text={t('plan.subject.blockerConflict')} testId="plan-editor-blocker" />
 

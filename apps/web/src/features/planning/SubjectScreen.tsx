@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang, TranslationKey } from '@/i18n';
@@ -15,7 +16,6 @@ import { eventBudgetIn } from '@/domain/events';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
-import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Collapse } from '@/ui/Collapse';
@@ -24,6 +24,7 @@ import { DecimalInput } from '@/ui/DecimalInput';
 import { Icon } from '@/ui/Icon';
 import { Row } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { AmountSuggestions } from './AmountSuggestions';
 import type { AmountSuggestion } from './AmountSuggestions';
 import { OverBudgetSheet, useOverBudgetGuard } from './overBudget';
@@ -77,6 +78,7 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
   const own = view.subject.targetCents ?? null;
   const fill = useFormFill(view.subject.id);
   const [draft, setDraft] = useFormField(fill, centsText(own, currency, lang));
+  const { failed, save } = useFormSave('plan-event-total', fill.opening);
   const typed = draft.trim() ? parseCents(draft, currency, lang) : null;
   const valid = draft.trim() === '' || (typed !== null && typed >= 0);
   // the estimate keeps the currency it was set in: read in the plan's money, or named as it stands where there is no rate
@@ -98,10 +100,11 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
           onChange={(e) => setDraft(e.target.value)}
           className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
         />
-        <Button size="sm" variant="outline" data-testid="plan-event-total-save" disabled={!valid || typed === own} onClick={() => void ops.setOwnTarget(view.subject.id, typed).then(fill.saved)}>
+        <Button size="sm" variant="outline" data-testid="plan-event-total-save" disabled={!valid || typed === own} onClick={() => void save(() => ops.setOwnTarget(view.subject.id, typed), fill.saved)}>
           {t('action.save')}
         </Button>
       </div>
+      <WriteFailedNote show={failed} testId="plan-event-total-failed" className="mt-1" />
       <p className="mt-1 px-1 text-[11px] text-ink-3" data-testid="plan-event-total-note">
         {note}
       </p>
@@ -112,20 +115,25 @@ function EventTotal({ view, model, ops, fmt, currency }: Readonly<{ view: Subjec
 function OverlapNote({ overlap, model, canEdit, ops }: Readonly<{ overlap: Overlap; model: PlanningModel; canEdit: boolean; ops: PlanningOps }>) {
   const { t } = useLang();
   const { holder } = overlap;
+  const failure = useWriteFailure('plan-free-category');
+  const free = () => (holder.segment === 'expenses' ? ops.freeCategories(holder.subjectId, overlap.catIds) : ops.removeSubject(holder.subjectId));
   return (
+    <>
     <p className="rounded-card bg-warning-soft px-3 py-2 text-[12px] text-ink-2" data-testid="plan-sheet-overlap">
       {t('plan.overlapNote', { name: holder.name, cats: overlap.catIds.map((id) => catName(model.data.catalog.byId(id), t)).join(', ') })}{' '}
       {canEdit && (
         <button
           type="button"
           data-testid="plan-sheet-overlap-fix"
-          onClick={() => void (holder.segment === 'expenses' ? ops.freeCategories(holder.subjectId, overlap.catIds) : ops.removeSubject(holder.subjectId))}
+          onClick={() => void failure.run(free)}
           className="m-tap border-none bg-transparent p-0 font-semibold text-accent-deep"
         >
           {holder.segment === 'expenses' ? t('plan.overlapTake', { name: holder.name }) : t('plan.overlapRemove', { name: holder.name })}
         </button>
       )}
     </p>
+    <WriteFailedNote show={failure.failed} testId="plan-sheet-overlap-failed" />
+    </>
   );
 }
 
@@ -162,6 +170,7 @@ export function CoverSheet({
   fmt,
   currency,
   onCover,
+  notice,
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -171,6 +180,7 @@ export function CoverSheet({
   fmt: MoneyFmt;
   currency: string;
   onCover: (fromId: string, cents: number) => void;
+  notice?: ReactNode;
 }>) {
   const { t } = useLang();
   if (!view) return null;
@@ -197,6 +207,7 @@ export function CoverSheet({
   };
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={t('plan.cover.title')} size="tall">
+      {notice}
       <div data-testid="plan-cover-list">
         {candidates.all.length === 0 && <p className="py-4 text-center text-[13px] text-ink-3">{t('plan.cover.none')}</p>}
         {candidates.picks.length > 0 && <div className="m-cap mt-1 mb-1 px-1">{t('plan.cover.picks')}</div>}
@@ -399,18 +410,14 @@ export function SubjectScreen({
   const fillToSpent = view.realizedCents > Math.max(0, target ?? 0);
   const fillTo = fillToSpent ? view.realizedCents : target;
 
-  // closing goes one step back in history: run twice, a second tap would leave the plan as well
-  const once = useSingleFlight();
+  const { failed, save: saveForm } = useFormSave('plan-funding', fill.opening);
+  const covering = useFormSave('plan-cover', coverOpen);
+  const removing = useFormSave('plan-subject-remove', removeOpen);
   const save = () => {
     if (typed === null) return;
-    const write = () =>
-      once(async () => {
-        if (wanted !== savedPace) await ops.setPace(subject.id, wanted);
-        if (typed !== view.fundedCents) await ops.fund(subject.id, typed);
-        onClose();
-      });
+    const changes = { ...(wanted === savedPace ? {} : { pace: wanted }), ...(typed === view.fundedCents ? {} : { cents: typed }) };
     // beyond the pool asks once a day: only the part the pool must still give counts
-    overBudget.guard(toAllocate, typed - view.fundedCents, () => void write());
+    overBudget.guard(toAllocate, typed - view.fundedCents, () => void saveForm(() => ops.saveFunding(subject.id, changes), onClose));
   };
 
   return (
@@ -540,7 +547,7 @@ export function SubjectScreen({
                 title={subject.snoozed === 1 ? t('plan.fund.unsnooze') : t('plan.fund.snooze')}
                 testId="plan-fund-snooze"
                 chevron={false}
-                onClick={() => void ops.snooze(subject.id, subject.snoozed !== 1).then(onClose)}
+                onClick={() => void saveForm(() => ops.snooze(subject.id, subject.snoozed !== 1), onClose)}
               />
             )}
             {subject.sourceId && <Row icon="open-in-new" title={t('plan.fund.openSource')} testId="plan-fund-open" onClick={() => openSource(subject)} />}
@@ -561,6 +568,7 @@ export function SubjectScreen({
       {canMove && (
         <div className="shrink-0 border-t border-line bg-bg px-5 pt-3 pb-3">
           <div className="mx-auto w-full max-w-[560px]">
+            <WriteFailedNote show={failed} testId="plan-fund-failed" className="pb-2" />
             <Button className="w-full" data-testid="plan-fund-save" disabled={!dirty || typed === null} onClick={save}>
               {t('plan.subject.save')}
             </Button>
@@ -577,12 +585,16 @@ export function SubjectScreen({
         fmt={fmt}
         currency={currency}
         onCover={(fromId, cents) => {
-          void ops.cover(fromId, subject.id, cents).then(() => {
-            // the person moved the money on this very page: the amount field takes the new total
-            fill.saved();
-            setCoverOpen(false);
-          });
+          void covering.save(
+            () => ops.cover(fromId, subject.id, cents),
+            () => {
+              // the person moved the money on this very page: the amount field takes the new total
+              fill.saved();
+              setCoverOpen(false);
+            },
+          );
         }}
+        notice={<WriteFailedNote show={covering.failed} testId="plan-cover-failed" className="pb-2" />}
       />
       <DangerConfirmSheet
         open={removeOpen}
@@ -592,12 +604,16 @@ export function SubjectScreen({
         confirmLabel={t('action.delete')}
         cooldown={0}
         testId="plan-remove-confirm"
-        onConfirm={() => {
-          void ops.removeSubject(subject.id).then(() => {
-            setRemoveOpen(false);
-            onClose();
-          });
-        }}
+        error={removing.failed ? t('common.notSaved') : null}
+        onConfirm={() =>
+          void removing.save(
+            () => ops.removeSubject(subject.id),
+            () => {
+              setRemoveOpen(false);
+              onClose();
+            },
+          )
+        }
       />
     </div>
   );

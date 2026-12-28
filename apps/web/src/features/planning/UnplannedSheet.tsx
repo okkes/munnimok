@@ -15,6 +15,7 @@ import { Icon } from '@/ui/Icon';
 import { Row, Tile } from '@/ui/primitives';
 import type { Tone } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { AmountSuggestions } from './AmountSuggestions';
 import { OverBudgetSheet, useOverBudgetGuard } from './overBudget';
 import type { MoneyFmt } from './SegmentSection';
@@ -54,11 +55,12 @@ function OneOffFunding({
   const [draft, setDraft] = useState(centsToInput(funded, currency, lang));
   useEffect(() => setDraft(centsToInput(funded, currency, lang)), [funded, currency, lang]);
   const typed = parseCents(draft, currency, lang);
+  const { failed, save: saveForm } = useFormSave('plan-one-off', unplannedKey(row));
   const dirty = typed !== null && typed >= 0 && typed !== funded;
   const save = () => {
     if (typed === null) return;
     // beyond the pool asks once a day, as every funding door does
-    overBudget.guard(model.toAllocateOf(plan), typed - funded, () => void ops.fundOneOff(plan, unplannedKey(row), typed, name).then(onDone));
+    overBudget.guard(model.toAllocateOf(plan), typed - funded, () => void saveForm(() => ops.fundOneOff(plan, unplannedKey(row), typed, name), onDone));
   };
   // #494: the field holds the TOTAL set aside, so what it already holds and what is still missing stand on their own
   const needed = Math.max(0, row.cents - funded);
@@ -87,6 +89,7 @@ function OneOffFunding({
           {t('action.save')}
         </Button>
       </div>
+      <WriteFailedNote show={failed} testId="plan-oneoff-failed" />
       <AmountSuggestions
         items={row.cents > 0 ? [{ id: 'spent', label: t('plan.fund.chipSpent'), cents: row.cents }] : []}
         fmt={fmt}
@@ -208,11 +211,12 @@ export function UnplannedSheet({
   fmt: MoneyFmt;
   currency: string;
   onPlan: (row: UnplannedMain) => void;
-  onMirror: (row: UnplannedSource) => void;
+  onMirror: (row: UnplannedSource) => Promise<unknown>;
   onClose: () => void;
 }>) {
   const { t } = useLang();
   const cats = useCategories();
+  const mirroring = useFormSave('plan-mirror', row && unplannedKey(row));
   if (!row) return null;
   const title = row.kind === 'category' ? catName(cats.byId(row.mainId), t) : row.name;
   const funding = <OneOffFunding row={row} model={model} plan={plan} ops={ops} fmt={fmt} currency={currency} name={title} onDone={onClose} />;
@@ -222,8 +226,9 @@ export function UnplannedSheet({
         {row.kind === 'category' ? (
           <CategoryBody row={row} fmt={fmt} currency={currency} funding={funding} onPlan={canPlan ? () => onPlan(row) : null} />
         ) : (
-          <SourceBody row={row} model={model} fmt={fmt} currency={currency} funding={funding} onMirror={canPlan ? () => onMirror(row) : null} />
+          <SourceBody row={row} model={model} fmt={fmt} currency={currency} funding={funding} onMirror={canPlan ? () => void mirroring.save(() => onMirror(row), onClose) : null} />
         )}
+        <WriteFailedNote show={mirroring.failed} testId="plan-unplanned-failed" />
       </div>
     </Sheet>
   );

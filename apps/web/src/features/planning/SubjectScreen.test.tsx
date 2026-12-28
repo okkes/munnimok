@@ -79,8 +79,7 @@ async function show(opts: Shown = {}) {
   await subject(OCTOBER, opts.funded ?? 0, opts.pace);
   if (opts.heldByAnother) await repo.upsert('planSubject', SPACE, 'another', { planId: OCTOBER, segment: 'expenses', order: 9, name: 'Another', catIds: [], fundedCents: opts.heldByAnother });
   const ops = {
-    setPace: vi.fn(async () => undefined),
-    fund: vi.fn(async () => undefined),
+    saveFunding: vi.fn<PlanningOps['saveFunding']>(async () => undefined),
     snooze: vi.fn(async () => undefined),
     cover: vi.fn(async () => undefined),
     setOwnTarget: vi.fn(async () => undefined),
@@ -142,13 +141,25 @@ describe('a plan subject on its own page (#692)', () => {
     expect(text('plan-page-pool')).toBe('€5000.00');
     expect(text('plan-page-second')).toBe('Not funded€387.50');
     expect(disabled('plan-fund-empty')).toBe(true);
-    expect(ops.fund).not.toHaveBeenCalled();
+    expect(ops.saveFunding).not.toHaveBeenCalled();
 
     fireEvent.change(input(), { target: { value: '350,25' } });
     fireEvent.click(screen.getByTestId('plan-fund-save'));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(ops.fund).toHaveBeenCalledWith(subjectId, 35_025);
-    expect(ops.setPace).not.toHaveBeenCalled();
+    expect(ops.saveFunding).toHaveBeenCalledExactlyOnceWith(subjectId, { cents: 35_025 });
+  });
+
+  it('a save the device cannot store stays on the page with the amount typed and says so; the next press stores it', async () => {
+    const { ops, onClose } = await show();
+    ops.saveFunding.mockRejectedValueOnce(new Error('the device is full'));
+    fireEvent.change(input(), { target: { value: '350' } });
+    fireEvent.click(screen.getByTestId('plan-fund-save'));
+    expect((await screen.findByTestId('plan-fund-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(input().value).toBe('350');
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('plan-fund-save'));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('plan-fund-failed')).toBeNull();
   });
 
   it('spent past its target, the middle action fills to what was spent; spent below it, to the target', async () => {
@@ -213,13 +224,12 @@ describe('a plan subject on its own page (#692)', () => {
     expect(text('plan-pace-line')).toBe('€116.67 now · €83.33 per period after');
     expect(text('plan-page-target')).toBe('Target €416.67');
     expect(text('plan-page-second')).toBe('Not funded€116.67');
-    expect(ops.setPace).not.toHaveBeenCalled();
+    expect(ops.saveFunding).not.toHaveBeenCalled();
     expect(disabled('plan-fund-save')).toBe(false);
 
     fireEvent.click(screen.getByTestId('plan-fund-save'));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(ops.setPace).toHaveBeenCalledWith(subjectId, 'catchUp');
-    expect(ops.fund).not.toHaveBeenCalled();
+    expect(ops.saveFunding).toHaveBeenCalledExactlyOnceWith(subjectId, { pace: 'catchUp' });
   });
 
   it('the way the subject already goes is shown', async () => {
@@ -238,13 +248,12 @@ describe('a plan subject on its own page (#692)', () => {
     expect(screen.queryByTestId('plan-pace-catchUp')).toBeNull();
     // looking at the page changes nothing
     expect(disabled('plan-fund-save')).toBe(true);
-    expect(ops.setPace).not.toHaveBeenCalled();
+    expect(ops.saveFunding).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByTestId('plan-fund-fill'));
     fireEvent.click(screen.getByTestId('plan-fund-save'));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(ops.setPace).toHaveBeenCalledWith(subjectId, 'spread');
-    expect(ops.fund).toHaveBeenCalledTimes(1);
+    expect(ops.saveFunding).toHaveBeenCalledExactlyOnceWith(subjectId, { pace: 'spread', cents: expect.any(Number) });
   });
 
   it('a goal with a date has a funding plan too; a cost due every period has none', async () => {
