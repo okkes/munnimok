@@ -61,6 +61,7 @@ public class PublicEndpointsTests(ConnectorApiFactory factory) : IClassFixture<C
         Assert.Contains("GET /logos/search", described);
         Assert.Contains("GET /images/search", described);
         Assert.Contains("POST /receipts/read", described);
+        Assert.Contains("GET /receipts/allowance", described);
         Assert.Contains("GET /connectors/sessions", described);
         Assert.Equal(Public.Order(StringComparer.Ordinal), open.Order(StringComparer.Ordinal));
     }

@@ -27,9 +27,14 @@ public sealed record ReceiptLinesRequest(string? SpaceId, string? ReceiptId, IRe
 public sealed record ReceiptLinesReply(string State, string Catalog, IReadOnlyList<LineResult> Lines, bool More, DateTimeOffset? Until, bool Spent = false);
 
 /// what a call to the reader needs from the host
-public sealed record ReaderServices(IReceiptReader Reader, ReceiptReadCounts Counts, ReaderCatalogSource Catalogs, AppDbContext Db, ILoggerFactory Logs);
+public sealed record ReaderServices(IReceiptReader Reader, ReceiptReadCounts Counts, ReaderCatalogSource Catalogs, ReaderUsage Usage, AppDbContext Db, ILoggerFactory Logs);
 
-public sealed record ReceiptReadSettings(int? DailyPerUser, int? MonthlyCap, string? Model);
+/// <summary><c>PriceIn</c> / <c>PriceOut</c>: per million tokens of the model in use, both or neither; neither = the known price.</summary>
+public sealed record ReceiptReadSettings(int? DailyPerUser, int? MonthlyCap, string? Model, decimal? PriceIn = null, decimal? PriceOut = null);
+
+/// <summary>What the caller may still have read: of their own day and of everybody's month (null: the operator set no
+/// limit), when each is back, and what one read of a receipt's lines costs at most, where that can be told.</summary>
+public sealed record ReceiptAllowance(int? DayLeft, DateTimeOffset DayBack, int? MonthLeft, DateTimeOffset MonthBack, ReadCost? Cost);
 
 /// #567: the provider's key never leaves the server, every read is counted, nothing of the photo is kept here
 public static class ReceiptReadEndpoints
@@ -54,28 +59,51 @@ public static class ReceiptReadEndpoints
     private const string Capped = "capped";
     private const string Unavailable = "unavailable";
     private const string LogCategory = "ReceiptReading";
+    private const string LinesRoute = "lines";
 
     public static void MapReceiptReading(this IEndpointRouteBuilder app, bool enabled)
     {
         // mapped without a key too, so the portal can say the reader is off
         var admin = app.MapGroup("/admin").RequireAuthorization(AdminScope.Policy);
         admin.MapGet("/receipt-reading", async (AppDbContext db, ReceiptReadCounts counts, ReaderUsage usage, IServiceProvider services, CancellationToken ct) =>
-            Results.Ok(new
+        {
+            var reader = services.GetService<IReceiptReader>();
+            var model = await ModelAsync(db, ct);
+            return Results.Ok(new
             {
                 enabled,
-                provider = services.GetService<IReceiptReader>()?.Provider,
-                defaultModel = services.GetService<IReceiptReader>()?.DefaultModel,
-                model = await ModelAsync(db, ct),
+                provider = reader?.Provider,
+                defaultModel = reader?.DefaultModel,
+                model,
                 dailyPerUser = await LimitAsync(db, DailyLimitKey, DefaultDailyPerUser, ct),
                 monthlyCap = await LimitAsync(db, MonthlyCapKey, DefaultMonthlyCap, ct),
                 readThisMonth = await MonthCountAsync(db, counts.MonthKey, ct),
                 usage = usage.Rows(),
-            }));
+                priceCurrency = ReaderPrices.Currency,
+                prices = await ReaderPrices.AllAsync(db, [model, reader?.DefaultModel], ct),
+                perRead = (model ?? reader?.DefaultModel) is { } inUse ? (await ReaderAverages.CostAsync(db, usage, LinesRoute, inUse, ct))?.PerRead : null,
+            });
+        });
         admin.MapPut("/receipt-reading", SaveSettingsAsync);
 
         if (!enabled) return;
         app.MapPost("/receipts/read", ReadAsync).RequireAuthorization();
         app.MapPost("/receipts/lines", LinesAsync).RequireAuthorization();
+        app.MapGet("/receipts/allowance", AllowanceAsync).RequireAuthorization();
+    }
+
+    private static async Task<IResult> AllowanceAsync(HttpContext http, [AsParameters] ReaderServices services, CancellationToken ct)
+    {
+        var (db, counts) = (services.Db, services.Counts);
+        var day = await LimitAsync(db, DailyLimitKey, DefaultDailyPerUser, ct);
+        var month = await LimitAsync(db, MonthlyCapKey, DefaultMonthlyCap, ct);
+        var model = await ModelAsync(db, ct) ?? services.Reader.DefaultModel;
+        return Results.Ok(new ReceiptAllowance(
+            day is { } most ? Math.Max(0, most - counts.UsedToday(http.GetUserId())) : null,
+            counts.Tomorrow,
+            month is { } cap ? Math.Max(0, cap - await MonthCountAsync(db, counts.MonthKey, ct)) : null,
+            counts.NextMonth,
+            await ReaderAverages.CostAsync(db, services.Usage, LinesRoute, model, ct)));
     }
 
     /// <summary>A stored limit; "0" is "no limit" and nothing stored is the default.</summary>
@@ -101,17 +129,20 @@ public static class ReceiptReadEndpoints
 
     private static bool IsModelId(string value) => value.Length is >= 3 and <= 80 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_' or ':');
 
-    private static async Task<IResult> SaveSettingsAsync(ReceiptReadSettings body, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> SaveSettingsAsync(ReceiptReadSettings body, AppDbContext db, IServiceProvider services, CancellationToken ct)
     {
         var model = body.Model?.Trim() ?? string.Empty;
         if (body.DailyPerUser is < 1 or > 10_000 || body.MonthlyCap is < 1 or > 1_000_000 || (model.Length > 0 && !IsModelId(model))) return Results.BadRequest();
+        if (!ReaderPrices.IsPrice(body.PriceIn, body.PriceOut)) return Results.BadRequest();
         await StoreAsync(db, DailyLimitKey, body.DailyPerUser, ct);
         await StoreAsync(db, MonthlyCapKey, body.MonthlyCap, ct);
         var setting = await db.AppSettings.FindAsync([ModelKey], ct);
         if (setting is null) db.AppSettings.Add(new AppSetting { Key = ModelKey, Value = model });
         else setting.Value = model;
+        var inUse = model.Length > 0 ? model : services.GetService<IReceiptReader>()?.DefaultModel;
+        if (inUse is not null) await ReaderPrices.StoreAsync(db, inUse, body.PriceIn, body.PriceOut, ct);
         await db.SaveChangesAsync(ct);
-        return Results.Ok(new ReceiptReadSettings(body.DailyPerUser, body.MonthlyCap, model.Length > 0 ? model : null));
+        return Results.Ok(new ReceiptReadSettings(body.DailyPerUser, body.MonthlyCap, model.Length > 0 ? model : null, body.PriceIn, body.PriceOut));
     }
 
     /// <summary>null is "no limit" — stored as 0, so it is told apart from "never set" (the default).</summary>
@@ -168,6 +199,7 @@ public static class ReceiptReadEndpoints
 
         // the provider was asked and answered: that read is paid for, whatever it says
         await CountMonthAsync(db, month, ct);
+        await ReaderAverages.SaveDueAsync(db, services.Usage, ct);
         var receipt = ReceiptReadCheck.Normalize(read, catalog);
         return Results.Ok(receipt is null ? new ReceiptReadReply("unreadable", null, null) : new ReceiptReadReply(Ok, receipt, null));
     }
@@ -220,6 +252,7 @@ public static class ReceiptReadEndpoints
             await CountMonthAsync(db, month, ct);
         }
         await memory.SaveAsync(DateOnly.FromDateTime(services.Counts.Now.UtcDateTime), ct);
+        if (outcome.Spent) await ReaderAverages.SaveDueAsync(db, services.Usage, ct);
         if (outcome.Spent && read is not null) await ReceiptReadOutcomes.ForgetOldAsync(db, services.Counts.Now, ct);
         return reply;
     }

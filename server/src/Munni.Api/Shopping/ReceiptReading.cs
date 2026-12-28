@@ -511,6 +511,8 @@ public sealed class ReceiptReadCounts(TimeProvider time)
         }
     }
 
+    public int UsedToday(Guid user) => _today.GetValueOrDefault((user, DateOnly.FromDateTime(Now.UtcDateTime)));
+
     /// <summary>A read that came to nothing does not count against the person.</summary>
     public void Refund(Guid user)
     {
@@ -527,9 +529,14 @@ public sealed record ReaderUse(string Route, string Model, long Requests, long I
 public sealed class ReaderUsage
 {
     private readonly ConcurrentDictionary<(string Route, string Model), ReaderUse> _used = new();
+    private readonly ConcurrentDictionary<(string Route, string Asked), ReadTokens> _unsaved = new();
 
-    /// <summary>One answer the provider gave, by the model that gave it: a refusal or a cut-off answer was paid for too.</summary>
-    public void Add(string route, string model, long input, long cacheRead, long cacheWrite, long output) =>
+    /// <summary>One answer the provider gave, by the model that gave it: a refusal or a cut-off answer was paid for too.
+    /// Its share in the average goes to the model that was asked, which is the one an estimate is made for.</summary>
+    public void Add(string route, string asked, string model, ReadTokens took)
+    {
+        _unsaved.AddOrUpdate((route, asked), took, (_, so) => so.Plus(took));
+        var (_, input, cacheRead, cacheWrite, output) = took;
         _used.AddOrUpdate(
             (route, model),
             _ => new ReaderUse(route, model, 1, input, cacheRead, cacheWrite, output),
@@ -541,6 +548,21 @@ public sealed class ReaderUsage
                 CacheWriteTokens = so.CacheWriteTokens + cacheWrite,
                 OutputTokens = so.OutputTokens + output,
             });
+    }
+
+    public IReadOnlyList<(string Route, string Asked)> Unsaved() => _unsaved.Keys.ToList();
+
+    public ReadTokens? UnsavedOf(string route, string asked) => _unsaved.GetValueOrDefault((route, asked));
+
+    /// <summary>These are in the settings now; what was added meanwhile stays.</summary>
+    public void Saved(string route, string asked, ReadTokens saved)
+    {
+        while (_unsaved.TryGetValue((route, asked), out var now))
+        {
+            var left = new ReadTokens(now.Requests - saved.Requests, now.Input - saved.Input, now.CacheRead - saved.CacheRead, now.CacheWrite - saved.CacheWrite, now.Output - saved.Output);
+            if (left.Requests == 0 ? _unsaved.TryRemove(new((route, asked), now)) : _unsaved.TryUpdate((route, asked), left, now)) return;
+        }
+    }
 
     public IReadOnlyList<ReaderUse> Rows() =>
         _used.Values.OrderBy(use => use.Route, StringComparer.Ordinal).ThenBy(use => use.Model, StringComparer.Ordinal).ToList();

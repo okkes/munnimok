@@ -108,13 +108,13 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
 
     public async Task<ReadReceipt?> ReadAsync(IReadOnlyList<ReceiptPhoto> photos, ReaderCatalog catalog, string? model, CancellationToken ct)
     {
-        var (json, _) = await AnswerAsync(ReadRequest(photos, catalog, Chosen(model)), "read", ct);
+        var (json, _) = await AnswerAsync(ReadRequest(photos, catalog, Chosen(model)), Chosen(model), "read", ct);
         return json is null ? null : Parse(json);
     }
 
     public async Task<ReaderLines?> AnswerLinesAsync(ReceiptContext receipt, IReadOnlyList<int> asked, ReaderCatalog catalog, string? model, CancellationToken ct)
     {
-        var (json, answeredBy) = await AnswerAsync(LinesRequest(receipt, asked, catalog, Chosen(model)), "lines", ct);
+        var (json, answeredBy) = await AnswerAsync(LinesRequest(receipt, asked, catalog, Chosen(model)), Chosen(model), "lines", ct);
         return json is not null && ParseLines(json) is { } lines ? new ReaderLines(lines, answeredBy) : null;
     }
 
@@ -164,7 +164,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
     }
 
     /// <summary>The answer's text, and the model that gave it — a fallback may have.</summary>
-    private async Task<(string? Json, string Model)> AnswerAsync(MessageCreateParams request, string route, CancellationToken ct)
+    private async Task<(string? Json, string Model)> AnswerAsync(MessageCreateParams request, string asked, string route, CancellationToken ct)
     {
         var response = await client.Beta.Messages.Create(request, cancellationToken: ct);
         var usage = response.Usage;
@@ -176,7 +176,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
                 route, response.StopReason?.Raw(), usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens);
         }
         var answeredBy = response.Model.Raw();
-        tally.Add(route, answeredBy, usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens);
+        tally.Add(route, asked, answeredBy, new ReadTokens(1, usage.InputTokens, usage.CacheReadInputTokens ?? 0, usage.CacheCreationInputTokens ?? 0, usage.OutputTokens));
 
         if (response.StopReason?.Raw() is { } stop && NoAnswerStops.Contains(stop)) return (null, answeredBy);
         var json = new StringBuilder();

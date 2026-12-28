@@ -691,6 +691,126 @@ public class ReceiptReadEndpointsTests
                 new ReaderUse("read", "claude-opus-5-5", 2, 1624, 4096, 512, 128),
             ],
             usage.Rows());
+        // an estimate is made for the model that is asked, so a read another model stepped in for counts there
+        Assert.Equal(new ReadTokens(2, 1624, 4096, 512, 128), usage.UnsavedOf("lines", ClaudeReceiptReader.Model));
+        Assert.Null(usage.UnsavedOf("lines", "claude-opus-4-8"));
+    }
+
+    private static readonly ReadTokens OneRead = new(1, 1000, 8000, 400, 500);
+
+    /// <summary>One read of the reader on this route, as the provider's reader notes it.</summary>
+    private static void Took(ReceiptReadApiFactory factory, string model, ReadTokens took) =>
+        factory.Services.GetRequiredService<ReaderUsage>().Add("lines", model, model, took);
+
+    private static async Task<JsonElement> AllowanceAsync(HttpClient client) => await client.GetFromJsonAsync<JsonElement>("/receipts/allowance");
+
+    /// <summary>What a person may still have read: their own day, everybody's month, when each is back; no limit reads as
+    /// none, and a limit that was lowered below what is used leaves nothing, never less.</summary>
+    [Fact]
+    public async Task The_allowance_says_what_is_left_of_the_persons_day_and_of_the_month()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var admin = ClientFor(factory, "the-admin", "admin");
+        var shopper = ClientFor(factory, "shopper");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().GetAsync("/receipts/allowance")).StatusCode);
+
+        var fresh = await AllowanceAsync(shopper);
+        Assert.Equal((20, 1000), (fresh.GetProperty("dayLeft").GetInt32(), fresh.GetProperty("monthLeft").GetInt32()));
+        Assert.Equal(new DateTimeOffset(2026, 11, 13, 0, 0, 0, TimeSpan.Zero), fresh.GetProperty("dayBack").GetDateTimeOffset());
+        Assert.Equal(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), fresh.GetProperty("monthBack").GetDateTimeOffset());
+
+        await ReadAsync(shopper, Jpeg);
+        await ReadAsync(shopper, Jpeg);
+        var used = await AllowanceAsync(shopper);
+        Assert.Equal((18, 998), (used.GetProperty("dayLeft").GetInt32(), used.GetProperty("monthLeft").GetInt32()));
+        // the day is each person's own, the month is shared
+        var other = await AllowanceAsync(ClientFor(factory, "somebody-else"));
+        Assert.Equal((20, 998), (other.GetProperty("dayLeft").GetInt32(), other.GetProperty("monthLeft").GetInt32()));
+
+        await admin.PutAsJsonAsync("/admin/receipt-reading", new { dailyPerUser = 1, monthlyCap = 1 });
+        var lowered = await AllowanceAsync(shopper);
+        Assert.Equal((0, 0), (lowered.GetProperty("dayLeft").GetInt32(), lowered.GetProperty("monthLeft").GetInt32()));
+        await admin.PutAsJsonAsync("/admin/receipt-reading", new { dailyPerUser = (int?)null, monthlyCap = (int?)null });
+        var open = await AllowanceAsync(shopper);
+        Assert.Equal((JsonValueKind.Null, JsonValueKind.Null), (open.GetProperty("dayLeft").ValueKind, open.GetProperty("monthLeft").ValueKind));
+        Assert.Equal(2, factory.Reader.Reads);
+    }
+
+    /// <summary>The estimate is what a read took so far times the price of the model in use, counted from above; without
+    /// a measured read or without a price there is none.</summary>
+    [Fact]
+    public async Task The_estimate_needs_a_measured_read_and_a_price()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var admin = ClientFor(factory, "the-admin", "admin");
+        var shopper = ClientFor(factory, "shopper");
+        async Task<JsonElement> Cost() => (await AllowanceAsync(shopper)).GetProperty("cost");
+        Task<HttpResponseMessage> Save(object body) => admin.PutAsJsonAsync("/admin/receipt-reading", body);
+
+        // measured, but nobody said what this model costs
+        Took(factory, "scripted-default", OneRead);
+        Assert.Equal(JsonValueKind.Null, (await Cost()).ValueKind);
+        // a price, for a model that has not read anything yet
+        await Save(new { model = "claude-sonnet-5-6" });
+        Assert.Equal(JsonValueKind.Null, (await Cost()).ValueKind);
+
+        // (1000 + 8000 + 400 x 1.25) x 2 + 500 x 10 = 24 000 millionths
+        Took(factory, "claude-sonnet-5-6", OneRead);
+        var known = await Cost();
+        Assert.Equal(("USD", 0.024m), (known.GetProperty("currency").GetString(), known.GetProperty("perRead").GetDecimal()));
+
+        // the operator's own price stands for the model it was given for, and goes again when it is taken back
+        Assert.Equal(HttpStatusCode.OK, (await Save(new { model = "claude-sonnet-5-6", priceIn = 4m, priceOut = 20.5m })).StatusCode);
+        Assert.Equal(0.04825m, (await Cost()).GetProperty("perRead").GetDecimal());
+        var page = await admin.GetFromJsonAsync<JsonElement>("/admin/receipt-reading");
+        Assert.Equal("USD", page.GetProperty("priceCurrency").GetString());
+        Assert.Equal(0.04825m, page.GetProperty("perRead").GetDecimal());
+        var prices = page.GetProperty("prices");
+        Assert.Equal((4m, 20.5m, true), (prices.GetProperty("claude-sonnet-5-6").GetProperty("input").GetDecimal(), prices.GetProperty("claude-sonnet-5-6").GetProperty("output").GetDecimal(), prices.GetProperty("claude-sonnet-5-6").GetProperty("set").GetBoolean()));
+        Assert.False(prices.GetProperty("claude-opus-5-6").GetProperty("set").GetBoolean());
+        Assert.False(prices.TryGetProperty("scripted-default", out _));
+        await Save(new { model = "claude-sonnet-5-6" });
+        Assert.Equal(0.024m, (await Cost()).GetProperty("perRead").GetDecimal());
+
+        // without a chosen model the price is the reader's default model's
+        await Save(new { priceIn = 1m, priceOut = 1m });
+        Assert.Equal(0.01m, (await Cost()).GetProperty("perRead").GetDecimal());
+        foreach (var half in HalfPrices) Assert.Equal(HttpStatusCode.BadRequest, (await Save(half)).StatusCode);
+    }
+
+    private static readonly object[] HalfPrices = [new { priceIn = 1m }, new { priceOut = 1m }, new { priceIn = 0m, priceOut = 1m }, new { priceIn = 1m, priceOut = 100_000m }];
+
+    /// <summary>The average outlives a restart: the first read of a model is kept at once, later ones ten at a time.</summary>
+    [Fact]
+    public async Task What_a_read_takes_is_kept_across_a_restart_and_written_rarely()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var shopper = ClientFor(factory, "shopper");
+        async Task ReadWith(ReadTokens took)
+        {
+            Took(factory, "claude-opus-5-6", took);
+            await ReadAsync(shopper, Jpeg);
+        }
+        async Task<ReadTokens> Kept()
+        {
+            using var scope = factory.Services.CreateScope();
+            return JsonSerializer.Deserialize<ReadTokens>((await scope.ServiceProvider.GetRequiredService<AppDbContext>().AppSettings.FindAsync("receiptAi.average.lines.claude-opus-5-6"))!.Value)!;
+        }
+
+        await ReadWith(OneRead);
+        Assert.Equal(OneRead, await Kept());
+        for (var n = 1; n < ReaderAverages.SaveEvery; n++) await ReadWith(OneRead);
+        Assert.Equal(1, (await Kept()).Requests);
+        await ReadWith(new ReadTokens(1, 1000, 8000, 400, 1600));
+        Assert.Equal(new ReadTokens(11, 11_000, 88_000, 4400, 6600), await Kept());
+
+        // a server that just started has counted nothing itself
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var cost = await ReaderAverages.CostAsync(db, new ReaderUsage(), "lines", "claude-opus-5-6", CancellationToken.None);
+            Assert.Equal(new ReadCost("USD", 0.05m), cost);
+        }
     }
 
     [Fact]
@@ -700,7 +820,7 @@ public class ReceiptReadEndpointsTests
         var admin = ClientFor(factory, "the-admin", "admin");
         Assert.Equal(0, (await admin.GetFromJsonAsync<JsonElement>("/admin/receipt-reading")).GetProperty("usage").GetArrayLength());
 
-        factory.Services.GetRequiredService<ReaderUsage>().Add("lines", "claude-opus-5-5", 812, 2048, 256, 64);
+        factory.Services.GetRequiredService<ReaderUsage>().Add("lines", "claude-opus-5-5", "claude-opus-5-5", new ReadTokens(1, 812, 2048, 256, 64));
         var row = Assert.Single((await admin.GetFromJsonAsync<JsonElement>("/admin/receipt-reading")).GetProperty("usage").EnumerateArray());
 
         Assert.Equal(
