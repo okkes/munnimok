@@ -2111,7 +2111,7 @@ describe('The person’s own receipts (#648)', () => {
       fireEvent.click(row);
       await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('1 receipt has suggested categories now.'), { timeout: 5000 });
       // the receipt by its place alone: the server holds its lines, no space's categories go with it
-      expect(asked).toEqual([{ spaceId: feed, receiptId: 'rcp2:mock:c-cat:1', lines: [0], ai: true }]);
+      expect(asked).toEqual([{ spaceId: feed, receiptId: 'rcp2:mock:c-cat:1', lines: [0], ai: true, readId: expect.any(String) }]);
       const db = await userDb();
       expect((await db.receipts.get('rcp2:mock:c-cat:1'))?.lineCats?.['0']).toMatchObject({ s: 'cat', k: 'groceryDairy', v: 'c1' });
       db.close();
@@ -2167,7 +2167,7 @@ describe('The person’s own receipts (#648)', () => {
       renderAppAsUser('/connections/receipts/scan-lines', { api: { ...catalogue, ...granting(scans), 'POST /receipts/lines': readerSays('groceries', asked) } });
       fireEvent.click(await screen.findByTestId('receipt-categorise-ai', {}, { timeout: 5000 }));
       await screen.findByTestId('receipt-item-cat-1', {}, { timeout: 5000 });
-      expect(asked).toEqual([{ spaceId: scans, receiptId: 'scan-lines', lines: [0, 1], ai: true }]);
+      expect(asked).toEqual([{ spaceId: scans, receiptId: 'scan-lines', lines: [0, 1], ai: true, readId: expect.any(String) }]);
     } finally {
       caps.mockRestore();
     }

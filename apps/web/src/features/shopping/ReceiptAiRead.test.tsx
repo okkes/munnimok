@@ -204,17 +204,22 @@ describe('reading a receipt photo', () => {
   });
 
   it('the lines of a stored receipt are asked by the receipt’s place alone; no answer at all is nothing to keep', async () => {
-    const answer = { state: 'ok', catalog: 'c1', lines: [{ line: 0, result: 'cat', key: 'groceryDairy', offLines: null, offReceipt: false, cached: false }], more: false, until: null };
-    const apiFetch = vi.spyOn(api, 'apiFetch').mockResolvedValue(new Response(JSON.stringify(answer), { status: 200 }));
-    expect(await receiptAi.askLines('feed-1', 'r1', [0, 2], false)).toEqual(answer);
+    const answer = { state: 'ok', catalog: 'c1', lines: [{ line: 0, result: 'cat', key: 'groceryDairy', offLines: null, offReceipt: false, cached: false }], more: false, until: null, spent: true };
+    const apiFetch = vi.spyOn(api, 'apiFetch').mockImplementation(async () => new Response(JSON.stringify(answer), { status: 200 }));
+    expect(await receiptAi.askLines('feed-1', 'r1', [0, 2], false, null)).toEqual(answer);
     const [path, init] = apiFetch.mock.calls[0];
     expect(path).toBe('/receipts/lines');
     expect(JSON.parse(String(init?.body))).toEqual({ spaceId: 'feed-1', receiptId: 'r1', lines: [0, 2], ai: false });
+    await receiptAi.askLines('feed-1', 'r1', [0], true, 'read-1');
+    expect(JSON.parse(String(apiFetch.mock.calls[1][1]?.body))).toMatchObject({ ai: true, readId: 'read-1' });
 
+    // a receipt the server does not hold is told from a server that is away, which the same read is asked of again
     apiFetch.mockResolvedValue(new Response(null, { status: 404 }));
-    expect(await receiptAi.askLines('feed-1', 'r1', [0], true)).toBeNull();
+    expect(await receiptAi.askLines('feed-1', 'r1', [0], true, 'read-1')).toBe('missing');
+    apiFetch.mockResolvedValue(new Response(null, { status: 503 }));
+    expect(await receiptAi.askLines('feed-1', 'r1', [0], true, 'read-1')).toBeNull();
     apiFetch.mockRejectedValue(new Error('offline'));
-    expect(await receiptAi.askLines('feed-1', 'r1', [0], true)).toBeNull();
+    expect(await receiptAi.askLines('feed-1', 'r1', [0], true, 'read-1')).toBeNull();
   });
 
   it('the receipt shows the reader’s answer under a line, two identical lines as two, and says when the lines do not add up', async () => {
