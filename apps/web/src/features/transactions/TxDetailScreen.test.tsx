@@ -2636,7 +2636,7 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     expect(shown()).toEqual(['33,34', '33,33', '33,33']);
   }, 20_000);
 
-  it('a new split part starts and fills in the currency of the payment: yen, euro and dinar', async () => {
+  it('a new split part starts and fills in the currency of the payment, which the sheet names once: yen, euro and dinar', async () => {
     const cases = [
       { currency: 'JPY', whole: '1234', zero: '0', left: '5' },
       { currency: 'EUR', whole: '12.34', zero: '0.00', left: '5.00' },
@@ -2660,6 +2660,10 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
       fireEvent.click(await screen.findByTestId('split-reset-continue'));
       const first = (await screen.findByTestId('split-amount-0')) as HTMLInputElement;
       expect(first.value, currency).toBe(whole);
+      // the choice of amounts names the currency; a part's field keeps its whole width and still says it to a screen reader
+      expect(screen.getByTestId('split-mode-amount').textContent).toBe(`Amounts (${currency})`);
+      expect(screen.queryByTestId('currency-of-split-amount-0')).toBeNull();
+      expect(first.getAttribute('aria-label')).toContain(`(${currency})`);
       fireEvent.click(screen.getByTestId('split-add-row'));
       const second = (await screen.findByTestId('split-amount-1')) as HTMLInputElement;
       expect(second.value, currency).toBe(zero);
@@ -2678,6 +2682,9 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
       fireEvent.click(screen.getByTestId('part-cat-1'));
       fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
       const part = (await screen.findByTestId('part-cat-amount-1')) as HTMLInputElement;
+      expect(screen.getByTestId('part-cat-mode-amount').textContent).toBe(`Amounts (${currency})`);
+      expect(screen.queryByTestId('currency-of-part-cat-amount-1')).toBeNull();
+      expect(part.getAttribute('aria-label')).toContain(`(${currency})`);
       fireEvent.focus(part);
       await waitFor(() => expect(part.value).toBe(''));
       fireEvent.change(part, { target: { value: '5' } });

@@ -21,7 +21,7 @@ import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
-import { SplitAmountField } from '@/ui/SplitAmountField';
+import { SplitAmountField, amountsChoice } from '@/ui/SplitAmountField';
 
 /** link fields are SINGLE-entry only (#228): the lone entry's counterparty goes out to the caller */
 interface CatEntry {
@@ -445,7 +445,7 @@ export function CatsSheet({
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Chip className="flex-1" testId="part-cat-mode-amount" selected={mode === 'amount'} onClick={() => switchMode('amount')}>
-              {t('split.modeAmount')}
+              {amountsChoice(t, currency)}
             </Chip>
             <Chip className="flex-1" testId="part-cat-mode-pct" selected={mode === 'pct'} onClick={() => switchMode('pct')}>
               {t('split.modePct')}
@@ -486,6 +486,7 @@ export function CatsSheet({
                 testId={`part-cat-amount-${i}`}
                 pct={mode === 'pct'}
                 currency={currency}
+                showCode={false}
                 label={catParts(cats.byId(entry.catId), cats, t).name}
                 value={entry.amount}
                 onValue={(amount) => patchEntry(i, { amount })}

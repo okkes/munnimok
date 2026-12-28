@@ -15,7 +15,7 @@ import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
-import { SplitAmountField } from '@/ui/SplitAmountField';
+import { SplitAmountField, amountsChoice } from '@/ui/SplitAmountField';
 
 // the partition must always add up, a lone row included (it means "no split"; 50% on one row held Done armed, #126)
 // parts may share a category: two sub-transactions differ by note/event/identity
@@ -152,6 +152,7 @@ function ValuesRow({
         testId={`split-amount-${index}`}
         pct={pct}
         currency={currency}
+        showCode={false}
         label={row.label || defaultLabel(title, index, t)}
         value={row.amount}
         onValue={(amount) => handlers.onAmount(index, amount)}
@@ -390,7 +391,7 @@ export function SplitEditorSheet({
         </p>
         <div className="flex flex-wrap items-center gap-1.5">
           <Chip className="flex-1" testId="split-mode-amount" selected={mode === 'amount'} onClick={() => switchMode('amount')}>
-            {t('split.modeAmount')}
+            {amountsChoice(t, currency)}
           </Chip>
           <Chip className="flex-1" testId="split-mode-pct" selected={mode === 'pct'} onClick={() => switchMode('pct')}>
             {t('split.modePct')}
