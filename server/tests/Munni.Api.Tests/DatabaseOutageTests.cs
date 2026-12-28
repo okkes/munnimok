@@ -74,40 +74,50 @@ internal sealed class LevelLines<T> : ILogger<T>
 
 public class DatabaseOutageTests
 {
-    // what the driver really throws, asked of it below; the words are Npgsql's
-    public static TheoryData<Exception, string> Away => new()
-    {
-        { new NpgsqlException("Name does not resolve", new SocketException((int)SocketError.HostNotFound)), DatabaseOutage.Lookup },
-        { new NpgsqlException("Resource temporarily unavailable", new SocketException((int)SocketError.TryAgain)), DatabaseOutage.Lookup },
-        { new NpgsqlException("Failed to connect to 192.0.2.1:5432", new SocketException((int)SocketError.ConnectionRefused)), DatabaseOutage.Connect },
-        { new NpgsqlException("Failed to connect to 192.0.2.1:5432", new TimeoutException("Timeout during connection attempt")), DatabaseOutage.Timeout },
-        { new NpgsqlException("The operation has timed out", new TimeoutException("The operation has timed out.")), DatabaseOutage.Timeout },
-        { new NpgsqlException("Exception while reading from stream", new EndOfStreamException()), DatabaseOutage.Lost },
-        { new PostgresException("terminating connection due to administrator command", "FATAL", "FATAL", "57P01"), DatabaseOutage.Lost },
-        { new PostgresException("the database system is starting up", "FATAL", "FATAL", "57P03"), DatabaseOutage.Lost },
-        { new InvalidOperationException("likely due to a transient failure", new NpgsqlException("x", new SocketException((int)SocketError.ConnectionRefused))), DatabaseOutage.Connect },
-        { new DbUpdateException("save failed", new NpgsqlException("x", new IOException("broken pipe"))), DatabaseOutage.Lost },
-    };
-
-    public static TheoryData<Exception> NotAway =>
+    // what the driver really throws, asked of it below; the words are Npgsql's. A theory's rows are the names: an
+    // exception is no plain data, and the test explorer could not list the rows one by one
+    private static readonly (string Name, Exception Fault, string Kind)[] AwayFaults =
     [
-        new PostgresException("column does not exist", "ERROR", "ERROR", "42703"),
-        new DbUpdateException("save failed", new PostgresException("duplicate key", "ERROR", "ERROR", "23505")),
-        new PostgresException("deadlock detected", "ERROR", "ERROR", "40P01"),
-        new NpgsqlException("Exception while reading from stream", new TimeoutException("Timeout during reading attempt")),
-        new NpgsqlException("The connection pool has been exhausted, either raise 'Max Pool Size'", new TimeoutException()),
-        new HttpRequestException("another service", new SocketException((int)SocketError.ConnectionRefused)),
-        new TimeoutException("something else"),
-        new InvalidOperationException("a fault of ours"),
+        ("a name that does not resolve", new NpgsqlException("Name does not resolve", new SocketException((int)SocketError.HostNotFound)), DatabaseOutage.Lookup),
+        ("a lookup that says try again", new NpgsqlException("Resource temporarily unavailable", new SocketException((int)SocketError.TryAgain)), DatabaseOutage.Lookup),
+        ("a refused connection", new NpgsqlException("Failed to connect to 192.0.2.1:5432", new SocketException((int)SocketError.ConnectionRefused)), DatabaseOutage.Connect),
+        ("a connection that takes too long", new NpgsqlException("Failed to connect to 192.0.2.1:5432", new TimeoutException("Timeout during connection attempt")), DatabaseOutage.Timeout),
+        ("an opening that takes too long", new NpgsqlException("The operation has timed out", new TimeoutException("The operation has timed out.")), DatabaseOutage.Timeout),
+        ("a stream that ends", new NpgsqlException("Exception while reading from stream", new EndOfStreamException()), DatabaseOutage.Lost),
+        ("a server shutting down", new PostgresException("terminating connection due to administrator command", "FATAL", "FATAL", "57P01"), DatabaseOutage.Lost),
+        ("a server starting up", new PostgresException("the database system is starting up", "FATAL", "FATAL", "57P03"), DatabaseOutage.Lost),
+        ("a refusal inside the retry wrapper", new InvalidOperationException("likely due to a transient failure", new NpgsqlException("x", new SocketException((int)SocketError.ConnectionRefused))), DatabaseOutage.Connect),
+        ("a broken pipe inside a save", new DbUpdateException("save failed", new NpgsqlException("x", new IOException("broken pipe"))), DatabaseOutage.Lost),
     ];
+
+    private static readonly (string Name, Exception Fault)[] OtherFaults =
+    [
+        ("an unknown column", new PostgresException("column does not exist", "ERROR", "ERROR", "42703")),
+        ("a duplicate key inside a save", new DbUpdateException("save failed", new PostgresException("duplicate key", "ERROR", "ERROR", "23505"))),
+        ("a deadlock", new PostgresException("deadlock detected", "ERROR", "ERROR", "40P01")),
+        ("a statement out of time", new NpgsqlException("Exception while reading from stream", new TimeoutException("Timeout during reading attempt"))),
+        ("a full pool", new NpgsqlException("The connection pool has been exhausted, either raise 'Max Pool Size'", new TimeoutException())),
+        ("another service refusing", new HttpRequestException("another service", new SocketException((int)SocketError.ConnectionRefused))),
+        ("another timeout", new TimeoutException("something else")),
+        ("a fault of ours", new InvalidOperationException("a fault of ours")),
+    ];
+
+    public static TheoryData<string> Away => [.. AwayFaults.Select(f => f.Name)];
+
+    public static TheoryData<string> NotAway => [.. OtherFaults.Select(f => f.Name)];
 
     [Theory]
     [MemberData(nameof(Away))]
-    public void Each_way_of_being_out_of_reach_has_its_kind(Exception ex, string kind) => Assert.Equal(kind, DatabaseOutage.KindOf(ex));
+    public void Each_way_of_being_out_of_reach_has_its_kind(string name)
+    {
+        var (_, fault, kind) = AwayFaults.Single(f => f.Name == name);
+        Assert.Equal(kind, DatabaseOutage.KindOf(fault));
+    }
 
     [Theory]
     [MemberData(nameof(NotAway))]
-    public void A_database_that_answered_and_every_other_fault_are_not_it(Exception ex) => Assert.Null(DatabaseOutage.KindOf(ex));
+    public void A_database_that_answered_and_every_other_fault_are_not_it(string name) =>
+        Assert.Null(DatabaseOutage.KindOf(OtherFaults.Single(f => f.Name == name).Fault));
 
     [Fact]
     public async Task The_driver_itself_is_read_right()

@@ -1,3 +1,4 @@
+#pragma warning disable S107 // minimal-API handlers and DI constructors take their collaborators as parameters
 using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;

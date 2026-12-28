@@ -15,6 +15,7 @@ public class GraphRowsFoldTests
     private const string FirstGraph = "0193f0a0-1111-7000-8000-000000000001";
     private const string Later = "0mj4k3000-0000-devZ";
     private static readonly CancellationToken Ct = CancellationToken.None;
+    private static readonly string[] OneAccount = ["acc"];
     private static readonly JsonObject Vectors = Load();
 
     public static TheoryData<string> Cases
@@ -154,7 +155,7 @@ public class GraphRowsFoldTests
         // more spaces than one save takes
         for (var i = 0; i < 60; i++)
         {
-            await ApplyAsync(db, $"s-{i:D2}", Op($"s-{i:D2}", "space", $"s-{i:D2}", new { cashflowGraphs = new[] { new { id = $"f-{i:D2}", name = "Pot", accountIds = new[] { "acc" } } } }, "0mj4k2a00-0000-devA"));
+            await ApplyAsync(db, $"s-{i:D2}", Op($"s-{i:D2}", "space", $"s-{i:D2}", new { cashflowGraphs = new[] { new { id = $"f-{i:D2}", name = "Pot", accountIds = OneAccount } } }, "0mj4k2a00-0000-devA"));
         }
         await ApplyAsync(db, "s-gone", Op("s-gone", "space", "s-gone", new { trendGraphs = new[] { new { id = "g-gone", name = "Old", catIds = Array.Empty<string>() } } }, "0mj4k2a00-0000-devA"));
         await ApplyAsync(db, "s-gone", Op("s-gone", "space", "s-gone", new { }, Later, deleted: true));

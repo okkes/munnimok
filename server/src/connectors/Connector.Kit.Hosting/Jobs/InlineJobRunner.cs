@@ -1,3 +1,4 @@
+#pragma warning disable S107 // minimal-API handlers and DI constructors take their collaborators as parameters
 using Connector.Kit.Adapters;
 using Connector.Kit.AgentProtocol;
 using Connector.Kit.Errors;
@@ -270,23 +271,7 @@ public sealed class InlineJobPump(
         {
             await slots.WaitAsync(stoppingToken);
 
-            LeasedJob? job = null;
-            try
-            {
-                using var scope = scopes.CreateScope();
-                var queue = scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>();
-                // no owner scope: this is the control plane's own process, not an enrolled machine, and it already holds every material
-                job = await queue.TryLeaseAsync(
-                    InlineJobRunner.AgentId, null, capabilities, AllKinds, ttl, stoppingToken);
-                outage.Answered();
-            }
-            // A call that timed out is an OperationCanceledException too, and
-            // one that leaves this loop stops the whole control plane.
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-            {
-                if (!outage.Note(ex, "inline-lease")) logger.LogError(ex, "inline lease attempt failed");
-            }
-
+            var job = await LeaseAsync(capabilities, ttl, stoppingToken);
             if (job is null)
             {
                 slots.Release();
@@ -312,6 +297,27 @@ public sealed class InlineJobPump(
                     signals.Signal(ConnectorSignals.Queue);
                 }
             }, CancellationToken.None);
+        }
+    }
+
+    private async Task<LeasedJob?> LeaseAsync(AgentCapabilities capabilities, TimeSpan ttl, CancellationToken stoppingToken)
+    {
+        try
+        {
+            using var scope = scopes.CreateScope();
+            var queue = scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>();
+            // no owner scope: this is the control plane's own process, not an enrolled machine, and it already holds every material
+            var job = await queue.TryLeaseAsync(
+                InlineJobRunner.AgentId, null, capabilities, AllKinds, ttl, stoppingToken);
+            outage.Answered();
+            return job;
+        }
+        // A call that timed out is an OperationCanceledException too, and
+        // one that leaves the pump's loop stops the whole control plane.
+        catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+        {
+            if (!outage.Note(ex, "inline-lease")) logger.LogError(ex, "inline lease attempt failed");
+            return null;
         }
     }
 }

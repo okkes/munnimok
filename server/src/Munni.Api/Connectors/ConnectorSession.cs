@@ -39,8 +39,8 @@ public class ConnectorSession
     // null: the party's floor
     public DateOnly? BackfillSince { get; set; }
 
-    // a shop's receipts are whole up to this day, from BackfillUntil or, where that is null, from the party's floor on;
-    // null for a connection first fetched before this was kept: its first pass read the whole history
+    // a shop's receipts are whole up to this day, from BackfillUntil or, where that is null, from the party's floor on.
+    // Null for a connection first fetched before this was kept: its first pass read the whole history
     public DateOnly? FetchedTo { get; set; }
 
     // the running step of the run over a shop's older receipts; null while none runs
