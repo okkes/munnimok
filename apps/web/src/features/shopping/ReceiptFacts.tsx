@@ -1,10 +1,10 @@
-import { useState } from 'react';
 import { useLang } from '@/i18n';
 import { localToday } from '@/application/recurring';
 import type { ReceiptRow } from '@/db/types';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
 import { Button } from '@/ui/Button';
 import { useFormField, useFormFill } from '@/ui/formFill';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { Field } from '@/ui/primitives';
 
 const INPUT = 'h-11 w-full rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3';
@@ -26,22 +26,11 @@ export function ReceiptFacts({
   const [shop, setShop] = useFormField(fill, receipt.merchant ?? '');
   const [amount, setAmount] = useFormField(fill, receipt.totalCents !== null && receipt.totalCents > 0 ? centsToInput(receipt.totalCents, currency, lang) : '');
   const [date, setDate] = useFormField(fill, receipt.date);
-  const [busy, setBusy] = useState(false);
+  const { failed, save } = useFormSave('receipt-facts', fill.opening);
 
   const cents = parseCents(amount, currency, lang);
   const valid = cents !== null && cents > 0 && date !== '' && date <= localToday();
   const changed = cents !== receipt.totalCents || date !== receipt.date || shop.trim() !== (receipt.merchant ?? '');
-
-  const save = async () => {
-    if (!valid || cents === null) return;
-    setBusy(true);
-    try {
-      await onSave({ date, totalCents: cents, merchant: shop.trim() });
-      fill.saved();
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <div className="flex flex-col gap-2.5 rounded-card border border-line bg-surface p-3" data-testid="receipt-facts">
@@ -73,7 +62,14 @@ export function ReceiptFacts({
         </Field>
       </div>
       <p className="px-1 text-[11px] leading-snug text-ink-3">{t('receipt.facts.hint')}</p>
-      <Button variant="outline" className="w-full" data-testid="receipt-facts-save" disabled={busy || !valid || !changed} onClick={() => void save()}>
+      <WriteFailedNote show={failed} testId="receipt-facts-failed" />
+      <Button
+        variant="outline"
+        className="w-full"
+        data-testid="receipt-facts-save"
+        disabled={!valid || !changed}
+        onClick={() => cents !== null && void save(() => onSave({ date, totalCents: cents, merchant: shop.trim() }), fill.saved)}
+      >
         {t('action.save')}
       </Button>
     </div>
