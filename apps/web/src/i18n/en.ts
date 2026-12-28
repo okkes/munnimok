@@ -2454,7 +2454,6 @@ export const en = {
   'acct.sectionAbout': 'About',
   'acct.balanceAsOf': 'Balance as of {date}',
   'acct.bankTerms': 'Your bank fills these in. What you change yourself stays; empty a field and the bank fills it in again.',
-  'acct.saveFailed': 'Not saved: this device could not store the change. Try again.',
   'acct.importAttachTarget': 'Attaching happens in "{space}" — the space you’re in now.',
   'acct.adjustNote': 'Saving records the difference as an adjustment transaction ({delta}).',
   'review.addCategory': 'Add category',

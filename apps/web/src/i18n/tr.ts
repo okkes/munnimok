@@ -2456,7 +2456,6 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'acct.sectionAbout': 'Bu hesap hakkında',
   'acct.balanceAsOf': '{date} itibarıyla bakiye',
   'acct.bankTerms': 'Bunları bankan dolduruyor. Kendi değiştirdiğin değer kalır; bir alanı boşaltırsan banka onu yeniden doldurur.',
-  'acct.saveFailed': 'Kaydedilmedi: bu cihaz değişikliği saklayamadı. Tekrar dene.',
   'acct.importAttachTarget': 'Bağlama "{space}" içinde yapılır — şu anda bulunduğun alan.',
   'acct.adjustNote': 'Kaydedince fark bir düzeltme işlemi olarak kaydedilir ({delta}).',
   'review.addCategory': 'Kategori ekle',
