@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp, renderWithProviders } from '@/test/harness';
+import { refuseWrites } from '@/test/refusedWrites';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 
 // happy-dom has no canvas: the downscaler is covered by lib/image.test.ts (#301)
@@ -65,6 +66,38 @@ describe('SpacesScreen (demo identity)', () => {
 
     fireEvent.click(screen.getByTestId(first));
     await waitFor(() => expect(activeRow()!.getAttribute('data-testid')).toBe(first));
+  });
+
+  it('a space the device cannot store stays in its form with what was typed, which says so; its wallet comes with it or not at all', async () => {
+    renderApp('/spaces');
+    await screen.findByTestId('screen-spaces');
+    fireEvent.click(screen.getByTestId('spaces-add'));
+    fireEvent.change(await screen.findByTestId('space-create-name'), { target: { value: 'Side hustle' } });
+    const mend = refuseWrites('account');
+    fireEvent.click(screen.getByTestId('space-create-save'));
+    expect((await screen.findByTestId('space-create-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('space-create-name') as HTMLInputElement).value).toBe('Side hustle');
+    expect(screen.queryByText('Side hustle')).toBeNull();
+    await mend();
+    fireEvent.click(screen.getByTestId('space-create-save'));
+    await waitFor(() => expect(activeRow()!.textContent).toContain('Side hustle'));
+  });
+
+  it('a space’s look the device cannot store stays on its screen, which says so; the next press stores it and goes back', async () => {
+    renderApp('/spaces/demo_space');
+    const name = (await screen.findByTestId('space-edit-name')) as HTMLInputElement;
+    fireEvent.change(name, { target: { value: 'Household' } });
+    const mend = refuseWrites('space');
+    fireEvent.click(screen.getByTestId('space-edit-save'));
+    expect((await screen.findByTestId('space-edit-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(name.value).toBe('Household');
+    await mend();
+    fireEvent.click(screen.getByTestId('space-edit-save'));
+    await waitFor(() => expect(screen.queryByTestId('space-edit-failed')).toBeNull());
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.spaces.get('demo_space'))?.name).toBe('Household'));
+    db.close();
   });
 
   it('unticking the private checkbox births the space open (#147)', async () => {

@@ -20,6 +20,7 @@ import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { RolePicker } from './InviteFriendSheet';
 import { MemberSheet } from './MemberSheet';
 import { settleAnswered } from '@/application/deliveredResolve';
@@ -273,6 +274,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
   const { store, repo, engine, setActiveSpace, spaceId: activeSpaceId, access } = useData();
   const spaceRow = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const locked = spaceRow?.inviteLock === 1;
+  const lockFailure = useWriteFailure('space-invite-lock');
   const [members, setMembers] = useState<MemberDto[] | null>(null);
   const [friends, setFriends] = useState<FriendDto[]>([]);
   const [outgoing, setOutgoing] = useState<OutgoingInviteDto[]>([]);
@@ -460,12 +462,15 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
       {isOwner && (
         <InviteLockRow
           locked={locked}
-          onWrite={(next) => {
-            void repo.upsert('space', spaceId, spaceId, { inviteLock: next });
-            void logActivity(store, repo, spaceId, 'spaceEdit', spaceName);
-          }}
+          onWrite={(next) =>
+            void lockFailure.run(async () => {
+              await repo.upsert('space', spaceId, spaceId, { inviteLock: next });
+              void logActivity(store, repo, spaceId, 'spaceEdit', spaceName);
+            })
+          }
         />
       )}
+      <WriteFailedNote show={lockFailure.failed} testId="space-invite-lock-failed" className="mt-1" />
       {isOwner && !locked && (
         <>
           {inviteSentTo && (

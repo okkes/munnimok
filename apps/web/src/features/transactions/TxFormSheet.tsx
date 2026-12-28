@@ -883,6 +883,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   // the host stays up until the saved row's page is there: a second tap must not write the row again
   const saving = useRef(false);
   const saveFailure = useWriteFailure('tx-save');
+  const startMove = useWriteFailure('space-history');
 
   const allAccounts = useSpaceAccounts();
   const counterAccounts = useCounterAccounts();
@@ -1145,11 +1146,12 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
                 data-testid="txform-move-start"
                 onClick={() => {
                   // #259: the full move: every attachment's gate follows the space date (a bare space write left links behind)
-                  void applyHistoryMove(store, repo, spaceId, date);
+                  void startMove.run(() => applyHistoryMove(store, repo, spaceId, date));
                 }}
               >
                 {t('txform.moveStart')}
               </Button>
+              <WriteFailedNote show={startMove.failed} testId="txform-move-start-failed" />
             </div>
           )}
 

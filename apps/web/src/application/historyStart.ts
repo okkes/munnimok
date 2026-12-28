@@ -51,17 +51,20 @@ export async function applyHistoryMove(store: StorageBackend, repo: Repo, spaceI
     spaceAccountLinks(store, spaceId),
   ]);
   const oldDate = space?.historyStartDate ?? '';
-  await repo.upsert('space', spaceId, spaceId, { historyStartDate: newDate });
-  for (const link of links) {
-    if (link.historyFrom !== newDate) await repo.upsert('accountLink', spaceId, link.id, { historyFrom: newDate });
-  }
-  if (newDate > oldDate) {
+  // one set: a start that moved without its rows would leave payments before it, out of sight
+  await repo.atomic(async (set) => {
+    await set.upsert('space', spaceId, spaceId, { historyStartDate: newDate });
+    for (const link of links) {
+      if (link.historyFrom !== newDate) await set.upsert('accountLink', spaceId, link.id, { historyFrom: newDate });
+    }
+    if (newDate <= oldDate) return;
     for (const tx of own.filter((t) => t.deleted === 0 && t.date < newDate)) {
-      await repo.remove('transaction', spaceId, tx.id);
+      await set.remove('transaction', spaceId, tx.id);
     }
     // #617: a reimbursement that named one of those rows is none any more
-    await settleSpaceReimbursements(store, repo, spaceId);
-  } else if (newDate < oldDate) {
+    await settleSpaceReimbursements(set.store, set, spaceId);
+  });
+  if (newDate < oldDate) {
     // older: stored rows surface; receipt matching runs now, not when the review opens
     requestReceiptMatching(spaceId);
   }

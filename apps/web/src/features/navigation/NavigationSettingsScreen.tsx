@@ -10,6 +10,7 @@ import { BlockListEditor } from '@/features/customize/BlockListEditor';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { HOME_NAV, MAX_NAV_ITEMS, MAX_NAV_PICKS, NAV_FEATURE_IDS, NAV_FEATURES, navUsableFor, resolveNavTabs } from './navFeatures';
 import { useNavOps } from './useNavTabs';
 
@@ -27,6 +28,7 @@ export function NavigationSettingsScreen() {
   const usable = navUsableFor(identity?.kind);
   const picks = resolveNavTabs(space?.navTabs, usable);
   const others = NAV_FEATURE_IDS.filter((id) => usable(id) && !picks.includes(id));
+  const failure = useWriteFailure('nav-tabs');
   const full = picks.length >= MAX_NAV_PICKS;
 
   return (
@@ -46,6 +48,7 @@ export function NavigationSettingsScreen() {
           <div className="flex flex-col pt-1">
             <p className="px-1 pb-3 text-[12px] leading-relaxed text-ink-3">{t('nav.sub', { max: MAX_NAV_PICKS })}</p>
             <ReadOnlyNote spaceId={spaceId} className="mb-3" testId="nav-reader-note" />
+            <WriteFailedNote show={failure.failed} testId="nav-failed" className="mb-3" />
             <div className={readOnly ? 'pointer-events-none opacity-60' : ''}>
               <div className="m-cap mb-1 flex items-baseline justify-between px-1">
                 <span>{t('nav.inBar')}</span>
@@ -65,8 +68,8 @@ export function NavigationSettingsScreen() {
                 <BlockListEditor
                   rows={picks.map((id) => ({ id, label: t(NAV_FEATURES[id].labelKey), icon: NAV_FEATURES[id].icon, hidden: false }))}
                   testPrefix="nav-tab"
-                  onToggle={(index) => void ops.remove(picks[index])}
-                  onReorder={(from, to) => void ops.move(picks[from], to)}
+                  onToggle={(index) => void failure.run(() => ops.remove(picks[index]))}
+                  onReorder={(from, to) => void failure.run(() => ops.move(picks[from], to))}
                 />
               </div>
 
@@ -86,7 +89,7 @@ export function NavigationSettingsScreen() {
                         aria-label={t('nav.add')}
                         data-testid={`nav-add-${id}`}
                         disabled={full}
-                        onClick={() => void ops.add(id)}
+                        onClick={() => void failure.run(() => ops.add(id))}
                         className="m-tap flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-none bg-transparent disabled:opacity-40"
                       >
                         <Icon name="eye-off-outline" size={18} color="var(--m-ink-3)" />
@@ -102,7 +105,7 @@ export function NavigationSettingsScreen() {
                 </p>
               )}
               {space.navTabs != null && (
-                <Button variant="outline" size="sm" className="mt-5 w-full" data-testid="nav-reset" onClick={() => void ops.reset()}>
+                <Button variant="outline" size="sm" className="mt-5 w-full" data-testid="nav-reset" onClick={() => void failure.run(ops.reset)}>
                   {t('nav.reset')}
                 </Button>
               )}

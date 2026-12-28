@@ -314,25 +314,28 @@ export async function createMainCategory(
   input: { name: string; icon: string; color: string; txType: TxType; otherName: string },
 ): Promise<string> {
   const id = repo.newId();
-  await repo.upsert('category', spaceId, id, {
-    name: input.name,
-    icon: input.icon,
-    color: input.color,
-    txType: input.txType,
-    isParent: 1,
-    sortOrder: 999,
-    builtin: 0,
-  });
-  await repo.upsert('category', spaceId, repo.newId(), {
-    parentId: id,
-    name: input.otherName,
-    icon: input.icon,
-    color: '',
-    txType: input.txType,
-    direction: 'both',
-    isOther: 1,
-    sortOrder: 9999,
-    builtin: 0,
+  // a main never stands without its Other
+  await repo.atomic(async (set) => {
+    await set.upsert('category', spaceId, id, {
+      name: input.name,
+      icon: input.icon,
+      color: input.color,
+      txType: input.txType,
+      isParent: 1,
+      sortOrder: 999,
+      builtin: 0,
+    });
+    await set.upsert('category', spaceId, set.newId(), {
+      parentId: id,
+      name: input.otherName,
+      icon: input.icon,
+      color: '',
+      txType: input.txType,
+      direction: 'both',
+      isOther: 1,
+      sortOrder: 9999,
+      builtin: 0,
+    });
   });
   return id;
 }

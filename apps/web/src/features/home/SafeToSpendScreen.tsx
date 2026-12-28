@@ -22,6 +22,7 @@ import { Icon } from '@/ui/Icon';
 import { HeroCard, Row, Tile } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { enterToggles } from '@/ui/TickBox';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { safeToSpendColor, useSafeToSpend } from './useSafeToSpend';
 
 const SET_ASIDE_LABEL: Record<SpendSetAside, TranslationKey> = {
@@ -324,13 +325,13 @@ function SpendAccountsSheet({
   const fill = useFormFill(open ? 'spend' : null);
   const [ticks, toggle] = useFormTicks(fill, new Set(candidates.filter((a) => isSpendAccount(a, space)).map((a) => a.id)));
   const [attempted, setAttempted] = useFormField(fill, false);
-  const save = async () => {
+  const { failed, save: saveForm } = useFormSave('spend-accounts', open);
+  const save = () => {
     if (ticks.size === 0) {
       setAttempted(true);
       return;
     }
-    await onSave(isDefaultSpendPick(ticks, accounts) ? null : [...ticks]);
-    onOpenChange(false);
+    void saveForm(() => onSave(isDefaultSpendPick(ticks, accounts) ? null : [...ticks]), () => onOpenChange(false));
   };
   return (
     <Sheet
@@ -339,9 +340,12 @@ function SpendAccountsSheet({
       title={t('cashflow.pickTitle')}
       size="tall"
       footer={
-        <Button className="w-full" data-testid="cashflow-pick-save" onClick={() => void save()}>
-          {t('action.save')}
-        </Button>
+        <>
+          <WriteFailedNote show={failed} testId="cashflow-pick-failed" className="pb-2" />
+          <Button className="w-full" data-testid="cashflow-pick-save" onClick={save}>
+            {t('action.save')}
+          </Button>
+        </>
       }
     >
       <div className="flex flex-col gap-3" data-testid="cashflow-pick">

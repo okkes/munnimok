@@ -10,6 +10,7 @@ import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { enterToggles, halfRef } from '@/ui/TickBox';
 import type { TickState } from '@/ui/TickBox';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { copyDeclineKey, copyFaces, copyGroupToSpace, declineCopyGroup, restoreCopyOffers } from './categoryOps';
 import type { CopyGroup } from './categoryOps';
 import { catName, useCategories } from './useCategories';
@@ -145,20 +146,25 @@ export function CopyCategoriesSheet({
       return next;
     });
 
+  const { failed, save } = useFormSave('category-copy', open);
+  const offers = useWriteFailure('category-offers');
   const copySelected = async () => {
-    for (const group of groups) {
-      if (groupTick(group, picked) === 'off') continue;
-      await copyGroupToSpace(repo, spaceId, group, picked, faces);
+    const chosen = groups.filter((group) => groupTick(group, picked) !== 'off');
+    await repo.atomic(async (set) => {
+      for (const group of chosen) await copyGroupToSpace(set, spaceId, group, picked, faces);
+    });
+    for (const group of chosen) {
       const added = group.main ? [group.main.name] : group.subs.filter((sub) => picked.has(sub.id)).map((sub) => sub.name);
       for (const name of added) void logActivity(store, repo, spaceId, 'catAdd', name);
     }
-    onOpenChange(false);
   };
 
   const decline = (group: CopyGroup) => {
     setPicked((prev) => new Set([...prev].filter((id) => !idsOf(group).includes(id))));
-    void declineCopyGroup(store, repo, spaceId, group);
-    void logActivity(store, repo, spaceId, 'catCopyDecline', group.main?.name ?? (group.intoId ? catName(cats.byId(group.intoId), t) : ''));
+    void offers.run(async () => {
+      await declineCopyGroup(store, repo, spaceId, group);
+      void logActivity(store, repo, spaceId, 'catCopyDecline', group.main?.name ?? (group.intoId ? catName(cats.byId(group.intoId), t) : ''));
+    });
   };
 
   const spaces = [...new Map(groups.map((g) => [g.space.id, g.space])).values()];
@@ -169,9 +175,12 @@ export function CopyCategoriesSheet({
       title={t('cats.copyFromSpaces')}
       size="tall"
       footer={
-        <Button data-testid="cats-copy-commit" disabled={pickedCount === 0} onClick={() => void copySelected()}>
-          {t('cats.copyCommit', { n: pickedCount })}
-        </Button>
+        <>
+          <WriteFailedNote show={failed || offers.failed} testId="cats-copy-failed" className="pb-2" />
+          <Button data-testid="cats-copy-commit" disabled={pickedCount === 0} onClick={() => void save(copySelected, () => onOpenChange(false))}>
+            {t('cats.copyCommit', { n: pickedCount })}
+          </Button>
+        </>
       }
     >
       <div data-testid="cats-copy-list" className="flex flex-col gap-4 pt-1">
@@ -204,7 +213,7 @@ export function CopyCategoriesSheet({
             <button
               type="button"
               data-testid="cats-copy-restore"
-              onClick={() => void restoreCopyOffers(repo, spaceId)}
+              onClick={() => void offers.run(() => restoreCopyOffers(repo, spaceId))}
               className="m-tap border-none bg-transparent p-0 text-[12px] font-semibold text-accent-deep"
             >
               {t('cats.copyRestore')}

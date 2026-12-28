@@ -7,6 +7,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { SpaceRow } from '@/db/types';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { BlockListEditor } from '@/features/customize/BlockListEditor';
 
 /** the movable sections below the categories card, default order; headline, account, categories stay fixed (#232) */
@@ -57,12 +58,12 @@ export function TxDetailCustomizeScreen() {
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const blocks = resolveTxDetailBlocks(space);
   const canEdit = useCanEdit(); // #505
+  const failure = useWriteFailure('tx-blocks');
 
   const persist = (next: TxDetailBlockConfig[]) => {
     if (!canEdit) return;
-    void repo.upsert('space', spaceId, spaceId, {
-      txDetailBlocks: next.map((entry) => ({ id: entry.id, hidden: entry.hidden ? (1 as const) : (0 as const) })),
-    });
+    const txDetailBlocks = next.map((entry) => ({ id: entry.id, hidden: entry.hidden ? (1 as const) : (0 as const) }));
+    void failure.run(() => repo.upsert('space', spaceId, spaceId, { txDetailBlocks }));
   };
 
   const reorder = (from: number, to: number) => {
@@ -89,6 +90,7 @@ export function TxDetailCustomizeScreen() {
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
         <p className="pb-2 text-[12px] text-ink-3">{t('tx.customizeSub')}</p>
         <ReadOnlyNote className="mb-3" testId="tx-customize-readonly-note" />
+        <WriteFailedNote show={failure.failed} testId="tx-customize-failed" className="mb-3" />
         {/* render only once the saved layout arrived: acting on defaults mid-load overwrote the real order */}
         {space && (
         <div className="flex flex-col" data-testid="tx-customize-list" inert={canEdit ? undefined : true}>

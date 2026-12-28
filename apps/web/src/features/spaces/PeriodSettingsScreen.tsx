@@ -14,6 +14,7 @@ import { HelpButton } from '@/features/help/HelpButton';
 import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 export const PERIODS: SpacePeriodType[] = ['month', 'week', 'biweekly'];
 export const PERIOD_KEYS = {
@@ -119,6 +120,7 @@ export function PeriodSettingsScreen() {
   const periodType: SpacePeriodType = space?.periodType === 'custom' ? 'month' : (space?.periodType ?? 'month');
   const periodDay = space?.periodDay || 1;
 
+  const failure = useWriteFailure('space-period');
   const apply = async (changes: { periodType?: SpacePeriodType; periodDay?: number }) => {
     if (!space || readOnly) return;
     await repo.upsert('space', space.id, space.id, changes);
@@ -152,7 +154,7 @@ export function PeriodSettingsScreen() {
             {t('space.periodTitle')}
             <InfoHint text={t('period.explain')} testId="period-explain" />
           </div>
-          <PeriodControls periodType={periodType} periodDay={periodDay} readOnly={readOnly} onChange={(c) => void apply(c)} />
+          <PeriodControls periodType={periodType} periodDay={periodDay} readOnly={readOnly} onChange={(c) => void failure.run(() => apply(c))} />
 
           {/* #370: the space's first weekday — weekly budgets and week views follow it; new spaces copy the device preference */}
           <div className="m-cap px-1">{t('space.weekStart')}</div>
@@ -164,7 +166,7 @@ export function PeriodSettingsScreen() {
                 testId={`space-weekstart-${day}`}
                 disabled={readOnly}
                 selected={weekStartOf(space) === day}
-                onClick={() => void applyWeekStart(day)}
+                onClick={() => void failure.run(() => applyWeekStart(day))}
               >
                 {t(day === 'monday' ? 'weekday.monday' : 'weekday.sunday')}
               </Chip>
@@ -172,6 +174,7 @@ export function PeriodSettingsScreen() {
           </div>
           <p className="px-1 text-[11px] text-ink-3">{t('space.weekStartSub')}</p>
 
+          <WriteFailedNote show={failure.failed} testId="period-failed" />
           <p className="px-1 text-[11px] text-ink-3" data-testid="period-instant-note">
             {t('period.instantNote')}
           </p>

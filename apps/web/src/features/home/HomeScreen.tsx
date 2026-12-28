@@ -74,6 +74,7 @@ import { AppBar } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
 import { ProgressBar, Tile } from '@/ui/primitives';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { presetTxFilters } from '@/features/transactions/txFilters';
 import { StatementImportFlow } from '@/features/accounts/StatementImportFlow';
 import { ReceiptQuickAdd } from '@/features/shopping/ReceiptQuickAdd';
@@ -382,6 +383,7 @@ export function HomeScreen() {
   );
   const [hiddenInfoOpen, setHiddenInfoOpen] = useState(false);
 
+  const bandFailure = useWriteFailure('home-band');
   // #142: only Picked accounts takes toggles
   const toggleBandAccount = async (accountId: string) => {
     if (!canEdit || !bandEditable(bandMode)) return;
@@ -555,7 +557,7 @@ export function HomeScreen() {
                       <button
                         key={m}
                         data-testid={`band-mode-${m}`}
-                        onClick={() => void repo.upsert('space', spaceId, spaceId, { balanceBandMode: m })}
+                        onClick={() => void bandFailure.run(() => repo.upsert('space', spaceId, spaceId, { balanceBandMode: m }))}
                         className={`m-tap rounded-full border px-3 py-1 text-[11px] font-semibold ${
                           bandMode === m ? 'border-on-brand bg-on-brand/20 text-on-brand' : 'border-on-brand/30 bg-transparent text-on-brand/70'
                         }`}
@@ -580,7 +582,7 @@ export function HomeScreen() {
                               data-testid={`band-acct-${a.id}`}
                               type="checkbox"
                               checked={included}
-                              onChange={() => void toggleBandAccount(a.id)}
+                              onChange={() => void bandFailure.run(() => toggleBandAccount(a.id))}
                               className="h-4 w-4 shrink-0 accent-[var(--m-bg)]"
                             />
                           )}
@@ -614,6 +616,7 @@ export function HomeScreen() {
                 </>
               )}
             </div>
+            <WriteFailedNote show={bandFailure.failed} testId="home-band-failed" className="mt-1" />
           </div>
 
           <div className={`min-w-0 ${twoColumns ? NUDGES_LG : ''}`}>

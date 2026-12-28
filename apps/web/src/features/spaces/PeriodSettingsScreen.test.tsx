@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderApp } from '@/test/harness';
+import { refuseWrites } from '@/test/refusedWrites';
 
 describe('PeriodSettingsScreen (demo identity)', () => {
   beforeEach(() => {
@@ -42,6 +43,19 @@ describe('PeriodSettingsScreen (demo identity)', () => {
     );
     db.close();
   }, 15_000);
+
+  it('a choice the device cannot store is not shown as made, and the page says so', async () => {
+    renderApp('/spaces/demo_space/period');
+    const sunday = await screen.findByTestId('space-weekstart-sunday');
+    const mend = refuseWrites('space');
+    fireEvent.click(sunday);
+    expect(await screen.findByTestId('period-failed')).toBeTruthy();
+    expect(sunday.getAttribute('aria-pressed')).toBe('false');
+    await mend();
+    fireEvent.click(sunday);
+    await waitFor(() => expect(sunday.getAttribute('aria-pressed')).toBe('true'));
+    expect(screen.queryByTestId('period-failed')).toBeNull();
+  });
 
   it('monthly start day is free while typing and clamps + persists on blur', async () => {
     await openFromSettings();
