@@ -23,6 +23,7 @@ import { RecurringVisual, cadenceLabel } from './RecurringVisual';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 type PaymentRow = Parameters<typeof txSliceViews>[0] & { id: string; date: string; currency: string };
 
@@ -58,6 +59,7 @@ export function RecurringDetailScreen() {
   const canEdit = useCanEdit(); // #505
   const [editing, setEditing] = useState(false);
   const [linking, setLinking] = useState(false);
+  const priceFailure = useWriteFailure('recurring-price');
 
   // 'loading' sentinel: Dexie's get() yields undefined both while loading
   // and for a missing row — only the latter should bounce the screen
@@ -182,7 +184,7 @@ export function RecurringDetailScreen() {
             {canEdit && priceChange.toCents !== rec.amountCents && (
               <button
                 data-testid="recdetail-price-apply"
-                onClick={() => void ops.save(rec.id, { amountCents: priceChange.toCents })}
+                onClick={() => void priceFailure.run(() => ops.save(rec.id, { amountCents: priceChange.toCents }))}
                 className="m-tap shrink-0 rounded-full border-none bg-warning px-3 py-1.5 text-[12px] font-semibold text-on-brand"
               >
                 {t('recurring.priceApply', { amount: money(priceChange.toCents) })}
@@ -191,6 +193,7 @@ export function RecurringDetailScreen() {
           </div>
         )}
 
+        <WriteFailedNote show={priceFailure.failed} testId="recdetail-price-failed" className="mt-1" />
         <div className="mt-3 grid grid-cols-3 gap-3 rounded-card border border-line bg-surface p-4" data-testid="recdetail-stats">
           {(
             [

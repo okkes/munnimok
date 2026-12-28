@@ -19,7 +19,6 @@ import type { GoalRow, SpaceRow } from '@/db/types';
 import { amountPlaceholder, parseCents } from '@/lib/money';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
-import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
@@ -29,6 +28,7 @@ import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
 import { GoalFormSheet } from './GoalsScreen';
 import { DecimalInput } from '@/ui/DecimalInput';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 
 function paceLineOf(
   goal: GoalRow,
@@ -182,7 +182,8 @@ export function GoalDetailScreen() {
   const [note, setNote] = useState('');
   // #195: tappable — an invalid tap names the blocker
   const [attempted, setAttempted] = useState(false);
-  const once = useSingleFlight();
+  const funding = useFormSave('goal-fund', fundOpen);
+  const undoing = useWriteFailure('goal-cashout-undo');
 
   const goal = goals?.find((g) => g.id === goalId);
   // deleted here or on another device: leave the orphaned detail
@@ -210,22 +211,24 @@ export function GoalDetailScreen() {
   const available = pool.unallocatedCents;
   const fundOverPool = fundOpen === 'fund' && fundCents !== null && fundCents > available;
 
-  const submitFunding = () => once(async () => {
+  const submitFunding = async () => {
     // a save made before the space is read waits for its currency: an amount is never read as euro for want of it
     const read = space ?? (await store.get('space', spaceId));
     const money = read?.currency ?? 'EUR';
     const cents = parseCents(amount, money, lang);
-    if (!fundOpen || cents === null || cents <= 0) return;
+    if (!fundOpen || cents === null || cents <= 0) return false;
     if (fundOpen === 'fund' && cents > goalOverview(goals ?? [], accounts ?? [], { currency: money, book }, read).unallocatedCents) {
       setAttempted(true);
-      return;
+      return false;
     }
-    await ops.contribute(goal.id, fundOpen === 'fund' ? cents : -cents, note.trim() || undefined);
+    return ops.contribute(goal.id, fundOpen === 'fund' ? cents : -cents, note.trim() || undefined);
+  };
+  const closeFunding = () => {
     setFundOpen(null);
     setAmount('');
     setNote('');
     setAttempted(false);
-  });
+  };
 
   const fmtDate = (iso: string) => parseLocalDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -286,13 +289,14 @@ export function GoalDetailScreen() {
             balance={balance}
             canEdit={canEdit}
             onNameBought={openCashOut}
-            onUndo={() => void ops.undoCashOut(goal)}
+            onUndo={() => void undoing.run(() => ops.undoCashOut(goal))}
             onOpenTx={openTx}
           />
         ) : (
           canEdit && <GoalActions reached={reached} onCashOut={openCashOut} onFund={() => setFundOpen('fund')} onWithdraw={() => setFundOpen('withdraw')} />
         )}
 
+        <WriteFailedNote show={undoing.failed} testId="goaldetail-undo-failed" className="mt-2" />
         <div className="m-cap mt-5 mb-1 px-1">
           {t('goals.history')} · {contributions?.length ?? 0}
         </div>
@@ -358,6 +362,7 @@ export function GoalDetailScreen() {
             placeholder={t('goals.notePlaceholder')}
             className="h-11 w-full rounded-input border border-line bg-surface px-4 text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
+          <WriteFailedNote show={funding.failed} testId="goalfund-save-failed" />
           <Button
             data-testid="goalfund-save"
             onClick={() => {
@@ -365,7 +370,7 @@ export function GoalDetailScreen() {
                 setAttempted(true);
                 return;
               }
-              void submitFunding();
+              void funding.save(submitFunding, closeFunding);
             }}
           >
             {t(fundOpen === 'withdraw' ? 'goals.withdraw' : 'goals.fund')}

@@ -1,4 +1,3 @@
-import { useSingleFlight } from '@/lib/useSingleFlight';
 import { ScrollRow } from '@/ui/ScrollRow';
 import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
@@ -27,6 +26,7 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { useFormField, useFormFill } from '@/ui/formFill';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { TickInput } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { IconPicker } from '@/ui/IconPicker';
@@ -70,7 +70,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const [confirmDelete, setConfirmDelete] = useFormField(fill, false);
   // #195: tappable — an invalid tap names the blocker
   const [attempted, setAttempted] = useFormField(fill, false);
-  const once = useSingleFlight();
+  const { failed, save: saveForm } = useFormSave('goal-save', fill.opening);
 
   const uploadRef = useRef<HTMLInputElement>(null);
   const webcamDoor = useWebcamDoor();
@@ -90,15 +90,14 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
   const amountMissing = targetCents === null || targetCents <= 0;
   const valid = !nameMissing && !amountMissing;
 
-  const save = () => once(async () => {
-    if (!valid) return;
+  const write = async () => {
     // a save made before the space is read waits for its currency
     const savedCents = targetIn(space?.currency ?? (await store.get('space', spaceId))?.currency ?? 'EUR');
     if (!savedCents || savedCents <= 0) {
       setAttempted(true);
-      return;
+      return false;
     }
-    await ops.save(editing?.id ?? null, {
+    return ops.save(editing?.id ?? null, {
       name: name.trim(),
       icon,
       // null, never undefined: JSON drops an undefined field, so a picture or deadline taken off would not reach the other devices
@@ -108,17 +107,15 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
       allocatedCents: editing?.allocatedCents ?? 0,
       archived: editing?.archived ?? 0,
     });
-    onClose();
-  });
+  };
 
-  const removeGoal = async () => {
+  const removeGoal = () => {
     if (!editing) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
-    await ops.remove(editing.id);
-    onClose();
+    void saveForm(() => ops.remove(editing.id), onClose);
   };
 
   const dirty =
@@ -212,6 +209,7 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
           />
         </label>
         <ShortTermNote targetDate={targetDate} />
+        <WriteFailedNote show={failed} testId="goalform-save-failed" />
         <Button
           data-testid="goalform-save"
           onClick={() => {
@@ -219,13 +217,13 @@ export function GoalFormSheet({ initial, onClose }: Readonly<{ initial: GoalRow 
               setAttempted(true);
               return;
             }
-            void save();
+            void saveForm(write, onClose);
           }}
         >
           {editing ? t('action.save') : t('action.create')}
         </Button>
         {editing && (
-          <Button variant="danger" data-testid="goalform-delete" onClick={() => void removeGoal()}>
+          <Button variant="danger" data-testid="goalform-delete" onClick={removeGoal}>
             {confirmDelete ? t('action.confirm') : t('action.delete')}
           </Button>
         )}
@@ -323,6 +321,7 @@ export function GoalsScreen() {
   const [formInitial, setFormInitial] = useState<GoalRow | 'new' | null>(null);
   const canEdit = useCanEdit(); // #505
 
+  const poolFailure = useWriteFailure('goal-pool');
   const { fmt, fmtSensitive, hideSensitive } = useDisplayMoney();
   const money = (cents: number) => fmt(cents, currency);
   // #530: the savings, what each goal holds and what is still to go hide with the sensitive figures; targets and paces stay
@@ -401,7 +400,8 @@ export function GoalsScreen() {
         )}
         {goals && accounts && (
           <div inert={canEdit ? undefined : true}>
-            <GoalPoolCard accounts={accounts} space={space} money={balance} onToggle={(id) => void togglePoolAccount(id)} />
+            <GoalPoolCard accounts={accounts} space={space} money={balance} onToggle={(id) => void poolFailure.run(() => togglePoolAccount(id))} />
+            <WriteFailedNote show={poolFailure.failed} testId="goals-pool-failed" className="mt-1" />
           </div>
         )}
 

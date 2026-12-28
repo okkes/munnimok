@@ -9,6 +9,7 @@ import { DEMO_SPACE_ID } from '@/db/seed';
 import { HlcClock } from '@/sync/hlc';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 import { setShownBalance } from '@/test/balances';
 
 async function createGoal(name: string, target: string) {
@@ -77,6 +78,41 @@ describe('Goals (demo identity)', () => {
     const overview = screen.getByTestId('goals-overview');
     await waitFor(() => expect(overview.textContent).toMatch(/8.150/));
     expect(screen.queryByTestId('goals-negative-note')).toBeNull();
+  }, 15_000);
+
+  it('a goal the device cannot store stays in its form with what was typed, which says so; the next press stores it', async () => {
+    renderApp('/goals');
+    await screen.findByTestId('goals-empty');
+    fireEvent.click(await screen.findByTestId('goals-add'));
+    fireEvent.change(await screen.findByTestId('goalform-name'), { target: { value: 'New car' } });
+    fireEvent.change(screen.getByTestId('goalform-target'), { target: { value: '1000' } });
+    const mend = refuseWrites('goal');
+    fireEvent.click(screen.getByTestId('goalform-save'));
+    expect((await screen.findByTestId('goalform-save-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('goalform-name') as HTMLInputElement).value).toBe('New car');
+    expect((screen.getByTestId('goalform-target') as HTMLInputElement).value).toBe('1000');
+    await mend();
+    fireEvent.click(screen.getByTestId('goalform-save'));
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="goal-card-"]')).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('goalform-save-failed')).toBeNull());
+  }, 15_000);
+
+  it('money set aside that the device cannot store counts for nothing, and once after the next press', async () => {
+    renderApp('/goals');
+    fireEvent.click(await createGoal('New car', '1000'));
+    fireEvent.click(await screen.findByTestId('goaldetail-fund'));
+    fireEvent.change(await screen.findByTestId('goalfund-amount'), { target: { value: '200' } });
+    // the goal's own row is the second write of the save: what was written before it goes with it
+    const mend = refuseWrites('goal');
+    fireEvent.click(screen.getByTestId('goalfund-save'));
+    expect(await screen.findByTestId('goalfund-save-failed')).toBeTruthy();
+    expect((screen.getByTestId('goalfund-amount') as HTMLInputElement).value).toBe('200');
+    await mend();
+    fireEvent.click(screen.getByTestId('goalfund-save'));
+    await waitFor(() => expect((screen.getByTestId('goalfund-amount') as HTMLInputElement).value).toBe(''));
+    const db = new MunniDB('munni_demo');
+    expect((await db.goalContributions.toArray()).map((row) => row.amountCents)).toEqual([20_000]);
+    db.close();
   }, 15_000);
 
   it('#449 + user 2026-10-04: the card says what is left and the pace per period; the page says how many times', async () => {

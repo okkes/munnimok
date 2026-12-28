@@ -17,7 +17,6 @@ import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import { setUnitsEvent } from '@/application/eventAttach';
 import type { UnitPick } from '@/application/eventAttach';
-import type { StorageBackend } from '@/db/backend';
 import { visibleTransactions } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import type { EventRow, EventTxRow, TxSplit } from '@/db/types';
@@ -37,6 +36,7 @@ import { ScrollRow } from '@/ui/ScrollRow';
 import { SearchField } from '@/ui/SearchField';
 import { TxRow } from '@/ui/TxRow';
 import { TxPartRow } from '@/ui/TxPartRow';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { partEntries, partPickKey, suggestionKeysOf } from './EventDetailScreen';
 
 const isOpenPart = (tx: SpaceTx, part: TxSplit, eventId: string): boolean =>
@@ -155,7 +155,8 @@ function unitPicksOf(txs: readonly SpaceTx[], keys: ReadonlySet<string>, held: R
 }
 
 /** each space's picks go in as that space's own word, exactly as an attach made in that space, with its history line */
-async function attachPicks(store: StorageBackend, repo: Repo, event: EventRow, picks: Picks, order: readonly string[]): Promise<void> {
+async function attachPicks(repo: Repo, event: EventRow, picks: Picks, order: readonly string[]): Promise<void> {
+  const { store } = repo;
   const claims = await sharedClaimsOf(store, event.id);
   for (const spaceId of order) {
     const keys = new Set(picks.get(spaceId)?.keys() ?? []);
@@ -361,6 +362,7 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
   const { chips, from, choose, nameOf } = usePickerSpaces(eventId);
   const looked = useLookedSpace(from);
   const [attaching, setAttaching] = useState(false);
+  const attachSave = useFormSave('event-attach', eventId);
   const [query, setQuery] = useState('');
   const [shownRows, setShownRows] = useState(PAGE_ROWS);
   const showMore = useCallback(() => setShownRows((n) => n + PAGE_ROWS), []);
@@ -402,13 +404,13 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
 
   const attachPicked = async () => {
     setAttaching(true);
-    try {
-      await attachPicks(store, repo, event, picks.picked, chips.length > 0 ? chips.map((chip) => chip.spaceId) : [spaceId]);
+    const order = chips.length > 0 ? chips.map((chip) => chip.spaceId) : [spaceId];
+    await attachSave.save(
+      () => repo.atomic((set) => attachPicks(set, event, picks.picked, order)),
       // replace, not push: back from the detail then leaves the event instead of re-opening the picker
-      void navigate({ to: '/events/$eventId', params: { eventId: event.id }, replace: true });
-    } finally {
-      setAttaching(false);
-    }
+      () => navigate({ to: '/events/$eventId', params: { eventId: event.id }, replace: true }),
+    );
+    setAttaching(false);
   };
 
   return (
@@ -469,6 +471,7 @@ export function EventAttachScreen({ mode = 'range' }: Readonly<{ mode?: 'range' 
       </div>
       <div className="shrink-0 border-t border-line-2 bg-bg px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))]">
         <ReadOnlyNote className="mb-2" testId="eventpick-readonly-note" />
+        <WriteFailedNote show={attachSave.failed} testId="eventpick-failed" className="mb-2" />
         <Button className="w-full" data-testid="eventpick-attach" disabled={attaching || picks.total.n === 0 || !canEdit} onClick={() => void attachPicked()}>
           {t('events.attachPicked', { n: picks.total.n, amount: eventNetText(picks.total.cents, currency, fmt) })}
         </Button>

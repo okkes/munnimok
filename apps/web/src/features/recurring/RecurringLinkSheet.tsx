@@ -10,6 +10,7 @@ import { filterTxs } from '@/domain/txFilter';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 
 /** days either side of a due date that count as "around it" */
 export const NEAR_DUE_DAYS = 7;
@@ -42,6 +43,7 @@ export function RecurringLinkSheet({ rec, onClose }: Readonly<{ rec: RecurringRo
   const txs = useSpaceTransactions();
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const linkFailure = useWriteFailure('recurring-link');
 
   const charges = useMemo(() => linkableCharges(txs ?? []), [txs]);
   const near = useMemo(() => (rec ? chargesNearDue(rec, charges, localToday()) : []), [rec, charges]);
@@ -57,11 +59,8 @@ export function RecurringLinkSheet({ rec, onClose }: Readonly<{ rec: RecurringRo
   const link = async (tx: SpaceTx) => {
     if (!rec || busyId) return;
     setBusyId(tx.id);
-    try {
-      await ops.linkTx(tx, rec.id);
-    } finally {
-      setBusyId(null);
-    }
+    await linkFailure.run(() => ops.linkTx(tx, rec.id));
+    setBusyId(null);
   };
   const close = (next: boolean) => {
     if (next) return;
@@ -82,6 +81,7 @@ export function RecurringLinkSheet({ rec, onClose }: Readonly<{ rec: RecurringRo
         <SearchField testId="reclink-search" value={query} onChange={setQuery} placeholder={t('recurring.linkSearchHint')} />
       </div>
       <p className="px-1 pb-2 text-[12px] leading-snug text-ink-3">{t('recurring.linkHint', { name: rec?.name ?? '' })}</p>
+      <WriteFailedNote show={linkFailure.failed} testId="reclink-failed" className="pb-2" />
       {q ? (
         <>
           <div className="m-cap mb-1 px-1">

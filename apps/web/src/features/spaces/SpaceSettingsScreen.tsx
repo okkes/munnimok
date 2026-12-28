@@ -13,7 +13,7 @@ import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { spaceEventFates } from '@/application/eventStore';
 import type { SpaceEventFates } from '@/application/eventStore';
-import { unlinkSpaceEvents } from '@/application/events';
+import { removeSpaceWithEvents } from '@/application/events';
 import { useSession } from '@/app/session';
 import { leaveFailureKey, leaveSpace, useMyRole } from './SpaceSharing';
 import { ReadOnlyNote } from './ReadOnlyNote';
@@ -26,6 +26,7 @@ import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 import { SPACE_COLORS, SPACE_ICONS } from './spaceDefaults';
 import { SpaceIconGrid } from './SpaceIconGrid';
@@ -181,6 +182,8 @@ export function SpaceSettingsScreen() {
     (name !== seedNow.name || icon !== seedNow.icon || color !== seedNow.color || picture !== seedNow.picture || JSON.stringify(focus) !== seedNow.focus);
   const { guardedBack, sheet: discardSheet } = useDiscardGuard(dirty);
 
+  const { failed, save: saveForm } = useFormSave('space-edit', spaceId);
+  const removal = useFormSave('space-remove', confirmDelete);
   const save = async () => {
     if (!space || readOnly) return;
     if (!name.trim()) {
@@ -198,16 +201,17 @@ export function SpaceSettingsScreen() {
       }
     }
     setAttempted(false);
-    void repo.upsert('space', space.id, space.id, {
-      name: name.trim(),
-      icon,
-      color,
-      picture,
-      // the focus belongs to an own picture; null syncs a clearing (the events rule)
-      pictureFocus: picture.startsWith('data:') ? (focus ?? null) : null,
-    });
-    void logActivity(store, repo, space.id, 'spaceEdit', name.trim());
-    goBack();
+    await saveForm(async () => {
+      await repo.upsert('space', space.id, space.id, {
+        name: name.trim(),
+        icon,
+        color,
+        picture,
+        // the focus belongs to an own picture; null syncs a clearing (the events rule)
+        pictureFocus: picture.startsWith('data:') ? (focus ?? null) : null,
+      });
+      void logActivity(store, repo, space.id, 'spaceEdit', name.trim());
+    }, goBack);
   };
 
   useEffect(() => {
@@ -244,14 +248,9 @@ export function SpaceSettingsScreen() {
   const deleteSpace = async () => {
     if (!space || deleting) return;
     setDeleting(true);
-    try {
-      // an event that is in another space too stays there: the space lets go of its events before it goes
-      await unlinkSpaceEvents(store, repo, space.id);
-      await repo.remove('space', space.id, space.id);
-      goBack();
-    } finally {
-      setDeleting(false);
-    }
+    // an event that is in another space too stays there
+    await removal.save(() => removeSpaceWithEvents(repo, space.id), goBack);
+    setDeleting(false);
   };
 
   return (
@@ -330,6 +329,7 @@ export function SpaceSettingsScreen() {
               customLabel={t('color.custom')}
             />
 
+            <WriteFailedNote show={failed} testId="space-edit-failed" />
             {!readOnly && (
               <Button data-testid="space-edit-save" onClick={() => void save()}>
                 {t('action.save')}
@@ -379,6 +379,7 @@ export function SpaceSettingsScreen() {
         title={t('space.deleteConfirmTitle')}
         body={[t('space.deleteConfirmNote'), ...eventFateLines(t, eventFates)].join(' ')}
         busy={deleting}
+        error={removal.failed ? t('common.notSaved') : null}
         onConfirm={() => void deleteSpace()}
         testId="space-delete"
       />

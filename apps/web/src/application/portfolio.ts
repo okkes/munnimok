@@ -219,10 +219,13 @@ export function usePortfolioOps(): PortfolioOps {
       return rowId;
     },
     removeHolding: async (id) => {
+      await repo.atomic(async (set) => {
+        await set.remove('holding', spaceId, id);
+        const lots = (await set.store.bySpace('lot', spaceId)).filter((l) => l.holdingId === id && l.deleted === 0);
+        for (const lot of lots) await set.remove('lot', spaceId, lot.id);
+      });
+      // a removed row keeps its name; the history never says "removed" of one that stayed
       await logRowActivity(store, repo, spaceId, 'holding', id, 'holdingRemove');
-      await repo.remove('holding', spaceId, id);
-      const lots = (await store.bySpace('lot', spaceId)).filter((l) => l.holdingId === id && l.deleted === 0);
-      for (const lot of lots) await repo.remove('lot', spaceId, lot.id);
     },
     addLot: async (holdingId, fields) => {
       await repo.upsert('lot', spaceId, repo.newId(), { holdingId, ...fields });

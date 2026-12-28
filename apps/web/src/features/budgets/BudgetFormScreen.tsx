@@ -14,7 +14,6 @@ import { budgetFamily, carryCapFor, categoryConflicts, periodMaxOf } from '@/dom
 import { LOCKED_MAIN_IDS } from '@/domain/categories';
 import type { BudgetCarryMode, BudgetEvery, BudgetRow } from '@/db/types';
 import { catName, useCategories } from '@/features/categories/useCategories';
-import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
@@ -27,6 +26,7 @@ import { IconPicker } from '@/ui/IconPicker';
 import { enterToggles, halfRef } from '@/ui/TickBox';
 import type { TickState } from '@/ui/TickBox';
 import { InfoHint } from '@/ui/InfoHint';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { Chip } from '@/ui/primitives';
 import { SearchField } from '@/ui/SearchField';
 import type { Lang, TranslationKey } from '@/i18n';
@@ -175,7 +175,7 @@ export function BudgetFormScreen() {
   const amountsPass = space ? amountsFit({ amountCents, periodMaxCents }) : amountCents > 0;
   const valid = name.trim().length > 0 && catIds.length > 0 && !!anchor && amountsPass;
   const [attempted, setAttempted] = useState(false);
-  const once = useSingleFlight();
+  const { failed, save: saveForm } = useFormSave('budget-save', fill.opening);
   const [blockerField, blockerText] = ((): [string, string] => {
     if (!attempted || valid) return ['', ''];
     if (!name.trim()) return ['name', t('form.needName')];
@@ -188,16 +188,16 @@ export function BudgetFormScreen() {
   const formDirty = (Object.keys(draft) as (keyof StoredBudget)[]).some((field) => JSON.stringify(draft[field]) !== JSON.stringify(stored[field]));
   const { guardedBack, sheet: discardSheet } = useDiscardGuard(formDirty);
 
-  const save = () => once(async () => {
-    if (!valid || awaited) return;
+  const write = async () => {
+    if (awaited) return false;
     // a budget is kept in its space's currency: a save made before the space is read waits for it
     const sums = amountsIn(space?.currency ?? (await store.get('space', spaceId))?.currency ?? 'EUR');
     if (!amountsFit(sums)) {
       setAttempted(true);
-      return;
+      return false;
     }
     const resetDay = Math.min(28, Math.max(1, Number(resetDayText) || 0));
-    await ops.save(editing?.id ?? null, {
+    return ops.save(editing?.id ?? null, {
       name: name.trim(),
       icon,
       amountCents: sums.amountCents,
@@ -213,18 +213,19 @@ export function BudgetFormScreen() {
       notifyAtPct: notifyAtPct || null,
       active: editing?.active ?? 1,
     });
-    if (editing) await navigate({ to: '/budgets/$budgetId', params: { budgetId: editing.id }, replace: true });
-    else await navigate({ to: '/budgets', replace: true });
-  });
+  };
+  const leave = () => (editing ? navigate({ to: '/budgets/$budgetId', params: { budgetId: editing.id }, replace: true }) : navigate({ to: '/budgets', replace: true }));
 
-  const removeBudget = async () => {
+  const removeBudget = () => {
     if (!editing) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
-    await ops.remove(editing.id);
-    await navigate({ to: '/budgets', replace: true });
+    void saveForm(
+      () => ops.remove(editing.id),
+      () => navigate({ to: '/budgets', replace: true }),
+    );
   };
 
   const renderCatRow = (id: string, indent: boolean) => {
@@ -479,6 +480,7 @@ export function BudgetFormScreen() {
           </div>
 
           <ReadOnlyNote testId="budgetform-readonly-note" />
+          <WriteFailedNote show={failed} testId="budgetform-save-failed" />
           <Button
             data-testid="budgetform-save"
             disabled={!canEdit || awaited}
@@ -487,13 +489,13 @@ export function BudgetFormScreen() {
                 setAttempted(true);
                 return;
               }
-              void save();
+              void saveForm(write, leave);
             }}
           >
             {budgetId ? t('action.save') : t('action.create')}
           </Button>
           {editing && canEdit && (
-            <Button variant="danger" data-testid="budgetform-delete" onClick={() => void removeBudget()}>
+            <Button variant="danger" data-testid="budgetform-delete" onClick={removeBudget}>
               {confirmDelete ? t('action.confirm') : t('action.delete')}
             </Button>
           )}

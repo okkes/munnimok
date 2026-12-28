@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 import { MunniDB } from '@/db/schema';
 import type { HoldingRow } from '@/db/types';
 
@@ -86,6 +87,34 @@ describe('Portfolio (demo identity)', () => {
     // every holding in the space's currency: nothing converted, nothing marked, nothing left out
     expect(total.textContent).not.toContain('≈');
     expect(screen.queryByTestId('pf-not-counted')).toBeNull();
+  }, 15_000);
+
+  it('a holding and a lot the device cannot store stay in their forms, which say so; the next press stores each once', async () => {
+    renderApp('/portfolio');
+    fireEvent.click(await screen.findByTestId('pf-add'));
+    fireEvent.change(await screen.findByTestId('pf-name'), { target: { value: 'Garage fund' } });
+    const mendHoldings = refuseWrites('holding');
+    fireEvent.click(screen.getByTestId('pf-save'));
+    expect((await screen.findByTestId('pf-save-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('pf-name') as HTMLInputElement).value).toBe('Garage fund');
+    await mendHoldings();
+    fireEvent.click(screen.getByTestId('pf-save'));
+    fireEvent.click(await waitFor(() => {
+      const rows = document.querySelectorAll('[data-testid^="pf-holding-"]');
+      expect(rows).toHaveLength(1);
+      return rows[0];
+    }));
+
+    fireEvent.click(await screen.findByTestId('pfdetail-addlot'));
+    fireEvent.change(await screen.findByTestId('pf-lot-qty'), { target: { value: '3' } });
+    fireEvent.change(screen.getByTestId('pf-lot-price'), { target: { value: '40' } });
+    const mendLots = refuseWrites('lot');
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    expect(await screen.findByTestId('pf-lot-save-failed')).toBeTruthy();
+    expect((screen.getByTestId('pf-lot-qty') as HTMLInputElement).value).toBe('3');
+    await mendLots();
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="pf-lot-del-"]')).toHaveLength(1));
   }, 15_000);
 
   it('a space kept in dollars shows its holdings in dollars and stores that on a new holding', async () => {

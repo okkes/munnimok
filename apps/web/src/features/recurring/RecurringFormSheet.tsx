@@ -25,7 +25,6 @@ import type { Repo } from '@/db/repo';
 import { BrandIconPicker } from './BrandIconPicker';
 import { everyUnitKey } from './everyUnit';
 import { KIND_ICON, RECURRING_ICONS, ownIcon } from './RecurringVisual';
-import { useSingleFlight } from '@/lib/useSingleFlight';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { useFormField, useFormFill } from '@/ui/formFill';
@@ -34,6 +33,7 @@ import { Picture } from '@/ui/Picture';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { AmountInput } from '@/ui/AmountInput';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 const NOTIFY_CHOICES = [0, 1, 3, 7];
 
@@ -302,12 +302,9 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const counterChoices = counterChoicesFor(form?.catId, accounts);
   const { nameBad, amountBad, dateBad } = recformRings(attempted, form, currency, lang);
 
-  // the sheet stays up until the write is through: a second tap would write a second cost
-  const once = useSingleFlight();
-  const save = () => once(write);
-
+  const { failed, save: saveForm } = useFormSave('recurring-save', fill.opening);
   const write = async () => {
-    if (initial === null) return;
+    if (initial === null) return false;
     // a save made before the space is read waits for its currency: an amount is never read as euro for want of it
     const spaceMoney = space?.currency ?? (await store.get('space', spaceId))?.currency ?? 'EUR';
     // the person's changes go onto the cost as it is stored now, not onto the one the form last showed
@@ -317,7 +314,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
     const money = saving.currency ?? spaceMoney;
     if (blockerKeyFor(saving, money, lang) !== null) {
       setAttempted(true);
-      return;
+      return false;
     }
     const amountCents = parseCents(saving.amount, money, lang) ?? 0;
     const fields = row ? changedParts(saving, amountCents, { form: stored, cents: row.amountCents }, spaceMoney) : newCost(saving, amountCents, spaceMoney);
@@ -328,24 +325,31 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
     const refiled = !row || !moved || (await refile({ store, repo, spaceId }, savedId, saving));
     // the cost is saved but its payments are not: the sheet stays, says so, and Save tries them again
     setRefileFailed(!refiled);
-    if (!refiled) return;
+    return refiled && { savedId, accepted: initial.id === null && !!saving.merchantKey };
+  };
+  const landed = async ({ savedId, accepted }: { savedId: string; accepted: boolean }) => {
     onSaved?.(savedId);
     onClose();
     // an accepted suggestion owns its past payments at once: hosts with an occurrence review (#257) take over, others reconcile
-    if (initial.id !== null || !saving.merchantKey) return;
+    if (!accepted) return;
     if (onAccepted) onAccepted(savedId);
     else await ops.reconcile();
   };
 
-  const removeCurrent = async () => {
-    if (!form?.id) return;
+  const removeCurrent = () => {
+    const id = form?.id;
+    if (!id) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
-    await ops.remove(form.id);
-    onClose();
-    onDeleted?.();
+    void saveForm(
+      () => ops.remove(id),
+      () => {
+        onClose();
+        onDeleted?.();
+      },
+    );
   };
 
   return (
@@ -591,7 +595,8 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
             )}
 
             <FormBlockerNote show={attempted && blockerKey !== null} text={blockerKey ? t(blockerKey) : ''} testId="recform-save-blocker" />
-            <FormBlockerNote show={refileFailed} text={t('recurring.refileFailed')} testId="recform-refile-failed" />
+            <FormBlockerNote show={refileFailed && !failed} text={t('recurring.refileFailed')} testId="recform-refile-failed" />
+            <WriteFailedNote show={failed} testId="recform-save-failed" />
             <Button
               data-testid="recform-save"
               onClick={() => {
@@ -599,13 +604,13 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
                   setAttempted(true);
                   return;
                 }
-                void save();
+                void saveForm(write, landed);
               }}
             >
               {form.id ? t('action.save') : t('action.add')}
             </Button>
             {form.id && (
-              <Button variant="danger" data-testid="recform-delete" onClick={() => void removeCurrent()}>
+              <Button variant="danger" data-testid="recform-delete" onClick={removeCurrent}>
                 {confirmDelete ? t('action.confirm') : t('action.delete')}
               </Button>
             )}
