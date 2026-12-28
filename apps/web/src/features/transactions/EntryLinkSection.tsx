@@ -98,6 +98,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const linkFailure = useWriteFailure('entry-link');
+  const countFailure = useWriteFailure('entry-counts');
   const waiting = !tx.entry && !tx.feedSpaceId && isEntry(tx, account);
   const entryId = tx.entry?.id ?? (waiting ? tx.id : undefined);
   const bank = useBankRows(entryId, picking);
@@ -148,7 +149,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
 
   const counts = waiting && tx.inBalance === 1;
   const canCount = !!account && canCountInBalance(tx.date, account);
-  const setCounts = (on: boolean) => void repo.upsert('transaction', spaceId, tx.id, { inBalance: on ? 1 : 0 });
+  const setCounts = (on: boolean) => void countFailure.run(() => repo.upsert('transaction', spaceId, tx.id, { inBalance: on ? 1 : 0 }));
   let balanceLine = t('txform.inBalanceLocked', { date: account?.balanceAsOf ?? '' });
   if (canCount) balanceLine = t(counts ? 'entry.counted' : 'entry.notCounted');
 
@@ -189,7 +190,7 @@ export function EntryLinkSection({ tx, account, readOnly }: Readonly<{ tx: Space
             </Button>
           </div>
         )}
-        <WriteFailedNote show={linkFailure.failed} testId="tx-entry-failed" className="mt-2" />
+        <WriteFailedNote show={linkFailure.failed || countFailure.failed} testId="tx-entry-failed" className="mt-2" />
       </div>
 
       <Sheet open={picking} onOpenChange={setPicking} title={t('entry.pickTitle')} size="tall">

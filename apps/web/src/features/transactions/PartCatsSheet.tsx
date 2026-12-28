@@ -22,6 +22,7 @@ import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 /** link fields are SINGLE-entry only (#228): the lone entry's counterparty goes out to the caller */
 interface CatEntry {
@@ -225,7 +226,8 @@ export function CatsSheet({
   /** #339 (user): pick-by-counter chips in the category picker — for
    *  "I know where the money went, not what to call it" (review) */
   counterPickAccounts?: readonly { id: string; name: string; type: AccountType }[];
-  onApply: (entries: CatsApplyEntry[]) => void;
+  /** a caller that writes hands back its write: the sheet then stays until that is through */
+  onApply: (entries: CatsApplyEntry[]) => void | Promise<unknown>;
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
@@ -247,6 +249,7 @@ export function CatsSheet({
   const settled = settledEntriesOf(subject?.cats);
   const refCents = subject ? subjectNetCents(subject) : 0;
   const [attempted, setAttempted] = useState(false);
+  const { failed, save } = useFormSave('tx-categories', open);
   useEffect(() => {
     if (!open || !subject) return;
     const pctMode = includePct && seedsAsPct(subject);
@@ -395,8 +398,9 @@ export function CatsSheet({
     if (!ready) return;
     // Done closes the sheet: in a real browser a lingering open sheet shields everything underneath
     const emit = (out: CatsApplyEntry[]) => {
-      onApply(out);
-      onOpenChange(false);
+      const writing = onApply(out);
+      if (writing) void save<unknown>(() => writing, () => onOpenChange(false));
+      else onOpenChange(false);
     };
     if (entries.length === 1) {
       emit([{ catId: entries[0].catId, amountCents: refCents, ...entryLink(entries[0]) }]);
@@ -540,6 +544,7 @@ export function CatsSheet({
           )}
           {/* the remainder pill explains an unbalanced partition; the note covers the pill-less blocks */}
           <FormBlockerNote show={attempted && !ready && remainder === 0} text={t('form.fixErrors')} testId="part-cat-save-blocker" />
+          <WriteFailedNote show={failed} testId="part-cat-save-failed" />
           <Button
             data-testid="part-cat-save"
             aria-invalid={attempted && !ready}

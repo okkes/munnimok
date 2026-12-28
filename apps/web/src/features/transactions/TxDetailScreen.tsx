@@ -86,7 +86,7 @@ import {
 import { resolveTxDetailBlocks } from './TxDetailCustomizeScreen';
 import type { TxDetailBlockId } from './TxDetailCustomizeScreen';
 import { TxRow } from '@/ui/TxRow';
-import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import type { SpaceTx } from '@/application/transactions';
 import type { AccountRow, EventRow, RecurringRow, ReimbursementFx, TxSplit, TxSplitCat } from '@/db/types';
 
@@ -561,9 +561,11 @@ function RenameTitleSheet({
   onOpenChange: (open: boolean) => void;
   original: string;
   value: string;
-  onSave: (title: string) => void;
+  onSave: (title: string) => Promise<unknown>;
 }>) {
   const { t } = useLang();
+  const { failed, save } = useFormSave('tx-title', open);
+  const saveAs = (title: string) => void save(() => onSave(title), () => onOpenChange(false));
   const [draft, setDraft] = useState(value);
   const last = useRef(open);
   if (open && !last.current) setDraft(value);
@@ -580,14 +582,12 @@ function RenameTitleSheet({
         className="h-11 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3"
       />
       <p className="mt-2 text-[12px] text-ink-3">{t('tx.renameOriginal', { name: original })}</p>
+      <WriteFailedNote show={failed} testId="tx-rename-failed" className="mt-2" />
       <div className="mt-4 flex gap-2">
         <Button
           variant="outline"
           data-testid="tx-rename-reset"
-          onClick={() => {
-            onSave('');
-            onOpenChange(false);
-          }}
+          onClick={() => saveAs('')}
         >
           {t('tx.renameReset')}
         </Button>
@@ -595,10 +595,7 @@ function RenameTitleSheet({
           variant="primary"
           className="min-w-0 flex-1"
           data-testid="tx-rename-save"
-          onClick={() => {
-            onSave(draft);
-            onOpenChange(false);
-          }}
+          onClick={() => saveAs(draft)}
         >
           {t('action.save')}
         </Button>
@@ -817,24 +814,21 @@ async function writeRowSingleEntry(deps: RowEntryDeps, entry: CatsApplyEntry): P
 
 // ONE entry routes through the single writer; several land the spread in one write with the settled `reimbursed` entry
 // re-attached and the row-level link cleared: a spread means regular categories (#228)
-function applyRowCats(
+async function applyRowCats(
   deps: {
     tx: SpaceTx;
     settledCents: number;
     transform: ReturnType<typeof useTxTransform>;
-    applySingle: (entry: CatsApplyEntry) => void;
+    applySingle: (entry: CatsApplyEntry) => Promise<void>;
     armCatsBulk: (entries: TxSplitCat[]) => void;
   },
   entries: CatsApplyEntry[],
-): void {
-  if (entries.length === 1) {
-    deps.applySingle(entries[0]);
-    return;
-  }
+): Promise<void> {
+  if (entries.length === 1) return deps.applySingle(entries[0]);
   const full =
     deps.settledCents > 0 ? [...entries, { catId: REIMBURSED_ID, amountCents: deps.settledCents }] : entries;
   const primary = entries.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), entries[0]);
-  void deps.transform(
+  await deps.transform(
     deps.tx,
     {
       cats: full,
@@ -847,6 +841,12 @@ function applyRowCats(
   );
   deps.armCatsBulk(entries);
 }
+
+/** `useTxTransform` without its history line, for the writes of one set */
+const transformIn =
+  (set: Repo): ReturnType<typeof useTxTransform> =>
+  async (tx, fields) =>
+    void (await writeTxTransform(set, tx, fields));
 
 const normalizedCounterIban = (tx: SpaceTx | undefined): string | undefined =>
   tx?.counterIban ? normalizeIban(tx.counterIban) : undefined;
@@ -946,21 +946,21 @@ function writePartLabel(
   partView: TxSplit | undefined,
   defaultLabel: string,
   raw: string,
-): void {
-  if (!partView) return;
+): Promise<void> {
+  if (!partView) return Promise.resolve();
   const trimmed = raw.trim();
   const label = trimmed && trimmed !== defaultLabel ? trimmed : undefined;
   const nextSplits = (tx.splits ?? []).map((s) => (s.id === partView.id ? { ...s, label } : s));
-  void transform(tx, { splits: nextSplits });
+  return transform(tx, { splits: nextSplits });
 }
 
 function renameSheetProps(
   tx: SpaceTx,
   partView: TxSplit | undefined,
   partDefault: string,
-  savePart: (raw: string) => void,
-  saveTitle: (raw: string) => void,
-): { original: string; value: string; onSave: (raw: string) => void } {
+  savePart: (raw: string) => Promise<void>,
+  saveTitle: (raw: string) => Promise<void>,
+): { original: string; value: string; onSave: (raw: string) => Promise<void> } {
   if (partView) {
     return { original: partDefault, value: orDefaultLabel(partView.label, partDefault), onSave: savePart };
   }
@@ -978,20 +978,19 @@ function writeUnsplit(
   fallbackCatId: string,
   settledCents: number,
   catId: string,
-): void {
+): Promise<void> {
   const cat = catId !== UNCATEGORIZED_ID ? catId : fallbackCatId;
   // #260: un-splitting is a deliberate category decision — reviewed
   if (settledCents > 0) {
     // the parts' settled bookkeeping folds back into the row's own cats (#228)
-    void transform(tx, {
+    return transform(tx, {
       cats: catsAroundSettled(tx.amountCents, settledCents, cat),
       splits: null as never,
       catId: cat,
       needsReview: 0,
     });
-  } else {
-    void transform(tx, { splits: null as never, catId: cat, needsReview: 0 });
   }
+  return transform(tx, { splits: null as never, catId: cat, needsReview: 0 });
 }
 
 /** values-only (categories have their own editor): Done only STAGES; the completion deck's Apply is the ONE write (#211) */
@@ -1013,6 +1012,7 @@ function DetailSplitSheets({
   attention,
   openValuesEditor,
   applyStagedSplit,
+  applyFailed,
 }: Readonly<{
   tx: SpaceTx;
   splitOpen: boolean;
@@ -1031,6 +1031,7 @@ function DetailSplitSheets({
   attention: boolean;
   openValuesEditor: () => void;
   applyStagedSplit: () => void;
+  applyFailed: boolean;
 }>) {
   const { t } = useLang();
   return (
@@ -1076,6 +1077,7 @@ function DetailSplitSheets({
             }}
             onSplits={(next) => setSplitStage([...next])}
           />
+          <WriteFailedNote show={applyFailed} testId="split-apply-failed" />
           {/* always tappable: a refused Apply marks the incomplete parts instead of sitting disabled */}
           <Button data-testid="split-apply" onClick={applyStagedSplit} disabled={!splitStage}>
             {t('split.applyAll')}
@@ -1166,6 +1168,8 @@ function PartDetailBody({
   const [counterOpen, setCounterOpen] = useState(false);
   const [partMatchOpen, setPartMatchOpen] = useState(false);
   const partPairFailure = useWriteFailure('tx-pair');
+  const partFailure = useWriteFailure('tx-part');
+  const partNoteFailure = useWriteFailure('tx-note');
   const { store, repo, spaceId } = useData();
 
   const sign = tx.amountCents < 0 ? -1 : 1;
@@ -1195,7 +1199,8 @@ function PartDetailBody({
     const nonReimb = nextSplits.filter((s) => s.catId !== REIMBURSED_ID);
     return { splits: nextSplits, catId: primaryCatId(nonReimb) ?? tx.catId, needsReview: 0 };
   };
-  const patchPart = (patch: Partial<TxSplit>): void => void transform(tx, partFields(patch), 'txCategory');
+  const writePart = (patch: Partial<TxSplit>): Promise<void> => transform(tx, partFields(patch), 'txCategory');
+  const patchPart = (patch: Partial<TxSplit>): void => void partFailure.run(() => writePart(patch));
 
   // pick refiles the category by the account's kind (bijection re-pick rule); settled `reimbursed` bookkeeping survives (#228)
   const partCounter = counterAccounts?.find((a) => a.id === part.linkedAccountId);
@@ -1363,6 +1368,7 @@ function PartDetailBody({
         ))}
       </div>
 
+      <WriteFailedNote show={partFailure.failed} testId="tx-part-failed" className="mt-2" />
       <button
         data-testid="tx-part-rec"
         onClick={() => setRecOpen(true)}
@@ -1395,10 +1401,11 @@ function PartDetailBody({
           rows={2}
           onBlur={(e) => {
             const next = e.target.value.trim() || undefined;
-            if (next !== part.notes) patchPart({ notes: next });
+            if (next !== part.notes) void partNoteFailure.run(() => writePart({ notes: next }));
           }}
           className="w-full resize-none bg-transparent px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
         />
+        <WriteFailedNote show={partNoteFailure.failed} testId="tx-part-notes-failed" className="px-4 pb-3" />
       </div>
 
       {/* links born here target THIS part; the whole pair still shows on the container */}
@@ -1519,7 +1526,7 @@ function PartDetailBody({
         includePct
         excludeAccountId={tx.accountId}
         askDisabled={ownStamp}
-        onApply={(entries) => patchPart(partCatsApplyPatch(part, entries))}
+        onApply={(entries) => writePart(partCatsApplyPatch(part, entries))}
       />
       <Sheet
         open={recOpen}
@@ -1684,17 +1691,21 @@ function DetailAccountBlock({
     const by = overpaidByPayment(loanSide, ledger, rates);
     return by.get(tx.id) ?? (tx.transferPeerId ? by.get(tx.transferPeerId) : undefined) ?? 0;
   }, [loanSide, ledger, tx.id, tx.transferPeerId, rates]);
+  const legFailure = useWriteFailure('tx-counter-entry');
   // one-shot with a busy latch: the liveQuery re-emit that hides the offer trails the write; a double-tap applied the delta twice
   const countIn = () => {
     if (!loanCount) return;
     setLoanCountBusy(true);
-    void countPreAnchorTx(store, repo, { ...loanCount.source, linkedAccountId: loanCount.loan.id } as never, () =>
-      writeTxTransform(repo, loanCount.source, { loanCounted: 1 }),
-    ).finally(() => setLoanCountBusy(false));
+    void legFailure
+      .run(() =>
+        countPreAnchorTx(store, repo, { ...loanCount.source, linkedAccountId: loanCount.loan.id } as never, () =>
+          writeTxTransform(repo, loanCount.source, { loanCounted: 1 }),
+        ),
+      )
+      .then(() => setLoanCountBusy(false));
   };
   // #775: somebody else may have paid the loan for the person, so the leg can be put back, and an older one taken off
   const paidBack = accountStamp(booked?.type) === 'debtPayment' && cameBackInFull(tx);
-  const legFailure = useWriteFailure('tx-counter-entry');
   const createLeg = (typed: number | undefined) =>
     void oncePerRow(`mirror:${tx.id}`, async () => {
       await legFailure.run(() => askForEntry(repo, tx, rates, typed));
@@ -2094,6 +2105,9 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const pairFailure = useWriteFailure('tx-pair');
   const categoryFailure = useWriteFailure('tx-category');
   const deleteFailure = useWriteFailure('tx-delete');
+  const linkFailure = useWriteFailure('tx-link');
+  const bulkFailure = useWriteFailure('tx-bulk');
+  const splitSave = useFormSave('tx-split', completeOpen);
   // the record is changed by whoever may write where it is kept, whichever space it is looked at from
   const mayWriteRecord = useCanEdit(tx?.feedSpaceId);
 
@@ -2142,11 +2156,10 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     }
     if (!reversePeer) return;
     if (reversePeer.transferPeerId === tx.id) {
-      void writeTxTransform(repo, reversePeer, { transferPeerId: null as never });
+      void pairFailure.run(() => writeTxTransform(repo, reversePeer, { transferPeerId: null as never }));
     } else if (reversePeer.splits?.some((s) => s.transferPeerId === tx.id)) {
-      void writeTxTransform(repo, reversePeer, {
-        splits: reversePeer.splits.map((s) => (s.transferPeerId === tx.id ? { ...s, transferPeerId: undefined } : s)),
-      });
+      const splits = reversePeer.splits.map((s) => (s.transferPeerId === tx.id ? { ...s, transferPeerId: undefined } : s));
+      void pairFailure.run(() => writeTxTransform(repo, reversePeer, { splits }));
     }
   };
   // unlinking asks first when something is at stake: the cash wallet (#546) resets the whole story, munni's own generated leg
@@ -2195,8 +2208,12 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const setTxEvent = (eventId: string | null) => {
     const unit = wholeUnit(tx);
     if (!unit) return;
-    void setUnitEvent(repo, tx, unit.key, eventId).then(() => logActivity(store, repo, spaceId, 'txLink', txTitle(tx)));
+    void linkFailure.run(async () => {
+      await repo.atomic((set) => setUnitEvent(set, tx, unit.key, eventId));
+      void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
+    });
   };
+  const linkRecurring = (recurringId: string) => void linkFailure.run(() => recurringOps.linkTx(tx, recurringId));
   const activeRecsList = (recurrings ?? []).filter((r) => r.active === 1);
   const stageComplete = stagedSplitComplete(splitStage);
   const unsplitFallbackCat = primaryCatId(parts) ?? tx.catId ?? UNCATEGORIZED_ID;
@@ -2220,7 +2237,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     }
     // the stage lands in ONE write; the container's own story resets with explicit nulls: an undefined drops from the op
     // and leaves stale values behind (LWW)
-    void transform(tx, {
+    const fields: TxTransformFields = {
       splits: splitStage,
       catId: primaryCatId(splitStage) ?? tx.catId,
       // a container owns no category spread: the explicit null also VERSION-STAMPS the row,
@@ -2231,11 +2248,16 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
       ...(tx.notes ? { notes: '' } : {}),
       ...(tx.eventId ? { eventId: null as never } : {}),
       ...(tx.recurringId ? { recurringId: null as never } : {}),
-    });
-    armSplitBulk(splitStage);
-    setApplyAttention(false);
-    setSplitStage(null);
-    setCompleteOpen(false);
+    };
+    void splitSave.save(
+      () => transform(tx, fields),
+      () => {
+        armSplitBulk(splitStage);
+        setApplyAttention(false);
+        setSplitStage(null);
+        setCompleteOpen(false);
+      },
+    );
   };
   const partsSettledCents = parts.reduce((sum, part) => sum + reimbursedInCats(part.cats), 0);
   const unsplitTo = (catId: string) => {
@@ -2244,22 +2266,21 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     setSplitBulk(null);
     setCatsBulk(null);
     setBulkOffer(null);
-    writeUnsplit(transform, tx, unsplitFallbackCat, partsSettledCents, catId);
+    void categoryFailure.run(() => writeUnsplit(transform, tx, unsplitFallbackCat, partsSettledCents, catId));
   };
 
   const settledPartitionCents = (tx.cats ?? []).filter((e) => e.catId === REIMBURSED_ID).reduce((sum, e) => sum + e.amountCents, 0);
   const singleCatFields = (catId: string) => singleCatPartitionFields(tx, multiPart, settledPartitionCents, catId);
 
-  const applySingleEntry = (entry: CatsApplyEntry) =>
-    void categoryFailure.run(() =>
-      writeRowSingleEntry(
-        {
-          tx, cats, store, repo, spaceId, allTxs, spaceAccounts, reimbNow, bulkArmedReimbRef, singleCatFields,
-          setSplitBulk, setCatsBulk, setBulkOffer, setBulkSelected,
-        },
-        entry,
-      ),
+  const writeSingleEntry = (entry: CatsApplyEntry) =>
+    writeRowSingleEntry(
+      {
+        tx, cats, store, repo, spaceId, allTxs, spaceAccounts, reimbNow, bulkArmedReimbRef, singleCatFields,
+        setSplitBulk, setCatsBulk, setBulkOffer, setBulkSelected,
+      },
+      entry,
     );
+  const applySingleEntry = (entry: CatsApplyEntry) => void categoryFailure.run(() => writeSingleEntry(entry));
 
   // the account's KIND names the category (bijection re-pick rule: doors overwrite deliberately);
   // a stamped row forces its movement sub (#228)
@@ -2285,7 +2306,8 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const applySplitBulk = async () => {
     if (!splitBulk) return;
     const picked = splitTargets.filter((target) => splitSelected.has(target.id));
-    const n = await writeSplitBulk(transform, () => repo.newId(), splitBulk, picked);
+    // every ticked payment or none: a list cut short would leave no way to tell which ones changed
+    const n = await repo.atomic((set) => writeSplitBulk(transformIn(set), () => repo.newId(), splitBulk, picked));
     if (n > 0) void logActivity(store, repo, spaceId, 'txCategory', `${txTitle(tx)} +${n}`);
     setSplitBulk(null);
   };
@@ -2303,7 +2325,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     const picked = catsTargets.filter((target) => catsSelected.has(target.id));
     // the siblings whose receipt wants a look: read before the writes settle their review (#495)
     const walk = receiptsToVerify(picked, receiptInventory, receiptProposals);
-    const n = await writeCatsBulk(transform, catsBulk, picked);
+    const n = await repo.atomic((set) => writeCatsBulk(transformIn(set), catsBulk, picked));
     if (n > 0) void logActivity(store, repo, spaceId, 'txCategory', `${txTitle(tx)} +${n}`);
     setCatsBulk(null);
     if (walk.length > 0) setReceiptBulk(walk);
@@ -2312,10 +2334,10 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const bulkTargets = catBulkTargets(allTxs, tx, bulkOffer, spaceAccounts);
 
   /** rename: '' clears the override (LWW needs the explicit value) */
-  const renameTitle = (raw: string) => {
+  const renameTitle = async (raw: string) => {
     const title = raw.trim();
     const next = title && title !== cleanBankText(tx.merchant) ? title : '';
-    void transform(tx, { titleOverride: next });
+    await transform(tx, { titleOverride: next });
     // #674: a row that reads the new title already has nothing to take over
     const similar = similarTo(allTxs, tx, (item) => txTitle(item) !== next, true);
     setTitleBulk(next && similar.length > 0 ? { title: next } : null);
@@ -2338,7 +2360,9 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const applyTitleBulk = async () => {
     if (!titleBulk) return;
     const picked = titleTargets.filter((target) => titleSelected.has(target.id));
-    for (const item of picked) await transform(item, { titleOverride: titleBulk.title }, null);
+    await repo.atomic(async (set) => {
+      for (const item of picked) await writeTxTransform(set, item, { titleOverride: titleBulk.title });
+    });
     if (picked.length) void logActivity(store, repo, spaceId, 'txEdit', `${txTitle(tx)} +${picked.length}`);
     setTitleBulk(null);
   };
@@ -2358,13 +2382,13 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     }
     // one history line for the whole bulk; a plain account link rides along, each sibling links and waits (#268)
     const offered = bulkOffer;
-    for (const item of picked) {
-      // #814: a decision without an account takes the row's own along, pair and all, as it did on this payment
-      await repo.atomic(async (set) => {
+    await repo.atomic(async (set) => {
+      for (const item of picked) {
+        // #814: a decision without an account takes the row's own along, pair and all, as it did on this payment
         const counter = offered.link ? { linkedAccountId: offered.link.accountId } : await letCounterGo(set, spaceId, item, allTxs);
         await writeTxTransform(set, item, { catId: offered.catId, needsReview: 0, ...counter });
-      });
-    }
+      }
+    });
     if (picked.length) void logActivity(store, repo, spaceId, 'txCategory', `${txTitle(tx)} +${picked.length}`);
     setBulkOffer(null);
     if (walk.length > 0) setReceiptBulk(walk);
@@ -2386,9 +2410,9 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     });
     counterSettled.current.add(item.id);
   };
-  const saveNotes = (notes: string) => {
+  const saveNotes = async (notes: string) => {
     if (notes === (tx.notes ?? '')) return;
-    void transform(tx, { notes }, null); // 'note' is the richer line
+    await transform(tx, { notes }, null); // 'note' is the richer line
     void logActivity(store, repo, spaceId, 'note', txTitle(tx));
   };
 
@@ -2406,7 +2430,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
 
   const partView = findPartView(parts, partParam);
   const partDefault = derivedPartLabel(tx, parts, partView, t);
-  const savePartLabel = (raw: string): void => writePartLabel(transform, tx, partView, partDefault, raw);
+  const savePartLabel = (raw: string): Promise<void> => writePartLabel(transform, tx, partView, partDefault, raw);
   const renameProps = renameSheetProps(tx, partView, partDefault, savePartLabel, renameTitle);
   const screenTitle = detailScreenTitle(tx, parts, partView, t);
   // #567: an ordinary payment whose categories are the person's to edit can be filed by its receipt's lines;
@@ -2414,7 +2438,9 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
   const byReceipt =
     canEdit && !partView && !multiPart && !categoryLocked && tx.amountCents < 0 && tx.txType === 'expense'
       ? (entries: TxSplitCat[]) =>
-          applyRowCats({ tx, settledCents: settledPartitionCents, transform, applySingle: applySingleEntry, armCatsBulk: () => undefined }, entries)
+          void categoryFailure.run(() =>
+            applyRowCats({ tx, settledCents: settledPartitionCents, transform, applySingle: writeSingleEntry, armCatsBulk: () => undefined }, entries),
+          )
       : undefined;
   const madeByHand = isHandMade(tx, account);
   const ownsFacts = madeByHand && mayWriteRecord;
@@ -2480,9 +2506,10 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               targets={titleTargets}
               selected={titleSelected}
               onChange={setTitleSelected}
-              onApply={() => void applyTitleBulk()}
+              onApply={() => void bulkFailure.run(applyTitleBulk)}
               onDismiss={() => setTitleBulk(null)}
             />
+            <WriteFailedNote show={bulkFailure.failed} testId="tx-detail-title-bulk-failed" className="px-4 pb-3" />
           </div>
         )}
 
@@ -2552,13 +2579,13 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             onEdit={categoryLocked || !canEdit ? undefined : openCategoriesEditor}
             onOpenPart={(id) => open(tx.id, id)}
           />
-          <WriteFailedNote show={categoryFailure.failed} testId="tx-detail-category-failed" className="px-4 pb-3" />
+          <WriteFailedNote show={categoryFailure.failed || (bulkFailure.failed && !titleBulk)} testId="tx-detail-category-failed" className="px-4 pb-3" />
           {bulkOffer && (
             <DetailBulkBar
               targets={bulkTargets}
               selected={bulkSelected}
               onChange={setBulkSelected}
-              onApply={() => void applyBulk()}
+              onApply={() => void bulkFailure.run(applyBulk)}
               onDismiss={() => setBulkOffer(null)}
             />
           )}
@@ -2567,7 +2594,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               targets={splitTargets}
               selected={splitSelected}
               onChange={setSplitSelected}
-              onApply={() => void applySplitBulk()}
+              onApply={() => void bulkFailure.run(applySplitBulk)}
               onDismiss={() => setSplitBulk(null)}
             />
           )}
@@ -2576,7 +2603,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
               targets={catsTargets}
               selected={catsSelected}
               onChange={setCatsSelected}
-              onApply={() => void applyCatsBulk()}
+              onApply={() => void bulkFailure.run(applyCatsBulk)}
               onDismiss={() => setCatsBulk(null)}
             />
           )}
@@ -2611,6 +2638,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
                     onOpenRecurring={() => setRecurringOpen(true)}
                     onOpenEvent={() => setEventOpen(true)}
                   />
+                  <WriteFailedNote show={linkFailure.failed} testId="tx-detail-link-failed" className="mt-2" />
                   <EventHeldNotes heldIn={heldIn} events={events} />
                 </>
               ),
@@ -2787,6 +2815,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         attention={applyAttention}
         openValuesEditor={openValuesEditor}
         applyStagedSplit={applyStagedSplit}
+        applyFailed={splitSave.failed}
       />
       {/* one entry = a plain pick (bulk offer intact); several = one spread write; settled `reimbursed` is re-attached (#211) */}
       <CatsSheet
@@ -2812,7 +2841,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         askDisabled={!!ownStamp}
         anchor={{ id: tx.id, date: tx.date }}
         onApply={(entries) =>
-          applyRowCats({ tx, settledCents: settledPartitionCents, transform, applySingle: applySingleEntry, armCatsBulk }, entries)
+          applyRowCats({ tx, settledCents: settledPartitionCents, transform, applySingle: writeSingleEntry, armCatsBulk }, entries)
         }
       />
       <Sheet open={splitResetOpen} onOpenChange={setSplitResetOpen} title={t('split.resetWarnTitle')} size="compact">
@@ -2906,7 +2935,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
           <button
             data-testid="tx-recurring-none"
             onClick={() => {
-              void recurringOps.linkTx(tx, '');
+              linkRecurring('');
               setRecurringOpen(false);
             }}
             className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink-2"
@@ -2922,7 +2951,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
                 key={r.id}
                 data-testid={`tx-recurring-${r.id}`}
                 onClick={() => {
-                  void recurringOps.linkTx(tx, r.id);
+                  linkRecurring(r.id);
                   setRecurringOpen(false);
                 }}
                 className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-1 py-3 text-left text-[14px] text-ink last:border-0"
@@ -2949,7 +2978,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
       {recCreating && (
         <RecurringFormSheet
           initial={formFromTx(tx, lang)}
-          onSaved={(id) => void recurringOps.linkTx(tx, id)}
+          onSaved={linkRecurring}
           onClose={() => setRecCreating(false)}
         />
       )}
@@ -2967,26 +2996,26 @@ function NotesField({
 }: Readonly<{
   txId: string;
   value: string;
-  onSave: (notes: string) => void;
+  onSave: (notes: string) => Promise<void>;
   placeholder: string;
   className: string;
 }>) {
   const fill = useFormFill(txId);
   const [draft, setDraft, typed] = useFormField(fill, value);
+  const { failed, save } = useFormSave('tx-note', fill.opening);
   return (
-    <textarea
-      data-testid="tx-detail-notes"
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => {
-        if (!typed) return;
-        onSave(draft);
-        fill.saved();
-      }}
-      placeholder={placeholder}
-      rows={3}
-      className={className}
-    />
+    <>
+      <textarea
+        data-testid="tx-detail-notes"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => typed && void save(() => onSave(draft), fill.saved)}
+        placeholder={placeholder}
+        rows={3}
+        className={className}
+      />
+      <WriteFailedNote show={failed} testId="tx-detail-notes-failed" className="mt-1" />
+    </>
   );
 }
 

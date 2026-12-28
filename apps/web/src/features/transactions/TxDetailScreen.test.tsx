@@ -12,6 +12,7 @@ import { MunniDB } from '@/db/schema';
 import { normalizeReimbursements } from '@/application/catalogMaintenance';
 import { shownBalance } from '@/test/balances';
 import { fromAnotherDevice } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 import { offeredIn, seedEveryKind } from '@/test/ledgers';
 import { settingsArrived } from '@/lib/settingsBus';
 
@@ -3259,7 +3260,43 @@ describe('detail sections customize (user request)', () => {
     db.close();
   }, 25_000);
 
-  it('a category that could not be saved is said under the categories, and a second try files it', async () => {
+  it('a title and a note the device could not store stay as typed and say so; the next try stores them', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    await new Repo(new DexieBackend(db), new HlcClock('title-failed'), { trackOutbox: false }).upsert('transaction', DEMO_SPACE_ID, 'title-fail', {
+      accountId: 'demo_main', date: isoDaysAgo(1), amountCents: -1_250, currency: 'EUR', merchant: 'Lantern Books', catId: 'groceries', needsReview: 0, importRef: 'bank-title-fail',
+    });
+    cleanup();
+    renderApp('/transactions/title-fail');
+    const notes = (await screen.findByTestId('tx-detail-notes')) as HTMLTextAreaElement;
+    const stored = async () => db.transactions.get('title-fail');
+
+    const mendTitle = refuseWrites('transaction');
+    fireEvent.click(screen.getByTestId('tx-detail-rename'));
+    const title = (await screen.findByTestId('tx-rename-input')) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: 'Books' } });
+    fireEvent.click(screen.getByTestId('tx-rename-save'));
+    expect((await screen.findByTestId('tx-rename-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(title.value).toBe('Books');
+    await mendTitle();
+    fireEvent.click(screen.getByTestId('tx-rename-save'));
+    await waitFor(async () => expect((await stored())?.titleOverride).toBe('Books'));
+
+    const mendNote = refuseWrites('transaction');
+    fireEvent.change(notes, { target: { value: 'A gift' } });
+    fireEvent.blur(notes);
+    expect(await screen.findByTestId('tx-detail-notes-failed')).toBeTruthy();
+    expect(notes.value).toBe('A gift');
+    await mendNote();
+    fireEvent.blur(notes);
+    await waitFor(async () => expect((await stored())?.notes).toBe('A gift'));
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-notes-failed')).toBeNull());
+    db.close();
+  }, 30_000);
+
+  it('a category that could not be saved leaves its sheet open, which says so, and a second try files it', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
@@ -3273,33 +3310,19 @@ describe('detail sections customize (user request)', () => {
     cleanup();
     renderApp('/transactions/cat-fail');
     await screen.findByTestId('screen-tx-detail');
-    const pick = async () => {
-      fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
-      fireEvent.click(await screen.findByTestId('part-cat-0'));
-      fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
-      fireEvent.click(await screen.findByTestId('part-cat-save'));
-    };
-
     const db = new MunniDB('munni_demo');
-    const upsert = Repo.prototype.upsert;
-    let refused = 0;
-    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
-      if (args[2] !== 'cat-fail') return upsert.apply(this, args);
-      refused += 1;
-      return Promise.reject(new Error('the device is full'));
-    } as typeof upsert);
-    try {
-      await pick();
-      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
-      await db.transaction('rw', db.transactions, async () => undefined);
-    } finally {
-      failing.mockRestore();
-    }
+    const mend = refuseWrites('transaction');
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
+    fireEvent.click(await screen.findByTestId('part-cat-save'));
+    expect((await screen.findByTestId('part-cat-save-failed', {}, { timeout: 8000 })).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(screen.getByTestId('part-cat-0').textContent).toContain('Dining out');
+    await mend();
     expect((await db.transactions.get('cat-fail'))?.catId).toBe('groceries');
-    expect((await screen.findByTestId('tx-detail-category-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
-    await pick();
+    fireEvent.click(screen.getByTestId('part-cat-save'));
     await waitFor(async () => expect((await db.transactions.get('cat-fail'))?.catId).toBe('restaurants'), { timeout: 8000 });
-    await waitFor(() => expect(screen.queryByTestId('tx-detail-category-failed')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('part-cat-save-failed')).toBeNull());
     db.close();
   }, 30_000);
 
