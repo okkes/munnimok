@@ -10,7 +10,7 @@ const fx = scratchPlatforms();
 const gh = fakeGh();
 const { MANIFEST, BACKUP_PAIR, backupPair, backupKeyItem, generateValue, ensureSecrets, entriesFor, verifySecrets } = await import('../modules/secrets.mjs');
 const { renderStack, templatePlaceholders } = await import('../modules/render.mjs');
-const { loadStack, BACKUP_DEFAULTS } = await import('../modules/stack.mjs');
+const { loadStack, BACKUP_DEFAULTS, backupWords } = await import('../modules/stack.mjs');
 const { stampKey, parseBackupStatus, parseRestoreStatus, backupProblems, pairVerdict, restoreRequest, requestId, restoreId, SWAP_RESTORE_MINUTES } = await import('../modules/backup.mjs');
 test.after(() => { gh.cleanup(); fx.cleanup(); });
 
@@ -90,6 +90,11 @@ test('the env template of a nas stack names the certificate, the folder, the hou
     assert.throws(() => loadStack('munni-nas-prod'), why, `${JSON.stringify(bad)} never reaches a file a root script reads`);
   }
   fx.writePlatform(nas);
+});
+
+test('#860: the plan in words a person reads — once a night from an hour on the NAS\'s clock, so many days kept, and where', () => {
+  assert.equal(backupWords(BACKUP_DEFAULTS), 'Backups: every stack once a night, from 03:00 on the NAS\'s clock; the last 7 days are kept, under /backups/munni on the NAS.');
+  assert.equal(backupWords({ folder: '/vault/nights', hour: 23, keep: 1 }), 'Backups: every stack once a night, from 23:00 on the NAS\'s clock; only the last day is kept, under /vault/nights on the NAS.');
 });
 
 test('the status a backup leaves: its lines, its verdict and the file CI opens; what is wrong with it is said in sentences', () => {

@@ -17,8 +17,8 @@ import { jwtES256, jwtRS256, validate } from '../modules/validate.mjs';
 import { buildAccount, buildCipher, encString, syncUserId, userKeysOf, vaultImport, vaultLogin, vaultPurge, vaultReadFolder, vaultRegister, vaultSync } from '../modules/vault.mjs';
 import { zipEntry, zipNames } from '../modules/zip.mjs';
 import { configChanges, documentDiff, pendingFrom } from '../modules/pending.mjs';
-import { BRANCH_RE, PLATFORM_IDS, branchFor } from '../modules/stack.mjs';
-import { documentStackConfig, fetchPlatformVariable, platformDocument, publishPlatform, pullPlatform, readApplied } from '../modules/config.mjs';
+import { BRANCH_RE, PLATFORM_IDS, backupWords, branchFor } from '../modules/stack.mjs';
+import { documentAsRead, documentStackConfig, fetchPlatformVariable, platformDocument, publishPlatform, pullPlatform, readApplied } from '../modules/config.mjs';
 import { proxyRules, systemInfo } from '../modules/dsm.mjs';
 import { normalizeAgents, recommendAgents } from '../modules/agents.mjs';
 import { listUsers, setAdmin } from '../modules/logto.mjs';
@@ -162,6 +162,8 @@ function platformsView() {
     publishedPath: p.publishedPath ?? null,
     controlEnv: p.controlEnv ?? null,
     agentEgress: p.agentEgress,
+    // only a NAS makes nights; a computer's own stacks have no backup script
+    backupSays: p.delivery === 'synology' ? backupWords(p.backup) : null,
     // the branch this platform's runs check out (#416): the platform's choice, else by each stack's image channel
     branch: p.branch ?? null,
     sharedBranch: branchFor(p.branch, p.sharedChannel),
@@ -459,7 +461,7 @@ function configDiffEndpoint(res, url) {
   if (platform === LCL) return json(res, 400, { error: 'this computer keeps its config here — nothing is published' });
   try {
     const published = fetchPlatformVariable(platform, { repo: repoOf({ repo: url.searchParams.get('repo') }), env: ghEnvFor(platform) });
-    return json(res, 200, documentDiff(published, platformDocument(platform), platform));
+    return json(res, 200, documentDiff(documentAsRead(platform, published), platformDocument(platform), platform));
   } catch (e) {
     return json(res, 502, { error: e.message });
   }
@@ -533,7 +535,7 @@ async function pendingEndpoint(req, res) {
   const stacks = Object.keys(body.stacks ?? {}).filter((s) => parseStackName(s)?.platform === platform);
   let published = null;
   if (platform !== LCL) {
-    try { published = fetchPlatformVariable(platform, { repo: repoOf(body), env: ghEnvFor(platform) }); }
+    try { published = documentAsRead(platform, fetchPlatformVariable(platform, { repo: repoOf(body), env: ghEnvFor(platform) })); }
     catch (e) { return json(res, 200, { stacks: Object.fromEntries(stacks.map((s) => [s, { stack: s, error: e.message }])) }); }
   }
   const out = {};

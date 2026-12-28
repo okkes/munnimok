@@ -38,6 +38,19 @@ export function stackConfig(stackName) {
   return parsed.env ? { ...loadEnv(parsed.platform, parsed.env), platform } : { platform };
 }
 
+/** GitHub's document as a run reads it (materialize fills the same values in): what the code has gained of its own
+ *  since the publish is then no change somebody saved here (#860) */
+export function documentAsRead(id, doc) {
+  if (!doc?.platform) return doc ?? null;
+  try {
+    const envs = Object.entries(doc.envs ?? {}).map(([env, raw]) => normalizeEnv(id, raw, env));
+    return { ...doc, platform: asConfig(normalizePlatform(id, doc.platform)), envs: Object.fromEntries(envs.map((e) => [e.env, e])) };
+  } catch {
+    // a copy today's rules refuse is compared as it stands: publishing over it is what mends it
+    return doc;
+  }
+}
+
 export function documentStackConfig(doc, stackName) {
   const parsed = parseStackName(stackName);
   if (!parsed || !doc?.platform) return null;
