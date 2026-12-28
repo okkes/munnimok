@@ -94,7 +94,7 @@ export function ReceiptRunRow() {
           }}
         />
       )}
-      <ReceiptAiConsentSheet open={asking} onOpenChange={setAsking} onAnswer={(agreed) => agreed && void offer()} />
+      <ReceiptAiConsentSheet what="lines" open={asking} onOpenChange={setAsking} onAnswer={(agreed) => agreed && void offer()} />
       <ReceiptRunSheet plan={offered} open={open} onOpenChange={setOpen} onGo={start} />
     </>
   );

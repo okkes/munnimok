@@ -141,12 +141,15 @@ describe('every receipt in one go', () => {
     expect(textOf('receipt-run-left')).toBe('no limit');
   }, 20_000);
 
-  it('whoever was never asked whether receipts may be sent is asked that first', async () => {
+  it('whoever was never asked whether receipts may be sent is asked that first, in words about lines: no photo goes anywhere here', async () => {
     await seedDue(1);
     localStorage.clear();
     open({});
     fireEvent.click(await screen.findByTestId('receipts-categorise-all', {}, LONG));
-    await screen.findByTestId('receipt-ai-ask');
+    const asked = (await screen.findByTestId('receipt-ai-ask')).textContent ?? '';
+    expect(asked).toContain('shop, date, lines and amounts');
+    expect(asked).toContain('Claude, by Anthropic');
+    expect(asked).not.toMatch(/this photo|No, don’t send photos/);
     expect(screen.queryByTestId('receipt-run-plan')).toBeNull();
     fireEvent.click(screen.getByTestId('receipt-ai-yes'));
     await screen.findByTestId('receipt-run-plan', {}, LONG);

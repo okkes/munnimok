@@ -57,7 +57,8 @@ function StandingOrderRow({
   sub,
   read,
   write,
-}: Readonly<{ testId: string; icon: string; title: string; sub: string; read: () => boolean; write: (on: boolean) => void }>) {
+  what,
+}: Readonly<{ testId: string; icon: string; title: string; sub: string; read: () => boolean; write: (on: boolean) => void; what: 'photo' | 'lines' }>) {
   const [on, setOn] = useState(read);
   const [asking, setAsking] = useState(false);
   const set = (next: boolean) => {
@@ -84,7 +85,7 @@ function StandingOrderRow({
         }
         onClick={toggle}
       />
-      <ReceiptAiConsentSheet open={asking} onOpenChange={setAsking} onAnswer={(agreed) => set(agreed)} />
+      <ReceiptAiConsentSheet what={what} open={asking} onOpenChange={setAsking} onAnswer={(agreed) => set(agreed)} />
     </>
   );
 }
@@ -92,7 +93,7 @@ function StandingOrderRow({
 /** #648: a photo is read as soon as it is taken */
 function AutoReadRow() {
   const { t } = useLang();
-  return <StandingOrderRow testId="receipts-autoread" icon="text-recognition" title={t('receipts.autoRead')} sub={t('receipts.autoReadSub')} read={receiptAutoRead} write={setReceiptAutoRead} />;
+  return <StandingOrderRow what="photo" testId="receipts-autoread" icon="text-recognition" title={t('receipts.autoRead')} sub={t('receipts.autoReadSub')} read={receiptAutoRead} write={setReceiptAutoRead} />;
 }
 
 /** #648: the lines of receipts a shop hands over from now on get a suggested category by themselves */
@@ -100,6 +101,7 @@ function AutoCategoriseRow() {
   const { t } = useLang();
   return (
     <StandingOrderRow
+      what="lines"
       testId="receipts-autocat"
       icon="shape-outline"
       title={t('receipts.autoCat')}
