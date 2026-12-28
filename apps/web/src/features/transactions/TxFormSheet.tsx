@@ -257,6 +257,22 @@ function linkedBlockFor(
   return t('txform.linkedOver', { amount: fmtCents(entry.linkedCents, entry.currency, lang) });
 }
 
+/** what holds the stored payment's side or amount up as the form reads now; `elsewhere` is the most another space reads as paid back */
+const rowBlockFor = (
+  t: TFunc,
+  lang: Lang,
+  { row, read, expense, elsewhere }: { row: TransactionRow | undefined; read: TxFormReading; expense: boolean; elsewhere: number },
+): string | undefined =>
+  // munni's own entry is the other side of a payment: turned by itself, the two would run the same way
+  (row && isMintedLeg(row) && expense !== (row.amountCents < 0) ? t('txform.entryFollows') : undefined) ??
+  linkedBlockFor(t, lang, {
+    linkedCents: Math.max(totalReimbursedCents(row ?? {}), elsewhere),
+    linkedCurrency: row?.currency ?? read.currency,
+    isExpense: expense,
+    cents: read.cents,
+    currency: read.currency,
+  });
+
 /** The staged spread as the save will keep it: shared out over the amount as it reads now, each part keeping the percent
  *  it was typed as. Opened after the amount or its currency changed, the sheet showed figures of before. */
 function spreadAtAmount(staged: TxSplitCat[] | null, catId: string, absCents: number): TxSplitCat[] | null {
@@ -941,15 +957,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const txId = open ? tx?.id : undefined;
   const paidBackElsewhere = useQuery(store, async () => (txId ? mostPaidBackElsewhere(store, spaceId, txId) : 0), [spaceId, txId]) ?? 0;
   const linkedBlockOn = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean, elsewhere = paidBackElsewhere) =>
-    // munni's own entry is the other side of a payment: turned by itself, the two would run the same way
-    (row && isMintedLeg(row) && expense !== (row.amountCents < 0) ? t('txform.entryFollows') : undefined) ??
-    linkedBlockFor(t, lang, {
-      linkedCents: Math.max(totalReimbursedCents(row ?? {}), elsewhere),
-      linkedCurrency: row?.currency ?? read.currency,
-      isExpense: expense,
-      cents: read.cents,
-      currency: read.currency,
-    });
+    rowBlockFor(t, lang, { row, read, expense, elsewhere });
   const linkedBlock = linkedBlockOn(tx, reading, isExpense);
   const valid = reading.valid && !reimb.over && !linkedBlock && !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({

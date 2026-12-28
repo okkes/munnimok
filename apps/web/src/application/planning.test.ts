@@ -46,7 +46,7 @@ describe('planning ops (#128)', () => {
     const sources = [{ id: 'rent', name: 'Rent' }, { id: 'ins', name: 'Insurance' }];
     const mend = refuseWrites('planSubject', 1);
     await expect(ops.addAllMirrored(march, 'recurring', sources)).rejects.toThrow('full');
-    expect((await store.bySpace('planSubject', SPACE)).length).toBe(0);
+    expect(await store.bySpace('planSubject', SPACE)).toHaveLength(0);
     await mend();
     await ops.addAllMirrored(march, 'recurring', sources);
     const [rent, ins] = sources.map((source) => mirroredSubjectId(march, 'recurring', source.id));

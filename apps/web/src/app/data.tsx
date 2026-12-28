@@ -199,9 +199,11 @@ async function moveOldEvents(store: StorageBackend, repo: Repo): Promise<number>
 /** the every-boot heals, in order; the one-way folds only on a copy the server confirmed in this boot */
 async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean): Promise<void> {
   // an account the boot held back gets its opening from the copy the server confirmed, where the server wrote none
-  if (confirmed) await moveOpenings(store, upkeep, 'write').catch((err: unknown) => reportError('manualOpenings', err));
   // #841: before the passes that rename what a graph ticks: a graph or a tick only an older list still had goes again
-  if (confirmed) await foldGraphs(store, upkeep, true).catch((err: unknown) => reportError('graphRowsFold', err));
+  if (confirmed) {
+    await moveOpenings(store, upkeep, 'write').catch((err: unknown) => reportError('manualOpenings', err));
+    await foldGraphs(store, upkeep, true).catch((err: unknown) => reportError('graphRowsFold', err));
+  }
   // #820: a counter entry its payment no longer names ends, and an old one that lives on beside the entry that took
   // its place; a half-pulled copy would judge an entry by a word that is still on its way
   const { settleCounterEntries } = await import('@/application/mintUpkeep');

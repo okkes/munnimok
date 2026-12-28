@@ -24,7 +24,8 @@ function turnedReimbursement(catId: string, direction: 'debit' | 'credit'): stri
  *  pick. Money in on an expense category stays, it is a refund; an income category cannot say where money went */
 export function turnedCategory(catId: string, counterId: string | null | undefined, at: TurnedAt): string | null {
   const stamp = accountStamp(at.ledger);
-  const forced = stamp && counterId ? stampMovementSub(stamp, at.direction === 'debit' ? -1 : 1) : undefined;
+  const sign = at.direction === 'debit' ? -1 : 1;
+  const forced = stamp && counterId ? stampMovementSub(stamp, sign) : undefined;
   if (forced) return forced;
   if (specialCatType(catId)) {
     const counterType = counterId ? at.typeOf(counterId) : undefined;

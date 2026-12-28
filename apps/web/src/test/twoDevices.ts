@@ -12,7 +12,7 @@ export interface Device {
   at: (ms: number) => void;
 }
 
-export function newDevice(name: string, store: StorageBackend = new DexieBackend(new MunniDB(`munni_two_${name}_${Math.random().toString(36).slice(2)}`))): Device {
+export function newDevice(name: string, store: StorageBackend = new DexieBackend(new MunniDB(`munni_two_${name}_${crypto.randomUUID()}`))): Device {
   let wall = 1_000_000;
   const repo = new Repo(store, new HlcClock(name, undefined, () => ++wall), { trackOutbox: true });
   return {

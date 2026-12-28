@@ -119,6 +119,26 @@ function MergeRows({
   );
 }
 
+/** the open account's name field, saved when it is left; `onRenamed` hears a name that was stored and differs */
+function useAccountName(sheet: { open: boolean; close: () => void }, named: AccountRow | undefined, onRenamed: (name: string) => void) {
+  const { store, repo, spaceId } = useData();
+  const form = useFormFill(sheet.open && named ? named.id : null);
+  const [name, setName, nameTyped] = useFormField(form, named?.name ?? '');
+  // name and icon live on the feed's account row: the owner's edit reaches every space it is shared with
+  const typedName = nameTyped ? name.trim() : '';
+  const writeName = async (row: AccountRow) => {
+    if (typedName === row.name) return;
+    await repo.upsert('account', row.spaceId, row.id, { name: typedName });
+    void logActivity(store, repo, spaceId, 'accountEdit', typedName);
+  };
+  const save = useFieldSave('account-name', { openOn: form.opening, ...sheet }, typedName && named ? () => writeName(named) : null, () => {
+    // the sheet stays open: from here on the field follows the stored name again
+    form.saved();
+    if (typedName !== named?.name) onRenamed(typedName);
+  });
+  return { name, setName, save };
+}
+
 /** global view of one of YOUR feed accounts: detach-only, attaching happens on each space's own accounts screen */
 export function AttachSheet({
   open,
@@ -172,27 +192,10 @@ export function AttachSheet({
   // holds the account opened before this one for a moment
   const lastRead = useQuery(store, async () => (accountId ? await store.get('account', accountId) : undefined), [accountId]);
   const liveAccount = lastRead?.id === accountId ? lastRead : undefined;
-  const form = useFormFill(open && accountId ? accountId : null);
-  const [name, setName, nameTyped] = useFormField(form, (liveAccount ?? entry?.account)?.name ?? '');
-  // name and icon live on the feed's account row: the owner's edit reaches every space it is shared with
-  const typedName = nameTyped ? name.trim() : '';
-  const named = liveAccount ?? entry?.account;
-  const writeName = async (row: AccountRow) => {
-    if (typedName === row.name) return;
-    await repo.upsert('account', row.spaceId, row.id, { name: typedName });
-    void logActivity(store, repo, spaceId, 'accountEdit', typedName);
-  };
-  const nameSave = useFieldSave(
-    'account-name',
-    { openOn: form.opening, open, close: () => onOpenChange(false) },
-    typedName && named ? () => writeName(named) : null,
-    () => {
-      // the sheet stays open: from here on the field follows the stored name again
-      form.saved();
-      // #239: spaces may hold their own name for the account: a global rename asks whether those follow or stay
-      if (typedName !== named?.name && (liveLinks ?? []).some((l) => l.displayName)) setRenameAsk(typedName);
-    },
-  );
+  const { name, setName, save: nameSave } = useAccountName({ open, close: () => onOpenChange(false) }, liveAccount ?? entry?.account, (renamed) => {
+    // #239: spaces may hold their own name for the account: a global rename asks whether those follow or stay
+    if ((liveLinks ?? []).some((l) => l.displayName)) setRenameAsk(renamed);
+  });
   const logoFailure = useWriteFailure('account-logo');
   const spaceNames = useFormSave('account-space-names', renameAsk);
   const newestTx = useQuery(store, async () => (accountId ? newestTxDate(store, accountId) : undefined), [accountId]);

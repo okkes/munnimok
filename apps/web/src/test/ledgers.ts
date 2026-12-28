@@ -18,4 +18,4 @@ export async function seedEveryKind(repo: Repo, spaceId: string): Promise<void> 
 
 /** the ids an open counterparty sheet offers, sorted; `sheet` when more than one stays mounted */
 export const offeredIn = (root: ParentNode): string[] =>
-  [...root.querySelectorAll('[data-testid^="counter-pick-"]')].map((el) => el.getAttribute('data-testid')!.slice('counter-pick-'.length)).sort((a, b) => a.localeCompare(b));
+  [...root.querySelectorAll<HTMLElement>('[data-testid^="counter-pick-"]')].map((el) => (el.dataset.testid ?? '').slice('counter-pick-'.length)).sort((a, b) => a.localeCompare(b));

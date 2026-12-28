@@ -88,6 +88,7 @@ export function InsightsScreen() {
   const renderCard = (group: InsightGroup) => {
     const lead = group.members[0];
     const single = group.members.length === 1;
+    const memberIds = group.members.map((m) => m.id);
     const expanded = open === group.id;
     const color = SEVERITY_COLOR[group.severity];
     const chart = single ? (lead.chart ?? []) : [];
@@ -134,7 +135,7 @@ export function InsightsScreen() {
               {canEdit && (
                 <button
                   data-testid="insight-dismiss"
-                  onClick={() => void failure.run(() => ops.dismiss(group.members.map((m) => m.id)))}
+                  onClick={() => void failure.run(() => ops.dismiss(memberIds))}
                   className="m-tap border-none bg-transparent text-[12px] text-ink-3"
                 >
                   {t(single ? 'action.dismiss' : 'ins.dismissAll')}

@@ -289,12 +289,10 @@ export async function planMirrorChange(
   const ours = await ownPeer(store, source.id, currentPeerId, [prevLinkedId, nextLinkedId], nextLinkedId);
 
   // the old link loses OUR mint only: unpairing a picked/bank row is the unpair button's job
-  if (prevLinkedId && prevLinkedId !== nextLinkedId && ours) {
-    const leave = await planLeaveStep(store, prevLinkedId, nextLinkedId, ours);
-    if (leave?.step) steps.push(leave.step);
-    if (leave?.keeps) return planOf(sourceFields, steps);
-    if (leave) sourceFields.transferPeerId = null;
-  }
+  const leave = prevLinkedId && prevLinkedId !== nextLinkedId && ours ? await planLeaveStep(store, prevLinkedId, nextLinkedId, ours) : null;
+  if (leave?.step) steps.push(leave.step);
+  if (leave?.keeps) return planOf(sourceFields, steps);
+  if (leave) sourceFields.transferPeerId = null;
 
   // same link, new money: only OUR mint moves; a picked/bank peer is a real row
   if (prevLinkedId && prevLinkedId === nextLinkedId && ours) {

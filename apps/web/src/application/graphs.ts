@@ -23,7 +23,7 @@ export interface GraphSave {
   /** per set the members the person could tick */
   offered: Readonly<Record<string, readonly string[]>>;
   /** the subs a ticked main category stands for */
-  partsOf?: PickChange['partsOf'];
+  partsOf?: NonNullable<PickChange['partsOf']>;
 }
 
 /** fields one change carries at most: well under what the server takes */
