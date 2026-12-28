@@ -15,7 +15,8 @@ import { logActivity } from '@/application/activity';
 import { isPristineLoan } from '@/application/loanBalance';
 import { openingDateOf } from '@/domain/manualBalance';
 import { CURRENCIES } from '@/domain/countries';
-import { amountPlaceholder, centsToInput, decimalPlaceholder, fieldCents, finerThanCurrency, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, centsToInput, decimalPlaceholder, fieldCents, parseDecimal } from '@/lib/money';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
 import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
 import { ACCOUNT_TYPES, isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
 import { Button } from '@/ui/Button';
@@ -169,11 +170,12 @@ export function AddAccountChooser({
   // a loan/mortgage tracks what is owed: its current value is required, no zero default
   const balanceRequired = newType === 'loan' || newType === 'mortgage';
   const nameMissing = !name.trim();
-  const balanceMissing = (balanceRequired || balance.trim() !== '') && fieldCents(balance, effectiveCurrency, lang) === null;
-  // the loan's story fields show their own invalid line: a fraction the currency cannot hold is never saved as rounded
-  const storyTooFine = !!newType && isLiability(newType) && (finerThanCurrency(original, effectiveCurrency, lang) || finerThanCurrency(payment, effectiveCurrency, lang));
-  const saveDisabled = nameMissing || balanceMissing || storyTooFine;
-  const { nameBad, balanceBad } = chooserRings(attempted, nameMissing, balanceMissing);
+  const wrongIn = (text: string) => amountProblem(text, { currency: effectiveCurrency, lang, entry: 'sum', allows: () => true });
+  const balanceWrong = balanceRequired || balance.trim() !== '' ? wrongIn(balance) : null;
+  // an amount of the loan's story may stay empty; one that reads as none is never left out in silence
+  const storyWrong = (text: string) => !!newType && isLiability(newType) && text.trim() !== '' && wrongIn(text) !== null;
+  const saveDisabled = nameMissing || !!balanceWrong || storyWrong(original) || storyWrong(payment);
+  const { nameBad, balanceBad } = chooserRings(attempted, nameMissing, !!balanceWrong);
 
   const noPlanOffered = offersNoPlan(newType);
   const paymentPlanFields = (): Partial<AccountRow> => {
@@ -369,7 +371,7 @@ export function AddAccountChooser({
                 />
               </div>
               )}
-              <FormBlockerNote show={!nameBad && balanceBad} text={t('form.needAmount')} testId="chooser-acctform-save-blocker" />
+              <FormBlockerNote show={!nameBad && balanceBad} text={amountSays(t, balanceWrong)} testId="chooser-acctform-save-blocker" />
               <div className="m-cap px-1">{t('space.currency')}</div>
               <ScrollRow>
                 {offeredCurrencies.map((c) => (
@@ -396,6 +398,7 @@ export function AddAccountChooser({
                         entry="sum"
                         currency={effectiveCurrency}
                         label={t('debts.original')}
+                        invalid={attempted && storyWrong(original)}
                         value={original}
                         onValue={setOriginal}
                         placeholder={amountPlaceholder(effectiveCurrency, lang)}
@@ -434,6 +437,7 @@ export function AddAccountChooser({
                           entry="sum"
                           currency={effectiveCurrency}
                           label={t('debts.payment')}
+                          invalid={attempted && storyWrong(payment)}
                           value={payment}
                           onValue={setPayment}
                           placeholder={amountPlaceholder(effectiveCurrency, lang)}

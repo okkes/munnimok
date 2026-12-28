@@ -73,6 +73,7 @@ import { linkWalkTargets, takesMovement } from '@/features/transactions/similarR
 import { clearCounterPayments, clearCounterRow, showsFundedPurchases } from '@/domain/counterMatch';
 import { CatSaid } from '@/features/categories/CatSaid';
 import { catParts, useCategories } from '@/features/categories/useCategories';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { settleCounterEntry } from '@/application/counterEntry';
 import { legInOtherCurrency } from '@/application/mirrorMint';
@@ -754,7 +755,7 @@ function useReviewLegAmount(args: {
   const typed = typedNow !== null && typedNow > 0 ? typedNow : undefined;
   const field = (
     <div className="flex flex-col gap-1 px-4 pb-2.5" data-testid="review-leg-amount">
-      {!suggestion && typed === undefined && (
+      {!suggestion && !text?.trim() && (
         <p className="text-[12px] leading-snug text-ink-3" data-testid="review-leg-needed">
           {t('tx.counterAmountNeeded', { name: account.name })}
         </p>
@@ -765,8 +766,10 @@ function useReviewLegAmount(args: {
         value={text ?? (suggestion ? centsToInput(suggestion.cents, account.currency, lang) : '')}
         onValue={setText}
         estimate={text === null && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null}
-        noRate={!suggestion && typed === undefined}
+        // the line above asks for the amount already
+        noRate={false}
         invalid={text !== null && text.trim() !== '' && typed === undefined}
+        blocker={amountSays(t, amountProblem(text ?? '', { currency: account.currency, lang }))}
       />
     </div>
   );

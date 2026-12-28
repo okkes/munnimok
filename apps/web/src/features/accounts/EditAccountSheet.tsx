@@ -451,7 +451,8 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
             </>
           )}
           <ReadOnlyNote spaceId={account?.spaceId} testId="acctedit-readonly-note" />
-          <FormBlockerNote show={marked(anyUnread)} text={t('form.needFields')} testId="acctedit-save-blocker" />
+          {/* an amount says under itself what is wrong with it; the percentage has no such line */}
+          <FormBlockerNote show={marked(unread.apr)} text={t('form.needFields')} testId="acctedit-save-blocker" />
           <WriteFailedNote show={failed} testId="acctedit-save-failed" />
           <Button data-testid="acctedit-save" onClick={() => save()} disabled={!name.trim() || !canEdit}>
             {t('action.save')}

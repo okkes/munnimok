@@ -11,6 +11,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { AssetClass, HoldingRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
 import { amountPlaceholder, centsToInput, fieldCents, fmtSignedPct } from '@/lib/money';
+import { amountProblem } from '@/lib/amountProblem';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import type { HoldingView } from '@/domain/portfolio';
@@ -104,7 +105,7 @@ export function HoldingFormSheet({
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const priceCurrency = editing?.currency ?? currency;
   // saved, a typed price that is no amount would be no price at all and take the stored one away
-  const priceRefused = !price.live && price.typed.trim() !== '' && (fieldCents(price.typed, priceCurrency, lang) ?? -1) < 0;
+  const priceRefused = !price.live && price.typed.trim() !== '' && amountProblem(price.typed, { currency: priceCurrency, lang, allows: (cents) => cents >= 0 }) !== null;
   const priceBlocked = attempted && priceRefused;
 
   useEffect(() => {
@@ -248,7 +249,6 @@ export function HoldingFormSheet({
             </button>
           </div>
         ) : (
-          <>
             <label className="text-[12px] text-ink-3">
               {t('pf.manualPrice')}
               <AmountInput
@@ -264,9 +264,6 @@ export function HoldingFormSheet({
                 className={`h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(priceBlocked)}`}
               />
             </label>
-            {/* where digits stand in it the field says itself what it cannot read; marks alone it lets pass */}
-            <FormBlockerNote show={priceBlocked && !/\d/u.test(price.typed)} text={t('form.amountUnreadable')} testId="pf-price-blocker" />
-          </>
         )}
         <WriteFailedNote show={failed} testId="pf-save-failed" />
         <Button

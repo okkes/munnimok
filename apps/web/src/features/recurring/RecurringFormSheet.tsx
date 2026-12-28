@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
 import { useNavigate } from '@tanstack/react-router';
 import { LOCALES, useLang, type Lang, type TFunc } from '@/i18n';
 import { reportError } from '@/lib/report';
@@ -148,15 +149,14 @@ const faceIconColor = (icon: string | undefined): string => (icon ? 'var(--m-acc
 
 const switchTrack = (on: boolean): string => (on ? 'justify-end bg-accent' : 'justify-start bg-ink-4');
 
-// what Save will write: a zero or a lone comma is no amount, and the form says so where Save refused in silence
-const amountMissing = (form: FormState, currency: string, lang: Lang): boolean => (parseCents(form.amount, currency, lang) ?? 0) <= 0;
+const wrongAmount = (form: FormState, currency: string, lang: Lang) => amountProblem(form.amount, { currency, lang });
 
-const blockerKeyFor = (form: FormState | null, currency: string, lang: Lang): 'form.needName' | 'form.needAmount' | 'form.needDate' | null => {
+/** the first field that keeps the cost from being saved */
+const blockerFor = (form: FormState | null, currency: string, lang: Lang): 'name' | 'amount' | 'date' | null => {
   if (form === null) return null;
-  if (!form.name.trim()) return 'form.needName';
-  if (amountMissing(form, currency, lang)) return 'form.needAmount';
-  if (form.custom && !form.firstDue) return 'form.needDate';
-  return null;
+  if (!form.name.trim()) return 'name';
+  if (wrongAmount(form, currency, lang)) return 'amount';
+  return form.custom && !form.firstDue ? 'date' : null;
 };
 
 const formKeyOf = (initial: FormState | null): string | null => (initial === null ? null : (initial.id ?? 'new'));
@@ -176,7 +176,7 @@ async function refile(deps: { store: StorageBackend; repo: Repo; spaceId: string
 
 function recformRings(attempted: boolean, form: FormState | null, currency: string, lang: Lang) {
   if (!attempted || form === null) return { nameBad: false, amountBad: false, dateBad: false };
-  return { nameBad: !form.name.trim(), amountBad: amountMissing(form, currency, lang), dateBad: !form.firstDue };
+  return { nameBad: !form.name.trim(), amountBad: !!wrongAmount(form, currency, lang), dateBad: !form.firstDue };
 }
 
 // custom cadences anchor on the first due date; presets leave `since` unset so a cost added mid-period
@@ -298,7 +298,10 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const [attempted, setAttempted] = useFormField(fill, false);
   const [refileFailed, setRefileFailed] = useFormField(fill, false);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const blockerKey = blockerKeyFor(form, currency, lang);
+  const blocker = blockerFor(form, currency, lang);
+  const blockerNote = (field: typeof blocker, text: string) => (
+    <FormBlockerNote show={attempted && blocker === field} text={text} testId="recform-save-blocker" className="px-1" />
+  );
   const counterChoices = counterChoicesFor(form?.catId, accounts);
   const { nameBad, amountBad, dateBad } = recformRings(attempted, form, currency, lang);
 
@@ -312,7 +315,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
     const stored = row ? formFromRec(row, spaceMoney, lang) : initial;
     const saving = { ...stored, ...edits };
     const money = saving.currency ?? spaceMoney;
-    if (blockerKeyFor(saving, money, lang) !== null) {
+    if (blockerFor(saving, money, lang) !== null) {
       setAttempted(true);
       return false;
     }
@@ -371,6 +374,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               aria-invalid={nameBad}
               className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(nameBad)}`}
             />
+            {blockerNote('name', t('form.needName'))}
             <div className="flex gap-2">
               {/* #332: a fixed cost is never a luxury — picking it clears the flag so no hidden value survives */}
               <Chip testId="recform-kind-fixed" selected={form.kind === 'fixed'} onClick={() => change({ kind: 'fixed', luxury: false })}>
@@ -422,6 +426,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               invalid={amountBad}
               className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(amountBad)}`}
             />
+            {blockerNote('amount', amountSays(t, wrongAmount(form, currency, lang)))}
             {currencies.length > 1 && (
               <div className="flex flex-wrap items-center gap-2" data-testid="recform-currency">
                 <span className="px-1 text-[12px] text-ink-3">{t('recurring.paidIn')}</span>
@@ -512,6 +517,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
                     className={`h-10 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none${blockerRing(dateBad)}`}
                   />
                 </label>
+                {blockerNote('date', t('form.needDate'))}
               </div>
             ) : (
               <label className="flex items-center gap-3 text-[13px] text-ink-2">
@@ -594,13 +600,12 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               </button>
             )}
 
-            <FormBlockerNote show={attempted && blockerKey !== null} text={blockerKey ? t(blockerKey) : ''} testId="recform-save-blocker" />
             <FormBlockerNote show={refileFailed && !failed} text={t('recurring.refileFailed')} testId="recform-refile-failed" />
             <WriteFailedNote show={failed} testId="recform-save-failed" />
             <Button
               data-testid="recform-save"
               onClick={() => {
-                if (blockerKey !== null) {
+                if (blocker !== null) {
                   setAttempted(true);
                   return;
                 }

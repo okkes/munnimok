@@ -2,7 +2,7 @@ import { LOCALES, useLang } from '@/i18n';
 import { localDate } from '@/domain/periods';
 import type { RateSource } from '@/domain/fx';
 import { AmountInput } from '@/ui/AmountInput';
-import { blockerRing } from '@/ui/FormBlockerNote';
+import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { amountPlaceholder } from '@/lib/money';
 
 /** where a suggested figure came from, as the field says it */
@@ -24,6 +24,7 @@ export function CounterAmountField({
   estimate,
   noRate,
   invalid,
+  blocker,
   hint,
   className = '',
 }: Readonly<{
@@ -34,6 +35,8 @@ export function CounterAmountField({
   estimate: CounterEstimate | null;
   noRate: boolean;
   invalid: boolean;
+  /** what the screen says of an amount the field itself finds nothing wrong with (`amountSays`); '' for nothing */
+  blocker: string;
   /** a short line beside the field, such as the most it can take */
   hint?: string;
   className?: string;
@@ -57,6 +60,7 @@ export function CounterAmountField({
         />
         {hint && <span className="text-[11px] text-ink-3">{hint}</span>}
       </div>
+      <FormBlockerNote show={invalid} text={blocker} testId={`${testId}-blocker`} />
       {estimate && (
         <p className="text-[11px] leading-snug text-ink-3" data-testid={`${testId}-estimate`}>
           {t('reimb.estimateNote', {

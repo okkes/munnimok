@@ -332,12 +332,18 @@ describe('RecurringScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('recurring-add'));
     fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Free Trial' } });
 
-    for (const typed of ['0', ',', '0,00']) {
-      fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: typed } });
-      fireEvent.click(screen.getByTestId('recform-save'));
-      expect((await screen.findByTestId('recform-save-blocker')).textContent).toContain('Enter an amount first');
-      expect(screen.getByTestId('recform-amount').getAttribute('aria-invalid')).toBe('true');
+    const amount = screen.getByTestId('recform-amount');
+    fireEvent.click(screen.getByTestId('recform-save'));
+    expect((await screen.findByTestId('recform-save-blocker')).textContent).toBe('Enter an amount first');
+    for (const typed of ['0', '0,00']) {
+      fireEvent.change(amount, { target: { value: typed } });
+      expect((await screen.findByTestId('recform-save-blocker')).textContent).toBe('Enter an amount above zero');
+      expect(amount.getAttribute('aria-invalid')).toBe('true');
     }
+    // a mark alone is said by the field, and by nothing else
+    fireEvent.change(amount, { target: { value: ',' } });
+    expect((await screen.findByTestId('unreadable-recform-amount')).textContent).toBe("This can't be read as an amount.");
+    expect(screen.queryByTestId('recform-save-blocker')).toBeNull();
     fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '0,01' } });
     await waitFor(() => expect(screen.queryByTestId('recform-save-blocker')).toBeNull());
   }, 15_000);

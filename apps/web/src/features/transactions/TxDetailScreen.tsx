@@ -27,6 +27,7 @@ import { cameBackInFull, countPreAnchorTx, overpaidByPayment } from '@/applicati
 import { MoneyMovement } from './MoneyMovement';
 import { isLiability } from '@/features/accounts/accountTypes';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { cleanBankText, humanizeBankKeys, orDefaultLabel, txTitle } from '@/lib/text';
 import { SearchableTitle } from './TitleSearch';
@@ -1907,7 +1908,7 @@ function LegAmountOffer({
   const shown = text ?? (suggestion ? centsToInput(suggestion.cents, account.currency, lang) : '');
   return (
     <div className="flex flex-col gap-2" data-testid="tx-detail-leg-amount">
-      {!suggestion && !typedOk && (
+      {!suggestion && !text?.trim() && (
         <p className="text-[12px] leading-snug text-ink-3" data-testid="tx-detail-leg-needed">
           {t('tx.counterAmountNeeded', { name: account.name })}
         </p>
@@ -1918,8 +1919,10 @@ function LegAmountOffer({
         value={shown}
         onValue={setText}
         estimate={text === null && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null}
-        noRate={!suggestion && !typedOk}
+        // the line above asks for the amount already
+        noRate={false}
         invalid={text !== null && text.trim() !== '' && !typedOk}
+        blocker={amountSays(t, amountProblem(shown, { currency: account.currency, lang }))}
       />
       <button
         data-testid="tx-detail-create-counter"

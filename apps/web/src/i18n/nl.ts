@@ -60,6 +60,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'ui.scrollRight': 'Naar rechts scrollen',
   'form.needName': 'Geef het eerst een naam',
   'form.needAmount': 'Vul eerst een bedrag in',
+  'form.amountAboveZero': 'Vul een bedrag boven nul in',
   'form.amountNowIn': 'Het bedrag is nu in {currency}.',
   'form.amountNoDecimals': '{currency} heeft geen decimalen.',
   'form.amountMaxDecimals': '{currency} heeft hoogstens {n} decimalen.',

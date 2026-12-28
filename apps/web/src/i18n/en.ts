@@ -58,6 +58,7 @@ export const en = {
   'ui.scrollRight': 'Scroll right',
   'form.needName': 'Give it a name first',
   'form.needAmount': 'Enter an amount first',
+  'form.amountAboveZero': 'Enter an amount above zero',
   'form.amountNowIn': 'The amount is now in {currency}.',
   'form.amountNoDecimals': '{currency} has no decimals.',
   'form.amountMaxDecimals': '{currency} has at most {n} decimals.',

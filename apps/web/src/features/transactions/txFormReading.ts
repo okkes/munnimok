@@ -7,6 +7,7 @@ import { turnedFiling } from '@/domain/turnedFiling';
 import type { TurnedFiling } from '@/domain/turnedFiling';
 import { accountStamp, familyForCounter, movementCatOn } from '@/domain/txType';
 import { localToday } from '@/application/recurring';
+import { amountProblem } from '@/lib/amountProblem';
 import { fieldCents } from '@/lib/money';
 import type { Lang } from '@/i18n';
 
@@ -122,8 +123,6 @@ const blockingStartDate = (historyStartDate: string | undefined, date: string): 
 const balanceWithout = (account: { id: string; balanceCents?: number | null } | undefined, row: TransactionRow | undefined): number =>
   (account?.balanceCents ?? 0) - (row && row.accountId === account?.id ? row.amountCents : 0);
 
-const amountMissing = (cents: number | null, zeroCounts: boolean): boolean => cents === null || (cents === 0 && !zeroCounts);
-
 /** #619: a correction that names the balance to land on is the one amount that may be 0 */
 const landsOnBalance = (adjustment: boolean, adjustTarget: boolean): boolean => adjustment && adjustTarget;
 
@@ -151,15 +150,15 @@ export function readForm(entry: TxFormEntry, facts: TxFormFacts) {
   // R2: a tracked counterparty = plain transfer
   const ownStamp = accountStamp(account?.type);
   const zeroCounts = landsOnBalance(adjustment, adjustTarget);
-  const noAmount = amountMissing(cents, zeroCounts);
+  const amountWrong = amountProblem(entry.amount, { currency, lang: facts.lang, allows: (typed) => zeroCounts || typed !== 0 });
   const adjustBase = balanceWithout(account, row);
   const signed = signedManualCents(zeroCounts, cents ?? 0, adjustBase, isExpense);
-  const adjustDelta = adjustment && !noAmount ? signed : null;
+  const adjustDelta = adjustment && !amountWrong ? signed : null;
   const adjustNoop = adjustTarget && adjustDelta === 0;
   // a split's parts name their own counterparties
   const counterMissing = !row?.splits?.length && movementCounterMissing(adjustment, catId, linkedAccountId);
   const startGateBlocking = blockingStartDate(facts.historyStartDate, date);
-  const whole = !!entry.merchant.trim() && !noAmount && !!accountId && !!date;
+  const whole = !!entry.merchant.trim() && !amountWrong && !!accountId && !!date;
   return {
     ...bank,
     accountId,
@@ -174,7 +173,7 @@ export function readForm(entry: TxFormEntry, facts: TxFormFacts) {
     lostCatId: lost,
     ownStamp,
     effectiveType: formEffectiveType(adjustment, ownStamp, catId, linkedAccount, isExpense),
-    noAmount,
+    amountWrong,
     adjustBase,
     adjustDelta,
     adjustNoop,

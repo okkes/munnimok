@@ -1,11 +1,12 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, InputHTMLAttributes } from 'react';
 import { useLang } from '@/i18n';
 import type { TFunc } from '@/i18n';
 import { minorUnits, statesNoCurrency } from '@/domain/currency';
 import { leaveAmount, typeAmount } from '@/lib/amountTyping';
 import type { AmountEntry } from '@/lib/amountTyping';
-import { amountPlaceholder, finerThanCurrency, parseCents } from '@/lib/money';
+import { amountProblem } from '@/lib/amountProblem';
+import { amountPlaceholder } from '@/lib/money';
 import { blockerRing } from '@/ui/FormBlockerNote';
 
 type Props = Omit<
@@ -19,6 +20,7 @@ type Props = Omit<
   /** the field's name: the currency code is part of it, so a screen reader hears both */
   label: string;
   testId: string;
+  /** a save was tried and this amount stopped it: what is wrong stands under the field, or is the form's to say (`amountSays`) */
   invalid?: boolean;
   /** hidden like a password while the person hides their amounts */
   masked?: boolean;
@@ -78,10 +80,10 @@ export function AmountInput({
     setShown(code);
     setSwitchedTo(value === '' ? null : code);
   }
-  const tooFine = finerThanCurrency(value, code, lang);
-  // digits that make no number (two marks that group nothing, a letter among them): the field says so itself, since a
-  // screen's own note can only ask for an amount, and one seems to be there. A sum or a plain text is its screen's to read
-  const unreadable = entry === 'decimal' && !tooFine && /\d/u.test(value) && parseCents(value, code, lang) === null;
+  const problem = amountProblem(value, { currency: code, lang, entry, allows: () => true });
+  const tooFine = problem === 'tooFine';
+  // said while typing only of digits that make no number: a sum, a sign or a lone mark may still become one
+  const unreadable = problem === 'unreadable' && (invalid || (entry === 'decimal' && /\d/u.test(value)));
 
   const change = (e: ChangeEvent<HTMLInputElement>) => {
     setSwitchedTo(null);
@@ -99,6 +101,12 @@ export function AmountInput({
   };
 
   const refused = tooFine || unreadable;
+  const refusal = useRef<HTMLParagraphElement>(null);
+  const stoppedSave = invalid && refused;
+  // #195: the save that was refused brings what refused it into view
+  useEffect(() => {
+    if (stoppedSave) refusal.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+  }, [stoppedSave]);
   const notes = [switchedTo ? `${noteId}-switched` : '', tooFine ? `${noteId}-decimals` : '', unreadable ? `${noteId}-unreadable` : ''].filter(Boolean).join(' ');
   return (
     <div className={wrapClassName}>
@@ -137,12 +145,12 @@ export function AmountInput({
         </output>
       )}
       {tooFine && (
-        <p id={`${noteId}-decimals`} data-testid={`decimals-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
+        <p ref={refusal} id={`${noteId}-decimals`} data-testid={`decimals-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
           {decimalsNote(t, code)}
         </p>
       )}
       {unreadable && (
-        <p id={`${noteId}-unreadable`} data-testid={`unreadable-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
+        <p ref={refusal} id={`${noteId}-unreadable`} data-testid={`unreadable-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
           {t('form.amountUnreadable')}
         </p>
       )}

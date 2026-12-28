@@ -2233,7 +2233,11 @@ it('the sheet lists the person’s accounts outside the space under their own he
     cleanup();
     renderApp('/transactions/fx-pay');
     expect((await screen.findByTestId('tx-detail-leg-needed', {}, { timeout: 5000 })).textContent).toContain('Dollar loan');
-    expect(screen.getByTestId('tx-detail-leg-cents-norate')).toBeTruthy();
+    // asked for once: the field does not ask again, and a zero gets a note of its own instead
+    expect(screen.queryByTestId('tx-detail-leg-cents-norate')).toBeNull();
+    fireEvent.change(screen.getByTestId('tx-detail-leg-cents'), { target: { value: '0' } });
+    expect((await screen.findByTestId('tx-detail-leg-cents-blocker')).textContent).toBe('Enter an amount above zero');
+    expect(screen.queryByTestId('tx-detail-leg-needed')).toBeNull();
     fireEvent.change(screen.getByTestId('tx-detail-leg-cents'), { target: { value: '54,10' } });
     await waitFor(() => expect(screen.queryByTestId('tx-detail-leg-needed')).toBeNull());
     fireEvent.click(screen.getByTestId('tx-detail-create-counter'));

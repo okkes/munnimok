@@ -60,6 +60,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'ui.scrollRight': 'Sağa kaydır',
   'form.needName': 'Önce bir ad ver',
   'form.needAmount': 'Önce bir tutar gir',
+  'form.amountAboveZero': 'Sıfırdan büyük bir tutar gir',
   'form.amountNowIn': 'Tutar artık {currency} cinsinden.',
   'form.amountNoDecimals': '{currency} ondalık basamak almaz.',
   'form.amountMaxDecimals': '{currency} en fazla {n} ondalık basamak alır.',

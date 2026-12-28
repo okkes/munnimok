@@ -60,11 +60,11 @@ describe('TxFormSheet (demo identity)', () => {
     expect(screen.getByTestId('txform-merchant').getAttribute('aria-invalid')).toBe('true');
 
     fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Bakker' } });
-    expect(screen.getByTestId('txform-save-blocker')).toBeTruthy();
+    expect(screen.getByTestId('txform-save-blocker').textContent).toBe('Enter an amount first');
     expect(screen.getByTestId('txform-merchant').getAttribute('aria-invalid')).toBe('false');
 
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '0' } });
-    expect(screen.getByTestId('txform-save-blocker')).toBeTruthy(); // zero is not a transaction
+    expect(screen.getByTestId('txform-save-blocker').textContent).toBe('Enter an amount above zero'); // zero is not a transaction
 
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '4,50' } });
     await waitFor(() => expect(screen.queryByTestId('txform-save-blocker')).toBeNull());
@@ -908,7 +908,7 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '0,00' } });
     fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Leeg' } });
     fireEvent.click(screen.getByTestId('txform-save'));
-    expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('Enter an amount first');
+    expect((await screen.findByTestId('txform-save-blocker')).textContent).toBe('Enter an amount above zero');
 
     fireEvent.click(screen.getByTestId('txform-adjust-mode-target'));
     await waitFor(() => expect(screen.queryByTestId('txform-save-blocker')).toBeNull());
@@ -1782,7 +1782,10 @@ describe('a hand-entered payment edited here while another device writes it', ()
     await elsewhere({ accountId: 'acc-yen', currency: 'JPY', amountCents: -9_000 });
     await waitFor(() => expect(screen.getByTestId('switched-txform-amount').textContent).toBe('The amount is now in JPY.'));
     fireEvent.click(screen.getByTestId('txform-save'));
-    expect(await screen.findByTestId('txform-save-blocker')).toBeTruthy();
+    // the field says why; the form does not ask for an amount that stands in it
+    await waitFor(() => expect(screen.getByTestId('txform-amount').getAttribute('aria-invalid')).toBe('true'));
+    expect(screen.getByTestId('decimals-txform-amount').textContent).toBe('JPY has no decimals.');
+    expect(screen.queryByTestId('txform-save-blocker')).toBeNull();
     expect(await stored()).toMatchObject({ accountId: 'acc-yen', currency: 'JPY', amountCents: -9_000 });
     type('txform-amount', '2500');
     expect(await savedFields()).toEqual(['amountCents', 'currency', 'minorUnits']);

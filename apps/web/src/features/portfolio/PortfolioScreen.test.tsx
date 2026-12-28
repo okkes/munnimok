@@ -106,6 +106,10 @@ describe('Portfolio (demo identity)', () => {
     }));
 
     fireEvent.click(await screen.findByTestId('pfdetail-addlot'));
+    // an empty lot is refused with the reason under each field
+    fireEvent.click(await screen.findByTestId('pf-lot-save'));
+    expect((await screen.findByTestId('pf-lot-price-blocker')).textContent).toBe('Enter an amount first');
+    expect(screen.getByTestId('pf-lot-qty-blocker')).toBeTruthy();
     fireEvent.change(await screen.findByTestId('pf-lot-qty'), { target: { value: '3' } });
     fireEvent.change(screen.getByTestId('pf-lot-price'), { target: { value: '40' } });
     const mendLots = refuseWrites('lot');
@@ -478,7 +482,7 @@ describe('a holding’s form while another device changes the same holding', () 
 
   it.each([
     ['digits that make no number', '1.2.3,4', 'unreadable-pf-manual-price'],
-    ['marks alone', ',', 'pf-price-blocker'],
+    ['marks alone', ',', 'unreadable-pf-manual-price'],
   ])('a price that reads as no amount is refused, %s: the sheet stays open and the stored price stands', async (_, text, note) => {
     const { db, row, elsewhere, save } = await openForm();
     const lines = await db.activities.count();

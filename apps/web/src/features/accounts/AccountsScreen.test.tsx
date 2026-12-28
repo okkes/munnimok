@@ -1046,7 +1046,10 @@ describe('AccountsScreen (demo identity)', () => {
     fireEvent.change(balance, { target: { value: '0,125' } });
     expect(screen.getByTestId('decimals-chooser-acctform-balance').textContent).toBe('EUR has at most 2 decimals.');
     fireEvent.click(screen.getByTestId('chooser-acctform-save'));
-    expect(await screen.findByTestId('chooser-acctform-save-blocker')).toBeTruthy();
+    // the field says why, and nothing asks for an amount that stands in it
+    await waitFor(() => expect(screen.getByTestId('chooser-acctform-balance').getAttribute('aria-invalid')).toBe('true'));
+    expect(screen.getByTestId('decimals-chooser-acctform-balance')).toBeTruthy();
+    expect(screen.queryByTestId('chooser-acctform-save-blocker')).toBeNull();
     fireEvent.change(balance, { target: { value: '25,50' } });
     fireEvent.click(screen.getByTestId('chooser-currency-USD'));
     expect(balance.value).toBe('25,50');
@@ -1284,7 +1287,8 @@ describe('AccountsScreen (demo identity)', () => {
     fireEvent.change(await screen.findByTestId('acctedit-payment'), { target: { value: '1,2,3' } });
     fireEvent.click(screen.getByTestId('acctedit-save'));
 
-    expect((await screen.findByTestId('acctedit-save-blocker')).textContent).toContain('highlighted');
+    expect((await screen.findByTestId('unreadable-acctedit-payment')).textContent).toBe("This can't be read as an amount.");
+    expect(screen.queryByTestId('acctedit-save-blocker')).toBeNull();
     expect(screen.getByTestId('acctedit-payment').getAttribute('aria-invalid')).toBe('true');
     expect(await db.accounts.get('slip-loan')).toMatchObject({ paymentCents: 12_345, paymentEvery: 'month', paymentDay: 24 });
 

@@ -8,6 +8,7 @@ import { useData } from '@/app/data';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { amountPlaceholder, centsToInput, fieldCents, fmtCents } from '@/lib/money';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
 import { cleanBankText } from '@/lib/text';
 import { filterTxs } from '@/domain/txFilter';
 import { suggestCounter } from '@/domain/counterAmount';
@@ -468,14 +469,16 @@ export function ReimburseLinkPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tx, picks, anchorIsExpense, partId, allTxs, cats]);
 
+  const errorUnder = (key: string) => <FormBlockerNote show={error?.key === key} text={error?.text ?? ''} testId="reimb-amount-error" className="pb-2 pl-9" />;
+
   /** what stops one pick from being saved; an over-the-ceiling amount says the max: silently shrinking taught nothing (#233) */
   const pickProblem = (pick: Pick): { key: string; text: string } | null => {
     const cents = centsOf(pick, currency, lang);
-    if (cents <= 0) return { key: pick.key, text: t('form.needAmount') };
+    if (cents <= 0) return { key: pick.key, text: amountSays(t, amountProblem(pick.text, { currency, lang })) };
     if (cents > pick.maxCents) return { key: pick.key, text: t('reimb.maxError', { max: fmtCents(pick.maxCents, currency, lang) }) };
     if (!pick.counter) return null;
     const own = rowCentsOf(pick);
-    if (own <= 0) return { key: counterKey(pick.key), text: t('form.needAmount') };
+    if (own <= 0) return { key: counterKey(pick.key), text: amountSays(t, amountProblem(pick.counter.text, { currency: pick.row.currency, lang })) };
     if (own > pick.counter.maxCents) return { key: counterKey(pick.key), text: t('reimb.maxError', { max: fmtCents(pick.counter.maxCents, pick.row.currency, lang) }) };
     return null;
   };
@@ -543,6 +546,7 @@ export function ReimburseLinkPicker({
             <span className="text-[11px] text-ink-3">{t('reimb.ofMax', { max: money(pick.maxCents) })}</span>
           </div>
         )}
+        {withInput && errorUnder(key)}
         {pick?.counter && withInput && (
           <CounterAmountField
             className="pb-2 pl-9"
@@ -553,9 +557,11 @@ export function ReimburseLinkPicker({
             estimate={pick.counter.fx}
             noRate={pick.counter.noRate}
             invalid={error?.key === counterKey(key)}
+            blocker=""
             hint={t('reimb.ofMax', { max: fmtCents(pick.counter.maxCents, row.currency, lang) })}
           />
         )}
+        {withInput && errorUnder(counterKey(key))}
       </div>
     );
   };
@@ -688,7 +694,7 @@ export function ReimburseLinkPicker({
             {picks.length > 0 && <span className="font-medium text-accent-deep">{t('reimb.pickedCount', { n: picks.length, amount: money(pickedCents) })}</span>}
             <span>{t(anchorIsExpense ? 'reimb.stillOpen' : 'reimb.stillToGive', { amount: money(left) })}</span>
           </div>
-          <FormBlockerNote show={!!error} text={error?.text ?? ''} testId="reimb-amount-error" />
+          <FormBlockerNote show={!!error && !error.key} text={error?.text ?? ''} testId="reimb-amount-error" />
           <WriteFailedNote show={writeFailed} testId="reimb-write-failed" className="pt-1" />
           {impact && (
             <button

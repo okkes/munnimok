@@ -28,6 +28,8 @@ import { setSpaceAddAccountIntent } from '@/features/spaces/spaceAccountsHandoff
 import { applyHistoryMove } from '@/application/historyStart';
 import { catName, catParts, useCategories } from '@/features/categories/useCategories';
 import { localToday, useRecurrings } from '@/application/recurring';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
+import type { AmountProblem } from '@/lib/amountProblem';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { legInOtherCurrency, mintOn } from '@/application/mirrorMint';
 import { settleCounterEntry } from '@/application/counterEntry';
@@ -388,7 +390,7 @@ function manualBlockerFor(args: {
   attempted: boolean;
   valid: boolean;
   merchant: string;
-  amountMissing: boolean;
+  amountWrong: AmountProblem | null;
   lostCat: boolean;
   adjustNoop: boolean;
   effectiveAccount: string | null;
@@ -397,12 +399,14 @@ function manualBlockerFor(args: {
   futureOnBank: boolean;
   stagedOver?: string;
   linkedBlock?: string;
+  /** the counterparty's side of the amount, said under its own field */
+  legWrong: boolean;
   t: ReturnType<typeof useLang>['t'];
 }): [string, string] {
   const { t } = args;
   if (!args.attempted || args.valid) return ['', ''];
   if (!args.merchant.trim()) return ['merchant', t('form.needName')];
-  if (args.amountMissing) return ['amount', t('form.needAmount')];
+  if (args.amountWrong) return ['amount', amountSays(t, args.amountWrong)];
   if (args.adjustNoop) return ['amount', t('txform.adjustNoop')];
   if (args.linkedBlock) return ['amount', args.linkedBlock];
   if (!args.effectiveAccount) return ['account', t('form.needAccount')];
@@ -410,6 +414,7 @@ function manualBlockerFor(args: {
   // said under the category from the moment it is lost, not only once a save was tried
   if (args.lostCat) return ['category', ''];
   if (args.counterMissing) return ['counter', t('review.counterRequired')];
+  if (args.legWrong) return ['counterAmount', ''];
   if (args.stagedOver) return ['reimb', t('txform.reimbOver', { amount: args.stagedOver })];
   if (args.startGateBlocking) return ['form', t('form.fixErrors')];
   return ['form', t('form.needFields')];
@@ -814,8 +819,9 @@ function useLegCounter(args: {
         value={text ?? legShownText(typedBefore, suggestion, legAccount.currency, lang)}
         onValue={(next) => setTyped({ on: legAccount.id, text: next })}
         estimate={estimate}
-        noRate={!byHand && !suggestion && typedCents === undefined && typedBefore === undefined}
+        noRate={!byHand && !suggestion && !text?.trim() && typedBefore === undefined}
         invalid={invalid}
+        blocker={amountSays(t, amountProblem(text ?? '', { currency: legAccount.currency, lang }))}
       />
       {byHand && (
         <p className="text-[11px] leading-snug text-ink-3" data-testid="txform-counter-bank">
@@ -914,7 +920,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const reading = readForm(formEntry(values), { ...facts, row: tx });
   const { onBank, futureOnBank, canCount, cents, catId, ownStamp, effectiveType, adjustBase, adjustDelta, adjustNoop, counterMissing } = reading;
   const { cats: stagedCats, lostCatId } = reading;
-  const { accountId: effectiveAccount, account: selectedAccount, currency: formCurrency, linkedAccount, bookedCounter, noAmount, startGateBlocking } = reading;
+  const { accountId: effectiveAccount, account: selectedAccount, currency: formCurrency, linkedAccount, bookedCounter, amountWrong, startGateBlocking } = reading;
   const cat = cats.byId(catId);
   // #693: what the loan still owes reads its own rows too; only a new payment asks
   const loanRows = useSpaceHistoryTransactions(!tx && !adjustment && (bookedCounter?.type === 'loan' || bookedCounter?.type === 'mortgage'));
@@ -947,9 +953,10 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const linkedBlock = linkedBlockOn(tx, reading, isExpense);
   const valid = reading.valid && !reimb.over && !linkedBlock && !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({
-    attempted, valid, merchant, amountMissing: noAmount, lostCat: !!lostCatId, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
+    attempted, valid, merchant, amountWrong, lostCat: !!lostCatId, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
     stagedOver: reimb.over,
     linkedBlock,
+    legWrong: legCounter.invalid,
   });
 
   /** the fields for the stored payment, or null where what the person changed no longer makes a sound one beside what
@@ -1106,9 +1113,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
               value={amount}
               onValue={setAmount}
               placeholder={t('txform.amount')}
-              invalid={attempted && noAmount}
+              invalid={attempted && !!amountWrong}
               wrapClassName="min-w-0 flex-1"
-              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && noAmount)}`}
+              className={`h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && !!amountWrong)}`}
             />
           </div>
           <FormBlockerNote show={blockerField === 'amount'} text={blockerText} testId="txform-save-blocker" />
