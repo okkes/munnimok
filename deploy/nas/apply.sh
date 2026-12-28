@@ -31,7 +31,9 @@ tree_of() {
 # What the NAS had to carry, one line a look and one every five minutes of a long step, kept for a week
 # (host-sample.txt in the live dir). When services lose their database for a few seconds, this says whether the NAS
 # itself stood still at that minute and what it was doing (#847). "waited" is the share of the last five minutes in
-# which something waited for the processor, the disk or memory, where the kernel counts that
+# which something waited for the processor, the disk or memory, where the kernel counts that. "top" names the five
+# programs that hold the most memory, each as name:MB in memory+MB swapped out, added up over a program's processes
+# (shared memory counts once a process, so it is an order, not a sum): how much is known without it, not who
 host_sample() {
   [ -r /proc/loadavg ] || return 0
   load="$(cut -d' ' -f1-3 /proc/loadavg | tr ' ' ',')"
@@ -43,7 +45,12 @@ host_sample() {
     waits="$waits $what=${share:--}"
   done
   doing="$(head -n 1 "$LIVE/operation.txt" 2>/dev/null | cut -d' ' -f2,3 | tr ' ' ':')"
-  echo "$(date +%s) load=$load mem_available_kb=${mem% *} swap_used_kb=${mem#* } swapped_in=${swaps% *} swapped_out=${swaps#* } waited$waits doing=${doing:--}" >>"$LIVE/host-sample.txt"
+  top="$(cat /proc/[0-9]*/status 2>/dev/null | awk '
+    /^Name:/ { name = $2; gsub(/[,:]/, "_", name) }
+    /^VmRSS:/ { held[name] += $2 }
+    /^VmSwap:/ { out[name] += $2 }
+    END { for (n in held) { in_mb = int(held[n] / 1024); out_mb = int(out[n] / 1024); printf "%d %s:%d+%d\n", in_mb + out_mb, n, in_mb, out_mb } }' | sort -rn | head -n 5 | cut -d' ' -f2 | tr '\n' ',' | sed 's/,$//')"
+  echo "$(date +%s) load=$load mem_available_kb=${mem% *} swap_used_kb=${mem#* } swapped_in=${swaps% *} swapped_out=${swaps#* } waited$waits doing=${doing:--} top=${top:--}" >>"$LIVE/host-sample.txt"
   if [ "$(wc -l <"$LIVE/host-sample.txt")" -gt 2100 ]; then
     tail -n 2016 "$LIVE/host-sample.txt" >"$LIVE/host-sample.txt.new" && mv -f "$LIVE/host-sample.txt.new" "$LIVE/host-sample.txt"
   fi

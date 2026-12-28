@@ -95,7 +95,10 @@ ids and DSNs back.
 minutes: the load, the memory still free, the swap in use and how much
 was swapped in and out, the share of the last five minutes in which
 something waited for the processor, the disk or memory (where the kernel
-counts that), and what the NAS was doing. A week of them is kept. All
+counts that), what the NAS was doing, and the five programs that hold the
+most memory (`top=name:MB in memory+MB swapped out`, added up over a
+program's processes; shared memory counts once a process, so read it as
+an order, not as a sum). A week of them is kept. All
 stacks share this one machine, so when services of several stacks lose
 their database for a few seconds at the same moment, this file says
 whether the NAS itself stood still then, and during what (#847).

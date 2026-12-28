@@ -675,9 +675,11 @@ test('apply.sh: every look notes what the NAS had to carry at that moment and wh
   p.cycle();
   const file = join(p.live, 'host-sample.txt');
   const lines = () => readFileSync(file, 'utf8').split('\n').filter(Boolean);
-  const LINE = /^1798254000 load=[\d.]+,[\d.]+,[\d.]+ mem_available_kb=\d+ swap_used_kb=\d+ swapped_in=\d+ swapped_out=\d+ waited cpu=\S+ io=\S+ memory=\S+ doing=idle:-$/;
+  const LINE = /^1798254000 load=[\d.]+,[\d.]+,[\d.]+ mem_available_kb=\d+ swap_used_kb=\d+ swapped_in=\d+ swapped_out=\d+ waited cpu=\S+ io=\S+ memory=\S+ doing=idle:- top=([^\s,:]+:\d+\+\d+)(,[^\s,:]+:\d+\+\d+){0,4}$/;
   assert.equal(lines().length, 1);
-  assert.match(lines()[0], LINE, 'numbers and the name of a stack only: nothing of anybody\'s data');
+  assert.match(lines()[0], LINE, 'numbers, the name of a stack and the names of the largest programs only: nothing of anybody\'s data');
+  const largest = /top=(.*)$/.exec(lines()[0])[1].split(',').map((entry) => { const [, mb, swapped] = /:(\d+)\+(\d+)$/.exec(entry); return Number(mb) + Number(swapped); });
+  assert.deepEqual(largest, [...largest].sort((a, b) => b - a), 'the largest first, each a program\'s memory and what of it is swapped out, in MB');
   writeFileSync(file, 'an older look\n'.repeat(2100));
   p.cycle();
   assert.equal(lines().length, 2016, 'a week of looks, five minutes apart');
