@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FLOOR_STAMP, STAMP_ROOM } from '@/sync/hlc';
-import { movedTicks, newTicks, pickIn, tickWrites, tickedIn } from './tickSet';
+import { countsIn, movedTicks, movedWords, newTicks, pickIn, ruledWrites, tickWrites, tickedIn } from './tickSet';
 
 const T1 = '000000100-0000-devA';
 const T2 = '000000200-0000-devB';
@@ -60,5 +60,83 @@ describe('a set kept member by member', () => {
     expect(movedTicks(row, 'cats', moves)).toEqual({ 'cats/a': null, 'cats/b': 1, 'cats/c': 1 });
     expect(tickedIn({ ...row, ...movedTicks(row, 'cats', moves) }, 'cats')).toEqual(['b', 'c', 'x']);
     expect(movedTicks(row, 'cats', new Map([['c', 'd']]))).toEqual({});
+  });
+});
+
+describe('a set that follows a rule until a person picks', () => {
+  const RULE = ['a', 'b'];
+  const counted = (row: object) => ['a', 'b', 'c', 'd'].filter((member) => countsIn(row, 'pool', member, RULE.includes(member)));
+  /** the row after one write of this moment, by the rule that every field keeps its newest word */
+  const after = (row: ReturnType<typeof rowOf>, { now, held }: ReturnType<typeof ruledWrites>, stamp: string) => {
+    const next = { ...row, fieldVersions: { ...row.fieldVersions } } as Record<string, unknown> & { fieldVersions: Record<string, string> };
+    for (const [at, fields] of [...held, [stamp, now] as const]) {
+      for (const [field, value] of Object.entries(fields)) {
+        if (at <= (next.fieldVersions[field] ?? '')) continue;
+        next[field] = value;
+        next.fieldVersions[field] = at;
+      }
+    }
+    return next;
+  };
+
+  const T3 = '000000300-0000-devA';
+  const pick = (row: object, base: string[], draft: string[], ruled = false) => ruledWrites(row, 'pool', { base, draft, ruled });
+
+  it('reads what the rule takes, or the ticked members alone; a word on one member counts beside the rule', () => {
+    expect(counted({})).toEqual(['a', 'b']);
+    expect(countsIn(undefined, 'pool', 'a', true)).toBe(true);
+    expect(counted(newTicks('pool', null))).toEqual(['a', 'b']);
+    expect(counted(newTicks('pool', []))).toEqual([]);
+    expect(counted(newTicks('pool', ['b', 'c']))).toEqual(['b', 'c']);
+    expect(counted({ pool: 'all', 'pool/c': 1, 'pool/a': 0 })).toEqual(['b', 'c']);
+    // a word taken back: as the rule has it
+    expect(counted({ pool: 'some', 'pool/a': null, 'pool/c': null, 'pool/d': 1 })).toEqual(['a', 'd']);
+  });
+
+  it('out of the rule: the changes now, what the rule held right behind it, and no word on what was not touched', () => {
+    const row = rowOf(newTicks('pool', null));
+    const writes = pick(row, ['a', 'b'], ['b', 'c']);
+    expect(writes).toEqual({ now: { pool: 'some', 'pool/a': 0, 'pool/c': 1 }, held: new Map([[`${T1}~w`, { 'pool/b': 1 }]]) });
+    expect(counted(after(row, writes, T2))).toEqual(['b', 'c']);
+    expect(pick(row, ['a', 'b'], ['b', 'a'])).toEqual({ now: {}, held: new Map() });
+  });
+
+  it('between two picks only the members that changed are written', () => {
+    expect(pick(rowOf(newTicks('pool', ['a', 'b'])), ['a', 'b'], ['b', 'c'])).toEqual({ now: { 'pool/a': 0, 'pool/c': 1 }, held: new Map() });
+  });
+
+  it('back to the rule: what the person changed now, every other word right behind itself, and a pick after that holds what was picked alone', () => {
+    const row = rowOf({ ...newTicks('pool', ['a', 'c']), 'pool/b': 0, 'pool/d': 0 });
+    const back = pick(row, ['a', 'c'], ['a', 'b'], true);
+    expect(back).toEqual({ now: { pool: 'all', 'pool/b': null, 'pool/c': null }, held: new Map([[`${T1}~w`, { 'pool/a': null, 'pool/d': null }]]) });
+    const ruled = after(row, back, T2);
+    expect(counted(ruled)).toEqual(['a', 'b']);
+    expect(counted(after(ruled as never, pick(ruled, ['a', 'b'], ['b', 'd']), T3))).toEqual(['b', 'd']);
+    // the rule already, and nobody's word in the way: nothing to write
+    expect(pick(rowOf({}), ['a', 'b'], ['a', 'b'], true).now).toEqual({});
+  });
+
+  it('a change of another device stands beside a return to the rule, whichever came first', () => {
+    const row = rowOf(newTicks('pool', ['a', 'b', 'c']));
+    const back = pick(row, ['a', 'b', 'c'], ['a', 'b'], true);
+    const other = pick(row, ['a', 'b', 'c'], ['b', 'c', 'd']);
+    expect(counted(after(after(row, back, T2) as never, other, T3))).toEqual(['b', 'd']);
+    expect(counted(after(after(row, other, T2) as never, back, T3))).toEqual(['b', 'd']);
+  });
+
+  it('a set taken out of the rule and back does not empty the list another device made of it meanwhile', () => {
+    const row = rowOf(newTicks('pool', null));
+    const out = after(row, pick(row, ['a', 'b'], ['a', 'b', 'c']), T2);
+    const back = pick(out, ['a', 'b', 'c'], ['a', 'b'], true);
+    const here = after(out as never, back, '000000201-0000-devB');
+    expect(counted(after(here as never, pick(row, ['a', 'b'], ['b']), T3))).toEqual(['b']);
+  });
+
+  it('members that became others take their word along, a cleared one too, and never over the other’s own', () => {
+    const moves = new Map([['a', 'c']]);
+    expect(movedWords(newTicks('pool', ['a', 'b']), 'pool', moves)).toEqual({ 'pool/a': null, 'pool/c': 1 });
+    expect(movedWords({ pool: 'all', 'pool/a': 0 }, 'pool', moves)).toEqual({ 'pool/a': null, 'pool/c': 0 });
+    expect(movedWords({ pool: 'some', 'pool/a': 0, 'pool/c': 1 }, 'pool', moves)).toEqual({ 'pool/a': null });
+    expect(movedWords(newTicks('pool', null), 'pool', moves)).toEqual({});
   });
 });

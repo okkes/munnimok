@@ -9,7 +9,7 @@ import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
 import type { SpaceRow } from '@/db/types';
 import { foldWrites } from '@/domain/graphFold';
-import type { FoldWrite } from '@/domain/graphFold';
+import type { FoldWrite } from '@/domain/rowFold';
 import { HlcClock } from '@/sync/hlc';
 import type { Op } from '@/sync/merge';
 import { graphsOf, putGraphs } from '@/test/graphs';
