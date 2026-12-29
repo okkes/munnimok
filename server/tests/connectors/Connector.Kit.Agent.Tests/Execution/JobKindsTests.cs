@@ -153,6 +153,40 @@ public sealed class JobKindsTests
     }
 
     [Fact]
+    public async Task A_result_a_standing_still_control_plane_does_not_take_frees_the_slot_and_lands_when_it_answers()
+    {
+        var clock = new TestClock();
+        using var rig = new TestRig(new DecidedAdapter(), manifest: Persistent(), time: clock);
+        rig.Control.ResultStatus = HttpStatusCode.ServiceUnavailable;
+
+        await rig.RunAsync(Job(JobKind.Login)).WaitAsync(Patience);
+        Assert.Null(Assert.Single(Profiles(rig)).LastOk);
+
+        // far past the quarter of a minute a result used to be offered for
+        await clock.RunUntilAsync(() => rig.Control.ResultCount > 10, budget: TimeSpan.FromMinutes(10));
+        rig.Control.ResultStatus = HttpStatusCode.NoContent;
+        await clock.RunUntilAsync(() => Profiles(rig)[0].LastOk is not null, budget: TimeSpan.FromMinutes(2));
+
+        Assert.NotNull(Assert.Single(Profiles(rig)).LastOk);
+        Assert.Null(rig.Control.Failure);
+    }
+
+    [Fact]
+    public async Task A_job_leased_again_while_its_result_waits_here_is_not_run_a_second_time()
+    {
+        using var rig = new TestRig(new DecidedAdapter(), manifest: Persistent());
+        rig.Control.ResultStatus = HttpStatusCode.BadRequest;
+        var job = Job(JobKind.Login);
+        await rig.RunAsync(job).WaitAsync(Patience);
+
+        rig.Control.ResultStatus = HttpStatusCode.NoContent;
+        await rig.RunAsync(job).WaitAsync(Patience);
+
+        Assert.Equal(2, rig.Control.ResultCount);
+        Assert.NotNull(Assert.Single(Profiles(rig)).LastOk);
+    }
+
+    [Fact]
     public async Task A_failure_report_the_control_plane_cannot_take_is_offered_for_a_quarter_of_a_minute_and_then_given_up()
     {
         var clock = new TestClock();
