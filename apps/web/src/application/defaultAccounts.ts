@@ -1,9 +1,11 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { AccountRow, SpaceRow } from '@/db/types';
+import { BAND_ACCOUNTS_SET } from '@/domain/balanceBand';
 import { cashWalletId, isRetiredDefault } from '@/domain/defaultAccounts';
 import type { DefaultFamily } from '@/domain/defaultAccounts';
 import { isMintedLeg } from '@/domain/feedIds';
+import { tickField } from '@/domain/tickSet';
 import { getCurrentLang } from '@/i18n';
 import { en } from '@/i18n/en';
 import { nl } from '@/i18n/nl';
@@ -74,11 +76,15 @@ async function madeOwn(store: StorageBackend, account: AccountRow): Promise<bool
   return (await store.bySpace('holding', account.spaceId)).some((h) => h.deleted === 0 && h.accountId === account.id);
 }
 
+/** the space's own picks of accounts that a leaving account leaves */
+const PICKS: readonly string[] = [BAND_ACCOUNTS_SET];
+
 async function dropFromSpaceLists(store: StorageBackend, repo: Repo, spaceId: string, accountId: string): Promise<void> {
   const space = await store.get('space', spaceId);
   if (space?.deleted !== 0) return;
-  const lists = ['planPoolAccountIds', 'goalPoolAccountIds', 'balanceBandAccounts'] as const;
-  const patch: Partial<SpaceRow> = {};
+  const lists = ['planPoolAccountIds', 'goalPoolAccountIds'] as const;
+  const ticks = PICKS.map((set) => tickField(set, accountId)).filter((field) => space[field as keyof SpaceRow] === 1);
+  const patch: Partial<SpaceRow> = Object.fromEntries(ticks.map((field) => [field, null]));
   for (const key of lists) {
     const ids = space[key];
     if (ids?.includes(accountId)) patch[key] = ids.filter((id) => id !== accountId);

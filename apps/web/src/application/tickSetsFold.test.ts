@@ -7,7 +7,8 @@ import type { DexieBackend, StorageBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
-import type { SpaceRow, SpendSetAside } from '@/db/types';
+import type { AccountRow, SpaceRow, SpendSetAside } from '@/db/types';
+import { BAND_ACCOUNTS_SET, bandIncludes } from '@/domain/balanceBand';
 import type { FoldWrite } from '@/domain/rowFold';
 import { SET_ASIDES_SET, SET_ASIDE_KINDS } from '@/domain/safeToSpend';
 import { tickedIn } from '@/domain/tickSet';
@@ -18,6 +19,7 @@ import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 import { OpLog, newDevice } from '@/test/twoDevices';
 import type { Device } from '@/test/twoDevices';
 import { buildSafeToSpendOps } from './safeToSpend';
+import { flipSpaceTick } from './ticks';
 import { foldTickSets } from './tickSetsFold';
 
 // the vectors the server's TickSetsFoldTests read too: the server and every device must write the identical changes
@@ -35,6 +37,12 @@ const SPACE = VECTORS.spaceId;
 const CASES = VECTORS.cases.map((vector) => [vector.name, vector] as const);
 
 const sorted = (ids: Iterable<string>): string[] => [...ids].sort((a, b) => (a < b ? -1 : Number(a > b)));
+/** one account of each kind a picker offers; what the vectors call acc-gone is none of them */
+const ACCOUNTS = ([['acc-main', 'checking'], ['acc-cash', 'cash'], ['acc-save', 'savings'], ['acc-nest', 'savings'], ['acc-pot', 'savings'], ['acc-card', 'credit']] as const).map(
+  ([id, type]) => ({ id, type, name: id, spaceId: SPACE, source: 'manual', currency: 'EUR', balanceCents: 0, deleted: 0, fieldVersions: {} }) as AccountRow,
+);
+const idsWhere = (counts: (account: AccountRow) => boolean): string[] => ACCOUNTS.filter(counts).map((account) => account.id);
+
 type OldRow = Record<string, unknown>;
 const listOf = (row: OldRow, field: string) => row[field] as string[] | null | undefined;
 
@@ -57,6 +65,13 @@ const SETTINGS: readonly Setting[] = [
     now: (space) => SET_ASIDE_KINDS.filter((kind) => tickedIn(space, SET_ASIDES_SET).includes(kind)),
     flip: ({ store, repo }, member) => buildSafeToSpendOps(store, repo, SPACE).toggleSetAside(member as SpendSetAside),
     sample: { on: ['goals', 'events'], off: 'budgets', untouched: [] },
+  },
+  {
+    field: 'balanceBandAccounts',
+    before: (row) => idsWhere((a) => (listOf(row, 'balanceBandAccounts') ?? []).includes(a.id)),
+    now: (space) => idsWhere((a) => bandIncludes('custom', a, space)),
+    flip: ({ repo }, member) => flipSpaceTick(repo, SPACE, BAND_ACCOUNTS_SET, member),
+    sample: { on: ['acc-main', 'acc-save'], off: 'acc-card', untouched: [] },
   },
 ];
 const SETTING_OF = new Map(SETTINGS.map((setting) => [setting.field, setting]));

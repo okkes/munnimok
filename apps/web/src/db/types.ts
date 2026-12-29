@@ -43,7 +43,8 @@ export interface SpaceRow extends SyncEnvelope {
   copyDeclined?: Record<string, string[]>;
   /** what the big number is; absent = 'networth' (every account summed) */
   balanceBandMode?: 'networth' | 'cash' | 'spendable' | 'custom';
-  balanceBandAccounts?: string[];
+  /** the accounts the picked mode sums, a set synced member by member (domain/tickSet) */
+  [account: `bandAccounts/${string}`]: Tick | undefined;
   /** #368: the savings accounts that feed the goals; absent = every savings account */
   goalPoolAccountIds?: string[];
   /** #128: the accounts whose balances make the planning pool; absent = every checking and cash account */

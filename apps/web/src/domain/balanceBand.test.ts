@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bandEditable, bandEligible, bandIncludes, bandModeOf } from './balanceBand';
+import { tickedFields } from '@/test/ticks';
+import { BAND_ACCOUNTS_SET, bandEditable, bandEligible, bandIncludes, bandModeOf } from './balanceBand';
 import type { AccountRow } from '@/db/types';
 
 const acct = (id: string, type: AccountRow['type']) => ({ id, type, deleted: 0 as const });
@@ -31,6 +32,6 @@ describe('balance band modes', () => {
     expect(bandEditable('spendable')).toBe(false);
     expect(bandEditable('custom')).toBe(true);
     expect(bandIncludes('custom', acct('a', 'checking'), {})).toBe(false);
-    expect(bandIncludes('custom', acct('a', 'checking'), { balanceBandAccounts: ['a'] })).toBe(true);
+    expect(bandIncludes('custom', acct('a', 'checking'), tickedFields(BAND_ACCOUNTS_SET, ['a']))).toBe(true);
   });
 });

@@ -3,6 +3,7 @@ import type { Repo } from '@/db/repo';
 import { isShownRow, partyTypeOf } from '@/db/joined';
 import type { AccountLinkRow, AccountRow, SpaceRow, TransactionRow } from '@/db/types';
 import { accountLinkId } from '@/domain/feedIds';
+import { BAND_ACCOUNTS_SET } from '@/domain/balanceBand';
 import { ACCOUNTS_SET, ALL_EXPENSES_SET } from '@/domain/graphs';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import type { RowPair } from '@/domain/rowMatch';
@@ -424,13 +425,14 @@ async function moveMirrors(store: StorageBackend, repo: Repo, moves: readonly Mo
   }
 }
 
-const LIST_KEYS = ['balanceBandAccounts', 'goalPoolAccountIds', 'planPoolAccountIds', 'spendAccountIds'] as const;
+const LIST_KEYS = ['goalPoolAccountIds', 'planPoolAccountIds', 'spendAccountIds'] as const;
 
 const swapped = (ids: readonly string[], from: string, to: string): string[] => [...new Set(ids.map((id) => (id === from ? to : id)))];
 
 /** the space's own picks of accounts (the balance band, the pools, safe to spend, "All expenses") name the staying account */
 function settingsNaming(space: SpaceRow, from: string, to: string): Partial<SpaceRow> {
-  const fields: Record<string, unknown> = movedTicks(space, ALL_EXPENSES_SET, new Map([[from, to]]));
+  const moves = new Map([[from, to]]);
+  const fields: Record<string, unknown> = { ...movedTicks(space, ALL_EXPENSES_SET, moves), ...movedTicks(space, BAND_ACCOUNTS_SET, moves) };
   for (const key of LIST_KEYS) {
     const ids = space[key];
     if (ids?.includes(from)) fields[key] = swapped(ids, from, to);

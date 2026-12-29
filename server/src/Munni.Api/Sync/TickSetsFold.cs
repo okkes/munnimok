@@ -19,13 +19,16 @@ public static class TickSetsFold
     private sealed record OldList(string Field, string Set, bool Ruled);
 
     private const string SetAsides = "spendSetAsides";
+    private const string BandAccounts = "balanceBandAccounts";
 
     private static readonly OldList[] OldLists =
     [
         new(SetAsides, "setAsides", Ruled: false),
+        new(BandAccounts, "bandAccounts", Ruled: false),
     ];
 
     private static readonly string SetAsidesMark = $"\"{SetAsides}\"";
+    private static readonly string BandAccountsMark = $"\"{BandAccounts}\"";
 
     public static async Task<TickSetsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
     {
@@ -48,7 +51,7 @@ public static class TickSetsFold
         ArgumentNullException.ThrowIfNull(db);
         var (spaces, changes) = await SpaceRowFold.FoldAsync(
             db,
-            r => r.DataJson.Contains(SetAsidesMark),
+            r => r.DataJson.Contains(SetAsidesMark) || r.DataJson.Contains(BandAccountsMark),
             OpsFor,
             ct);
         return new TickSetsFoldCounts(spaces, changes);

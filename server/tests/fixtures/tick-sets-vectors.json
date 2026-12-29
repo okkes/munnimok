@@ -169,6 +169,174 @@
         "budgets",
         "goals"
       ]
+    },
+    {
+      "name": "balanceBandAccounts: never picked",
+      "field": "balanceBandAccounts",
+      "row": {},
+      "fieldVersions": {},
+      "ops": [],
+      "counts": []
+    },
+    {
+      "name": "balanceBandAccounts: an empty list",
+      "field": "balanceBandAccounts",
+      "row": {
+        "balanceBandAccounts": []
+      },
+      "fieldVersions": {
+        "balanceBandAccounts": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "balanceBandAccounts": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "60bf7beb-94be-5a93-9ed7-0408bfbfdfe4"
+        }
+      ],
+      "counts": []
+    },
+    {
+      "name": "balanceBandAccounts: two picked",
+      "field": "balanceBandAccounts",
+      "row": {
+        "balanceBandAccounts": [
+          "acc-save",
+          "acc-main"
+        ]
+      },
+      "fieldVersions": {
+        "balanceBandAccounts": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "balanceBandAccounts": null,
+            "bandAccounts/acc-save": 1,
+            "bandAccounts/acc-main": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "60bf7beb-94be-5a93-9ed7-0408bfbfdfe4"
+        }
+      ],
+      "counts": [
+        "acc-main",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "balanceBandAccounts: a member that is gone, one named twice, and what is no id",
+      "field": "balanceBandAccounts",
+      "row": {
+        "balanceBandAccounts": [
+          "acc-main",
+          "acc-gone",
+          "acc-main",
+          7,
+          null
+        ]
+      },
+      "fieldVersions": {
+        "balanceBandAccounts": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "balanceBandAccounts": null,
+            "bandAccounts/acc-main": 1,
+            "bandAccounts/acc-gone": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "60bf7beb-94be-5a93-9ed7-0408bfbfdfe4"
+        }
+      ],
+      "counts": [
+        "acc-main"
+      ]
+    },
+    {
+      "name": "balanceBandAccounts: moved already",
+      "field": "balanceBandAccounts",
+      "row": {
+        "balanceBandAccounts": null,
+        "bandAccounts/acc-main": 1,
+        "bandAccounts/acc-save": 1
+      },
+      "fieldVersions": {
+        "balanceBandAccounts": "0mj4k2b00-0000-devB~",
+        "bandAccounts/acc-main": "0mj4k2b00-0000-devB~",
+        "bandAccounts/acc-save": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [],
+      "counts": [
+        "acc-main",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "balanceBandAccounts: moved by another device, and changed since",
+      "field": "balanceBandAccounts",
+      "row": {
+        "balanceBandAccounts": null,
+        "bandAccounts/acc-main": 1,
+        "bandAccounts/acc-save": 0,
+        "bandAccounts/acc-card": 1
+      },
+      "fieldVersions": {
+        "balanceBandAccounts": "0mj4k2b00-0000-devB~",
+        "bandAccounts/acc-main": "0mj4k2b00-0000-devB~",
+        "bandAccounts/acc-save": "0mj4k3000-0000-devA",
+        "bandAccounts/acc-card": "0mj4k3000-0000-devA"
+      },
+      "ops": [],
+      "counts": [
+        "acc-card",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "balanceBandAccounts: an older build saved its list after the move: a tick made since stands",
+      "field": "balanceBandAccounts",
+      "row": {
+        "balanceBandAccounts": [
+          "acc-save",
+          "acc-main"
+        ],
+        "bandAccounts/acc-main": 1,
+        "bandAccounts/acc-save": 0,
+        "bandAccounts/acc-card": 1
+      },
+      "fieldVersions": {
+        "balanceBandAccounts": "0mj4k2c00-0000-devC",
+        "bandAccounts/acc-main": "0mj4k2b00-0000-devB~",
+        "bandAccounts/acc-save": "0mj4k3000-0000-devA",
+        "bandAccounts/acc-card": "0mj4k3000-0000-devA"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "balanceBandAccounts": null,
+            "bandAccounts/acc-save": 1,
+            "bandAccounts/acc-main": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "25ca0211-dcab-517a-b60b-dbf90889b71a"
+        }
+      ],
+      "counts": [
+        "acc-card",
+        "acc-main"
+      ]
     }
   ]
 }

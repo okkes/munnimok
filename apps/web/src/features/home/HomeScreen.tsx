@@ -43,7 +43,8 @@ import { parseLocalDate } from '@/application/planningModel';
 import { forecastSafeToSpend, safeToSpendColor } from './useSafeToSpend';
 import { HiddenFiguresSheet } from '@/features/privacy/HiddenFiguresSheet';
 import { MASK, SENSITIVE_KINDS } from '@/features/privacy/sensitive';
-import { BAND_MODES, bandEditable, bandEligible, bandIncludes, bandModeOf } from '@/domain/balanceBand';
+import { flipSpaceTick } from '@/application/ticks';
+import { BAND_ACCOUNTS_SET, BAND_MODES, bandEditable, bandEligible, bandIncludes, bandModeOf } from '@/domain/balanceBand';
 import { expenseSeries, finishedAverage, inSpaceAt, windowTally } from '@/domain/trends';
 import { Bars } from '@/ui/charts/Bars';
 import { Sheet } from '@/ui/Sheet';
@@ -387,12 +388,7 @@ export function HomeScreen() {
   // #142: only Picked accounts takes toggles
   const toggleBandAccount = async (accountId: string) => {
     if (!canEdit || !bandEditable(bandMode)) return;
-    // read the row fresh: two quick toggles from the render-stale space object dropped the first write
-    const live = await store.get('space', spaceId);
-    if (!live) return;
-    const current = live.balanceBandAccounts ?? [];
-    const next = current.includes(accountId) ? current.filter((id) => id !== accountId) : [...current, accountId];
-    await repo.upsert('space', spaceId, spaceId, { balanceBandAccounts: next });
+    await flipSpaceTick(repo, spaceId, BAND_ACCOUNTS_SET, accountId);
   };
 
   // no account to spend from yet: a dash beats a wrong number

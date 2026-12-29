@@ -7,6 +7,9 @@ import { Repo } from '@/db/repo';
 import { cursorKey } from '@/sync/drain';
 import { HlcClock } from '@/sync/hlc';
 import { graphsOf, putGraphs } from '@/test/graphs';
+import { tickedFields } from '@/test/ticks';
+import { BAND_ACCOUNTS_SET } from '@/domain/balanceBand';
+import { tickedIn } from '@/domain/tickSet';
 import { historyTransactions, visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
 import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
 import type { ServerSpaceLink } from '@/features/accounts/feedGateway';
@@ -95,7 +98,7 @@ async function sameFeed({ known = true }: { known?: boolean } = {}) {
   const { store, repo, seeder } = device('same');
   // the server has answered for the space before: what it refuses there is its last word
   if (known) await store.metaPut(cursorKey(SPACE), 1);
-  await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', balanceBandAccounts: ['IA', 'SAV'] } as never);
+  await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', ...tickedFields(BAND_ACCOUNTS_SET, ['IA', 'SAV']) } as never);
   await putGraphs(seeder, SPACE, { spending: [{ id: 'g', name: 'G', catIds: [], accountIds: ['IA', 'BA'] }], cashflow: [{ id: 'f', name: 'F', accountIds: ['IA', 'SAV'] }], allExpenses: ['IA'] });
   await seeder.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
   await seeder.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
@@ -190,7 +193,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect((await store.get('recurring', 'REC'))?.linkedAccountId).toBe('BA');
     expect((await store.get('holding', 'H1'))?.accountId).toBe('BA');
     const space = await store.get('space', SPACE);
-    expect(space?.balanceBandAccounts).toEqual(['BA', 'SAV']);
+    expect(tickedIn(space!, BAND_ACCOUNTS_SET)).toEqual(['BA', 'SAV']);
     const graphs = await graphsOf(store, SPACE);
     expect(graphs.spending[0].accountIds).toEqual(['BA']);
     expect(graphs.cashflow[0].accountIds).toEqual(['BA', 'SAV']);
@@ -286,7 +289,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     expect((await store.get('account', 'IA'))?.mergedInto).toBeUndefined();
     expect((await store.get('accountLink', accountLinkId(SPACE, FEED)))?.accountId).toBe('IA');
     expect((await store.get('transaction', 'MI1'))?.replacedBy).toBeUndefined();
-    expect((await store.get('space', SPACE))?.balanceBandAccounts).toEqual(['IA', 'SAV']);
+    expect(tickedIn((await store.get('space', SPACE))!, BAND_ACCOUNTS_SET)).toEqual(['IA', 'SAV']);
     expect(await store.outboxAll()).toHaveLength(queued);
     expect(server.links.map((l) => l.accountId)).toEqual(['IA']);
     expect(await finishMergesOnServer(store, repo)).toBe(0);
@@ -532,7 +535,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
 
   it('a space the person only reads is left to its writers', async () => {
     const { store, repo, seeder } = device('read', READ);
-    await seeder.upsert('space', READ, READ, { name: 'R', kind: 'shared', currency: 'EUR', periodType: 'month', balanceBandAccounts: ['IA'] } as never);
+    await seeder.upsert('space', READ, READ, { name: 'R', kind: 'shared', currency: 'EUR', periodType: 'month', ...tickedFields(BAND_ACCOUNTS_SET, ['IA']) } as never);
     await seeder.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
     await seeder.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0 });
     await seeder.upsert('accountLink', READ, accountLinkId(READ, FEED), { feedSpaceId: FEED, accountId: 'IA', historyFrom: '2020-01-01' });
@@ -542,7 +545,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
 
     await applyAccountMerge(store, repo, { oldAccountId: 'IA', stayAccountId: 'BA' }, { syncing: false });
     expect((await store.get('accountLink', accountLinkId(READ, FEED)))?.accountId).toBe('IA');
-    expect((await store.get('space', READ))?.balanceBandAccounts).toEqual(['IA']);
+    expect(tickedIn((await store.get('space', READ))!, BAND_ACCOUNTS_SET)).toEqual(['IA']);
     expect(await store.get('txMeta', txMetaId(READ, 'I1'))).toMatchObject({ notes: 'theirs', deleted: 0 });
     expect((await store.outboxAll()).some((op) => op.spaceId === READ)).toBe(false);
     // its payment was matched with the bank's, which that space does not show: it keeps its own record of it
