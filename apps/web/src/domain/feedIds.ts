@@ -47,6 +47,11 @@ export const isOwnMint = (peerId: string | null | undefined, sourceRef: string, 
 export const isMintedLeg = (tx: { id: string; accountId: string; transferPeerId?: string }): boolean =>
   !!tx.transferPeerId && isOwnMint(tx.id, tx.transferPeerId, tx.accountId);
 
+/** the same for an entry whose account was merged into another since: its id still names the old one, the mark of the
+ *  space it was made for stands */
+export const isKeptEntry = (tx: { id: string; accountId: string; transferPeerId?: string; mintedFor?: string }): boolean =>
+  !!tx.transferPeerId && (!!tx.mintedFor || isMintedLeg(tx));
+
 export const accountLinkId = (spaceId: string, feedId: string): string =>
   uuidv5(`link:${spaceId}:${feedId}`, IMPORT_NS);
 

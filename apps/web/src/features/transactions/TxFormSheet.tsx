@@ -9,7 +9,9 @@ import { AppBar, IconButton } from '@/ui/AppBar';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useDiscardGuard } from '@/ui/DiscardGuard';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
-import { isMintedLeg, isOwnMint } from '@/domain/feedIds';
+import { isKeptEntry, isOwnMint } from '@/domain/feedIds';
+import { amountOnOtherSide, followOnOtherSide, otherSideOf } from '@/application/movementAmount';
+import type { OtherSide } from '@/application/movementAmount';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { withManualBalance, writeTxTransform, type SpaceAccount } from '@/db/joined';
 import { useCounterAccounts } from '@/application/accounts';
@@ -103,6 +105,10 @@ async function followParts(set: Repo, saved: SpaceTx, before: SpaceTx, rates: Ra
   await writeTxTransform(set, { id: saved.id, spaceId: saved.spaceId, feedSpaceId: before.feedSpaceId, needsReview: 0 }, word);
   if (turned) await turnPartEntries(set, { ...saved, ...word } as SpaceTx, rates);
 }
+
+/** still the movement it was: the same other side, in the same currency */
+const sameMovement = (before: SpaceTx, saved: SpaceTx): boolean =>
+  saved.adjustment !== 1 && saved.currency === before.currency && (saved.linkedAccountId ?? null) === (before.linkedAccountId ?? null);
 
 /** a payment that names a counterparty and no entry of it: the entry may never have been made */
 const lacksEntry = (saved: SpaceTx): boolean => !!saved.linkedAccountId && !saved.transferPeerId;
@@ -290,7 +296,7 @@ const rowBlockFor = (
   { row, read, expense, elsewhere }: { row: TransactionRow | undefined; read: TxFormReading; expense: boolean; elsewhere: number },
 ): string | undefined =>
   // munni's own entry is the other side of a payment: turned by itself, the two would run the same way
-  (row && isMintedLeg(row) && expense !== (row.amountCents < 0) ? t('txform.entryFollows') : undefined) ??
+  (row && isKeptEntry(row) && expense !== (row.amountCents < 0) ? t('txform.entryFollows') : undefined) ??
   linkedBlockFor(t, lang, {
     linkedCents: Math.max(totalReimbursedCents(row ?? {}), elsewhere),
     linkedCurrency: row?.currency ?? read.currency,
@@ -298,6 +304,24 @@ const rowBlockFor = (
     cents: read.cents,
     currency: read.currency,
   });
+
+/** the other side of the movement holds the amount where it is; undefined where it follows, or keeps its own */
+function movementBlockFor(t: TFunc, lang: Lang, row: SpaceTx | undefined, read: TxFormReading, other: OtherSide | null | undefined): string | undefined {
+  // a correction has no other side, and an entry moved to another currency is weighed once it stands there
+  if (!row || !other || read.adjustDelta !== null || read.currency !== row.currency || read.cents === null) return undefined;
+  const outcome = amountOnOtherSide(row, read.signed, other);
+  if (!('refused' in outcome)) return undefined;
+  switch (outcome.refused) {
+    case 'bankStated':
+      return t('txform.otherStated', { amount: fmtCents(Math.abs(other.amountCents), other.currency, lang) });
+    case 'partOfSplit':
+      return t('txform.otherPart');
+    case 'paidBack':
+      return t('txform.otherPaidBack', { amount: fmtCents(other.paidBackCents, other.currency, lang) });
+    case 'readOnly':
+      return t('txform.otherReadOnly');
+  }
+}
 
 /** The staged spread as the save will keep it: shared out over the amount as it reads now, each part keeping the percent
  *  it was typed as. Opened after the amount or its currency changed, the sheet showed figures of before. */
@@ -793,10 +817,10 @@ function legShownText(typedBefore: number | undefined, suggestion: CounterSugges
   return suggestion ? centsToInput(suggestion.cents, currency, lang) : '';
 }
 
-/** the figure a person typed for this account's side before, while its entry stands and holds one */
-function typedBeforeOn(leg: TransactionRow | undefined, on: SpaceAccount): number | undefined {
+/** the figure this account's side keeps: one a person typed before, or any figure once the payment's own amount changes */
+function figureKeptOn(leg: TransactionRow | undefined, on: SpaceAccount, amountChanged: boolean): number | undefined {
   const own = leg?.deleted === 0 && leg.accountId === on.id && leg.currency === on.currency;
-  return own && !leg.fx ? Math.abs(leg.amountCents) : undefined;
+  return own && (!leg.fx || amountChanged) ? Math.abs(leg.amountCents) : undefined;
 }
 
 /** what the other side's field holds now: nothing while it is untouched or empty, no amount when it reads as none */
@@ -846,13 +870,14 @@ function useLegCounter(args: {
   const leg = standing?.leg;
   if (!legAccount || standing?.otherRow) return { rates, typed: undefined, touched, invalid: false, field: null };
   const text = typed?.on === legAccount.id ? typed.text : null;
-  const typedBefore = typedBeforeOn(leg, legAccount);
+  const amountChanged = !!tx && args.cents !== null && args.cents !== Math.abs(tx.amountCents);
+  const typedBefore = figureKeptOn(leg, legAccount, amountChanged);
   // an entry is made on a bank account only when its amount is typed: an estimate in the field would promise one
   const byHand = legAccount.source !== 'manual' && !leg;
   const suggestion = args.cents && !byHand ? suggestCounter({ cents: args.cents, currency: args.currency }, legAccount.currency, args.date, rates) : null;
   const { invalid, cents: typedCents } = typedLegNow(text, legAccount.currency, lang);
-  // a figure typed for the other side stays when the payment's amount changes: it is shown to be checked
-  const recheck = text === null && typedBefore !== undefined && !!args.tx && args.cents !== null && args.cents !== Math.abs(args.tx.amountCents);
+  // the other side keeps its figure when the payment's amount changes: it is shown to be checked
+  const recheck = text === null && typedBefore !== undefined && amountChanged;
   const estimate = text === null && typedBefore === undefined && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null;
   const field = (
     <div className="flex flex-col gap-1 px-1" data-testid="txform-counter-amount">
@@ -987,7 +1012,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const paidBackElsewhere = useQuery(store, async () => (txId ? mostPaidBackElsewhere(store, spaceId, txId) : 0), [spaceId, txId]) ?? 0;
   const linkedBlockOn = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean, elsewhere = paidBackElsewhere) =>
     rowBlockFor(t, lang, { row, read, expense, elsewhere });
-  const linkedBlock = linkedBlockOn(tx, reading, isExpense);
+  const amountMoved = !!tx && (amountTyped || signTyped);
+  const otherSide = useQuery(store, async () => (tx && amountMoved ? otherSideOf(repo, tx) : null), [tx, amountMoved]);
+  const linkedBlock = linkedBlockOn(tx, reading, isExpense) ?? movementBlockFor(t, lang, tx, reading, otherSide);
   const valid = reading.valid && !reimb.over && !linkedBlock && !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({
     attempted, valid, merchant, amountWrong, lostCat: !!lostCatId, counterConflict: !!counterConflict, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
@@ -998,14 +1025,16 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
 
   /** the fields for the stored payment, or null where what the person changed no longer makes a sound one beside what
    *  another device wrote: the form then shows that row and says what is wrong with it */
-  const editOf = async (store: StorageBackend, row: SpaceTx | undefined): Promise<Partial<TransactionRow> | null> => {
+  const editOf = async (set: Repo, row: SpaceTx | undefined): Promise<Partial<TransactionRow> | null> => {
     if (row?.deleted !== 0) return null;
+    const { store } = set;
     const settled = heldCounter(valuesOnRow(values, touched, row, lang), touched);
     const now = settled.values;
     // the balance a correction lands on is the account's at this very moment
     const accountsNow = adjustTarget ? await Promise.all(writable.map((a) => (a.id === now.accountId ? withManualBalance(store, a) : a))) : writable;
     const read = readForm(formEntry(settled), { ...facts, writable: accountsNow, row });
     if (!read.valid || !read.accountId || linkedBlockOn(row, read, now.isExpense, await mostPaidBackElsewhere(store, spaceId, row.id))) return null;
+    if ((touched.amount || touched.isExpense) && movementBlockFor(t, lang, row, read, await otherSideOf(set, row))) return null;
     // the number was typed beside another currency's code: it is shown in this one before it counts
     if (touched.amount && read.currency !== formCurrency) return null;
     return editedTxFields(now, settled.touched, { ...read, accountId: read.accountId }, row, adjustTarget);
@@ -1014,7 +1043,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const writeEntry = async (set: Repo, rowId: string, bank: { link?: BankRowRef; apart?: string } | undefined): Promise<boolean> => {
     if (!effectiveAccount) return false;
     const { record, row } = tx ? await storedPayment(set.store, spaceId, rowId) : {};
-    const edit = tx ? await editOf(set.store, row) : newTxFields(held.values, { ...reading, accountId: effectiveAccount });
+    const edit = tx ? await editOf(set, row) : newTxFields(held.values, { ...reading, accountId: effectiveAccount });
     if (!edit) return false;
     // saving the editor confirms the payment: one that waits for its review is marked seen whatever was changed
     const seen = row?.needsReview === 1 ? { needsReview: 0 as const } : {};
@@ -1027,6 +1056,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     if (row?.splits?.length) await followParts(set, saved, row, legCounter.rates);
     // the leg first: a link to the bank's row then retires the entry's leg and mints the bank row's, never both
     if (legCounter.typed || movesTheLeg(fields) || lacksEntry(saved)) await followCounterLeg(set, saved, row, legCounter);
+    if (row && sameMovement(row, saved)) await followOnOtherSide(set, row, saved.amountCents, legCounter.rates);
     if (record) await followInOtherSpaces(set, spaceId, record, fields, legCounter.rates);
     // before the bank link, so the links move onto the bank's row with the rest of the entry's story
     await reimb.write(set, saved);

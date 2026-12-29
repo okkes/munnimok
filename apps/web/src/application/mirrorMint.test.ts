@@ -455,12 +455,20 @@ describe('a leg on an account kept in another currency than its payment', () => 
     expect(await shownBalance(db, 'loan')).toBe(-41_750);
   });
 
-  it('an estimated leg is worked out again when its payment changes; without a rate then, by the rate it states', async () => {
+  it('an estimated leg is worked out again when only the day changes, and stays without a rate for the new day', async () => {
     await (await planMirrorChange(store, payment(), undefined, 'loan', undefined, undefined)).execute(repo);
-    await (await planMirrorChange(store, payment({ amountCents: -20_000 }), 'loan', 'loan', mintId('usd-pay', 'loan'), undefined)).execute(repo);
-    expect(await leg()).toMatchObject({ amountCents: 16_000, fx: { rate: '0.8' } });
-    await (await planMirrorChange(store, payment({ amountCents: -5_000, rates: noRates }), 'loan', 'loan', mintId('usd-pay', 'loan'), undefined)).execute(repo);
-    expect(await leg()).toMatchObject({ amountCents: 4_000, fx: { rate: '0.8', on: '2026-07-31' } });
+    const later: RateBook = { between: () => ({ rate: 0.95, on: '2026-08-10', source: 'ECB' }) };
+    await (await planMirrorChange(store, payment({ date: '2026-08-11', rates: noRates }), 'loan', 'loan', mintId('usd-pay', 'loan'), undefined)).execute(repo);
+    expect(await leg()).toMatchObject({ amountCents: 8_000, date: '2026-08-11', fx: { rate: '0.8' } });
+    await (await planMirrorChange(store, payment({ date: '2026-08-11', rates: later }), 'loan', 'loan', mintId('usd-pay', 'loan'), undefined)).execute(repo);
+    expect(await leg()).toMatchObject({ amountCents: 9_500, fx: { rate: '0.95', on: '2026-08-10' } });
+  });
+
+  it('an estimated leg keeps its amount when the payment’s amount changes: the two amounts say the rate from then on', async () => {
+    await (await planMirrorChange(store, payment(), undefined, 'loan', undefined, undefined)).execute(repo);
+    await (await planMirrorChange(store, payment({ amountCents: 20_000 }), 'loan', 'loan', mintId('usd-pay', 'loan'), undefined)).execute(repo);
+    expect(await leg()).toMatchObject({ amountCents: -8_000 });
+    expect((await leg())?.fx ?? null).toBeNull();
   });
 
   it('with no rate and nothing typed no leg is made and the loan stays where it was', async () => {

@@ -1743,6 +1743,71 @@ describe('a hand-entered payment edited here while another device writes it', ()
     expect(await stored()).toMatchObject({ amountCents: 10_000, catId: 'savingInterest' });
   }, 30_000);
 
+  describe('the entry munni keeps for a payment, edited itself', () => {
+    const LEG = mintId('source-pay', 'demo_save');
+    /** the entry's own page with its editor open; `source` is the payment it stands for */
+    const openEntry = async (source: Partial<TransactionRow> = {}, more: (repo: Repo) => Promise<void> = async () => undefined) => {
+      renderApp('/transactions');
+      await screen.findByTestId('tx-list');
+      db = new MunniDB('munni_demo');
+      await fromAnotherDevice('munni_demo', async (repo) => {
+        await more(repo);
+        await repo.upsert('transaction', 'demo_space', 'source-pay', { ...FIELDS, catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: LEG, ...source });
+        await repo.upsert('transaction', 'demo_space', LEG, { ...FIELDS, accountId: 'demo_save', amountCents: 10_000, catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: 'source-pay', mintedFor: 'demo_space' });
+      });
+      cleanup();
+      renderApp(`/transactions/${LEG}`);
+      fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+      await waitFor(() => expect(screen.getByTestId('txform-account').textContent).toContain('Demo Savings'));
+    };
+
+    it('a new amount reaches the payment in the same save, and both balances follow', async () => {
+      await openEntry();
+      const before = [(await shownBalance(db, 'demo_main'))!, (await shownBalance(db, 'demo_save'))!];
+      type('txform-amount', '125,00');
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await closed();
+      expect([(await stored('source-pay')).amountCents, (await stored(LEG)).amountCents]).toEqual([-12_500, 12_500]);
+      expect([await shownBalance(db, 'demo_main'), await shownBalance(db, 'demo_save')]).toEqual([before[0] - 2_500, before[1] + 2_500]);
+    }, 30_000);
+
+    it('a new amount is refused, and told why, where a bank stated the payment', async () => {
+      await openEntry({ accountId: 'bank-acc', importRef: 'r1' }, async (repo) => {
+        await repo.upsert('account', 'demo_space', 'bank-acc', { name: 'Bank account', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+      });
+      type('txform-amount', '125,00');
+      fireEvent.click(screen.getByTestId('txform-save'));
+      expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('your bank stated: €100.00');
+      expect([(await stored('source-pay')).amountCents, (await stored(LEG)).amountCents]).toEqual([-10_000, 10_000]);
+      // its other facts are the person's own
+      type('txform-amount', '100,00');
+      type('txform-merchant', 'My own words');
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await closed();
+      expect(await stored(LEG)).toMatchObject({ amountCents: 10_000, merchant: 'My own words' });
+    }, 30_000);
+
+    it('the payment got another amount on another device meanwhile: the save here gives both sides the one typed', async () => {
+      await openEntry();
+      type('txform-amount', '125,00');
+      await elsewhere({ amountCents: -9_000 }, 'source-pay');
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await closed();
+      expect([(await stored('source-pay')).amountCents, (await stored(LEG)).amountCents]).toEqual([-12_500, 12_500]);
+    }, 30_000);
+
+    it('another device split the payment meanwhile: the save is held and says where to change the part', async () => {
+      await openEntry();
+      type('txform-amount', '125,00');
+      const part = 'source-pay:p1';
+      await elsewhere({ linkedAccountId: null as never, transferPeerId: null as never, splits: [{ id: 'p1', catId: 'savingDeposit', amountCents: 10_000, linkedAccountId: 'demo_save', transferPeerId: LEG }] }, 'source-pay');
+      await elsewhere({ transferPeerId: part }, LEG);
+      fireEvent.click(screen.getByTestId('txform-save'));
+      expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('one part of a split payment');
+      expect((await stored(LEG)).amountCents).toBe(10_000);
+    }, 30_000);
+  });
+
   it('the entry munni keeps for a payment is not turned by itself', async () => {
     const leg = mintId('source-pay', 'demo_main');
     renderApp('/transactions');

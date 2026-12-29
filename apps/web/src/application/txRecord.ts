@@ -107,6 +107,24 @@ function resizedWord(before: TransactionRow, facts: TxFields, reading: SpaceTx):
   return { ...(cats ? { cats } : {}), ...(splits ? { splits } : {}) };
 }
 
+/** A stored payment gets another amount, whoever keeps it: what this space makes of it adds up to the new amount, its
+ *  entries and every other space that reads it follow. The caller's set holds it all */
+export async function changeRecordAmount(set: Repo, spaceId: string, txId: string, amountCents: number, rates: RateBook): Promise<void> {
+  const before = await set.store.get('transaction', txId);
+  const seen = await txAsStored(set.store, spaceId, txId);
+  if (before?.deleted !== 0 || !seen || before.amountCents === amountCents) return;
+  const facts = { amountCents };
+  const turned = hasTurned(before, amountCents);
+  const resized = resizedWord(before, facts, seen);
+  const { splits, ...word } = { ...resized, ...(turned ? await turnedWord(set.store, { ...seen, ...facts, ...resized } as SpaceTx) : {}) };
+  await writeTxEdit(set, seen, before, { ...facts, ...word });
+  if (splits) await writeTxTransform(set, seen, { splits });
+  const now = { ...seen, ...facts, ...word, ...(splits ? { splits } : {}) } as SpaceTx;
+  if (turned) await turnPartEntries(set, now, rates);
+  if (now.linkedAccountId) await settleCounterEntry(set, now, { from: now.linkedAccountId, make: 'never', rates });
+  await followInOtherSpaces(set, spaceId, before, facts, rates);
+}
+
 /** The spaces that read the same record follow a change of its facts: their spreads and parts add up to the new amount,
  *  a payment that turned is filed as its new direction allows, and their counterparty's entries take the change over. A space this identity only reads is left to its writers. */
 export async function followInOtherSpaces(set: Repo, spaceId: string, before: TransactionRow, facts: TxFields, rates: RateBook): Promise<void> {

@@ -70,9 +70,18 @@ export function legFigure(
   return { amountCents: sign * suggested.cents, fx: { derived: 'amountCents', rate: suggested.rate, on: suggested.on, source: suggested.source } };
 }
 
-/** what a payment's edit makes of its leg: a typed figure stays and turns with the money; an estimate is worked out
- *  again, by the rate it states when the device holds none for the day. A leg an older build kept in the payment's
- *  currency follows the payment as it always did */
+/** what the leg's own rate makes of the payment's amount; null past a safe integer, where no figure is exact enough */
+function atOwnRate(source: MirrorSource, account: AccountRow, rate: string): number | null {
+  try {
+    return convertMinor(Math.abs(source.amountCents), source.currency, account.currency, 1, rate);
+  } catch {
+    return null;
+  }
+}
+
+/** what a payment's edit makes of its leg in another currency: a figure stays and turns with the money, and once the
+ *  payment's own amount changed it is no estimate any more: the two amounts say the rate. An estimate of a payment that
+ *  only changed its day is worked out again. A leg an older build kept in the payment's currency follows the payment */
 function resizedFigure(source: MirrorSource, account: AccountRow, mirror: TransactionRow): LegFigure & { currency: string } {
   const own = { amountCents: -source.amountCents, fx: null, currency: mirror.currency };
   if (!legInOtherCurrency(account, source.currency)) return own;
@@ -80,15 +89,12 @@ function resizedFigure(source: MirrorSource, account: AccountRow, mirror: Transa
   if (source.counterCents !== undefined) return { amountCents: sign * Math.abs(source.counterCents), fx: null, currency: account.currency };
   if (namedCurrency(mirror.currency) !== namedCurrency(account.currency)) return own;
   if (!mirror.fx) return { amountCents: sign * Math.abs(mirror.amountCents), fx: null, currency: mirror.currency };
+  const kept = { amountCents: sign * Math.abs(mirror.amountCents), currency: mirror.currency };
+  const atRate = atOwnRate(source, account, mirror.fx.rate);
+  // the stated rate is rounded, so its figure may lie one unit beside the one it came from
+  if (atRate !== null && Math.abs(atRate - Math.abs(mirror.amountCents)) > 1) return { ...kept, fx: null };
   const fresh = legFigure(source, account);
-  if (fresh) return { ...fresh, currency: mirror.currency };
-  try {
-    const cents = convertMinor(Math.abs(source.amountCents), source.currency, account.currency, 1, mirror.fx.rate);
-    return { amountCents: sign * cents, fx: mirror.fx, currency: mirror.currency };
-  } catch {
-    // past a safe integer no figure is exact enough: the leg keeps the one it has
-    return { amountCents: mirror.amountCents, fx: mirror.fx, currency: mirror.currency };
-  }
+  return fresh ? { ...fresh, currency: mirror.currency } : { ...kept, fx: mirror.fx };
 }
 
 const sameMark = (a: ReimbursementFx | null | undefined, b: ReimbursementFx | null): boolean => {
