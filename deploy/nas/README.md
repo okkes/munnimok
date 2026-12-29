@@ -92,18 +92,55 @@ seeded credentials, then the Bootstrap runs once more and writes the app
 ids and DSNs back.
 
 **What the NAS had to carry.** Every look also adds one line to
-`host-sample.txt` in the live dir, and a long step adds one every five
-minutes: the load, the memory still free, the swap in use and how much
-was swapped in and out, the share of the last five minutes in which
-something waited for the processor, the disk or memory (where the kernel
-counts that), what the NAS was doing, and the five programs that hold the
-most memory (`top=name:MB in memory+MB swapped out`, added up over a
-program's processes; shared memory counts once a process, so read it as
-an order, not as a sum). A week of them is kept. All
-stacks share this one machine, so when services of several stacks lose
-their database for a few seconds at the same moment, this file says
-whether the NAS itself stood still then, and during what (#847).
-`nas-diag.yml` with `file=host-sample.txt` fetches it.
+`host-sample.txt` in the live dir, and a long step keeps that going: the
+load, the memory still free, the swap in use and how much was swapped in
+and out, the share of the last five minutes in which something waited for
+the processor, the disk or memory (`waited`; `p10` is the same over the
+last ten seconds and `stalled10` the share in which everything waited,
+where the kernel counts that), what the NAS was doing, and the five
+programs that hold the most memory (`top=name:MB in memory+MB swapped
+out`, added up over a program's processes; shared memory counts once a
+process, so read it as an order, not as a sum).
+
+From the second sample on, a line also names who was busy in the `span`
+seconds since the sample before: `cpu_top` (seconds of processor),
+`io_top` (MB read and written) and `fault_top` (how often a program had
+to fetch memory back from disk: the one that was made to wait), five
+programs each. `containers=name:seconds:MB of disk:times:MB held` says
+the same per container, added up over the processes that run in it, for
+every container that is among the three busiest by processor, by disk or
+by memory fetched back. `cpu_ticks=total:idle:waiting for disk` and
+`disk=KB read:KB written:ms busy:disks` count since the NAS started, over
+the whole disks: the difference between two lines is what happened
+between them. A program that ended or only just began is left out of the
+lists, not guessed at.
+
+Which container is which only docker knows. It is asked when a sample met
+a container without a name, beside the cycle and one question at a time,
+so a docker that does not answer during a stall holds up neither a look
+nor a sample; until it has answered, a container goes by the first twelve
+characters of its id, and `.sample-containers` in the live dir holds the
+names that are known.
+
+A stall lasts seconds and looks are five minutes apart. So until the day
+`SAMPLE_DENSE_UNTIL` in `apply.sh` names (28 February 2027), each look
+leaves a sampler behind that writes the same line every thirty seconds
+until the next look is due. It holds neither the cycle's lock nor its
+output, ends before the next look and gives way to a newer one, so no
+look ever waits for it. A sample only reads counters the kernel keeps
+anyway; on a development computer one takes about a twentieth of a second
+of one processor (measured there with fewer processes, not on the NAS).
+After that day a look
+writes one line again, with the same fields. A week of lines is kept at
+either pace.
+
+All stacks share this one machine, so when services of several stacks
+lose their database for a few seconds at the same moment, this file says
+whether the NAS itself stood still then, during what, and who was busy
+(#847). It holds counts, sizes and names of programs and containers,
+nothing of anybody's data; the names are of everything that runs on the
+NAS, also what is not munni's. `nas-diag.yml` with
+`file=host-sample.txt` fetches it.
 
 **The three parts of a deploy.** After the upload the deploy job follows
 the NAS in three steps, each with a limit of its own:

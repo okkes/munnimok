@@ -227,7 +227,8 @@ function liveDir({ ticking = false, extra = {} } = {}) {
   const fake = fakeBin(root, { ticking });
   // forward slashes + --force-local: GNU tar under MSYS (Windows) would read "C:\…" as a remote host; both are no-ops on Linux
   const posix = (p) => p.replaceAll('\\', '/');
-  const env = fake.env({ MUNNI_LIVE_DIR: posix(live), MUNNI_PUBLISHED_DIR: posix(published), TAR_OPTIONS: '--force-local', ...extra });
+  // these cycles are about deploys: nothing of the machine they run on is sampled, so no stand-in is asked about it
+  const env = fake.env({ MUNNI_LIVE_DIR: posix(live), MUNNI_PUBLISHED_DIR: posix(published), TAR_OPTIONS: '--force-local', MUNNI_PROC_DIR: posix(join(root, 'no-proc')), ...extra });
   return {
     root, live, published, fake,
     run: () => {

@@ -28,32 +28,190 @@ tree_of() {
   for child in $(children_of "$1"); do tree_of "$child"; done
 }
 
-# What the NAS had to carry, one line a look and one every five minutes of a long step, kept for a week
-# (host-sample.txt in the live dir). When services lose their database for a few seconds, this says whether the NAS
-# itself stood still at that minute and what it was doing (#847). "waited" is the share of the last five minutes in
-# which something waited for the processor, the disk or memory, where the kernel counts that. "top" names the five
-# programs that hold the most memory, each as name:MB in memory+MB swapped out, added up over a program's processes
-# (shared memory counts once a process, so it is an order, not a sum): how much is known without it, not who
+# What the NAS had to carry, one line a sample, kept for a week (host-sample.txt in the live dir). When services
+# lose their database for a few seconds, this says whether the NAS itself stood still at that minute, what it was
+# doing and who was busy (#847). Every figure is a count, a size or the name of a program or container: nothing of
+# anybody's data.
+#   waited      the share of the last five minutes in which something waited for the processor, the disk or memory;
+#               p10 the same over ten seconds, stalled10 the share in which everything waited (where the kernel counts)
+#   top         the five programs that hold the most memory, each name:MB in memory+MB swapped out, added up over a
+#               program's processes (shared memory counts once a process, so it is an order, not a sum)
+#   span        the seconds since the sample before; cpu_top, io_top and fault_top name who used the processor
+#               (seconds), the disk (MB) and had to fetch memory back from disk (times) in them
+#   containers  the same per container, added up over its processes: name:seconds:MB of disk:times:MB held
+#   cpu_ticks   total:idle:waiting-for-disk since the NAS started; disk  KB read:KB written:ms busy:whole disks
+PROC="${MUNNI_PROC_DIR:-/proc}"
+# two samplers may overlap for a moment: each writes beside the state under a name of its own
+SAMPLE_ID="$$"
+busy_sample() {
+  {
+    grep -H -m 1 -e docker "$PROC"/[0-9]*/cgroup
+    grep -H -e '^Name:' -e '^VmRSS:' -e '^VmSwap:' "$PROC"/[0-9]*/status
+    grep -H . "$PROC"/[0-9]*/stat
+    grep -H -e '^read_bytes:' -e '^write_bytes:' "$PROC"/[0-9]*/io
+  } 2>/dev/null | awk -v proc="$PROC/" -v state="$LIVE/.sample-state" -v fresh="$LIVE/.sample-state.$SAMPLE_ID" -v names="$LIVE/.sample-containers" -v unnamed="$LIVE/.sample-unnamed" -v now="$(date +%s)" '
+    function five(v, kind,    i, n, pick, list, shown) {
+      list = ""
+      for (i = 0; i < 5; i++) {
+        pick = ""
+        for (n in v) if (!(n in used) && v[n] > 0 && (pick == "" || v[n] > v[pick])) pick = n
+        if (pick == "") break
+        used[pick] = 1
+        if (kind == "mem") shown = label[pick]
+        else if (kind == "cpu") shown = sprintf("%.1f", v[pick] / 100)
+        else if (kind == "io") shown = sprintf("%.1f", v[pick] / 1048576)
+        else shown = sprintf("%.0f", v[pick])
+        list = list (list == "" ? "" : ",") pick ":" shown
+      }
+      for (n in used) delete used[n]
+      return list == "" ? "-" : list
+    }
+    function three(v,    i, k, pick) {
+      for (i = 0; i < 3; i++) {
+        pick = ""
+        for (k in v) if (!(k in used) && v[k] > 0 && (pick == "" || v[k] > v[pick])) pick = k
+        if (pick == "") break
+        used[pick] = 1; busy[pick] = 1
+      }
+      for (k in used) delete used[k]
+    }
+    function some(n) { return n > 0 ? n : 0 }
+    index($0, proc) == 1 {
+      line = substr($0, length(proc) + 1)
+      cut = index(line, ":")
+      slash = index(line, "/")
+      if (cut == 0 || slash == 0 || slash > cut) next
+      pid = substr(line, 1, slash - 1)
+      kind = substr(line, slash + 1, cut - slash - 1)
+      rest = substr(line, cut + 1)
+      if (kind == "status") {
+        split(rest, f, /[ \t]+/)
+        if (f[1] == "Name:") { n = f[2]; gsub(/[^A-Za-z0-9._@+-]/, "_", n); name[pid] = n }
+        else if (f[1] == "VmRSS:") rss[pid] = f[2]
+        else if (f[1] == "VmSwap:") swp[pid] = f[2]
+      } else if (kind == "stat") {
+        sub(/^.*\) /, "", rest)
+        split(rest, f, " ")
+        ticks[pid] = f[12] + f[13]
+        faults[pid] = f[10]
+      } else if (kind == "io") {
+        split(rest, f, /[ \t]+/)
+        bytes[pid] += f[2]
+      } else if (kind == "cgroup") {
+        parts = split(rest, part, "/")
+        for (i = 1; i <= parts; i++) {
+          q = part[i]; sub(/^docker-/, "", q); sub(/\.scope$/, "", q)
+          if (length(q) == 64 && q !~ /[^0-9a-f]/) { box[pid] = q; break }
+        }
+      }
+    }
+    END {
+      span = "-"
+      while ((getline row < state) > 0) {
+        split(row, s, " ")
+        if (s[1] == "@") { if (now - s[2] > 0) span = now - s[2]; known = 1 }
+        else if (s[1] == "p") { was_t[s[2]] = s[3]; was_b[s[2]] = s[4]; was_f[s[2]] = s[5] }
+        else if (s[1] == "c") { cwas_t[s[2]] = s[3]; cwas_b[s[2]] = s[4]; cwas_f[s[2]] = s[5] }
+      }
+      close(state)
+      while ((getline row < names) > 0) { split(row, s, " "); gsub(/[^A-Za-z0-9._@+-]/, "_", s[2]); called[s[1]] = s[2] }
+      close(names)
+      for (p in name) {
+        n = name[p]; mem[n] += rss[p]; out[n] += swp[p]; t[n] += ticks[p]; b[n] += bytes[p]; mf[n] += faults[p]
+        if (p in box) { c = box[p]; ct[c] += ticks[p]; cb[c] += bytes[p]; cf[c] += faults[p]; cm[c] += rss[p] }
+      }
+      print "@ " now > fresh
+      for (n in mem) {
+        printf "p %s %.0f %.0f %.0f\n", n, t[n], b[n], mf[n] > fresh
+        both[n] = int(mem[n] / 1024) + int(out[n] / 1024)
+        label[n] = int(mem[n] / 1024) "+" int(out[n] / 1024)
+        if (known && (n in was_t)) { dt[n] = t[n] - was_t[n]; db[n] = b[n] - was_b[n]; df[n] = mf[n] - was_f[n] }
+      }
+      for (c in ct) {
+        printf "c %s %.0f %.0f %.0f\n", c, ct[c], cb[c], cf[c] > fresh
+        if (!(c in called)) { called[c] = substr(c, 1, 12); print c > unnamed }
+        if (known && (c in cwas_t)) { cdt[c] = ct[c] - cwas_t[c]; cdb[c] = cb[c] - cwas_b[c]; cdf[c] = cf[c] - cwas_f[c] }
+      }
+      close(fresh)
+      printf "top=%s span=%s cpu_top=%s io_top=%s fault_top=%s\n", five(both, "mem"), span, five(dt, "cpu"), five(db, "io"), five(df, "count")
+      # a container is named when it is among the three busiest by processor, by disk or by memory fetched back
+      three(cdt); three(cdb); three(cdf)
+      list = ""
+      while (1) {
+        pick = ""
+        for (c in busy) if (pick == "" || cdt[c] > cdt[pick]) pick = c
+        if (pick == "") break
+        delete busy[pick]
+        list = list (list == "" ? "" : ",") called[pick] ":" sprintf("%.1f", some(cdt[pick]) / 100) ":" sprintf("%.1f", some(cdb[pick]) / 1048576) ":" sprintf("%.0f", some(cdf[pick])) ":" int(cm[pick] / 1024)
+      }
+      print "containers=" (list == "" ? "-" : list)
+    }'
+  mv -f "$LIVE/.sample-state.$SAMPLE_ID" "$LIVE/.sample-state" 2>/dev/null
+}
+# Which container is which only docker knows. It is asked when a sample met one without a name, beside the cycle
+# and one question at a time: a docker that does not answer during a stall holds up neither a look nor a sample
+containers_named() {
+  [ -f "$LIVE/.sample-unnamed" ] || return 0
+  rm -f "$LIVE/.sample-unnamed"
+  command -v docker >/dev/null 2>&1 || return 0
+  asking="$(cat "$LIVE/.sample-naming.pid" 2>/dev/null | tr -cd '0-9')"
+  if [ -n "$asking" ] && kill -0 "$asking" 2>/dev/null; then return 0; fi
+  ( docker ps --no-trunc --format '{{.ID}} {{.Names}}' >"$LIVE/.sample-containers.new" && mv -f "$LIVE/.sample-containers.new" "$LIVE/.sample-containers" ) </dev/null >/dev/null 2>&1 9>&- &
+  echo $! >"$LIVE/.sample-naming.pid" 2>/dev/null || true
+}
 host_sample() {
-  [ -r /proc/loadavg ] || return 0
-  load="$(cut -d' ' -f1-3 /proc/loadavg | tr ' ' ',')"
-  mem="$(awk '/^MemAvailable:/ { a = $2 } /^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 } END { printf "%d %d", a, t - f }' /proc/meminfo 2>/dev/null)"
-  swaps="$(awk '/^pswpin / { i = $2 } /^pswpout / { o = $2 } END { printf "%d %d", i, o }' /proc/vmstat 2>/dev/null)"
-  waits=""
+  [ -r "$PROC/loadavg" ] || return 0
+  load="$(cut -d' ' -f1-3 "$PROC/loadavg" | tr ' ' ',')"
+  mem="$(awk '/^MemAvailable:/ { a = $2 } /^SwapTotal:/ { t = $2 } /^SwapFree:/ { f = $2 } END { printf "%d %d", a, t - f }' "$PROC/meminfo" 2>/dev/null)"
+  swaps="$(awk '/^pswpin / { i = $2 } /^pswpout / { o = $2 } END { printf "%d %d", i, o }' "$PROC/vmstat" 2>/dev/null)"
+  waits=""; short=""; stalled=""
   for what in cpu io memory; do
-    share="$(sed -n 's/^some .*avg300=\([0-9.]*\).*/\1/p' "/proc/pressure/$what" 2>/dev/null | head -n 1)"
+    share="$(sed -n 's/^some .*avg300=\([0-9.]*\).*/\1/p' "$PROC/pressure/$what" 2>/dev/null | head -n 1)"
     waits="$waits $what=${share:--}"
+    share="$(sed -n 's/^some avg10=\([0-9.]*\).*/\1/p' "$PROC/pressure/$what" 2>/dev/null | head -n 1)"
+    short="$short,$what:${share:--}"
+    share="$(sed -n 's/^full avg10=\([0-9.]*\).*/\1/p' "$PROC/pressure/$what" 2>/dev/null | head -n 1)"
+    [ "$what" = cpu ] || stalled="$stalled,$what:${share:--}"
   done
+  ticks="$(awk '$1 == "cpu" { total = 0; for (i = 2; i <= 9; i++) total += $i; printf "%.0f:%.0f:%.0f", total, $5, $6; exit }' "$PROC/stat" 2>/dev/null)"
+  disk="$(awk '$3 ~ /^(sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|sata[0-9]+|sas[0-9]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+)$/ { r += $6; w += $10; busy += $13; disks += 1 } END { if (disks) printf "%.0f:%.0f:%.0f:%d", r / 2, w / 2, busy, disks }' "$PROC/diskstats" 2>/dev/null)"
   doing="$(head -n 1 "$LIVE/operation.txt" 2>/dev/null | cut -d' ' -f2,3 | tr ' ' ':')"
-  top="$(cat /proc/[0-9]*/status 2>/dev/null | awk '
-    /^Name:/ { name = $2; gsub(/[,:]/, "_", name) }
-    /^VmRSS:/ { held[name] += $2 }
-    /^VmSwap:/ { out[name] += $2 }
-    END { for (n in held) { in_mb = int(held[n] / 1024); out_mb = int(out[n] / 1024); printf "%d %s:%d+%d\n", in_mb + out_mb, n, in_mb, out_mb } }' | sort -rn | head -n 5 | cut -d' ' -f2 | tr '\n' ',' | sed 's/,$//')"
-  echo "$(date +%s) load=$load mem_available_kb=${mem% *} swap_used_kb=${mem#* } swapped_in=${swaps% *} swapped_out=${swaps#* } waited$waits doing=${doing:--} top=${top:--}" >>"$LIVE/host-sample.txt"
-  if [ "$(wc -l <"$LIVE/host-sample.txt")" -gt 2100 ]; then
-    tail -n 2016 "$LIVE/host-sample.txt" >"$LIVE/host-sample.txt.new" && mv -f "$LIVE/host-sample.txt.new" "$LIVE/host-sample.txt"
+  busy="$(busy_sample)"
+  programs="$(printf '%s\n' "$busy" | sed -n 1p)"
+  boxes="$(printf '%s\n' "$busy" | sed -n 2p)"
+  echo "$(date +%s) load=$load mem_available_kb=${mem% *} swap_used_kb=${mem#* } swapped_in=${swaps% *} swapped_out=${swaps#* } waited$waits doing=${doing:--} ${programs:-top=- span=- cpu_top=- io_top=- fault_top=-} p10=${short#,} stalled10=${stalled#,} cpu_ticks=${ticks:--} disk=${disk:--} ${boxes:-containers=-}" >>"$LIVE/host-sample.txt"
+  if [ "$(wc -l <"$LIVE/host-sample.txt")" -gt 21000 ]; then
+    tail -n 20160 "$LIVE/host-sample.txt" >"$LIVE/host-sample.txt.new.$SAMPLE_ID" && mv -f "$LIVE/host-sample.txt.new.$SAMPLE_ID" "$LIVE/host-sample.txt"
   fi
+}
+# Looks are five minutes apart and a stall lasts seconds. Until the day named, each look also leaves a sampler
+# behind that notes the same line every half minute until the next look is due; after that day it is one line a
+# look again. The sampler holds nothing of the cycle (not its lock, not its output), ends before the next look and
+# gives way to a newer one, so no look ever waits for it
+SAMPLE_SECONDS="${MUNNI_SAMPLE_SECONDS:-30}"
+SAMPLE_DENSE_UNTIL="${MUNNI_SAMPLE_DENSE_UNTIL:-20270228}"
+SAMPLE_RUN=0
+sample_now() {
+  host_sample 2>/dev/null || true
+  containers_named
+  [ "$SAMPLE_SECONDS" -ge 10 ] 2>/dev/null || return 0
+  [ "$(date '+%Y%m%d')" -le "$SAMPLE_DENSE_UNTIL" ] 2>/dev/null || return 0
+  SAMPLE_RUN=$(( SAMPLE_RUN + 1 ))
+  sampler="$$.$SAMPLE_RUN"
+  echo "$sampler" >"$LIVE/.sampler" 2>/dev/null || return 0
+  (
+    trap '' HUP
+    SAMPLE_ID="$sampler"
+    until=$(( $(date +%s) + 285 ))
+    left=$(( 300 / SAMPLE_SECONDS - 1 ))
+    while [ "$left" -gt 0 ]; do
+      sleep "$SAMPLE_SECONDS"
+      [ "$(cat "$LIVE/.sampler" 2>/dev/null)" = "$sampler" ] || exit 0
+      [ "$(date +%s)" -le "$until" ] || exit 0
+      host_sample
+      left=$(( left - 1 ))
+    done
+  ) </dev/null >/dev/null 2>&1 9>&- &
 }
 
 # DSM starts no new cycle while one runs, so a command that never returns would hold every later deploy: the
@@ -77,8 +235,8 @@ limited() {
     fi
     sleep 2
     waited=$(( waited + 2 ))
-    # no look happens while a step runs: the sample is taken from here meanwhile
-    if [ $(( waited % 300 )) -eq 0 ]; then host_sample 2>/dev/null || true; fi
+    # no look happens while a step runs: the sampling is kept going from here meanwhile
+    if [ $(( waited % 300 )) -eq 0 ]; then sample_now; fi
   done
   wait "$step"
 }
@@ -129,7 +287,7 @@ op_end() { # op_end ok|failed
   op_write "NOW idle - - $(date +%s)" "DONE $OP_KIND $OP_STACK ${OP_REF:--} $1 $OP_AT $(date +%s)"
 }
 op_write "NOW idle - - $(date +%s)"
-host_sample 2>/dev/null || true
+sample_now
 # a night starts at an hour on THIS clock: its zone, for whoever picks that hour without sitting at the NAS
 echo "$(date +%s) $(date '+%z %Z')" >"$LIVE/clock.txt.new" 2>/dev/null && mv -f "$LIVE/clock.txt.new" "$LIVE/clock.txt"
 
