@@ -91,6 +91,10 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
     public async Task<int> ForgetSessionAsync(ConnectorSession session, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(session);
+        if (session.HistoryJobId is not null)
+        {
+            await HistoryRunCounts.AddAsync(relay.Db, session.Provider, HistoryRunCounts.StoppedRemoved, relay.Time.GetUtcNow(), ct);
+        }
         relay.Db.ConnectorSessions.Remove(session);
         var siblings = await relay.Db.ConnectorSessions
             .Where(s => s.UserId == session.UserId && s.Provider == session.Provider && s.ConnectionId == session.ConnectionId && s.Id != session.Id)

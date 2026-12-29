@@ -117,6 +117,72 @@ public class ConnectorHistoryTests(HistoryApiFactory factory) : IClassFixture<Hi
         Assert.Null(shop.Row().BackfillUntil);
     }
 
+    // munni's own trouble in the middle of a run, and another device that holds the sign-in: nobody presses or signs in
+    [Fact]
+    public async Task A_run_munni_broke_off_goes_on_at_the_very_next_sync_of_any_device_with_the_sign_in()
+    {
+        var shop = await ShopAsync("history-ours");
+        // tried twice by the control plane itself before it gives the step up
+        HistoryStoreAdapter.Refuse(shop.SessionId, afterReads: 2, ErrorCode.Internal, times: 2);
+        await shop.SyncAsync();
+        await FollowToTheEndAsync();
+
+        var stopped = shop.Row();
+        Assert.True(stopped.BackfillUntil < Recent && stopped.BackfillUntil > Floor, $"stopped at {stopped.BackfillUntil}");
+        Assert.Equal(("active", null, null), (stopped.State, stopped.HistoryJobId, stopped.HistoryTriedAt));
+
+        var before = HistoryStoreAdapter.ReadsOf(shop.SessionId).Count;
+        await shop.OnAnotherDevice().SyncAsync(Iso(Today.AddDays(-1)));
+        await FollowToTheEndAsync();
+
+        Assert.Equal(stopped.BackfillUntil, HistoryStoreAdapter.ReadsOf(shop.SessionId)[before + 1].Until);
+        Assert.Equal(DaysFrom(Floor), shop.ReceiptDays());
+        Assert.Equal((null, "active"), (shop.Row().BackfillUntil, shop.Row().State));
+    }
+
+    [Fact]
+    public async Task A_run_the_control_plane_forgot_goes_on_from_the_day_it_had_reached()
+    {
+        var shop = await ShopAsync("history-forgotten");
+        await shop.SyncAsync();
+        // stands for a control plane put back from an older copy
+        factory.Write(db => db.ConnectorSessions.Single(s => s.Id == shop.SessionId).HistoryJobId = "job_nobody_knows");
+        Assert.Equal(0, await RunOnceAsync());
+        Assert.Equal((Recent, null, "active"), (shop.Row().BackfillUntil, shop.Row().HistoryJobId, shop.Row().State));
+
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+        Assert.NotNull(shop.Row().HistoryJobId);
+        await FollowToTheEndAsync();
+        Assert.Equal(DaysFrom(Floor), shop.ReceiptDays());
+    }
+
+    [Fact]
+    public async Task The_operator_reads_how_runs_end_per_shop_and_which_wait_for_a_device_without_whose_they_are()
+    {
+        factory.Write(db => db.HistoryRunCounts.RemoveRange(db.HistoryRunCounts));
+        factory.Write(db => db.ConnectorSessions.RemoveRange(db.ConnectorSessions));
+
+        var whole = await ShopAsync("history-count-whole");
+        await whole.SyncAsync();
+        await FollowToTheEndAsync();
+        var refused = await ShopAsync("history-count-refused");
+        HistoryStoreAdapter.Refuse(refused.SessionId, afterReads: 2, ErrorCode.ProviderChanged);
+        await refused.SyncAsync();
+        await FollowToTheEndAsync();
+        var expired = await ShopAsync("history-count-expired");
+        HistoryStoreAdapter.Refuse(expired.SessionId, afterReads: 1, ErrorCode.SessionExpired);
+        await expired.SyncAsync();
+        await FollowToTheEndAsync();
+        factory.Write(db => db.ConnectorSessions.Single(s => s.Id == expired.SessionId).LastSeenAt = DateTimeOffset.UtcNow.AddDays(-8));
+        factory.Write(db => db.HistoryRunCounts.Add(new HistoryRunCount { Provider = Shop, Month = "2020-01", Outcome = HistoryRunCounts.Started, Count = 40 }));
+
+        using var admin = factory.ClientFor("history-operator", scope: "openid profile admin");
+        var doc = await admin.GetFromJsonAsync<JsonObject>("/admin/bank-connections");
+
+        var figures = Assert.Single(doc!["shopHistory"]!.AsArray())!.Deserialize<ShopHistoryDto>(JsonSerializerOptions.Web);
+        Assert.Equal(new ShopHistoryDto(Shop, Started: 3, Completed: 1, StoppedMunni: 0, StoppedShop: 1, StoppedSignIn: 1, StoppedLimit: 0, StoppedRemoved: 0, Waiting: 2, DeviceAway: 1), figures);
+    }
+
     [Fact]
     public async Task New_receipts_are_fetched_while_the_older_ones_still_come()
     {
@@ -255,6 +321,15 @@ public class ConnectorHistoryTests(HistoryApiFactory factory) : IClassFixture<Hi
         public HttpClient Client { get; } = factory.ClientFor(sub);
 
         public string ConnectionId { get; } = $"conn-{sub}";
+
+        /// <summary>The same person's other device, with the sign-in their devices share.</summary>
+        public ConnectedShop OnAnotherDevice()
+        {
+            var other = new ConnectedShop(factory, sub) { SessionId = SessionId, Bundle = Bundle };
+            other.Client.DefaultRequestHeaders.Remove("X-Munni-Device");
+            other.Client.DefaultRequestHeaders.Add("X-Munni-Device", $"second-{sub}");
+            return other;
+        }
 
         public string SessionId { get; private set; } = string.Empty;
 

@@ -32,6 +32,9 @@ internal static class MunniSide
         return view;
     }
 
+    /// <summary>Whether a failure is munni's own. No code at all is a run the control plane no longer knows.</summary>
+    public static bool IsOurs(string? code) => code is null or Code or "internal";
+
     private static bool OurAgent(string? code, JsonObject? manifest) =>
         code == AgentUnavailable && manifest?["agent"]?["class"]?.GetValue<string>() != "byo";
 

@@ -88,12 +88,18 @@ public sealed class ConnectorHistory(
         }
         catch (Exception ex) when (ex is ConnectorReplyException or HttpRequestException || (ex is TaskCanceledException && !ct.IsCancellationRequested))
         {
-            row.HistoryTriedAt = now;
+            // the shop's own pause holds only where the shop was asked
+            row.HistoryTriedAt = IsOurs(ex) ? null : now;
             logger.LogWarning(ex, "the older receipts of a {Provider} connection wait for its next sync: no run could be started", row.Provider);
         }
         await relay.Db.SaveChangesAsync(ct);
-        if (row.HistoryJobId is not null) follower.Wake();
+        if (row.HistoryJobId is null) return;
+        await HistoryRunCounts.AddAsync(relay.Db, row.Provider, HistoryRunCounts.Started, now, ct);
+        follower.Wake();
     }
+
+    private static bool IsOurs(Exception ex) =>
+        ex is ConnectorReplyException reply ? MunniSide.IsOurs(reply.Reply.Error?.Code) : ConnectorScheduleService.IsTransport(ex);
 
     /// <summary>Lands every step of the connection's run that has settled; true while the run still goes on.</summary>
     public async Task<bool> FollowAsync(string sessionId, CancellationToken ct)
@@ -105,23 +111,27 @@ public sealed class ConnectorHistory(
             var reply = await relay.Client.GetAsync($"v1/{row.Provider}/jobs/{jobId}?keep_bundle=true", new ConnectorCall { Subject = subject }, ct);
             if (!reply.IsSuccess && reply.Error?.Code != "unsupported_resource") throw new ConnectorReplyException(reply);
 
-            var job = reply.Object;
+            // a run nobody knows any more: the refusal is about its number, not about the shop or the sign-in
+            var job = reply.IsSuccess ? reply.Object : [];
             var state = reply.IsSuccess ? job.Text(ConnectorRelayEndpoints.StateField) : "forgotten";
-            if (state is "succeeded" && job["history"] is JsonObject step) await LandAsync(row, job, step, ct);
-            else if (state is "succeeded" or "failed" or "expired" or "forgotten") Stop(row, job);
+            string? ended;
+            if (state is "succeeded" && job["history"] is JsonObject step) ended = await LandAsync(row, job, step, ct);
+            else if (state is "succeeded" or "failed" or "expired" or "forgotten") ended = Stop(row, job);
             else return true;
             await relay.Db.SaveChangesAsync(ct);
+            if (ended is not null) await HistoryRunCounts.AddAsync(relay.Db, row.Provider, ended, relay.Time.GetUtcNow(), ct);
         }
         return false;
     }
 
-    private async Task LandAsync(ConnectorSession row, JsonObject job, JsonObject step, CancellationToken ct)
+    /// <summary>How the run ended with this step; null while it goes on.</summary>
+    private async Task<string?> LandAsync(ConnectorSession row, JsonObject job, JsonObject step, CancellationToken ct)
     {
         if (step["lapsed"]?.GetValue<bool>() == true)
         {
             // nobody read it in time and its receipts are gone: the days stay to be asked again, by a run of their own
             row.HistoryJobId = null;
-            return;
+            return HistoryRunCounts.StoppedMunni;
         }
 
         // the connection can be removed while its page is on the way: nothing may land in a feed that was erased
@@ -139,34 +149,44 @@ public sealed class ConnectorHistory(
         if (step["done"]?.GetValue<bool>() == true)
         {
             Finish(row, now);
-            return;
+            return HistoryRunCounts.Completed;
         }
         row.BackfillUntil = Day(step.Text("reached")) ?? row.BackfillUntil;
-        if (row.HistoryJobId is null) row.HistoryTriedAt = now;
+        if (row.HistoryJobId is not null) return null;
+        row.HistoryTriedAt = now;
+        return HistoryRunCounts.StoppedLimit;
     }
 
-    private void Stop(ConnectorSession row, JsonObject job)
+    /// <summary>What stopped the run.</summary>
+    private string Stop(ConnectorSession row, JsonObject job)
     {
         row.HistoryJobId = null;
-        row.HistoryTriedAt = relay.Time.GetUtcNow();
         if (job.Text("artifacts_job_id") is { } picture) row.PendingArtifactsJobId = picture;
 
-        var code = job["error"]?["code"]?.GetValue<string>();
+        var code = MunniSide.ForParty(job["error"]?["code"]?.GetValue<string>(), relay.Catalogue.Known(row.Provider));
+        var ours = MunniSide.IsOurs(code);
+        // the shop is not at fault and is owed no pause: the very next sync goes on
+        row.HistoryTriedAt = ours ? null : relay.Time.GetUtcNow();
         if (logger.IsEnabled(LogLevel.Information))
         {
             logger.LogInformation("the run over the older receipts of a {Provider} connection stopped on {Code}; the next sync goes on from where it was", row.Provider, code ?? "-");
         }
         // the run of a sign-in the person has replaced since says nothing about the new one
-        if (code is null || job.Text(ConnectorRelayEndpoints.SessionIdField) != row.Id) return;
-        if (ConnectorScheduleService.SignInCodes.Contains(code))
+        var signIn = code is not null && ConnectorScheduleService.SignInCodes.Contains(code);
+        if (code is not null && job.Text(ConnectorRelayEndpoints.SessionIdField) == row.Id)
         {
-            row.State = "needs_reauth";
-            row.KeptBundle = null;
+            if (signIn)
+            {
+                row.State = "needs_reauth";
+                row.KeptBundle = null;
+            }
+            else if (code == "blocked_by_provider")
+            {
+                row.State = "blocked";
+            }
         }
-        else if (code == "blocked_by_provider")
-        {
-            row.State = "blocked";
-        }
+        if (ours) return HistoryRunCounts.StoppedMunni;
+        return signIn ? HistoryRunCounts.StoppedSignIn : HistoryRunCounts.StoppedShop;
     }
 
     private static void Finish(ConnectorSession row, DateTimeOffset now)
