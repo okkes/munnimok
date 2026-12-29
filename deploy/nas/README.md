@@ -125,13 +125,25 @@ every environment each half minute and lists how often each answered: a
 deploy of one stack should leave the others alone, and this is where it
 shows when it does not.
 
+**A limit that is reached is not a failure.** A red step says which of
+two things happened. *FAILED on the NAS*: the NAS tried and lists the try
+as failed (`DONE … failed`), with the poller's own lines beside it.
+*Could not be confirmed*: the job stopped waiting while the NAS was still
+on it, or before the NAS said how it ended; nothing is known to have gone
+wrong, and the deploy may still be applied or already is. The apply step
+also leaves `outcome=applied|failed|unconfirmed` for the steps after it.
+A backup or a restore somebody asked for says the same two things.
+
 **Starting a job again.** The stamp is `<sha>.<run number>`, the same in
 every attempt of a run. A job that is started again first asks the NAS
-what it has: a deploy it has applied, or is applying right now, is not
-sent a second time, and the job only follows it. So a run that turned red
-because its wait ran out can be started again to keep watching; the NAS
-never gets one deploy twice. A deploy that failed on the NAS and waits for
-its next try is sent again, because the bundle may be the corrected one.
+what it has: a deploy it has applied, is applying right now, or holds
+from an earlier attempt and has not started on, is not sent a second
+time, and the job only follows it. So a run that turned red because its
+wait ran out can be started again to keep watching; the NAS never gets
+one deploy twice. A deploy that failed on the NAS and waits for its next
+try is sent again, because the bundle may be the corrected one. A backup
+asked for carries its run (`run<id>`) the same way: started again, the
+job follows the first request and no second backup is made.
 
 When a deploy counts as applied: `update.sh` starts the containers and
 then waits (ten minutes at most) until every service whose check is

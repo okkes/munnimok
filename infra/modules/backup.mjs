@@ -126,6 +126,8 @@ export function restoreRunMinutes(mode, limitMinutes) {
 
 /** 20261226031500: readable in the names a swap leaves behind (<database>__before_<id>) */
 export const requestId = (now = new Date()) => now.toISOString().replace(/\D/g, '').slice(0, 14);
+/** the stamp a backup is asked for with: the run's own, the same in every attempt, so a job started again follows its first request */
+export const backupStamp = (runId, now = new Date()) => (/^\d{4,18}$/.test(String(runId ?? '')) ? `run${runId}` : `${requestId(now)}.${runId ?? 'hand'}`);
 /** a run's request carries the run's own id, the same in every attempt: a job that is started again asks for
  *  nothing new. By hand there is no run, and the moment names it */
 export const restoreId = (runId, now = new Date()) => (/^\d{4,18}$/.test(String(runId ?? '')) ? `run${runId}` : requestId(now));

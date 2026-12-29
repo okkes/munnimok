@@ -108,7 +108,9 @@ export async function nasStub(files) {
       if (p.api === 'SYNO.API.Auth') return json({ success: true, data: { sid: 'SID', synotoken: 'TOK' } });
       if (p.api === 'SYNO.FileStation.Info') return json({ success: true, data: { hostname: 'nas' } });
       if (p.api !== 'SYNO.FileStation.Download') return json({ success: false, error: { code: 102 } });
-      const name = JSON.parse(p.path)[0].split('/').pop();
+      // a file of the published folder keeps that folder in its name: the same name lies in the live dir too
+      const asPath = JSON.parse(p.path)[0];
+      const name = `${asPath.includes('/published/') ? 'published/' : ''}${asPath.split('/').pop()}`;
       asked.push(name);
       const text = files(sentNow())[name];
       if (text === undefined) { res.writeHead(404, { 'content-type': 'text/html' }); return res.end('<!DOCTYPE html><html><body>Not found</body></html>'); }

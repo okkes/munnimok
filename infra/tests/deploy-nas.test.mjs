@@ -319,9 +319,14 @@ test('deploy job, started again: what the NAS has applied or is applying right n
   assert.match(applying.log, /is applying abc12345 right now/);
   const fresh = await afterApply('ask', () => ({ '.applied_munni-nas-prod': 'older.6\n', 'operation.txt': BUSY }));
   assert.deepEqual([fresh.status, fresh.outputs.send], [0, 'true']);
+  const queued = await afterApply('ask', () => ({ '.applied_munni-nas-prod': 'older.6\n', 'operation.txt': BUSY, 'published/VERSION_NAS_PROD': 'abc12345def.7\n' }));
+  assert.deepEqual([queued.status, queued.outputs.send], [0, 'false'], 'sent by an earlier attempt, its turn has not come: not sent again');
+  assert.match(queued.log, /::notice title=munni-nas-prod: nothing sent::the NAS holds abc12345 already and has not started on it/);
+  const older = await afterApply('ask', () => ({ '.applied_munni-nas-prod': 'older.6\n', 'operation.txt': FREE, 'published/VERSION_NAS_PROD': 'older.6\n' }));
+  assert.equal(older.outputs.send, 'true', 'the stamp of the deploy before this one lies there');
   const first = await afterApply('ask', () => ({}));
   assert.equal(first.outputs.send, 'true', 'a stack that was never deployed, on a NAS that says nothing yet');
-  assert.deepEqual(first.asked, ['.applied_munni-nas-prod', 'operation.txt'], 'both in one File Station session');
+  assert.deepEqual(first.asked, ['.applied_munni-nas-prod', 'operation.txt', 'published/VERSION_NAS_PROD'], 'all in one File Station session');
 });
 
 test('deploy job, waiting: behind a backup it says what it waits for and ends when the NAS starts on it; a turn that does not come in its own time is red and says that the deploy stays queued', async () => {
@@ -347,6 +352,23 @@ test('deploy job, applying: the marker of this stamp ends the step, with the pol
   assert.match(done.log, /the NAS applied abc12345 for munni-nas-prod/);
   assert.match(done.log, /munni-nas-prod ok/);
   assert.match(done.summary, /- \*\*Applying\*\*: \d+ s \(limit 25 min\)/);
+});
+
+test('deploy job, applying, at its limit: a deploy the NAS tried and that failed there is a failed deploy; one the NAS is still on, or has said nothing about, is NOT CONFIRMED — no failure, and starting the job again follows it', async () => {
+  const TRIED = `${FREE}DONE deploy munni-nas-prod abc12345def.7 failed 1798254300 1798254400\n`;
+  const failed = await afterApply('apply', () => ({ '.applied_munni-nas-prod': 'older.6\n', 'operation.txt': TRIED, 'deploy.log': '2026-12-27 05:40:32 munni-nas-prod FAILED (see above)\n' }), ['--apply-minutes', '0.005']);
+  assert.deepEqual([failed.status, failed.outputs.applied, failed.outputs.outcome], [1, 'false', 'failed'], failed.log);
+  assert.match(failed.log, /::error title=The deploy of munni-nas-prod FAILED on the NAS::.*munni-nas-prod FAILED \(see above\).*it tried once/);
+  assert.ok(!/could not be confirmed/.test(failed.log));
+  assert.match(failed.summary, /- \*\*Applying\*\*: FAILED on the NAS \(1 try/);
+
+  for (const [name, operation] of [['still on it', APPLYING], ['nothing said', FREE]]) {
+    const open = await afterApply('apply', () => ({ '.applied_munni-nas-prod': 'older.6\n', 'operation.txt': operation, 'deploy.log': '2026-12-27 05:40:32 updating munni-nas-prod\n' }), ['--apply-minutes', '0.005']);
+    assert.deepEqual([open.status, open.outputs.applied, open.outputs.outcome], [1, 'false', 'unconfirmed'], `${name}: ${open.log}`);
+    assert.match(open.log, /::error title=The deploy of munni-nas-prod could not be confirmed::.*This is no failure of the deploy.*Start this job again to keep following it: nothing is sent twice/, name);
+    assert.ok(!/FAILED on the NAS/.test(open.log), name);
+    assert.match(open.summary, /- \*\*Applying\*\*: not confirmed in \d+ s \(limit 0\.005 min\)/, name);
+  }
 });
 
 test('deploy-nas: waiting for the NAS, applying and verifying are steps of their own, in that order, each with its own limit; every one follows the same stamp, which an attempt does not change, and the upload is left out when the NAS already has the deploy', () => {

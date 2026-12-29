@@ -281,7 +281,7 @@ test('#870: the morning check reads the night\'s own verdict, whatever was asked
 test('a request whose turn does not come is red with what the NAS was doing; one the NAS never ends is red after the limit of the work, which starts when the NAS does', async () => {
   const queued = await ask('request', () => ({ 'operation.txt': 'NOW restore munni-nas-shared 20261227081340 1798254000\n' }), ['--wait-minutes', '0.005']);
   assert.equal(queued.status, 1);
-  assert.match(queued.log, /::error title=Backup of munni-nas-prod::after \d+ s \(the limit, --wait-minutes\) its turn had not come: the NAS is busy with the restore of munni-nas-shared/);
+  assert.match(queued.log, /::error title=Backup of munni-nas-prod could not be confirmed::after \d+ s \(the limit, --wait-minutes\) its turn had not come: the NAS is busy with the restore of munni-nas-shared.*This is no verdict on the backup.*Start this job again to keep following it: nothing is asked for twice/);
 
   let looks = 0;
   const stuck = await ask('restore', (sent) => {
@@ -291,7 +291,34 @@ test('a request whose turn does not come is red with what the NAS was doing; one
   }, ['--mode', 'check', '--run-minutes', '0.005']);
   assert.equal(stuck.status, 1);
   assert.match(stuck.sent['restore-munni-nas-prod.key'], /^KEY\n$/);
-  assert.match(stuck.log, /::error title=Restore of munni-nas-prod::the NAS started on it and had not ended it after \d+ s \(the limit, --run-minutes\); it may still be running — read restore-status and the poller log before sending another/);
+  assert.match(stuck.log, /::error title=Restore of munni-nas-prod could not be confirmed::the NAS started on it and had not ended it after \d+ s \(the limit, --run-minutes\); it may still be running\. This is no verdict on the restore.*Start this job again to keep following it: nothing is asked for twice/);
+});
+
+test('#851: a backup job that is started again follows the request of its first attempt — answered, in work or still waiting its turn — and asks for no second backup', async () => {
+  const RUN = '20549876543';
+  const at = Math.floor(Date.now() / 1000) - 60;
+  const GOOD = `RESULT ok ${at} munni-nas-prod 2026-12-29_140000 10 2\n`;
+  const first = await ask('request', (sent) => (sent.BACKUP_NAS_PROD ? { 'operation.txt': 'NOW idle - - 1798254500\n', '.backup-asked_munni-nas-prod': sent.BACKUP_NAS_PROD, 'backup-status-asked_munni-nas-prod.txt': GOOD } : { 'operation.txt': 'NOW idle - - 1798254500\n' }), [], RUN);
+  assert.equal(first.sent.BACKUP_NAS_PROD, `run${RUN}\n`, 'the request carries the run, the same in every attempt');
+
+  const answered = await ask('request', () => ({ 'operation.txt': 'NOW idle - - 1798254500\n', '.backup-asked_munni-nas-prod': `run${RUN}\n`, 'backup-status-asked_munni-nas-prod.txt': GOOD }), [], RUN);
+  assert.deepEqual(Object.keys(answered.sent), [], 'nothing is asked for a second time');
+  assert.match(answered.log, /::notice title=Backup of munni-nas-prod: nothing sent::the NAS has answered request run20549876543 already/);
+  assert.match(answered.log, /verified: 2026-12-29_140000,/);
+
+  let looks = 0;
+  const waiting = await ask('request', () => {
+    looks += 1;
+    if (looks < 5) return { 'operation.txt': 'NOW deploy munni-nas-dev abc.1 1798254000\n', 'published/BACKUP_NAS_PROD': `run${RUN}\n` };
+    return { 'operation.txt': 'NOW idle - - 1798254500\n', '.backup-asked_munni-nas-prod': `run${RUN}\n`, 'backup-status-asked_munni-nas-prod.txt': GOOD };
+  }, [], RUN);
+  assert.deepEqual(Object.keys(waiting.sent), [], 'a request that still waits its turn is not sent again');
+  assert.match(waiting.log, /the NAS holds request run20549876543 already/);
+  assert.match(waiting.log, /the NAS is busy with the deploy of munni-nas-dev: this waits its turn/);
+
+  const working = await ask('request', () => ({ 'operation.txt': 'NOW backup munni-nas-prod asked 1798254300\n', 'published/BACKUP_NAS_PROD': `run${RUN}\n` }), ['--run-minutes', '0.005'], RUN);
+  assert.deepEqual(Object.keys(working.sent), []);
+  assert.match(working.log, /::error title=Backup of munni-nas-prod could not be confirmed::the NAS started on it and had not ended it/);
 });
 
 test('a restore job that is started again follows the request of its first attempt and sends nothing; a rehearsal carries its limit to the NAS and the run waits that long and a little', async () => {

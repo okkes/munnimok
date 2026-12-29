@@ -126,6 +126,9 @@ test('a run that is started again sends nothing the NAS already has: not a deplo
   assert.equal(alreadyThere({ applied: 'older.6', ops: ops(doing('deploy', STACK, 'other.8')), stack: STACK, stamp: STAMP }), null, 'another deploy of the stack is not this one');
   assert.equal(alreadyThere({ applied: 'older.6', ops: ops(doing('deploy', 'munni-nas-dev', STAMP)), stack: STACK, stamp: STAMP }), null);
   assert.equal(alreadyThere({ applied: null, ops: null, stack: STACK, stamp: STAMP }), null, 'a NAS that says nothing gets the deploy');
+  assert.equal(alreadyThere({ applied: 'older.6', ops: ops(doing('backup', 'munni-nas-dev', 'night')), stack: STACK, stamp: STAMP, published: STAMP }), 'queued', 'sent by an earlier attempt and still waiting its turn');
+  assert.equal(alreadyThere({ applied: 'older.6', ops: ops(idle()), stack: STACK, stamp: STAMP, published: 'older.6' }), null, 'the stamp of an older deploy lies there: this one is new');
+  assert.equal(alreadyThere({ applied: STAMP, ops: ops(idle()), stack: STACK, stamp: STAMP, published: STAMP }), 'applied');
   // one that failed and waits for its next try is sent again: the bundle may be the corrected one
   assert.equal(alreadyThere({ applied: 'older.6', ops: ops(`${idle()}DONE deploy ${STACK} ${STAMP} failed 1 2\n`), stack: STACK, stamp: STAMP }), null);
 });

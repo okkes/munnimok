@@ -87,8 +87,10 @@ export const deployWatch = (stack, stamp) => ({
 });
 
 /** Is there anything to send? A run that is started again must not hand the NAS the same deploy twice */
-export function alreadyThere({ applied, ops, stack, stamp }) {
+export function alreadyThere({ applied, ops, stack, stamp, published = null }) {
   if (applied === stamp) return 'applied';
   if (ops?.now && deployWatch(stack, stamp).mine(ops.now)) return 'applying';
+  // sent by an earlier attempt and still waiting its turn: a second upload could meet the poller unpacking the first
+  if (published === stamp) return 'queued';
   return null;
 }
