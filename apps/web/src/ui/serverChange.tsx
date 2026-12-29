@@ -135,6 +135,9 @@ export function useServerChange(): ServerChange {
   return { said, busy, run, clear };
 }
 
+/** the words for a sheet that takes a text; nothing for a change that is there */
+export const troubleSays = (t: ReturnType<typeof useLang>['t'], said: ChangeSaid | null): string | null => (said && said !== 'arrived' ? t(WORDS[said]) : null);
+
 /** `only`: a sheet shows what went wrong, the page behind it, once the sheet is gone, that the change is there */
 export function ChangeNote({
   said,

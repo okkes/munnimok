@@ -8,15 +8,17 @@ import { ensureSpaceShared, healSharedKind, stampJoinedSharedSpace } from '@/app
 import { useSpaceRole } from '@/app/useCanEdit';
 import type { SpaceRole } from '@/sync/spaceAccess';
 import { apiFetch } from '@/lib/api';
+import { sendChange } from '@/lib/serverChange';
 import { useServerRefresh } from '@/lib/serverEvents';
 import { Avatar } from '@/features/profile/ProfileScreen';
-import { postFriendRequest } from '@/features/friends/sendFriendRequest';
-import type { FriendRequestOutcome } from '@/features/friends/sendFriendRequest';
+import { friendAsked, postFriendRequest } from '@/features/friends/sendFriendRequest';
 import { PinChallengeSheet } from '@/features/lock/PinChallengeSheet';
 import { readLockConfig } from '@/features/lock/lock';
 import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
+import { ChangeNote, troubleSays, useServerChange } from '@/ui/serverChange';
+import type { ChangeSaid } from '@/ui/serverChange';
 import { Icon } from '@/ui/Icon';
 import { SearchField } from '@/ui/SearchField';
 import { Sheet } from '@/ui/Sheet';
@@ -24,6 +26,8 @@ import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { RolePicker } from './InviteFriendSheet';
 import { MemberSheet } from './MemberSheet';
 import { settleAnswered } from '@/application/deliveredResolve';
+import type { ChangeOutcome } from '@/lib/serverChange';
+import type { FriendRequestOutcome } from '@/features/friends/sendFriendRequest';
 
 export type { SpaceRole } from '@/sync/spaceAccess';
 
@@ -93,74 +97,101 @@ export function useMyRole(spaceId: string | undefined, syncing: boolean): SpaceR
   return known ?? 'owner';
 }
 
-// the server drops the membership FIRST: that instantly revokes read access to the space's financial accounts
-export async function leaveSpace(
-  ctx: {
-    store: { allRows: (entity: 'space') => Promise<{ deleted: number; id: string }[]> };
-    engine: { purgeSpace: (spaceId: string) => Promise<void> } | null;
-    setActiveSpace: (spaceId: string) => Promise<void> | void;
-    activeSpaceId: string;
-  },
-  spaceId: string,
-): Promise<LeaveOutcome> {
+async function sendLeave(spaceId: string, key: string): Promise<ChangeOutcome> {
   const meRes = await apiFetch('/me').catch(() => null);
-  if (!meRes) return 'unreachable';
+  if (!meRes) return 'notSent';
   if (!meRes.ok) return 'refused';
   const me = ((await meRes.json()) as { userId: string }).userId;
-  const res = await apiFetch(`/spaces/${spaceId}/members/${me}`, { method: 'DELETE' }).catch(() => null);
-  if (!res) return 'unreachable';
-  if (!res.ok) return 'refused';
-  await ctx.engine?.purgeSpace(spaceId);
-  if (ctx.activeSpaceId === spaceId) {
-    const remaining = (await ctx.store.allRows('space')).find((s) => s.deleted === 0 && s.id !== spaceId);
-    if (remaining) await ctx.setActiveSpace(remaining.id);
-  }
-  return 'left';
+  return (await sendChange(`/spaces/${spaceId}/members/${me}`, { method: 'DELETE' }, key)).outcome;
 }
 
-export type LeaveOutcome = 'left' | 'unreachable' | 'refused';
+/** only a member is told who is one; null where the server could not say */
+async function isMember(spaceId: string): Promise<boolean | null> {
+  const res = await apiFetch(`/spaces/${spaceId}/members`, { cache: 'no-store' }).catch(() => null);
+  if (res?.ok) return true;
+  return res?.status === 403 ? false : null;
+}
 
-/** what the leave sheet says when the server step failed: the person is still a member */
-export const leaveFailureKey = (outcome: Exclude<LeaveOutcome, 'left'>) =>
-  outcome === 'unreachable' ? ('space.leaveUnreachable' as const) : ('space.leaveRefused' as const);
+const not = (known: boolean | null): boolean | null => (known === null ? null : !known);
+
+/** leaving a space and what the leave sheet says where that did not land: the person may still be a member */
+export function useLeaveSpace(spaceId: string, onLeft: () => void): { leave: () => Promise<void>; error: string | null; clear: () => void } {
+  const { t } = useLang();
+  const { store, engine, setActiveSpace, spaceId: activeSpaceId } = useData();
+  const { run, said, clear } = useServerChange();
+  const leave = async () => {
+    await run({
+      intent: `leave:${spaceId}`,
+      // the server drops the membership FIRST: that instantly revokes read access to the space's financial accounts
+      send: (key) => sendLeave(spaceId, key),
+      stands: async () => not(await isMember(spaceId)),
+      landed: async () => {
+        await engine?.purgeSpace(spaceId);
+        if (activeSpaceId === spaceId) {
+          const remaining = (await store.allRows('space')).find((s) => s.deleted === 0 && s.id !== spaceId);
+          if (remaining) await setActiveSpace(remaining.id);
+        }
+        onLeft();
+      },
+    });
+  };
+  const own = { notSent: 'space.leaveUnreachable', refused: 'space.leaveRefused' } as const;
+  return { leave, clear, error: said === 'notSent' || said === 'refused' ? t(own[said]) : troubleSays(t, said) };
+}
 
 export function SpaceInvitesBanner() {
   const { t } = useLang();
   const { store, repo, engine } = useData();
   const [invites, setInvites] = useState<InviteDto[]>([]);
+  const change = useServerChange();
 
-  const reload = useCallback(async () => {
+  const read = useCallback(async (): Promise<InviteDto[] | null> => {
     const res = await apiFetch('/me/invites').catch(() => null);
-    if (!res?.ok) return;
+    if (!res?.ok) return null;
     const waiting = (await res.json()) as InviteDto[];
     setInvites(waiting);
     // #614: with the last invitation answered the phone lets go of its notice
     void settleAnswered({ spaceInvites: waiting.length }).catch(() => undefined);
+    return waiting;
   }, []);
+  const reload = useCallback(async () => void (await read()), [read]);
   useEffect(() => void reload(), [reload]);
   useServerRefresh(reload);
 
   const respond = async (invite: InviteDto, action: 'accept' | 'decline') => {
-    const res = await apiFetch(`/spaces/invites/${invite.id}/${action}`, { method: 'POST' }).catch(() => null);
+    // an invitation that ran out joined nothing: there is no space to stamp
+    let gone = false;
+    await change.run({
+      intent: `${action}:${invite.id}`,
+      send: async (key) => {
+        const { outcome, response } = await sendChange(`/spaces/invites/${invite.id}/${action}`, { method: 'POST' }, key);
+        gone = response?.status === 404;
+        return outcome;
+      },
+      stands: async () => (action === 'accept' ? isMember(invite.spaceId) : ((await read())?.every((i) => i.id !== invite.id) ?? null)),
+      landed: async () => {
+        await reload();
+        if (action !== 'accept') return;
+        // the joiner's copy must carry the shared fact too; the inviter counts as owner for a missing creator line (#277)
+        await stampJoinedSharedSpace(
+          store,
+          repo,
+          async () => {
+            await engine?.syncAll().catch(() => undefined);
+          },
+          { spaceId: invite.spaceId },
+          invite.fromName,
+        );
+      },
+    });
+    if (gone) change.clear();
     await reload();
-    // an invitation that ran out or a lost answer joined nothing: there is no space to stamp
-    if (action === 'accept' && res?.ok) {
-      // the joiner's copy must carry the shared fact too; the inviter counts as owner for a missing creator line (#277)
-      await stampJoinedSharedSpace(
-        store,
-        repo,
-        async () => {
-          await engine?.syncAll().catch(() => undefined);
-        },
-        { spaceId: invite.spaceId },
-        invite.fromName,
-      );
-    }
   };
 
-  if (invites.length === 0) return null;
+  if (invites.length === 0 && !change.said) return null;
   return (
     <div className="mb-4 flex flex-col gap-2" data-testid="space-invites">
+      <ChangeNote said={change.said} testId="space-invites-said" className="px-1" />
       {invites.map((invite) => (
         <div key={invite.id} className="flex items-center gap-3 rounded-card border border-accent bg-accent-soft px-4 py-3">
           <Icon name="email-outline" size={20} color="var(--m-accent-deep)" />
@@ -271,7 +302,7 @@ function InviteLockRow({ locked, onWrite }: Readonly<{ locked: boolean; onWrite:
 
 export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: SpaceMembersSectionProps) {
   const { t } = useLang();
-  const { store, repo, engine, setActiveSpace, spaceId: activeSpaceId, access } = useData();
+  const { store, repo, access } = useData();
   const spaceRow = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const locked = spaceRow?.inviteLock === 1;
   const lockFailure = useWriteFailure('space-invite-lock');
@@ -282,7 +313,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
   const [me, setMe] = useState<string | null>(null);
   // #304: leaving is as destructive as being removed: the same danger sheet with cooldown
   const [leaveOpen, setLeaveOpen] = useState(false);
-  const [leaveError, setLeaveError] = useState<string | null>(null);
+  const leaving = useLeaveSpace(spaceId, () => onLeft?.());
   const [inviteSentTo, setInviteSentTo] = useState<string | null>(null);
   const [inviteOpen, setInviteOpen] = useState(false);
   // held by ID so reloads keep it fresh and a kicked member's sheet closes on its own (#172)
@@ -290,9 +321,9 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
   // removing is disruptive (they lose the shared accounts too): the door only opens a confirm sheet
   const [kickTarget, setKickTarget] = useState<MemberDto | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<OutgoingInviteDto | null>(null);
-  const [actionFailed, setActionFailed] = useState(false);
+  const change = useServerChange();
 
-  const reload = useCallback(async () => {
+  const read = useCallback(async (): Promise<{ members: MemberDto[] | null; invites: OutgoingInviteDto[] | null }> => {
     const [membersRes, friendsRes, meRes, outgoingRes] = await Promise.all([
       apiFetch(`/spaces/${spaceId}/members`).catch(() => null),
       apiFetch('/friends').catch(() => null),
@@ -300,6 +331,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
       apiFetch(`/spaces/${spaceId}/invites`).catch(() => null), // owner-only: 403 for others
     ]);
     let list: MemberDto[] | null = null;
+    let open: OutgoingInviteDto[] | null = null;
     if (membersRes?.ok) {
       list = (await membersRes.json()) as MemberDto[];
       setMembers(list);
@@ -311,10 +343,15 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
       setPendingFriends((payload.sentPending ?? []).filter((r) => r.spaceName === spaceName));
     }
     if (meRes?.ok) setMe(((await meRes.json()) as { userId: string }).userId);
-    if (outgoingRes?.ok) setOutgoing((await outgoingRes.json()) as OutgoingInviteDto[]);
+    if (outgoingRes?.ok) {
+      open = (await outgoingRes.json()) as OutgoingInviteDto[];
+      setOutgoing(open);
+    }
     // 2+ members = shared, whatever the local row says; both sides may run this heal (idempotent LWW) (#277)
     if (list) await healSharedKind(store, repo, spaceId, list);
+    return { members: list, invites: open };
   }, [spaceId, spaceName, store, repo]);
+  const reload = useCallback(async () => void (await read()), [read]);
   useEffect(() => void reload(), [reload]);
   useServerRefresh(reload);
 
@@ -339,67 +376,89 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
     }
   };
   const invite = async (friend: FriendDto, role: SpaceRole) => {
-    const res = await apiFetch(`/spaces/${spaceId}/invites`, {
-      method: 'POST',
-      body: JSON.stringify({ toUserId: friend.userId, role, spaceName }),
-    }).catch(() => null);
-    setActionFailed(!res?.ok);
-    if (res?.ok) {
-      setInviteSentTo(friend.displayName ?? short(friend.userId));
-      void logActivity(store, repo, spaceId, 'memberInvite', friend.displayName ?? short(friend.userId));
-    }
+    await change.run({
+      intent: `invite:${friend.userId}:${role}`,
+      send: async (key) =>
+        (await sendChange(`/spaces/${spaceId}/invites`, { method: 'POST', body: JSON.stringify({ toUserId: friend.userId, role, spaceName }) }, key)).outcome,
+      stands: async () => {
+        const now = await read();
+        if (!now.invites || !now.members) return null;
+        return now.invites.some((i) => i.toUserId === friend.userId) || now.members.some((m) => m.userId === friend.userId);
+      },
+      landed: () => {
+        setInviteSentTo(friend.displayName ?? short(friend.userId));
+        void logActivity(store, repo, spaceId, 'memberInvite', friend.displayName ?? short(friend.userId));
+      },
+    });
     await ensureShared();
     await reload();
   };
   const revokeInvite = async (inviteId: string) => {
-    const res = await apiFetch(`/spaces/invites/${inviteId}`, { method: 'DELETE' }).catch(() => null);
-    setActionFailed(!res?.ok);
     setInviteSentTo(null);
-    if (res?.ok) setRevokeTarget(null);
+    await change.run({
+      intent: `withdraw:${inviteId}`,
+      send: async (key) => (await sendChange(`/spaces/invites/${inviteId}`, { method: 'DELETE' }, key)).outcome,
+      stands: async () => (await read()).invites?.every((i) => i.id !== inviteId) ?? null,
+      landed: async () => {
+        setRevokeTarget(null);
+        await reload();
+      },
+    });
     await reload();
   };
   // #169: the friend request carries this space and the role, so accepting it also joins them here
   const sendFriendRequestHere = async (toUserId: string, role: SpaceRole): Promise<FriendRequestOutcome> => {
-    const outcome = await postFriendRequest({ toUserId, spaceId, role, spaceName });
-    if (outcome === 'sent') {
-      void logActivity(store, repo, spaceId, 'memberInvite', short(toUserId));
-      await ensureShared();
-    }
+    const last: { outcome: FriendRequestOutcome } = { outcome: 'unknown' };
+    const there = await change.run({
+      intent: `ask:${toUserId}:${role}`,
+      send: async (key) => {
+        last.outcome = await postFriendRequest({ toUserId, spaceId, role, spaceName }, key);
+        return last.outcome === 'notFound' ? 'refused' : last.outcome;
+      },
+      stands: () => friendAsked(toUserId),
+      landed: async () => {
+        void logActivity(store, repo, spaceId, 'memberInvite', short(toUserId));
+        await ensureShared();
+        await reload();
+      },
+    });
+    if (last.outcome === 'notFound') change.clear();
     // if they had already requested me, the server auto-accepts (the space intent becomes a regular invite)
     await reload();
-    return outcome;
+    return there ? 'done' : last.outcome;
   };
   const kick = async (userId: string) => {
     const name = members.find((m) => m.userId === userId)?.displayName ?? short(userId);
     // the space's name rides along for the victim's push text (#172)
-    const res = await apiFetch(`/spaces/${spaceId}/members/${userId}?spaceName=${encodeURIComponent(spaceName)}`, { method: 'DELETE' }).catch(
-      () => null,
-    );
-    setActionFailed(!res?.ok);
-    // the history holds what happened: a removal the server refused or never got leaves the member in the list
-    if (res?.ok) {
-      void logActivity(store, repo, spaceId, 'memberRemove', name);
-      setKickTarget(null);
-    }
+    await change.run({
+      intent: `remove:${userId}`,
+      send: async (key) =>
+        (await sendChange(`/spaces/${spaceId}/members/${userId}?spaceName=${encodeURIComponent(spaceName)}`, { method: 'DELETE' }, key)).outcome,
+      stands: async () => (await read()).members?.every((m) => m.userId !== userId) ?? null,
+      // the history holds what happened: a removal the server refused or never got leaves the member in the list
+      landed: () => {
+        void logActivity(store, repo, spaceId, 'memberRemove', name);
+        setKickTarget(null);
+      },
+    });
     await reload();
   };
   const changeRole = async (userId: string, role: SpaceRole) => {
-    const res = await apiFetch(`/spaces/${spaceId}/members/${userId}/role`, { method: 'PUT', body: JSON.stringify({ role, spaceName }) }).catch(
-      () => null,
-    );
-    setActionFailed(!res?.ok);
-    if (res?.ok) void logActivity(store, repo, spaceId, 'memberRole', members.find((m) => m.userId === userId)?.displayName ?? short(userId));
+    await change.run({
+      intent: `role:${userId}:${role}`,
+      send: async (key) =>
+        (await sendChange(`/spaces/${spaceId}/members/${userId}/role`, { method: 'PUT', body: JSON.stringify({ role, spaceName }) }, key)).outcome,
+      stands: async () => {
+        const member = (await read()).members?.find((m) => m.userId === userId);
+        return member ? member.role === role : null;
+      },
+      landed: () => void logActivity(store, repo, spaceId, 'memberRole', members.find((m) => m.userId === userId)?.displayName ?? short(userId)),
+    });
     await reload();
   };
   const openMember = (userId: string) => {
-    setActionFailed(false);
+    change.clear();
     setMemberSheetId(userId);
-  };
-  const leave = async () => {
-    setLeaveError(null);
-    const outcome = await leaveSpace({ store, engine, setActiveSpace, activeSpaceId }, spaceId);
-    if (outcome === 'left') onLeft?.();
-    else setLeaveError(t(leaveFailureKey(outcome)));
   };
 
   return (
@@ -411,7 +470,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
           <MemberRow key={m.userId} member={m} isSelf={m.userId === me} onOpen={openMember} />
         ))}
       </div>
-      <FormBlockerNote show={actionFailed} text={t('friends.actionFailed')} testId="space-members-action-failed" className="mt-2 px-1" />
+      <ChangeNote said={change.said} testId="space-members-action-failed" className="mt-2 px-1" />
       {isOwner && (outgoing.length > 0 || friendPendingRows.length > 0) && (
         <>
           <div className="m-cap mt-3 mb-1 px-1">{t('space.invitePendingTitle')}</div>
@@ -431,7 +490,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
                   aria-label={t('friends.cancelInvite')}
                   data-testid={`space-invite-revoke-${invitation.id}`}
                   onClick={() => {
-                    setActionFailed(false);
+                    change.clear();
                     setRevokeTarget(invitation);
                   }}
                   className="m-tap border-none bg-transparent text-ink-3"
@@ -501,17 +560,18 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
           setInviteOpen(false);
         }}
         onSendRequest={sendFriendRequestHere}
+        said={change.said}
       />
       {/* resolved live so a kick closes it (#172) */}
       <MemberSheet
         member={members.find((m) => m.userId === memberSheetId) ?? null}
         meIsOwner={isOwner}
         isSelf={memberSheetId === me}
-        failed={actionFailed}
+        said={change.said}
         onOpenChange={(next) => !next && setMemberSheetId(null)}
         onChangeRole={(userId, role) => void changeRole(userId, role)}
         onKick={(m) => {
-          setActionFailed(false);
+          change.clear();
           setKickTarget(m);
         }}
       />
@@ -525,20 +585,20 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
         onConfirm={() => {
           if (kickTarget) void kick(kickTarget.userId);
         }}
-        error={actionFailed ? t('friends.actionFailed') : null}
+        error={troubleSays(t, change.said)}
         testId="space-kick"
       />
       <DangerConfirmSheet
         open={leaveOpen}
         onOpenChange={(open) => {
           setLeaveOpen(open);
-          if (!open) setLeaveError(null);
+          if (!open) leaving.clear();
         }}
         title={t('space.leaveConfirmTitle')}
         body={t('space.leaveConfirm')}
         confirmLabel={t('space.leave')}
-        error={leaveError}
-        onConfirm={() => void leave()}
+        error={leaving.error}
+        onConfirm={() => void leaving.leave()}
         testId="space-leave"
       />
       {/* no cooldown: a withdrawn invite is re-sendable in two taps (#303) */}
@@ -552,7 +612,7 @@ export function SpaceMembersSection({ spaceId, spaceName, onMyRole, onLeft }: Sp
         onConfirm={() => {
           if (revokeTarget) void revokeInvite(revokeTarget.id);
         }}
-        error={actionFailed ? t('friends.actionFailed') : null}
+        error={troubleSays(t, change.said)}
         testId="space-revoke"
         cooldown={0}
       />
@@ -567,7 +627,10 @@ function SpaceInviteSheet({
   spaceName,
   onInvite,
   onSendRequest,
+  said,
 }: Readonly<{
+  /** what became of the last change asked from here */
+  said: ChangeSaid | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   friends: FriendDto[];
@@ -617,8 +680,8 @@ function SpaceInviteSheet({
     const outcome = await onSendRequest(toUserId, requestRole);
     // "not found" says so AT the field and keeps the typed id; "sent" is claimed only when true (#291)
     setFriendNotFound(outcome === 'notFound');
-    setRequestSent(outcome === 'sent');
-    if (outcome === 'sent') {
+    setRequestSent(outcome === 'done');
+    if (outcome === 'done') {
       setFriendId('');
       setRequestRole('contributor');
     }
@@ -696,6 +759,7 @@ function SpaceInviteSheet({
         <p className="px-1 text-[12px] text-ink-3" data-testid="space-addfriend-autonote">
           {t('invite.autoAddNote', { space: spaceName })}
         </p>
+        <ChangeNote said={said} testId="space-addfriend-said" className="px-1" />
         {requestSent && (
           <p className="px-1 text-[12px] text-accent-deep" data-testid="space-addfriend-sent">
             {t('invite.requestSent')}

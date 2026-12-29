@@ -4,13 +4,15 @@ import { useData } from '@/app/data';
 import { useLang } from '@/i18n';
 import { stampJoinedSharedSpace } from '@/application/spaces';
 import { apiFetch } from '@/lib/api';
-import { postFriendRequest } from './sendFriendRequest';
+import { sendChange } from '@/lib/serverChange';
+import { friendAsked, friendEdges, postFriendRequest } from './sendFriendRequest';
 import { useServerRefresh } from '@/lib/serverEvents';
 import { Avatar } from '@/features/profile/ProfileScreen';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
+import { ChangeNote, useServerChange } from '@/ui/serverChange';
 import { Sheet } from '@/ui/Sheet';
 import { FriendProfileSheet } from './FriendProfileSheet';
 import { takeFriendsAddIntent } from './friendsHandoff';
@@ -101,7 +103,7 @@ export function FriendsScreen() {
   // #195: Add stays enabled — an empty click says why instead
   const [attempted, setAttempted] = useState(false);
   const [notFound, setNotFound] = useState(false);
-  const [actionFailed, setActionFailed] = useState(false);
+  const change = useServerChange();
   const [profile, setProfile] = useState<FriendDto | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ userId: string; name: string } | null>(null);
   const addRef = useRef<HTMLInputElement>(null);
@@ -139,42 +141,62 @@ export function FriendsScreen() {
       return;
     }
     setAttempted(false);
-    // #291: 404 = no such user: the typed id stays for fixing; the input clears only when the request went
-    const outcome = await postFriendRequest({ toUserId: id });
-    setNotFound(outcome === 'notFound');
-    setActionFailed(outcome === 'failed');
-    if (outcome === 'sent') setAddId('');
+    let unknownId = false;
+    await change.run({
+      intent: `ask:${id}`,
+      send: async (key) => {
+        const outcome = await postFriendRequest({ toUserId: id }, key);
+        unknownId = outcome === 'notFound';
+        return outcome === 'notFound' ? 'refused' : outcome;
+      },
+      stands: () => friendAsked(id),
+      // the input clears only once the request went; an id typed since then stays
+      landed: () => {
+        setAddId((typed) => (typed.trim() === id ? '' : typed));
+        return reload();
+      },
+    });
+    // #291: 404 = no such user: the typed id stays for fixing, and the field says so
+    setNotFound(unknownId);
+    if (unknownId) change.clear();
     await reload();
   };
-  // a refused or unanswered change leaves the lists as they were, and the page says so
-  const answered = async (path: string, method: 'POST' | 'DELETE'): Promise<boolean> => {
-    const res = await apiFetch(path, { method }).catch(() => null);
-    setActionFailed(!res?.ok);
-    return !!res?.ok;
-  };
-  const accept = async (id: string) => {
-    const request = data?.receivedPending.find((r) => r.id === id);
+  const accept = async (request: RequestDto) => {
     // #277: the accept answer names no space id: snapshot the known spaces so what sync delivers NEW is stamped shared
     // (the sender owns the space, so their name backfills the creator line)
-    const known = request?.spaceName ? new Set((await store.allRows('space')).map((s) => s.id)) : null;
-    if (!(await answered(`/friends/requests/${id}/accept`, 'POST'))) return;
-    await reload();
-    if (known && request?.spaceName) {
-      await stampJoinedSharedSpace(
-        store,
-        repo,
-        async () => {
-          await engine?.syncAll().catch(() => undefined);
-        },
-        { except: known, name: request.spaceName },
-        request.fromName ?? null,
-      );
-    }
+    const known = request.spaceName ? new Set((await store.allRows('space')).map((s) => s.id)) : null;
+    await change.run({
+      intent: `accept:${request.id}`,
+      send: async (key) => (await sendChange(`/friends/requests/${request.id}/accept`, { method: 'POST' }, key)).outcome,
+      stands: async () => {
+        const edges = await friendEdges();
+        return edges && edges.friends.has(request.fromUserId);
+      },
+      landed: async () => {
+        await reload();
+        if (!known || !request.spaceName) return;
+        await stampJoinedSharedSpace(
+          store,
+          repo,
+          async () => {
+            await engine?.syncAll().catch(() => undefined);
+          },
+          { except: known, name: request.spaceName },
+          request.fromName ?? null,
+        );
+      },
+    });
   };
-  const removeFriend = async (userId: string) => {
-    if (!(await answered(`/friends/${userId}`, 'DELETE'))) return;
-    await reload();
-  };
+  const removeFriend = (userId: string) =>
+    change.run({
+      intent: `remove:${userId}`,
+      send: async (key) => (await sendChange(`/friends/${userId}`, { method: 'DELETE' }, key)).outcome,
+      stands: async () => {
+        const edges = await friendEdges();
+        return edges && !edges.friends.has(userId) && !edges.asking.has(userId) && !edges.asked.has(userId);
+      },
+      landed: reload,
+    });
 
   const copyMyId = () => {
     if (!me) return;
@@ -229,7 +251,7 @@ export function FriendsScreen() {
           </Button>
         </div>
 
-        <FormBlockerNote show={actionFailed} text={t('friends.actionFailed')} testId="friends-action-failed" className="mt-3 px-1" />
+        <ChangeNote said={change.said} testId="friends-action-failed" className="mt-3 px-1" />
 
         {(data?.receivedPending.length ?? 0) > 0 && (
           <>
@@ -242,7 +264,7 @@ export function FriendsScreen() {
                   sub={short(r.fromUserId)}
                   note={r.spaceName ? t('invite.viaSpace', { space: r.spaceName }) : undefined}
                 >
-                  <Button size="sm" data-testid={`friends-accept-${r.id}`} onClick={() => void accept(r.id)}>
+                  <Button size="sm" data-testid={`friends-accept-${r.id}`} onClick={() => void accept(r)}>
                     {t('friends.accept')}
                   </Button>
                   <button aria-label={t('friends.decline')} onClick={() => void removeFriend(r.fromUserId)} className="m-tap border-none bg-transparent text-ink-3">

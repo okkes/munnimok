@@ -15,7 +15,7 @@ import { spaceEventFates } from '@/application/eventStore';
 import type { SpaceEventFates } from '@/application/eventStore';
 import { removeSpaceWithEvents } from '@/application/events';
 import { useSession } from '@/app/session';
-import { leaveFailureKey, leaveSpace, useMyRole } from './SpaceSharing';
+import { useLeaveSpace, useMyRole } from './SpaceSharing';
 import { ReadOnlyNote } from './ReadOnlyNote';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
@@ -129,7 +129,7 @@ function eventFateLines(t: TFunc, fates: SpaceEventFates | null): string[] {
 // period, currency and history start live on the Settings tab
 export function SpaceSettingsScreen() {
   const { t } = useLang();
-  const { store, repo, engine, setActiveSpace, spaceId: activeSpaceId } = useData();
+  const { store, repo, spaceId: activeSpaceId } = useData();
   const navigate = useNavigate();
   const identity = useSession((s) => s.identity);
   const syncing = identity?.kind === 'user';
@@ -151,7 +151,7 @@ export function SpaceSettingsScreen() {
   const [eventFates, setEventFates] = useState<SpaceEventFates | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
-  const [leaveError, setLeaveError] = useState<string | null>(null);
+  const leaving = useLeaveSpace(spaceId, () => void navigate({ to: '/spaces' }));
   const [memberCount, setMemberCount] = useState(0);
   const webcamDoor = useWebcamDoor();
   const [webcamOpen, setWebcamOpen] = useState(false);
@@ -221,13 +221,6 @@ export function SpaceSettingsScreen() {
       .then(setMemberCount)
       .catch(() => setMemberCount(0));
   }, [spaceId, syncing]);
-
-  const leave = async () => {
-    setLeaveError(null);
-    const outcome = await leaveSpace({ store, engine, setActiveSpace, activeSpaceId }, spaceId);
-    if (outcome === 'left') void navigate({ to: '/spaces' });
-    else setLeaveError(t(leaveFailureKey(outcome)));
-  };
 
   const openDeleteConfirm = async () => {
     if (!space) return;
@@ -364,13 +357,13 @@ export function SpaceSettingsScreen() {
         open={confirmLeave}
         onOpenChange={(open) => {
           setConfirmLeave(open);
-          if (!open) setLeaveError(null);
+          if (!open) leaving.clear();
         }}
         title={t('space.leaveConfirmTitle')}
         body={t('space.leaveConfirm')}
         confirmLabel={t('space.leave')}
-        error={leaveError}
-        onConfirm={() => void leave()}
+        error={leaving.error}
+        onConfirm={() => void leaving.leave()}
         testId="space-edit-leave-sheet"
       />
       <DangerConfirmSheet
