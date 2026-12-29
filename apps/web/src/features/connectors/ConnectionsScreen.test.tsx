@@ -682,6 +682,37 @@ describe('Connections hub (signed-in user)', () => {
     }, 20_000);
   });
 
+  it('a sign-in whose start got no answer says it was munni, and asked again it is the same sign-in', async () => {
+    const keys: string[] = [];
+    renderAppAsUser('/connections', {
+      api: {
+        ...catalogue,
+        [`POST /connectors/${PROVIDER}/login`]: (body) => {
+          keys.push((body as { idempotencyKey: string }).idempotencyKey);
+          if (keys.length === 1) throw new DOMException('signal timed out', 'TimeoutError');
+          return envelope(401, 'invalid_credentials', { userAction: 'reauth' });
+        },
+      },
+    });
+    await screen.findByTestId('screen-connections');
+    fireEvent.click(await screen.findByTestId('conn-add-open'));
+    fireEvent.click(await screen.findByTestId(`conn-party-${PROVIDER}`, {}, { timeout: 5000 }));
+    fireEvent.change(await screen.findByTestId('connect-field-username'), { target: { value: 'a@b.nl' } });
+    fireEvent.change(screen.getByTestId('connect-field-password'), { target: { value: 'typed' } });
+    fireEvent.click(screen.getByTestId('connect-next'));
+    expect((await screen.findByTestId('connect-error', {}, { timeout: 5000 })).textContent).toBe('Munni could not do this right now. Nothing is wrong with your bank or shop. Try again in a moment.');
+
+    fireEvent.click(screen.getByTestId('connect-retry'));
+    fireEvent.click(await screen.findByTestId('connect-next'));
+    await waitFor(() => expect(screen.getByTestId('connect-error').textContent).toContain('did not accept'));
+    expect(keys[1]).toBe(keys[0]);
+    // refused: the next one is a sign-in of its own
+    fireEvent.click(screen.getByTestId('connect-retry'));
+    fireEvent.click(await screen.findByTestId('connect-next'));
+    await waitFor(() => expect(keys).toHaveLength(3));
+    expect(keys[2]).not.toBe(keys[0]);
+  }, 20_000);
+
   it('a refused login explains itself in munni words and always offers a retry — what was typed survives the retry, a close and a reopen (user 2026-10-07)', async () => {
     let attempts = 0;
     renderAppAsUser('/connections', {

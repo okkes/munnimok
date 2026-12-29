@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { v7 as uuidv7 } from 'uuid';
 import { useLang } from '@/i18n';
 import { connectorsAvailable } from '@/application/connections';
 import { fmtTimeAgo } from '@/lib/text';
@@ -10,11 +11,20 @@ import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
-import { UNREACHABLE, connectorApi, failureOf } from './api';
-import { errorKey } from './manifestForm';
+import { ConnectorError, UNREACHABLE, connectorApi, failureOf } from './api';
+import { errorKeyNow } from './manifestForm';
 import type { AgentView, EnrollmentView, ErrorEnvelope, PrivateAgentStatus } from './types';
 
 const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3';
+
+/** an agent that is not there any more was revoked by an earlier ask whose answer got lost */
+async function revokeOnce(agentId: string): Promise<void> {
+  try {
+    await connectorApi.revokeAgent(agentId);
+  } catch (err) {
+    if (!(err instanceof ConnectorError) || err.envelope.code !== 'unsupported_resource') throw err;
+  }
+}
 
 const envelopeOf = (err: unknown): ErrorEnvelope => failureOf(err, UNREACHABLE);
 
@@ -36,6 +46,9 @@ export function AgentsScreen() {
   const [agents, setAgents] = useState<AgentView[] | null>(null);
   const [offered, setOffered] = useState<boolean | null>(null);
   const [error, setError] = useState<ErrorEnvelope | null>(null);
+  // the error is of something the person asked for here, and not of the list's own reading
+  const [changing, setChanging] = useState(false);
+  const giveBackKey = useRef(uuidv7());
   const [enrolOpen, setEnrolOpen] = useState(false);
   const [name, setName] = useState('');
   const [attempted, setAttempted] = useState(false);
@@ -61,6 +74,7 @@ export function AgentsScreen() {
       setHosted(standing);
       setError(null);
     } catch (err) {
+      setChanging(false);
       setError(envelopeOf(err));
       setAgents([]);
     }
@@ -95,6 +109,7 @@ export function AgentsScreen() {
       setEnrollment(await connectorApi.enrol(name.trim()));
       setCopied(false);
     } catch (err) {
+      setChanging(true);
       setError(envelopeOf(err));
     } finally {
       setBusy(false);
@@ -105,10 +120,14 @@ export function AgentsScreen() {
     setBusy(true);
     try {
       // a hosted slot is munni's container: it is given back, never revoked
-      if (agent.hosted) await connectorApi.giveBackPrivateAgent();
-      else await connectorApi.revokeAgent(agent.id);
+      if (agent.hosted) {
+        await connectorApi.giveBackPrivateAgent(giveBackKey.current);
+        giveBackKey.current = uuidv7();
+      }
+      else await revokeOnce(agent.id);
       await reload();
     } catch (err) {
+      setChanging(true);
       setError(envelopeOf(err));
     } finally {
       setBusy(false);
@@ -122,6 +141,7 @@ export function AgentsScreen() {
       await connectorApi.requestPrivateAgent();
       await reload();
     } catch (err) {
+      setChanging(true);
       setError(envelopeOf(err));
     } finally {
       setBusy(false);
@@ -134,6 +154,7 @@ export function AgentsScreen() {
       await connectorApi.withdrawPrivateRequest(requestId);
       await reload();
     } catch (err) {
+      setChanging(true);
       setError(envelopeOf(err));
     } finally {
       setBusy(false);
@@ -218,7 +239,7 @@ export function AgentsScreen() {
         )}
         {error && (
           <p className="mt-2 px-1 text-[12px] text-negative" data-testid="agents-error">
-            {t(errorKey(error.code))}
+            {t(error.code === UNREACHABLE.code && changing ? 'change.unconfirmed' : errorKeyNow(error.code))}
           </p>
         )}
 

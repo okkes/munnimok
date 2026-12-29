@@ -147,6 +147,12 @@ export const approvalInApp = (challenge: Pick<ChallengeView, 'type' | 'promptKey
 export const progressKey = (step: string): TranslationKey => copyKey(`connect.progress.${step}`, 'connect.progress.queued');
 export const stateKey = (state: string): TranslationKey => copyKey(`connect.state.${state}`, 'connect.state.failed');
 export const errorKey = (code: string | undefined): TranslationKey => copyKey(code ? `connect.error.${code}` : undefined, 'connect.error.internal');
+// munni's own side, whatever part of it: the party is not at fault and a sign-in would mend nothing
+const MUNNI_SIDE: ReadonlySet<string> = new Set(['munni_unavailable', 'internal']);
+export const isMunniSide = (code: string | undefined): boolean => !code || MUNNI_SIDE.has(code);
+
+/** for what the person is doing right now, a sign-in or a setting: nothing tries that again by itself */
+export const errorKeyNow = (code: string | undefined): TranslationKey => (isMunniSide(code) ? 'connect.error.munni_now' : errorKey(code));
 export const challengeKey = (type: ChallengeType, promptKey: string | undefined): TranslationKey =>
   copyKey(promptKey, copyKey(`connect.challenge.${type}`, 'connect.challenge.image'));
 

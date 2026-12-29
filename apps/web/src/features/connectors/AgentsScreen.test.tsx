@@ -146,7 +146,7 @@ describe('Your own computer — the household agents (§10.4)', () => {
     });
     fireEvent.click(await screen.findByTestId('agent-revoke-agt_1', {}, { timeout: 5000 }));
     fireEvent.click(await screen.findByTestId('agent-revoke-confirm'));
-    expect(await screen.findByTestId('agents-error')).toBeTruthy();
+    expect((await screen.findByTestId('agents-error')).textContent).toBe("Couldn't confirm the change. Check your connection and try again.");
     expect(screen.getByTestId('agent-agt_1')).toBeTruthy();
   }, 15_000);
 
