@@ -35,12 +35,13 @@ public sealed class ExpiryService(
     {
         var interval = TimeSpan.FromSeconds(Math.Max(1, _options.Timeouts.ExpirySweepSeconds));
         using var timer = new PeriodicTimer(interval, time);
+        var grace = new LeaseGrace(time, TimeSpan.FromSeconds(_options.Timeouts.LeaseSeconds));
 
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
-                await SweepAsync(stoppingToken);
+                await SweepAsync(grace.MayTakeBack(), stoppingToken);
                 outage.Answered();
             }
             // A call that timed out is an OperationCanceledException too: only
@@ -51,6 +52,7 @@ public sealed class ExpiryService(
             }
             catch (Exception ex)
             {
+                grace.Failed();
                 // a failed sweep must not stop the service: the next one finds the same rows
                 if (!outage.Note(ex, "expiry-sweep")) logger.LogError(ex, "expiry sweep failed");
             }
@@ -59,7 +61,9 @@ public sealed class ExpiryService(
         }
     }
 
-    public async Task SweepAsync(CancellationToken ct)
+    public Task SweepAsync(CancellationToken ct) => SweepAsync(takeLeasesBack: true, ct);
+
+    private async Task SweepAsync(bool takeLeasesBack, CancellationToken ct)
     {
         using var scope = scopes.CreateScope();
         var provider = scope.ServiceProvider;
@@ -73,8 +77,11 @@ public sealed class ExpiryService(
         await challenges.SweepAsync(ct);
 
         // before the requeue: a job this old whose agent is gone must fail, not start again hours after it was asked for
-        await queue.FailOverrunAsync(ct);
-        await queue.RequeueExpiredLeasesAsync(ct);
+        if (takeLeasesBack)
+        {
+            await queue.FailOverrunAsync(ct);
+            await queue.RequeueExpiredLeasesAsync(ct);
+        }
 
         // before the reconcile: failing never-taken jobs is what makes their session say something true
         await queue.ExpireAbandonedAsync(ct);
