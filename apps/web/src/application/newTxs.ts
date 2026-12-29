@@ -4,7 +4,7 @@ import { readSessionIdentity } from '@/app/session';
 import { useQuery } from '@/db/useQuery';
 import type { SpaceTx } from '@/db/joined';
 import type { TxSeenRow } from '@/db/types';
-import { isMintedLeg } from '@/domain/feedIds';
+import { isKeptEntry } from '@/domain/feedIds';
 import { bornAtMs, txSeenBaseId, txSeenRowId, userStateSpaceId } from '@/domain/userState';
 
 const KEY_PREFIX = 'txNew_';
@@ -52,7 +52,7 @@ export function useNewTransactions(txs: SpaceTx[] | undefined): { newTxs: SpaceT
   );
 
   // #515: the counter leg munni mints itself arrives with its source, never as a new transaction
-  const arrivals = useMemo(() => txs?.filter((tx) => !isMintedLeg(tx)), [txs]);
+  const arrivals = useMemo(() => txs?.filter((tx) => !isKeptEntry(tx)), [txs]);
 
   useEffect(() => {
     if (!arrivals) return;

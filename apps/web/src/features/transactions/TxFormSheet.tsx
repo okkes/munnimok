@@ -845,8 +845,9 @@ function legAccountFor(account: SpaceAccount | undefined, currency: string, date
  *  that one states its own amount */
 async function legStanding(store: StorageBackend, tx: SpaceTx, accountId: string): Promise<{ leg: TransactionRow | undefined; otherRow: boolean }> {
   const peerId = tx.transferPeerId ?? undefined;
-  const otherRow = !!peerId && !isOwnMint(peerId, tx.id, accountId) && !isOwnMint(peerId, tx.id, tx.linkedAccountId) && (await store.get('transaction', peerId))?.deleted !== 1;
-  return { leg: (await mintOn(store, tx.id, { id: accountId })) ?? undefined, otherRow };
+  const leg = (await mintOn(store, tx.id, { id: accountId })) ?? undefined;
+  const otherRow = !!peerId && peerId !== leg?.id && !isOwnMint(peerId, tx.id, accountId) && !isOwnMint(peerId, tx.id, tx.linkedAccountId) && (await store.get('transaction', peerId))?.deleted !== 1;
+  return { leg, otherRow };
 }
 
 /** an account on the other side kept in another currency: a hand-kept one's leg is sized in that currency, by the

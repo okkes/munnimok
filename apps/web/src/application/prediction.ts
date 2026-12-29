@@ -3,7 +3,7 @@ import type { SpaceTx } from '@/db/joined';
 import { buildMerchantMemory } from '@/domain/merchantMemory';
 import type { MemoryInput, MerchantMemory } from '@/domain/merchantMemory';
 import { CATEGORY_BY_ID } from '@/domain/categories';
-import { isMintedLeg } from '@/domain/feedIds';
+import { isKeptEntry } from '@/domain/feedIds';
 import { accountStamp } from '@/domain/txType';
 import type { StorageBackend } from '@/db/backend';
 
@@ -40,7 +40,7 @@ export async function buildSpaceMerchantMemory(store: StorageBackend, spaceId: s
     // a minted counter leg is munni's bookkeeping filed from the pot's side; it taught "Set aside" to money back (#564)
     // a special account's own rows teach only rows on the same kind of ledger
     const taught = txs
-      .filter((t) => !isMintedLeg(t))
+      .filter((t) => !isKeptEntry(t))
       .map((t) => ({ ...t, ledger: accountStamp(typeOf.get(t.accountId)) }));
     if (space.id === spaceId) ownRows.push(...taught);
     else {

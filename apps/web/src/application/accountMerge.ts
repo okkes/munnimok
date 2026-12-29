@@ -16,6 +16,7 @@ import { cursorKey } from '@/sync/drain';
 import { moveServerAttachment, reconcileSpaceLinks } from './accountAttach';
 import { repointAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
+import { moveUnmatchedRows, sendAfterMerge } from './mergedRows';
 import { moveGraphTicks } from './graphs';
 import { deleteReplacedRows, replacePairs, takeApart } from './rowReplace';
 import type { OldDataRemoved } from './rowReplace';
@@ -500,6 +501,8 @@ async function foldLocally(store: StorageBackend, repo: Repo, plan: MergePlan, m
   await repo.upsert('account', old.spaceId, old.id, { mergedInto: stay.id, mergedFrom: plan.from ?? (null as never) });
   const replaced = await replacePairs(store, repo, plan.pairs.map(({ left, right }) => ({ left, right })));
   const unconfirmed = plan.replaceOverlap ? await markUnconfirmed(repo, plan.onlyOld) : 0;
+  // before the references: an entry that already waits on the staying account is found there by its payment
+  await moveUnmatchedRows(store, repo, old, stay);
   for (const space of await writableSpaces(store, repo)) await repointSpace(store, repo, space, old.id, stay.id);
   return { replaced: replaced.replaced.length, unconfirmed };
 }
@@ -542,7 +545,14 @@ export async function replacedPairs(store: StorageBackend, oldAccount: Pick<Acco
 }
 
 /** one pair apart: the old row shows again and each space's work on it goes back */
-export const takePairApart = (store: StorageBackend, repo: Repo, oldRowId: string): Promise<boolean> => takeApart(store, repo, oldRowId);
+export async function takePairApart(store: StorageBackend, repo: Repo, oldRowId: string): Promise<boolean> {
+  const twin = (await store.get('transaction', oldRowId))?.replacedBy;
+  return repo.together(async (set) => {
+    if (!twin || !(await takeApart(set.store, set, oldRowId))) return false;
+    await sendAfterMerge(set.store, set, oldRowId, twin);
+    return true;
+  });
+}
 
 /** "Delete the old data": the old account's hidden copies go for good (never one another space still holds work on) */
 export async function deleteOldData(store: StorageBackend, repo: Repo, oldAccount: AccountRow): Promise<OldDataRemoved> {

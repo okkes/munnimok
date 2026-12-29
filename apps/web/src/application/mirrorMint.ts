@@ -145,7 +145,7 @@ export async function planResizeStep(
   const account = await counterAccount(store, linkedId);
   const mirror = await store.get('transaction', mid);
   // behind a bank's own row the entry is history: that row is the other side now
-  if (!account || mirror?.deleted !== 0 || mirror.accountId !== account.id || mirror.bankTxId) return null;
+  if (!account || mirror?.deleted !== 0 || mirror.bankTxId || !(await standsOn(store, mirror, account.id))) return null;
   const figure = resizedFigure(source, account, mirror);
   const mirrorAmount = figure.amountCents;
   const turned = mirror.amountCents * mirrorAmount < 0;
@@ -168,16 +168,31 @@ export async function planResizeStep(
   };
 }
 
-/** munni's own entry for the payment (or part, by its ref) on that account: the one made for the two, or the one from
- *  before ids named the account */
+/** the ids munni's own entry for the payment (or part, by its ref) may have on that account: the one made for the two, the
+ *  one from before ids named the account, and one made on an account merged into it since */
+export async function mintIdsOn(store: Pick<StorageBackend, 'get' | 'allRows'>, sourceRef: string, accountId: string): Promise<string[]> {
+  const merged: string[] = [];
+  for (const account of (await store.allRows('account')).filter((one) => !!one.mergedInto)) {
+    if (await foldedInto(store, account, accountId)) merged.push(mintId(sourceRef, account.id));
+  }
+  return [mintId(sourceRef, accountId), legacyMintId(sourceRef), ...merged];
+}
+
+/** the row is on the account, or on one merged into it */
+async function standsOn(store: Pick<StorageBackend, 'get'>, row: TransactionRow, accountId: string): Promise<boolean> {
+  if (row.accountId === accountId) return true;
+  const own = await store.get('account', row.accountId);
+  return !!own && foldedInto(store, own, accountId);
+}
+
 export async function mintOn(
-  store: Pick<StorageBackend, 'get'>,
+  store: Pick<StorageBackend, 'get' | 'allRows'>,
   sourceRef: string,
   account: { id: string },
 ): Promise<TransactionRow | null> {
-  for (const id of [mintId(sourceRef, account.id), legacyMintId(sourceRef)]) {
+  for (const id of await mintIdsOn(store, sourceRef, account.id)) {
     const row = await store.get('transaction', id);
-    if (row?.deleted === 0 && row.accountId === account.id) return row;
+    if (row?.deleted === 0 && (await standsOn(store, row, account.id))) return row;
   }
   return null;
 }
@@ -230,7 +245,7 @@ export async function planMintStep(store: StorageBackend, source: MirrorSource, 
 }
 
 /** the account's merges lead to the other one: what is on it is that one's history now */
-async function foldedInto(store: StorageBackend, account: AccountRow, stayId: string): Promise<boolean> {
+async function foldedInto(store: Pick<StorageBackend, 'get'>, account: AccountRow, stayId: string): Promise<boolean> {
   let next = account.mergedInto ?? undefined;
   for (let step = 0; next && step < FOLD_DEPTH; step++) {
     if (next === stayId) return true;
@@ -239,12 +254,11 @@ async function foldedInto(store: StorageBackend, account: AccountRow, stayId: st
   return false;
 }
 
-/** munni's own entry for the payment, on the account it named, the one it names now, or one merged into that */
-async function ownPeer(store: StorageBackend, sourceId: string, peerId: string | undefined, linked: readonly (string | undefined)[], nextId: string | undefined): Promise<string | undefined> {
+/** munni's own entry for the payment, on the account it named, the one it names now, or one merged into either */
+async function ownPeer(store: StorageBackend, sourceId: string, peerId: string | undefined, linked: readonly (string | undefined)[]): Promise<string | undefined> {
   if (!peerId) return undefined;
   if (linked.some((accountId) => isOwnMint(peerId, sourceId, accountId))) return peerId;
-  const merged = nextId ? (await store.allRows('account')).filter((account) => !!account.mergedInto && isOwnMint(peerId, sourceId, account.id)) : [];
-  for (const account of merged) if (await foldedInto(store, account, nextId!)) return peerId;
+  for (const accountId of linked) if (accountId && (await mintIdsOn(store, sourceId, accountId)).includes(peerId)) return peerId;
   return undefined;
 }
 
@@ -277,7 +291,7 @@ async function planLeaveStep(
     const waits = stands && !!mirror.enteredAt;
     return { keeps: true, ...(waits ? { step: (repo) => repo.upsert('transaction', mirror.spaceId, ours, { accountId: nextLinkedId }) } : {}) };
   }
-  if (!stands || mirror.accountId !== prevAccount.id) return null;
+  if (!stands || !(await standsOn(store, mirror, prevAccount.id))) return null;
   return { keeps: false, step: (repo) => repo.remove('transaction', mirror.spaceId, ours) };
 }
 
@@ -292,7 +306,7 @@ export async function planMirrorChange(
 ): Promise<MirrorPlan> {
   const steps: Array<(repo: Repo) => Promise<void>> = [];
   const sourceFields: MirrorPlan['sourceFields'] = {};
-  const ours = await ownPeer(store, source.id, currentPeerId, [prevLinkedId, nextLinkedId], nextLinkedId);
+  const ours = await ownPeer(store, source.id, currentPeerId, [prevLinkedId, nextLinkedId]);
 
   // the old link loses OUR mint only: unpairing a picked/bank row is the unpair button's job
   const leave = prevLinkedId && prevLinkedId !== nextLinkedId && ours ? await planLeaveStep(store, prevLinkedId, nextLinkedId, ours) : null;
