@@ -51,6 +51,8 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Shopping.ReceiptReadOutcome> ReceiptReadOutcomes => Set<Shopping.ReceiptReadOutcome>();
     public DbSet<Shopping.PhotoRead> PhotoReads => Set<Shopping.PhotoRead>();
     public DbSet<Rates.ExchangeRate> ExchangeRates => Set<Rates.ExchangeRate>();
+    public DbSet<Requests.RequestOutcome> RequestOutcomes => Set<Requests.RequestOutcome>();
+    public DbSet<HistoryRunCount> HistoryRunCounts => Set<HistoryRunCount>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -269,6 +271,20 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.At);
             e.Property(x => x.ReadId).HasMaxLength(Shopping.ReceiptReadOutcomes.MaxReadId);
             e.Property(x => x.Pictures).HasMaxLength(Shopping.PhotoReads.MaxMark);
+        });
+        modelBuilder.Entity<Requests.RequestOutcome>(e =>
+        {
+            e.HasKey(x => new { x.UserId, x.RequestKey });
+            e.HasIndex(x => x.At);
+            e.Property(x => x.RequestKey).HasMaxLength(Requests.RequestOutcomes.MaxKey);
+            e.Property(x => x.Asked).HasMaxLength(Requests.RequestOutcomes.MaxAsked);
+        });
+        modelBuilder.Entity<HistoryRunCount>(e =>
+        {
+            e.HasKey(x => new { x.Provider, x.Month, x.Outcome });
+            e.Property(x => x.Provider).HasMaxLength(64);
+            e.Property(x => x.Month).HasMaxLength(7);
+            e.Property(x => x.Outcome).HasMaxLength(24);
         });
     }
 }

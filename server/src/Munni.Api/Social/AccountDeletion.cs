@@ -118,6 +118,7 @@ public sealed class AccountDeletion(
         await Accounts.AccountSourceBook.ForgetHolderAsync(db, user.Id, CancellationToken.None);
         await Shopping.ReceiptReadOutcomes.ForgetPersonAsync(db, user.Id, CancellationToken.None);
         await Shopping.PhotoReads.ForgetPersonAsync(db, user.Id, CancellationToken.None);
+        await Requests.RequestOutcomes.ForgetPersonAsync(db, user.Id, CancellationToken.None);
 
         db.Friendships.RemoveRange(await db.Friendships.Where(f => f.UserAId == user.Id || f.UserBId == user.Id).ToListAsync());
         db.SpaceInvites.RemoveRange(await db.SpaceInvites.Where(i => i.ToUserId == user.Id || i.FromUserId == user.Id).ToListAsync());
