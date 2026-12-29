@@ -210,7 +210,7 @@ describe('ProfileScreen (user identity, scripted server)', () => {
     fireEvent.change(name, { target: { value: 'New Name' } });
     fireEvent.click(screen.getByTestId('profile-save'));
     await screen.findByText('Saved locally');
-    expect(screen.getByTestId('profile-save-local').textContent).toContain('back online');
+    expect(screen.getByTestId('profile-save-local').textContent).toBe('Saved locally, waiting to sync.');
     expect(screen.queryByText('Saved')).toBeNull();
     expect(screen.queryByTestId('profile-save-refused')).toBeNull();
   }, 15_000);
