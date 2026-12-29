@@ -2505,6 +2505,18 @@ describe('the sheet of an attached account while another device changes the same
     db.close();
   }, 20_000);
 
+  it('a name the device cannot store holds a way out of the sheet as well; letting it go closes the sheet and goes there', async () => {
+    const { db, row } = await openSheet();
+    refuseWrites('account');
+    type('My bank');
+    fireEvent.click(await screen.findByTestId('account-attach-here'));
+    fireEvent.click(await screen.findByTestId('attach-name-failed-discard'));
+    expect(await screen.findByTestId('screen-space-accounts')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('attach-name')).toBeNull());
+    expect((await row()).name).toBe('Main bank');
+    db.close();
+  }, 20_000);
+
   it('a name typed and left at once is stored, and the sheet goes', async () => {
     const { db, row } = await openSheet();
     type('My bank');

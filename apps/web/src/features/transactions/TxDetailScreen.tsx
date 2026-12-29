@@ -4,7 +4,7 @@ import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery } from '@/db/useQuery';
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { useLgViewport } from '@/lib/viewport';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransaction, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -87,7 +87,7 @@ import {
 import { resolveTxDetailBlocks } from './TxDetailCustomizeScreen';
 import type { TxDetailBlockId } from './TxDetailCustomizeScreen';
 import { TxRow } from '@/ui/TxRow';
-import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
+import { FieldSaveNote, WriteFailedNote, useFieldSave, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import type { SpaceTx } from '@/application/transactions';
 import type { AccountRow, EventRow, RecurringRow, ReimbursementFx, TxSplit, TxSplitCat } from '@/db/types';
 
@@ -434,6 +434,7 @@ function EstimateLine({ t, lang, fx }: Readonly<{ t: TFunc; lang: ReturnType<typ
 
 /** desktop panes get a CLOSE (leave the detail); mobile keeps history-back */
 function DetailBackButton({ panes, onClose, t }: Readonly<{ panes: boolean; onClose: () => void; t: TFunc }>) {
+  const router = useRouter();
   if (panes) {
     return (
       <IconButton label={t('action.close')} testId="tx-detail-back" onClick={onClose}>
@@ -442,7 +443,7 @@ function DetailBackButton({ panes, onClose, t }: Readonly<{ panes: boolean; onCl
     );
   }
   return (
-    <IconButton label={t('action.back')} testId="tx-detail-back" onClick={() => window.history.back()}>
+    <IconButton label={t('action.back')} testId="tx-detail-back" onClick={() => router.history.back()}>
       <Icon name="chevron-left" size={24} />
     </IconButton>
   );
@@ -1170,7 +1171,7 @@ function PartDetailBody({
   const [partMatchOpen, setPartMatchOpen] = useState(false);
   const partPairFailure = useWriteFailure('tx-pair');
   const partFailure = useWriteFailure('tx-part');
-  const partNoteFailure = useWriteFailure('tx-note');
+
   const { store, repo, spaceId } = useData();
 
   const sign = tx.amountCents < 0 ? -1 : 1;
@@ -1396,18 +1397,15 @@ function PartDetailBody({
       </button>
 
       <div className="mt-3 overflow-hidden rounded-card border border-line bg-surface">
-        <textarea
-          data-testid="tx-part-notes"
-          defaultValue={part.notes ?? ''}
-          placeholder={t('tx.notesPlaceholder')}
+        <NotesField
+          openOn={`${tx.id}/${part.id}`}
+          value={part.notes ?? ''}
+          onSave={(notes) => writePart({ notes: notes || undefined })}
+          testId="tx-part-notes"
           rows={2}
-          onBlur={(e) => {
-            const next = e.target.value.trim() || undefined;
-            if (next !== part.notes) void partNoteFailure.run(() => writePart({ notes: next }));
-          }}
           className="w-full resize-none bg-transparent px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
+          failedClassName="px-4 pb-1"
         />
-        <WriteFailedNote show={partNoteFailure.failed} testId="tx-part-notes-failed" className="px-4 pb-3" />
       </div>
 
       {/* links born here target THIS part; the whole pair still shows on the container */}
@@ -2415,7 +2413,6 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     counterSettled.current.add(item.id);
   };
   const saveNotes = async (notes: string) => {
-    if (notes === (tx.notes ?? '')) return;
     await transform(tx, { notes }, null); // 'note' is the richer line
     void logActivity(store, repo, spaceId, 'note', txTitle(tx));
   };
@@ -2660,11 +2657,13 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
                 <>
                   <div className="m-cap mt-5 mb-1 px-1">{t('tx.notes')}</div>
                   <NotesField
-                    txId={tx.id}
+                    openOn={tx.id}
                     value={tx.notes ?? ''}
                     onSave={saveNotes}
-                    placeholder={t('tx.notesPlaceholder')}
+                    testId="tx-detail-notes"
+                    rows={3}
                     className="w-full resize-none rounded-card border border-line bg-surface px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
+                    failedClassName="mt-1"
                   />
                 </>
               ) : null,
@@ -2992,33 +2991,46 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
 
 /** a note another person or device writes shows here until this person types; leaving the field saves only what they typed */
 function NotesField({
-  txId,
+  openOn,
   value,
   onSave,
-  placeholder,
+  testId,
+  rows,
   className,
+  failedClassName,
 }: Readonly<{
-  txId: string;
+  openOn: string;
   value: string;
   onSave: (notes: string) => Promise<void>;
-  placeholder: string;
+  testId: string;
+  rows: number;
   className: string;
+  failedClassName: string;
 }>) {
-  const fill = useFormFill(txId);
+  const { t } = useLang();
+  const fill = useFormFill(openOn);
   const [draft, setDraft, typed] = useFormField(fill, value);
-  const { failed, save } = useFormSave('tx-note', fill.opening);
+  const text = typed ? draft.trim() : value;
+  const save = useFieldSave('tx-note', {
+    openOn: fill.opening,
+    text,
+    stored: value,
+    write: () => onSave(text),
+    landed: fill.saved,
+    startOver: fill.startOver,
+  });
   return (
     <>
       <textarea
-        data-testid="tx-detail-notes"
+        data-testid={testId}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => typed && void save(() => onSave(draft), fill.saved)}
-        placeholder={placeholder}
-        rows={3}
+        onBlur={save.blur}
+        placeholder={t('tx.notesPlaceholder')}
+        rows={rows}
         className={className}
       />
-      <WriteFailedNote show={failed} testId="tx-detail-notes-failed" className="mt-1" />
+      <FieldSaveNote save={save} testId={`${testId}-failed`} className={failedClassName} />
     </>
   );
 }

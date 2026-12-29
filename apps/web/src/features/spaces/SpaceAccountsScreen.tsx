@@ -45,7 +45,7 @@ import { Picture } from '@/ui/Picture';
 import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { useFormField, useFormFill } from '@/ui/formFill';
-import { WriteFailedNote, useFieldSave } from '@/ui/WriteFailedNote';
+import { FieldSaveNote, useFieldSave } from '@/ui/WriteFailedNote';
 
 interface AttachedAccountEntry {
   key: string;
@@ -299,13 +299,21 @@ export function SpaceAccountsScreen() {
   const infoLink = entries?.find((entry) => entry.key === info?.key)?.link ?? info?.link;
   const nameForm = useFormFill(info?.key ?? null);
   const [spaceName, setSpaceName] = useFormField(nameForm, infoLink?.displayName ?? '');
-  const renamed = !readOnly && !!infoLink && spaceName.trim() !== (infoLink.displayName ?? '');
+
   const renameInSpace = async () => {
     const trimmed = spaceName.trim();
     await repo.upsert('accountLink', spaceId, infoLink!.id, { displayName: (trimmed || null) as never });
     void logActivity(store, repo, spaceId, 'accountEdit', trimmed || (info?.account?.name ?? ''));
   };
-  const nameSave = useFieldSave('account-space-name', { openOn: nameForm.opening, open: info !== null, close: () => setInfo(null) }, renamed ? renameInSpace : null, nameForm.saved);
+  const nameSave = useFieldSave('account-space-name', {
+    openOn: nameForm.opening,
+    text: spaceName.trim(),
+    stored: infoLink?.displayName ?? '',
+    write: !readOnly && infoLink ? renameInSpace : null,
+    landed: nameForm.saved,
+    startOver: nameForm.startOver,
+    sheet: { open: info !== null, close: () => setInfo(null) },
+  });
 
   const archived = (entries ?? []).filter((entry) => entry.archived);
   // the figure the space counts with: the bank's balance plus what was typed in on top (#547)
@@ -466,7 +474,7 @@ export function SpaceAccountsScreen() {
                 account={info.account}
                 need={infoNeed}
                 door={reconnect.doorOf(info.account, infoNeed)}
-                onLeave={() => setInfo(null)}
+                onLeave={nameSave.leave}
                 testId="space-account-uncovered"
                 actionTestId="space-account-reconnect"
               />
@@ -485,7 +493,7 @@ export function SpaceAccountsScreen() {
                 />
               </label>
             )}
-            <WriteFailedNote show={nameSave.failed} testId="space-account-rename-failed" />
+            <FieldSaveNote save={nameSave} testId="space-account-rename-failed" />
             {/* #212: the type is this space's own fact; changing re-reviews THIS space only (#284: readers don't) */}
             {info.link && info.account && !readOnly && <AccountTypeRow account={info.account} link={info.link} />}
             {/* #780: only where this space reads the account as something owed */}
@@ -504,7 +512,7 @@ export function SpaceAccountsScreen() {
                 data-testid="space-account-goto-global"
                 onClick={() => {
                   setAccountOpenHandoff(info.account!.id);
-                  setInfo(null);
+                  nameSave.leave();
                   void navigate({ to: '/accounts' });
                 }}
               >
@@ -517,7 +525,7 @@ export function SpaceAccountsScreen() {
                 data-testid="space-account-sheet-detach"
                 onClick={() => {
                   setDetachTarget(info);
-                  setInfo(null);
+                  nameSave.leave();
                 }}
               >
                 <Icon name="link-off" size={16} /> {t('acct.detach')}

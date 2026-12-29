@@ -1,5 +1,5 @@
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
-import type { AnyRoute } from '@tanstack/react-router';
+import type { AnyRoute, RouterHistory } from '@tanstack/react-router';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, render } from '@testing-library/react';
 import type { ReactElement, ReactNode } from 'react';
@@ -56,14 +56,15 @@ export function renderWithData(ui: ReactElement) {
   });
 }
 
-export function renderApp(path: string, { signedIn = true, identity }: { signedIn?: boolean; identity?: Identity } = {}) {
+/** `history`: one whose steps a test takes as a person does (`personHistory`), standing on `path` */
+export function renderApp(path: string, { signedIn = true, identity, history }: { signedIn?: boolean; identity?: Identity; history?: RouterHistory } = {}) {
   localStorage.setItem('munni_lang', 'en');
   // #361: specs re-seed fresh databases under the same space id; the remount cache must not carry rows across
   clearQueryCache();
   if (identity) useSession.getState().login(identity);
   else if (signedIn) useSession.getState().login({ kind: 'demo' });
   else useSession.getState().logout();
-  const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));
+  const router = createAppRouter(history ?? createMemoryHistory({ initialEntries: [path] }));
   const rendered = render(
     <LogtoAppProvider>
       <ThemeProvider>

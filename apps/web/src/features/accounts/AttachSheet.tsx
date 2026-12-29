@@ -24,7 +24,7 @@ import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 import { useFormField, useFormFill } from '@/ui/formFill';
-import { WriteFailedNote, useFieldSave, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
+import { FieldSaveNote, WriteFailedNote, useFieldSave, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
 import { AccountConnections } from './AccountConnections';
 import { rollbackImportBatch } from './importCamt';
@@ -127,14 +127,21 @@ function useAccountName(sheet: { open: boolean; close: () => void }, named: Acco
   // name and icon live on the feed's account row: the owner's edit reaches every space it is shared with
   const typedName = nameTyped ? name.trim() : '';
   const writeName = async (row: AccountRow) => {
-    if (typedName === row.name) return;
     await repo.upsert('account', row.spaceId, row.id, { name: typedName });
     void logActivity(store, repo, spaceId, 'accountEdit', typedName);
   };
-  const save = useFieldSave('account-name', { openOn: form.opening, ...sheet }, typedName && named ? () => writeName(named) : null, () => {
-    // the sheet stays open: from here on the field follows the stored name again
-    form.saved();
-    if (typedName !== named?.name) onRenamed(typedName);
+  const save = useFieldSave('account-name', {
+    openOn: form.opening,
+    text: typedName || (named?.name ?? ''),
+    stored: named?.name ?? '',
+    write: typedName && named ? () => writeName(named) : null,
+    landed: (staying) => {
+      // where the sheet stays open the field follows the stored name again from here on
+      form.saved();
+      if (staying) onRenamed(typedName);
+    },
+    startOver: form.startOver,
+    sheet,
   });
   return { name, setName, save };
 }
@@ -328,7 +335,7 @@ export function AttachSheet({
               className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none"
             />
           </label>
-          <WriteFailedNote show={nameSave.failed} testId="attach-name-failed" />
+          <FieldSaveNote save={nameSave} testId="attach-name-failed" />
           <button
             data-testid="attach-change-icon"
             onClick={() => setLogoOpen(true)}
@@ -368,8 +375,8 @@ export function AttachSheet({
         <span className="font-mono text-ink-2">{newestTx ?? '—'}</span>
       </div>
       <LoanFactsCard account={account} testId="attach-loan" className="mb-3" />
-      {holds && canEdit && <SameAccountNote questions={sameQuestions} accountId={account.id} onLeave={() => onOpenChange(false)} />}
-      <MergeRows account={account} holds={holds && canEdit} accounts={accounts} onLeave={() => onOpenChange(false)} />
+      {holds && canEdit && <SameAccountNote questions={sameQuestions} accountId={account.id} onLeave={nameSave.leave} />}
+      <MergeRows account={account} holds={holds && canEdit} accounts={accounts} onLeave={nameSave.leave} />
       <p className="pb-2 text-[13px] text-ink-3">{t('acct.attachedSpaces')}</p>
       {attachedSpaces.length === 0 && (
         <p className="px-1 text-[13px] text-ink-3" data-testid="attach-none">
@@ -384,7 +391,7 @@ export function AttachSheet({
           data-testid="account-attach-here"
           onClick={() => {
             setSpaceAttachIntent(account.id);
-            onOpenChange(false);
+            nameSave.leave();
             void navigate({ to: '/spaces/$spaceId/accounts', params: { spaceId } });
           }}
         >

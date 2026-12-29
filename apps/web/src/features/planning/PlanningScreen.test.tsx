@@ -490,6 +490,43 @@ describe('Planning (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('plan-ahead-sheet-circle-count').textContent).toBe('1/3'), { timeout: 5000 });
   }, 25_000);
 
+  it('a blueprint’s new name is stored when the sheet is closed over it; one the device cannot store brings the sheet back', async () => {
+    await startEmptyPlan();
+    await addHousingSubject('100');
+    await screen.findByText('Housing');
+    const openSheet = async () => {
+      fireEvent.click(screen.getByTestId('plan-menu'));
+      fireEvent.click(await screen.findByTestId('plan-menu-blueprints'));
+      await screen.findByTestId('plan-blueprints');
+    };
+    await openSheet();
+    fireEvent.change(screen.getByTestId('plan-bp-name'), { target: { value: 'Normal' } });
+    fireEvent.click(screen.getByTestId('plan-bp-save'));
+    const row = await screen.findByTestId(/^plan-bp-row-/);
+    const id = row.dataset.testid!.slice('plan-bp-row-'.length);
+    const db = new MunniDB('munni_demo');
+    const named = async () => (await db.plans.get(id))?.name;
+
+    fireEvent.click(screen.getByTestId(`plan-bp-rename-${id}`));
+    fireEvent.change(screen.getByTestId(`plan-bp-rename-input-${id}`), { target: { value: 'Lean month' } });
+    const mend = refuseWrites('plan');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(await screen.findByTestId(`plan-bp-rename-failed-${id}`)).toBeTruthy();
+    expect((screen.getByTestId(`plan-bp-rename-input-${id}`) as HTMLInputElement).value).toBe('Lean month');
+    expect(await named()).toBe('Normal');
+    await mend();
+    fireEvent.click(screen.getByTestId(`plan-bp-rename-failed-${id}-retry`));
+    await waitFor(async () => expect(await named()).toBe('Lean month'));
+    await waitFor(() => expect(screen.queryByTestId(`plan-bp-rename-input-${id}`)).toBeNull());
+
+    await openSheet();
+    fireEvent.click(await screen.findByTestId(`plan-bp-rename-${id}`));
+    fireEvent.change(await screen.findByTestId(`plan-bp-rename-input-${id}`), { target: { value: 'Holiday month' } });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(async () => expect(await named()).toBe('Holiday month'));
+    db.close();
+  }, 25_000);
+
   it('“in the red” opens a review that walks the red subjects one by one — nothing moves until a source is picked; covered past its target the bar wears stripes (#557, #517)', async () => {
     await startEmptyPlan();
     fireEvent.click(screen.getByTestId('plan-segment-add-expenses'));

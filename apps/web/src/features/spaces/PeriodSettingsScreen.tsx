@@ -1,4 +1,4 @@
-import { useState } from 'react';
+
 import { useParams, useRouter } from '@tanstack/react-router';
 import { useQuery } from '@/db/useQuery';
 import { LOCALES, useLang } from '@/i18n';
@@ -14,7 +14,8 @@ import { HelpButton } from '@/features/help/HelpButton';
 import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Chip } from '@/ui/primitives';
-import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
+import { FieldSaveNote, WriteFailedNote, useFieldSave, useWriteFailure } from '@/ui/WriteFailedNote';
 
 export const PERIODS: SpacePeriodType[] = ['month', 'week', 'biweekly'];
 export const PERIOD_KEYS = {
@@ -29,22 +30,60 @@ export const clampWeekday = (day: number) => Math.min(Math.max(day || 1, 1), 7);
 export const weekdayName = (weekday: number, lang: keyof typeof LOCALES) =>
   new Intl.DateTimeFormat(LOCALES[lang], { weekday: 'short' }).format(new Date(2020, 0, 5 + weekday));
 
+/** free while typed, so the "1" can be deleted; brought within a month's days once the field is left */
+function MonthDayField({ day, readOnly, onDay }: Readonly<{ day: number; readOnly?: boolean; onDay: (day: number) => Promise<void> }>) {
+  const { t } = useLang();
+  const fill = useFormFill('month-day');
+  const [text, setText] = useFormField(fill, String(day));
+  const clamped = Math.min(28, Math.max(1, Math.round(Number(text)) || 1));
+  const save = useFieldSave('space-period-day', {
+    openOn: fill.opening,
+    text: String(clamped),
+    stored: String(day),
+    write: readOnly ? null : () => onDay(clamped),
+    landed: fill.saved,
+    startOver: fill.startOver,
+  });
+  return (
+    <div>
+      <label className="flex items-center gap-3 text-[13px] text-ink-2">
+        {t('space.periodDayLabel')}
+        <input
+          data-testid="space-period-day"
+          type="number"
+          min={1}
+          max={28}
+          value={text}
+          disabled={readOnly}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={(e) => {
+            save.blur(e);
+            if (clamped === day) fill.startOver();
+          }}
+          className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none"
+        />
+      </label>
+      <FieldSaveNote save={save} testId="space-period-day-failed" className="mt-1" />
+    </div>
+  );
+}
+
 /** shared by space creation (local draft state) and this screen (writes through to the space row) */
 export function PeriodControls({
   periodType,
   periodDay,
   readOnly,
   onChange,
+  onMonthDay,
 }: Readonly<{
   periodType: SpacePeriodType;
   periodDay: number;
   readOnly?: boolean;
   onChange: (changes: { periodType?: SpacePeriodType; periodDay?: number }) => void;
+  /** the typed day: it saves by itself, so a write that failed has to reach its field */
+  onMonthDay: (day: number) => Promise<void>;
 }>) {
   const { t, lang } = useLang();
-  // free-typed draft so the '1' can be deleted while editing; clamped +
-  // committed on blur (the chips commit on tap — no save button)
-  const [dayDraft, setDayDraft] = useState<string | null>(null);
   return (
     <>
       {/* wrap: NL/TR labels (Tweewekelijks…) must never widen the page */}
@@ -64,24 +103,7 @@ export function PeriodControls({
       </div>
 
       {periodType === 'month' ? (
-        <label className="flex items-center gap-3 text-[13px] text-ink-2">
-          {t('space.periodDayLabel')}
-          <input
-            data-testid="space-period-day"
-            type="number"
-            min={1}
-            max={28}
-            value={dayDraft ?? String(periodDay)}
-            disabled={readOnly}
-            onChange={(e) => setDayDraft(e.target.value)}
-            onBlur={() => {
-              const clamped = Math.min(28, Math.max(1, Number(dayDraft ?? periodDay) || 1));
-              setDayDraft(null);
-              onChange({ periodDay: clamped });
-            }}
-            className="h-10 w-20 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none"
-          />
-        </label>
+        <MonthDayField day={periodDay} readOnly={readOnly} onDay={onMonthDay} />
       ) : (
         <div className="flex flex-wrap gap-1.5">
           {WEEKDAYS.map((weekday) => (
@@ -154,7 +176,7 @@ export function PeriodSettingsScreen() {
             {t('space.periodTitle')}
             <InfoHint text={t('period.explain')} testId="period-explain" />
           </div>
-          <PeriodControls periodType={periodType} periodDay={periodDay} readOnly={readOnly} onChange={(c) => void failure.run(() => apply(c))} />
+          <PeriodControls periodType={periodType} periodDay={periodDay} readOnly={readOnly} onChange={(c) => void failure.run(() => apply(c))} onMonthDay={(day) => apply({ periodDay: day })} />
 
           {/* #370: the space's first weekday — weekly budgets and week views follow it; new spaces copy the device preference */}
           <div className="m-cap px-1">{t('space.weekStart')}</div>

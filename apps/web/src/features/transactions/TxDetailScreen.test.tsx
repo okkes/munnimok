@@ -13,7 +13,8 @@ import { normalizeReimbursements } from '@/application/catalogMaintenance';
 import { shownBalance } from '@/test/balances';
 import { fromAnotherDevice } from '@/test/lateData';
 import { hasOpenSheet } from '@/ui/Sheet';
-import { refuseWrites } from '@/test/refusedWrites';
+import { personHistory } from '@/test/personHistory';
+import { holdWrites, refuseWrites } from '@/test/refusedWrites';
 import { offeredIn, seedEveryKind } from '@/test/ledgers';
 import { settingsArrived } from '@/lib/settingsBus';
 
@@ -3876,6 +3877,93 @@ describe('a counterparty another device sets while the category sheet is open on
     fireEvent.click(saveButton());
     await waitFor(async () => expect(await stored()).toEqual(['groceries', null]), { timeout: 5000 });
   }, 25_000);
+});
+
+describe('a note typed and left by going straight back', () => {
+  const IDS = { payment: 'note-pay', part: 'note-split' } as const;
+
+  beforeEach(async () => {
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('note-left'), { trackOutbox: false });
+    const payment = { accountId: 'demo_main', date: isoDaysAgo(1), amountCents: -3_000, currency: 'EUR', merchant: 'Lantern Books', catId: 'groceries', needsReview: 0 } as const;
+    await repo.upsert('transaction', DEMO_SPACE_ID, IDS.payment, { ...payment, importRef: 'bank-note-pay', notes: 'the stored note' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, IDS.part, {
+      ...payment,
+      importRef: 'bank-note-split',
+      splits: [
+        { id: 'n1', catId: 'groceries', amountCents: 2_000, notes: 'the stored part note' },
+        { id: 'n2', catId: 'telecom', amountCents: 1_000 },
+      ],
+    });
+    db.close();
+    cleanup();
+  });
+
+  const openNote = async (kind: 'payment' | 'part') => {
+    const path = `/transactions/${IDS[kind]}${kind === 'part' ? '?part=n1' : ''}`;
+    const { history, personBack } = personHistory(['/budgets', path]);
+    renderApp(path, { history });
+    const testId = kind === 'payment' ? 'tx-detail-notes' : 'tx-part-notes';
+    const field = (await screen.findByTestId(testId)) as HTMLTextAreaElement;
+    const stored = async () => {
+      const db = new MunniDB('munni_demo');
+      const row = await db.transactions.get(IDS[kind]);
+      db.close();
+      return kind === 'payment' ? row?.notes : row?.splits?.[0].notes;
+    };
+    return { field, testId, stored, before: await stored(), type: (text: string) => fireEvent.change(field, { target: { value: text } }), back: () => act(async () => personBack()) };
+  };
+
+  it.each(['payment', 'part'] as const)('the note of a %s is stored before the page goes, and the page waits for that write alone', async (kind) => {
+    const note = await openNote(kind);
+    const letIn = holdWrites('transaction');
+    note.type('typed on the way out');
+    await note.back();
+    expect(screen.getByTestId(note.testId)).toBeTruthy();
+    expect(await note.stored()).toBe(note.before);
+    await letIn();
+    await screen.findByTestId('screen-budgets');
+    expect(await note.stored()).toBe('typed on the way out');
+  }, 20_000);
+
+  it.each(['payment', 'part'] as const)('the note of a %s the device cannot store holds the page; the next try stores it and goes', async (kind) => {
+    const note = await openNote(kind);
+    const mend = refuseWrites('transaction');
+    note.type('typed on the way out');
+    fireEvent.click(screen.getByTestId('tx-detail-back'));
+    expect((await screen.findByTestId(`${note.testId}-failed`)).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(note.field.value).toBe('typed on the way out');
+    expect(screen.queryByTestId('screen-budgets')).toBeNull();
+    await mend();
+    fireEvent.click(screen.getByTestId(`${note.testId}-failed-retry`));
+    await screen.findByTestId('screen-budgets');
+    expect(await note.stored()).toBe('typed on the way out');
+  }, 20_000);
+
+  it.each(['payment', 'part'] as const)('the note of a %s the device cannot store can be let go: the page goes and the stored one stands', async (kind) => {
+    const note = await openNote(kind);
+    refuseWrites('transaction');
+    note.type('typed on the way out');
+    await note.back();
+    fireEvent.click(await screen.findByTestId(`${note.testId}-failed-discard`));
+    await screen.findByTestId('screen-budgets');
+    expect(await note.stored()).toBe(note.before);
+  }, 20_000);
+
+  it('a tab of the bottom bar waits for the note too', async () => {
+    const note = await openNote('payment');
+    note.type('typed on the way out');
+    fireEvent.click(screen.getByTestId('tab-home'));
+    await screen.findByTestId('screen-home');
+    expect(await note.stored()).toBe('typed on the way out');
+  }, 20_000);
 });
 
 describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#857)', () => {

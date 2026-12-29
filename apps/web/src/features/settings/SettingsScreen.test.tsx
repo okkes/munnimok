@@ -4,7 +4,7 @@ import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
-import { refuseWrites } from '@/test/refusedWrites';
+import { refuseMeta, refuseWrites } from '@/test/refusedWrites';
 import { openBackup } from '@/application/backupFile';
 import * as platform from '@/lib/platform';
 import { hashPin, readLockConfig, writeLockConfig } from '@/features/lock/lock';
@@ -210,6 +210,19 @@ describe('GlobalSettingsScreen (demo identity)', () => {
       expect(screen.queryByTestId('help-btn-home')).toBeNull();
       expect(screen.queryByTestId('install-hint')).toBeNull();
     });
+  }, 15_000);
+
+  it('a tips switch the device cannot store stands as it was and the page says so', async () => {
+    renderApp('/settings/global');
+    await screen.findByTestId('screen-settings-global');
+    const mend = refuseMeta('tipsDisabled');
+    fireEvent.click(screen.getByTestId('settings-tips-toggle'));
+    expect((await screen.findByTestId('settings-tips-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(screen.getByTestId('settings-tips-state').textContent).toBe('OFF');
+    mend();
+    fireEvent.click(screen.getByTestId('settings-tips-toggle'));
+    await waitFor(() => expect(screen.getByTestId('settings-tips-state').textContent).toBe('ON'));
+    expect(screen.queryByTestId('settings-tips-failed')).toBeNull();
   }, 15_000);
 
   it('app lock setup: mismatch is rejected, matching PINs arm the lock, toggle disarms', async () => {

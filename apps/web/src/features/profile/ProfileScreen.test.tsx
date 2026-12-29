@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSessionIdentity } from '@/app/session';
 import { MunniDB } from '@/db/schema';
+import { refuseMeta } from '@/test/refusedWrites';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { saveProfile } from '@/application/profileSync';
 import { Avatar } from './ProfileScreen';
@@ -328,6 +329,33 @@ describe('ProfileScreen (user identity, scripted server)', () => {
       expect(value).toEqual({ 'ARS>EUR': 0.001 });
     });
   }, 15_000);
+
+  it('a typed rate the device cannot store holds the page; a text that is no rate says so', async () => {
+    const db = new MunniDB(USER_TEST_DB);
+    await db.accounts.put({ id: 'acc-peso', spaceId: 'sp-peso', deleted: 0, name: 'Peso wallet', currency: 'ARS' } as never);
+    const { router } = renderAppAsUser('/profile', {
+      spaces: [{ id: 'sp-peso', name: 'Pesos' }],
+      api: {
+        'GET /me': () => ({ userId: 'uid-123', displayName: 'Server Name', picture: null }),
+        'GET /rates/range': () => ({ source: 'ECB', base: 'EUR', days: [] }),
+      },
+    });
+    const rate = (await screen.findByTestId('manual-rate-ARS-EUR')) as HTMLInputElement;
+    fireEvent.change(rate, { target: { value: '1.2.3' } });
+    expect(screen.getByTestId('manual-rate-ARS-EUR-unusable').textContent).toBe('This can’t be read as a rate.');
+
+    fireEvent.change(rate, { target: { value: '0.004321' } });
+    expect(screen.queryByTestId('manual-rate-ARS-EUR-unusable')).toBeNull();
+    const mend = refuseMeta('fxManualRates');
+    await act(async () => void router.navigate({ to: '/home' }));
+    expect(await screen.findByTestId('manual-rate-ARS-EUR-failed')).toBeTruthy();
+    expect(rate.value).toBe('0.004321');
+    mend();
+    fireEvent.click(screen.getByTestId('manual-rate-ARS-EUR-failed-retry'));
+    await screen.findByTestId('screen-home');
+    expect((await db.meta.get('fxManualRates'))?.value).toEqual({ 'ARS>EUR': 0.004321 });
+    db.close();
+  }, 20_000);
 });
 
 describe('a profile typed into before the account answers', () => {
