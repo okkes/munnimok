@@ -121,6 +121,7 @@ var receiptAiEnabled = !string.IsNullOrEmpty(receiptAiKey);
 builder.Services.AddSingleton<ReceiptReadCounts>();
 builder.Services.AddSingleton<ReaderCatalogSource>();
 builder.Services.AddSingleton<ReaderUsage>();
+builder.Services.AddHostedService<ReceiptReadCleaner>();
 if (receiptAiEnabled)
 {
     builder.Services.AddSingleton<IReceiptReader>(services => new ClaudeReceiptReader(

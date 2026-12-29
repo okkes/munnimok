@@ -49,6 +49,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Shopping.CachedProductCategory> ProductCategoryCache => Set<Shopping.CachedProductCategory>();
     public DbSet<Shopping.ReceiptProvenance> ReceiptProvenances => Set<Shopping.ReceiptProvenance>();
     public DbSet<Shopping.ReceiptReadOutcome> ReceiptReadOutcomes => Set<Shopping.ReceiptReadOutcome>();
+    public DbSet<Shopping.PhotoRead> PhotoReads => Set<Shopping.PhotoRead>();
     public DbSet<Rates.ExchangeRate> ExchangeRates => Set<Rates.ExchangeRate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -260,6 +261,14 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.At);
             e.Property(x => x.ReadId).HasMaxLength(Shopping.ReceiptReadOutcomes.MaxReadId);
             e.Property(x => x.Asked).HasMaxLength(Shopping.ReceiptReadOutcomes.MaxAsked);
+        });
+        modelBuilder.Entity<Shopping.PhotoRead>(e =>
+        {
+            e.HasKey(x => x.ReadId);
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.At);
+            e.Property(x => x.ReadId).HasMaxLength(Shopping.ReceiptReadOutcomes.MaxReadId);
+            e.Property(x => x.Pictures).HasMaxLength(Shopping.PhotoReads.MaxMark);
         });
     }
 }

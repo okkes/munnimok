@@ -32,13 +32,14 @@ internal sealed class ScriptedReceiptReader : IReceiptReader
 
     public string DefaultModel => "scripted-default";
 
-    public Task<ReadReceipt?> ReadAsync(IReadOnlyList<ReceiptPhoto> photos, ReaderCatalog catalog, string? model, CancellationToken ct)
+    public async Task<ReadReceipt?> ReadAsync(IReadOnlyList<ReceiptPhoto> photos, ReaderCatalog catalog, string? model, CancellationToken ct)
     {
         Reads++;
         LastModel = model;
         LastPhotos = photos;
         LastCatalog = catalog;
-        return Task.FromResult(Answer());
+        await AtWork(ct);
+        return Answer();
     }
 
     /// <summary>The model the answers name as theirs.</summary>
@@ -145,6 +146,149 @@ public class ReceiptReadEndpointsTests
         Assert.False(factory.Reader.LastCatalog.Has("household"));
         var health = await factory.CreateClient().GetFromJsonAsync<JsonElement>("/health");
         Assert.True(health.GetProperty("capabilities").GetProperty("receiptAi").GetBoolean());
+    }
+
+    private static readonly string[] OneJpeg = [Jpeg];
+    private static readonly string[] OtherJpeg = ["data:image/jpeg;base64,/9j/4AAR"];
+
+    private static Task<HttpResponseMessage> PostReadAsync(HttpClient client, string readId, string[]? images = null, CancellationToken ct = default) =>
+        client.PostAsJsonAsync("/receipts/read", new { images = images ?? OneJpeg, readId }, ct);
+
+    private static async Task<string> ReadOnceAsync(HttpClient client, string readId, CancellationToken ct = default)
+    {
+        var response = await PostReadAsync(client, readId, ct: ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsStringAsync(ct);
+    }
+
+    private static string? StateOf(string reply) => JsonDocument.Parse(reply).RootElement.GetProperty("state").GetString();
+
+    private static async Task<string?> MonthCountAsync(ReceiptReadApiFactory factory)
+    {
+        using var scope = factory.Services.CreateScope();
+        return (await scope.ServiceProvider.GetRequiredService<AppDbContext>().AppSettings.FindAsync(ReceiptReadEndpoints.MonthCountPrefix + "2026-11"))?.Value;
+    }
+
+    /// <summary>A device whose answer was lost sends the picture again under the read's id: the first answer comes
+    /// back, whatever the reader would say now, and neither the day nor the month pays twice.</summary>
+    [Fact]
+    public async Task A_photo_read_that_arrives_twice_is_read_once_and_answered_the_same()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        await ClientFor(factory, "the-admin", "admin").PutAsJsonAsync("/admin/receipt-reading", new { dailyPerUser = 2, monthlyCap = 1000 });
+        var shopper = ClientFor(factory, "shopper");
+
+        var first = await ReadOnceAsync(shopper, "photo-1");
+        factory.Reader.Answer = () => new ReadReceipt("Another Shop", null, null, 100, [new ReadLine("Thing", null, null, 100, "item", null)]);
+        Assert.Equal(first, await ReadOnceAsync(shopper, "photo-1"));
+        Assert.Contains("Corner Shop", first, StringComparison.Ordinal);
+        Assert.Equal((1, "1"), (factory.Reader.Reads, await MonthCountAsync(factory)));
+
+        // a photo no receipt was made of was read, and paid for, as well
+        factory.Reader.Answer = () => null;
+        Assert.Equal("unreadable", StateOf(await ReadOnceAsync(shopper, "photo-2")));
+        Assert.Equal("unreadable", StateOf(await ReadOnceAsync(shopper, "photo-2")));
+        Assert.Equal(2, factory.Reader.Reads);
+
+        // a refusal is no reading: the same id is read once there is room again
+        Assert.Equal("limited", StateOf(await ReadOnceAsync(shopper, "photo-3")));
+        Assert.Equal(first, await ReadOnceAsync(shopper, "photo-1"));
+        factory.Clock.Advance(TimeSpan.FromHours(14.5));
+        Assert.Equal("unreadable", StateOf(await ReadOnceAsync(shopper, "photo-3")));
+        Assert.Equal(3, factory.Reader.Reads);
+    }
+
+    /// <summary>The line is cut while the reader is at work: the read is finished and kept, and both tries that come
+    /// back for it, even before it is done, get it.</summary>
+    [Fact]
+    public async Task A_photo_read_whose_device_went_away_is_finished_once_for_every_try()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var shopper = ClientFor(factory, "shopper");
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Reader.AtWork = ct =>
+        {
+            started.TrySetResult();
+            return answer.Task.WaitAsync(ct);
+        };
+
+        using var line = new CancellationTokenSource();
+        var lost = PostReadAsync(shopper, "photo-1", ct: line.Token);
+        await started.Task;
+        await line.CancelAsync();
+        var (again, beside) = (ReadOnceAsync(shopper, "photo-1"), ReadOnceAsync(shopper, "photo-1"));
+        answer.SetResult();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lost);
+        Assert.Equal("ok", StateOf(await again));
+        Assert.Equal(await again, await beside);
+        Assert.Equal((1, "1"), (factory.Reader.Reads, await MonthCountAsync(factory)));
+    }
+
+    /// <summary>Nothing was paid for a reader that is away, so nothing is kept and the same id is read later.</summary>
+    [Fact]
+    public async Task A_photo_read_that_never_came_to_an_answer_is_made_under_the_same_id()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var shopper = ClientFor(factory, "shopper");
+        factory.Reader.AtWork = _ => throw new HttpRequestException("the provider is away");
+        Assert.Equal("unavailable", StateOf(await ReadOnceAsync(shopper, "photo-1")));
+
+        factory.Reader.AtWork = _ => Task.CompletedTask;
+        Assert.Equal("ok", StateOf(await ReadOnceAsync(shopper, "photo-1")));
+        Assert.Equal("1", await MonthCountAsync(factory));
+    }
+
+    [Fact]
+    public async Task A_photo_reads_id_belongs_to_one_person_and_one_set_of_pictures()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var (shopper, other) = (ClientFor(factory, "shopper"), ClientFor(factory, "somebody-else"));
+        var first = await ReadOnceAsync(shopper, "photo-1");
+
+        var asked = await PostReadAsync(other, "photo-1");
+        Assert.Equal(HttpStatusCode.NotFound, asked.StatusCode);
+        Assert.DoesNotContain("Corner Shop", await asked.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        // nor does another person's word that it is taken touch it
+        await other.DeleteAsync("/receipts/read/photo-1");
+        Assert.Equal(first, await ReadOnceAsync(shopper, "photo-1"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostReadAsync(shopper, "photo-1", OtherJpeg)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await PostReadAsync(shopper, "not an id")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await factory.CreateClient().DeleteAsync("/receipts/read/photo-1")).StatusCode);
+        Assert.Equal(1, factory.Reader.Reads);
+    }
+
+    [Fact]
+    public async Task A_photo_reads_answer_is_there_for_a_day_and_the_id_is_new_after_it()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var shopper = ClientFor(factory, "shopper");
+        var first = await ReadOnceAsync(shopper, "photo-1");
+        factory.Reader.Answer = () => new ReadReceipt("Another Shop", null, null, 100, [new ReadLine("Thing", null, null, 100, "item", null)]);
+
+        factory.Clock.Advance(TimeSpan.FromHours(24) - TimeSpan.FromSeconds(1));
+        Assert.Equal(first, await ReadOnceAsync(shopper, "photo-1"));
+        factory.Clock.Advance(TimeSpan.FromSeconds(2));
+        Assert.Contains("Another Shop", await ReadOnceAsync(shopper, "photo-1"), StringComparison.Ordinal);
+        Assert.Equal(2, factory.Reader.Reads);
+    }
+
+    /// <summary>The receipt has the reading: what it said goes at once, and a try still on its way is told so rather
+    /// than read, and paid, again.</summary>
+    [Fact]
+    public async Task A_photo_read_that_was_taken_keeps_nothing_of_the_receipt_and_is_not_made_again()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        var shopper = ClientFor(factory, "shopper");
+        await ReadOnceAsync(shopper, "photo-1");
+
+        Assert.Equal(HttpStatusCode.NoContent, (await shopper.DeleteAsync("/receipts/read/photo-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await shopper.DeleteAsync("/receipts/read/photo-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await shopper.DeleteAsync("/receipts/read/never-asked")).StatusCode);
+        Assert.Equal(HttpStatusCode.Gone, (await PostReadAsync(shopper, "photo-1")).StatusCode);
+        Assert.Equal(1, factory.Reader.Reads);
     }
 
     private static readonly string[] NotPhotos = ["data:application/pdf;base64,JVBERi0=", "data:image/jpeg;base64,not base64!", "https://example.com/receipt.jpg"];

@@ -1243,6 +1243,36 @@ namespace Munni.Api.Migrations
                     b.ToTable("ProductCategoryCache", (string)null);
                 });
 
+            modelBuilder.Entity("Munni.Api.Shopping.PhotoRead", b =>
+                {
+                    b.Property<string>("ReadId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Pictures")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ReplyJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ReadId");
+
+                    b.HasIndex("At");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("PhotoReads");
+                });
+
             modelBuilder.Entity("Munni.Api.Shopping.ReceiptProvenance", b =>
                 {
                     b.Property<string>("SpaceId")

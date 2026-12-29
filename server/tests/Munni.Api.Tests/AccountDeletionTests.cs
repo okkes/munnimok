@@ -109,6 +109,8 @@ public class AccountDeletionTests : IClassFixture<AdminApiFactory>
 
         db.ReceiptReadOutcomes.Add(new Shopping.ReceiptReadOutcome { UserId = leaver.Id, ReadId = "read-1", Asked = "mark", ReplyJson = "{}", At = DateTimeOffset.UtcNow });
         db.ReceiptReadOutcomes.Add(new Shopping.ReceiptReadOutcome { UserId = friend.Id, ReadId = "read-1", Asked = "mark", ReplyJson = "{}", At = DateTimeOffset.UtcNow });
+        db.PhotoReads.Add(new Shopping.PhotoRead { UserId = leaver.Id, ReadId = $"photo-{leaver.Id:N}", Pictures = "mark", ReplyJson = "{}", At = DateTimeOffset.UtcNow });
+        db.PhotoReads.Add(new Shopping.PhotoRead { UserId = friend.Id, ReadId = $"photo-{friend.Id:N}", Pictures = "mark", ReplyJson = "{}", At = DateTimeOffset.UtcNow });
         db.PushSubscriptions.Add(new PushSubscriptionRow
         {
             Id = Guid.NewGuid(), UserId = leaver.Id, Endpoint = $"https://push/{prefix}",
@@ -274,6 +276,7 @@ public class AccountDeletionTests : IClassFixture<AdminApiFactory>
 
         Assert.False(await db.PushSubscriptions.AnyAsync(p => p.UserId == leaverId));
         Assert.Equal([friendId], await db.ReceiptReadOutcomes.Where(o => o.UserId == leaverId || o.UserId == friendId).Select(o => o.UserId).ToListAsync());
+        Assert.Equal([friendId], await db.PhotoReads.Where(r => r.UserId == leaverId || r.UserId == friendId).Select(r => r.UserId).ToListAsync());
         Assert.False(await db.Friendships.AnyAsync(f => f.UserAId == leaverId || f.UserBId == leaverId));
     }
 
