@@ -12,7 +12,7 @@ export const SPACE_SCOPED = [
   'recurring', 'recurringDismiss', 'budget', 'event', 'goal', 'goalContribution',
   'receipt', 'receiptLink', 'receiptFile', 'storeConn', 'storeConnLink',
   'holding', 'lot', 'insightDismiss', 'plan', 'planSubject', 'activity',
-  'eventInfo', 'eventSpace', 'eventTx', 'eventFile', 'eventSplit', 'graph',
+  'eventInfo', 'eventSpace', 'eventTx', 'eventFile', 'eventSplit', 'graph', 'linePreference',
 ] as const;
 
 /** every local row, queued op and sync mark of one space — the eviction tombstone stays */

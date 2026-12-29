@@ -46,6 +46,7 @@ const KIND_KEYS: Readonly<Record<string, TranslationKey>> = {
   receipt: 'sync.kind.receipt',
   receiptLink: 'sync.kind.receipt',
   receiptFile: 'sync.kind.receipt',
+  linePreference: 'sync.kind.receipt',
   storeConn: 'sync.kind.receipt',
   storeConnLink: 'sync.kind.receipt',
   holding: 'sync.kind.investment',

@@ -26,6 +26,7 @@ import type {
   GoalContributionRow,
   GoalRow,
   GraphRow,
+  LinePreferenceRow,
   MetaRow,
   OutboxRow,
   PlanRow,
@@ -59,6 +60,7 @@ export class MunniDB extends Dexie {
   eventFiles!: Table<EventFileRow, string>;
   eventSplits!: Table<EventSplitRow, string>;
   graphs!: Table<GraphRow, string>;
+  linePreferences!: Table<LinePreferenceRow, string>;
   goals!: Table<GoalRow, string>;
   goalContributions!: Table<GoalContributionRow, string>;
   receipts!: Table<ReceiptRow, string>;
@@ -139,6 +141,9 @@ export class MunniDB extends Dexie {
     this.version(6).stores({
       graphs: 'id, spaceId',
     });
+    this.version(7).stores({
+      linePreferences: 'id, spaceId',
+    });
   }
 
   tableFor<E extends EntityName>(entity: E) {
@@ -203,6 +208,8 @@ export class MunniDB extends Dexie {
         return this.eventSplits;
       case 'graph':
         return this.graphs;
+      case 'linePreference':
+        return this.linePreferences;
       default:
         throw new Error(`unknown entity: ${entity}`);
     }

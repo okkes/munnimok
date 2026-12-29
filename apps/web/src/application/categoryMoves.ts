@@ -19,6 +19,7 @@ import { importOpId } from '@/domain/feedIds';
 import { CATS_SET } from '@/domain/graphs';
 import { movedTicks } from '@/domain/tickSet';
 import { moveGraphTicks } from './graphs';
+import { moveLinePreferences } from './linePreferenceRows';
 import { myReceiptFeeds } from './storeFeed';
 
 /** the spaces this identity may write, and the feeds its own receipts live in (#648; a feed has no space row) */
@@ -128,6 +129,7 @@ export async function moveCategoriesInSpace(store: StorageBackend, repo: Repo, s
     (await moveBudgets(store, repo, spaceId, moves)) +
     (await moveSubjects(store, repo, spaceId, moves)) +
     (await moveReceipts(store, repo, spaceId, moves)) +
+    (await moveLinePreferences(store, repo, spaceId, moves)) +
     (await moveSpaceRow(store, repo, spaceId, moves)) +
     (await moveGraphTicks(store, repo, spaceId, CATS_SET, moves))
   );

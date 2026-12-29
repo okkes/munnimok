@@ -921,6 +921,17 @@ export interface ReceiptLinkRow extends SyncEnvelope, MinorUnitMark {
   rejectedTxIds?: string[];
 }
 
+/** What a space files a kind of receipt line under, once a person of it chose another category than munni suggested. The
+ *  names as they stood on the receipt; what counts as the same line is worked out on reading (domain/linePreferences) */
+export interface LinePreferenceRow extends SyncEnvelope {
+  id: string; // correctionRowId(spaceId, shop and line)
+  spaceId: string;
+  /** '' = a receipt that named no shop */
+  shop: string;
+  item: string;
+  catId: string;
+}
+
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
@@ -1131,7 +1142,8 @@ export type EntityName =
   | 'eventTx'
   | 'eventFile'
   | 'eventSplit'
-  | 'graph';
+  | 'graph'
+  | 'linePreference';
 
 // every entity this build knows: the sync engine skips ops of any other
 // (an older device may push retired ones, a server log replays them)
@@ -1166,6 +1178,7 @@ export const ENTITY_NAMES: readonly EntityName[] = [
   'eventFile',
   'eventSplit',
   'graph',
+  'linePreference',
 ];
 
 export interface EntityRowMap {
@@ -1198,5 +1211,6 @@ export interface EntityRowMap {
   eventTx: EventTxRow;
   eventFile: EventFileRow;
   graph: GraphRow;
+  linePreference: LinePreferenceRow;
   eventSplit: EventSplitRow;
 }

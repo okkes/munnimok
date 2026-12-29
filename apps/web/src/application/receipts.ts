@@ -9,6 +9,8 @@ import { pictureHash, samePicture } from './receiptDuplicates';
 import { acceptProposal, attachReceiptTo, detachReceiptFrom, linkedTxIds, rejectProposal, releaseLink, removeLinksTo, writeReceiptLink } from './receiptLinks';
 import type { ReceiptRef } from './receiptLinks';
 import { matchReceiptEverywhere } from './receiptMatching';
+import { rememberCorrections } from './linePreferenceRows';
+import type { LineCorrection } from '@/domain/linePreferences';
 import { localToday } from './recurring';
 import { ensureScansFeed, shareScansLocally } from './storeFeed';
 import type { FigureSure, ReceiptLinkRow, ReceiptPick, ReceiptRow } from '@/db/types';
@@ -104,7 +106,9 @@ export interface ReceiptOps {
   /** #726: a second copy goes into the receipt it copies — onto the payments here it was on — and is gone itself; its
    *  scan's history line says it was scanned again */
   mergeInto: (copy: ReceiptRow, kept: ReceiptRow) => Promise<void>;
-  /** #567: kept so the sheet reopens as it was left and the next receipt learns from it */
+  /** what a person filed elsewhere than munni suggested is what this space's next such lines are suggested */
+  rememberCorrections: (corrections: readonly LineCorrection[]) => Promise<void>;
+  /** #567: kept so the sheet reopens as it was left */
   setPicks: (linkId: string, txId: string, picks: ReceiptPick[]) => Promise<void>;
   /** #806: the picks of each of a payment's receipts, kept together */
   setPicksOn: (txId: string, sets: readonly { linkId: string; picks: ReceiptPick[] }[]) => Promise<void>;
@@ -134,7 +138,7 @@ export interface ReceiptNote {
 }
 
 /** the receipt operations that change only what a space decided about a receipt (its link) */
-export type ReceiptLinkOps = Pick<ReceiptOps, 'acceptMatch' | 'rejectMatch' | 'linkReceipt' | 'unlinkReceipt' | 'remove' | 'swapReceipt' | 'holdReceipts' | 'setPicks' | 'setPicksOn'>;
+export type ReceiptLinkOps = Pick<ReceiptOps, 'acceptMatch' | 'rejectMatch' | 'linkReceipt' | 'unlinkReceipt' | 'remove' | 'swapReceipt' | 'holdReceipts' | 'setPicks' | 'setPicksOn' | 'rememberCorrections'>;
 
 /** #802: those operations on a set's Repo, so a step that must stand or fall whole (the review's Confirm) writes them in
  *  its own set; every read goes through the set, and the history lines they earn are handed to `notes` */
@@ -184,6 +188,7 @@ export function receiptLinkOpsIn(set: Repo, spaceId: string, notes: ReceiptNote[
       for (const linkId of held) if (!keep.has(linkId)) await release(linkId, txId);
     },
     setPicks: (linkId, txId, picks) => keepPicks(linkId, txId, picks),
+    rememberCorrections: (corrections) => rememberCorrections(set, spaceId, corrections),
     setPicksOn: async (txId, sets) => {
       for (const { linkId, picks } of sets) await keepPicks(linkId, txId, picks);
     },
@@ -336,6 +341,7 @@ export function useReceiptOps(): ReceiptOps {
       }
     },
     setPicks: (linkId, txId, picks) => linkChange((ops) => ops.setPicks(linkId, txId, picks)),
+    rememberCorrections: (corrections) => linkChange((ops) => ops.rememberCorrections(corrections), corrections.length > 1),
     setPicksOn: (txId, sets) => linkChange((ops) => ops.setPicksOn(txId, sets), sets.length > 1),
     linkReceipt: (receipt, txId) => measure('receipts.attach', () => linkChange((ops) => ops.linkReceipt(receipt, txId))),
     unlinkReceipt: (linkId, txId) => linkChange((ops) => ops.unlinkReceipt(linkId, txId), true),

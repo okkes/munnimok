@@ -60,6 +60,9 @@ export const recurringDismissId = (spaceId: string, merchantKeyValue: string): s
 export const receiptLinkId = (spaceId: string, receiptId: string): string =>
   uuidv5(`rlink:${spaceId}:${receiptId}`, IMPORT_NS);
 
+/** two devices of a space that correct the same line write one row */
+export const linePreferenceId = (spaceId: string, lineKey: string): string => uuidv5(`lpref:${spaceId}:${lineKey}`, IMPORT_NS);
+
 /** #630: what a receipt or a link holds in one of its slots (its photo, its n-th document); the server's ingest names
  *  an invoice the same way, and a device and the server splitting the same old row land on one file */
 export const receiptFileId = (ownerId: string, slot: string): string => uuidv5(`rfile:${ownerId}:${slot}`, IMPORT_NS);

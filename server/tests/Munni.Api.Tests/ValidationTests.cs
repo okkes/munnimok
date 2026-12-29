@@ -101,6 +101,7 @@ public class ValidationTests
         Assert.True(subjectId.Length > 64);
         Assert.True(new SyncOpDtoValidator().Validate(Op(entity: "planSubject") with { EntityId = subjectId }).IsValid);
         Assert.True(new SyncOpDtoValidator().Validate(Op(entity: "graph")).IsValid);
+        Assert.True(new SyncOpDtoValidator().Validate(Op(entity: "linePreference")).IsValid);
         Assert.False(new SyncOpDtoValidator().Validate(Op(entity: "allocation")).IsValid);
         Assert.False(new SyncOpDtoValidator().Validate(Op() with { EntityId = new string('x', 129) }).IsValid);
     }
