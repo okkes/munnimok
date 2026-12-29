@@ -34,7 +34,9 @@ const ROLES = [
 ].join('\n');
 
 // docker as the scripts see it: a postgres service that lists its databases, dumps and counts them, a throwaway
-// server that counts what was restored into it, and a vault that hands its data out as an archive
+// server that counts what was restored into it, and a vault that hands its data out as an archive.
+// FAKE_FIRST_START: the throwaway server's first start lasts that many looks; it answers on its socket meanwhile,
+// on its address only afterwards, and a restore begun during it is cut off as on the real image
 const FAKE_DOCKER = `#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_LOG"
 D="$FAKE_DIR"
@@ -54,7 +56,7 @@ case "$*" in
     printf 'PGDMP of %s\\n' "$db"
     [ -f "$D/live.$db.counts.next" ] && mv "$D/live.$db.counts.next" "$D/live.$db.counts"
     [ "$db" = "$FAKE_DUMP_FAILS" ] && exit 1 ;;
-  *" pg_restore "*) cat > /dev/null; if [ -n "$FAKE_RESTORE_HANGS" ]; then exec "$FAKE_REAL_SLEEP" 30; fi; if [ -n "$FAKE_RESTORE_TAKES" ]; then "$FAKE_REAL_SLEEP" "$FAKE_RESTORE_TAKES"; fi; [ -n "$FAKE_RESTORE_FAILS" ] && exit 1 ;;
+  *" pg_restore "*) cat > /dev/null; if [ -n "$FAKE_FIRST_START" ] && [ "$(cat "$D/address-asked" 2>/dev/null || echo 0)" -le "$FAKE_FIRST_START" ]; then exit 1; fi; if [ -n "$FAKE_RESTORE_HANGS" ]; then exec "$FAKE_REAL_SLEEP" 30; fi; if [ -n "$FAKE_RESTORE_TAKES" ]; then "$FAKE_REAL_SLEEP" "$FAKE_RESTORE_TAKES"; fi; [ -n "$FAKE_RESTORE_FAILS" ] && exit 1 ;;
   "exec -i munni-"*"-drill-"*" psql -U munni -d postgres -q") cat > "$D/drill.roles" ;;
   *"exec -T "*" psql -U munni -d postgres -q") cat > "$D/live.roles" ;;
   *"from pg_roles where rolname in"*) if [ -n "$FAKE_ROLES_THERE" ]; then echo "$FAKE_ROLES_THERE"; else echo 2; fi ;;
@@ -64,6 +66,12 @@ case "$*" in
   *"tar -czf - -C /data"*) cat "$D/vault.tar.gz" ;;
   *"config --services") cat "$D/services" ;;
   *"alter database"*) if [ -n "$FAKE_RENAME_FAILS" ]; then case "$*" in *"$FAKE_RENAME_FAILS"*) exit 1 ;; esac; fi ;;
+  *" -h 127.0.0.1 "*"select 1")
+    if [ -n "$FAKE_FIRST_START" ]; then
+      asked=$(( $(cat "$D/address-asked" 2>/dev/null || echo 0) + 1 )); echo "$asked" > "$D/address-asked"
+      [ "$asked" -gt "$FAKE_FIRST_START" ] || exit 1
+    fi
+    echo 1 ;;
   *"select 1") echo 1 ;;
   *to_regclass*) case "$db" in munni*) echo t ;; *) echo f ;; esac ;;
   *'insert into "AppSettings"'*) if [ -n "$FAKE_MARK_FAILS" ]; then exit 1; fi ;;
@@ -101,7 +109,7 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
   }
   const log = join(root, 'docker.log');
   writeFileSync(log, '');
-  const env = (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_DIR: posix(fake), FAKE_DUMP_FAILS: '', FAKE_RESTORE_FAILS: '', FAKE_RESTORE_HANGS: '', FAKE_RESTORE_TAKES: '', FAKE_REAL_SLEEP: REAL_SLEEP, FAKE_RENAME_FAILS: '', FAKE_MARK_FAILS: '', FAKE_ROLES_THERE: '', FAKE_DB_ABSENT: '', MUNNI_BACKUP_DIR: posix(target), MUNNI_LIVE_DIR: posix(live), TAR_OPTIONS: '--force-local', ...extra });
+  const env = (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_DIR: posix(fake), FAKE_DUMP_FAILS: '', FAKE_RESTORE_FAILS: '', FAKE_RESTORE_HANGS: '', FAKE_RESTORE_TAKES: '', FAKE_FIRST_START: '', FAKE_REAL_SLEEP: REAL_SLEEP, FAKE_RENAME_FAILS: '', FAKE_MARK_FAILS: '', FAKE_ROLES_THERE: '', FAKE_DB_ABSENT: '', MUNNI_BACKUP_DIR: posix(target), MUNNI_LIVE_DIR: posix(live), TAR_OPTIONS: '--force-local', ...extra });
   const run = (script, args, extra) => {
     try { execFileSync('sh', [script, ...args], { cwd: dir, env: env(extra), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); return 0; } catch (e) { return e.status; }
   };
@@ -483,6 +491,23 @@ test('restore.sh rehearse: a check on a throwaway server that waits for the disk
   n.clear();
   assert.equal(n.restore({ id: 'reh002', conf: 'ID=reh002\nNIGHT=latest\nDATABASE=munni\nMODE=rehearse\nLIMIT=1\n' }, { FAKE_RESTORE_HANGS: '1' }), 1);
   assert.ok(said(n.restored(), /munni: NOT RESTORED WITHIN THE LIMIT \(1 min for all the restoring, over after \d+ s on this one\)\. A swap would stop here too, with the live database untouched/));
+  n.cleanup();
+});
+
+test('backup.sh and restore.sh: a throwaway server whose first start takes long is not taken for the one that stays — nothing is restored into it before it answers on its address', () => {
+  const n = nas();
+  assert.equal(n.backup({ FAKE_FIRST_START: '5' }), 0, 'the night\'s own drill waits the first start out');
+  assert.equal(n.status().result.verdict, 'ok');
+  for (const [id, mode] of [['slow01', 'rehearse'], ['slow02', 'check']]) {
+    rmSync(join(n.fake, 'address-asked'));
+    n.clear();
+    assert.equal(n.restore({ id, mode }, { FAKE_FIRST_START: '5' }), 0, mode);
+    assert.equal(n.restored().result.verdict, 'ok', mode);
+    const calls = n.calls();
+    const firstRestore = calls.findIndex((c) => / pg_restore /.test(c));
+    const asked = calls.slice(0, firstRestore).filter((c) => / -h 127\.0\.0\.1 .*select 1$/.test(c));
+    assert.equal(asked.length, 8, `${mode}: five looks during the first start, then three answers in a row`);
+  }
   n.cleanup();
 });
 
