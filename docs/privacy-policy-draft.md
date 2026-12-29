@@ -46,7 +46,7 @@ account they came from.
 | Google or Apple sign-in | Only when you choose to sign in with them | That you are signing in to munni; they tell munni your e-mail address and name |
 | Your bank, through a licensed account-information provider **[CHECK: name the providers per environment — Enable Banking, GoCardless]** | Only for a bank you connect | Your consent, given at your bank. Access is read-only: munni can never move money |
 | A shop or registry you connect | Only for a party you connect | Your sign-in at that party, made by you |
-| Claude, by Anthropic (United States) | Only after you say yes to "Read receipts with AI", per device; you can switch it off again | The receipt photo and the names of your categories. munni's server passes the photo on and keeps nothing of it. **[CHECK: Anthropic's retention and training terms for the API account in use]** |
+| Claude, by Anthropic (United States) | Only after you say yes to "Read receipts with AI", per device; you can switch it off again | The receipt photo and the names of your categories. munni's server passes the photo on and does not keep it; what was read from it is kept there for at most 24 hours, so that an answer that got lost can be fetched again. **[CHECK: Anthropic's retention and training terms for the API account in use]** |
 | Brave Search | Only when you search the web for a picture | The words you search for. The picture you pick is fetched by munni's server, not by your device |
 | logo.dev **[CHECK]** | When munni looks up a brand logo | The brand's name or website |
 | Apple / Google push services | Only if you allow notifications | The notification's text **[CHECK: what the payload contains]** |

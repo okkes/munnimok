@@ -25,7 +25,7 @@ import type { SpaceTx } from '@/db/joined';
 import { getApiCapabilities } from '@/lib/api';
 import { Icon } from '@/ui/Icon';
 import { ReceiptAiRead } from './ReceiptAiRead';
-import type { ReceiptReadOutcome } from './ReceiptAiRead';
+import type { ReceiptReadOutcome } from './receiptAi';
 import { ReceiptCatsSheet } from './ReceiptCatsSheet';
 import type { CatsPicks, CatsReceipt } from './ReceiptCatsSheet';
 import { ReceiptFigure } from './ReceiptFigure';
@@ -102,7 +102,7 @@ function AttachedReceiptCard({
         </div>
       )}
       {doors}
-      {photo && picture && onRead && <ReceiptAiRead variant="row" testIdPrefix="receipt-card-ai" images={pictures} hasItems={!!receipt.items?.length} freshId={freshId} onRead={onRead} />}
+      {photo && picture && onRead && <ReceiptAiRead variant="row" testIdPrefix="receipt-card-ai" receiptId={receipt.id} images={pictures} hasItems={!!receipt.items?.length} freshId={freshId} onRead={onRead} />}
     </div>
   );
 }

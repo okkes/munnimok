@@ -48,7 +48,7 @@ describe('reading a receipt photo', () => {
   it('asks once where the photo may go; no is remembered and nothing is sent; yes sends the photos and nothing else', async () => {
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
     const onRead = vi.fn(async () => undefined);
-    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={onRead} />);
+    renderWithData(<ReceiptAiRead receiptId="r1" images={[PHOTO]} hasItems={false} onRead={onRead} />);
 
     fireEvent.click(await screen.findByTestId('receipt-ai-read'));
     expect((await screen.findByTestId('receipt-ai-ask')).textContent).toContain('Claude, by Anthropic');
@@ -61,7 +61,7 @@ describe('reading a receipt photo', () => {
     await waitFor(() => expect(onRead).toHaveBeenCalledTimes(1));
     expect(receiptAi.receiptAiChoice()).toBe('yes');
     // no space's categories, no person's language: the reader answers from munni's own list
-    expect(read.mock.calls[0]).toEqual([[PHOTO]]);
+    expect(read.mock.calls[0]).toEqual([[PHOTO], expect.stringMatching(/^[0-9a-f-]{36}$/)]);
     const items: ReceiptItem[] = [
       { name: 'Melk', totalCents: 129 },
       { name: 'Appels', qty: 0.75, unitCents: 1200, unit: 'kg', totalCents: 900 },
@@ -111,7 +111,7 @@ describe('reading a receipt photo', () => {
     receiptAi.setReceiptAiChoice('yes');
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos');
     const onRead = vi.fn(async () => undefined);
-    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={onRead} />);
+    renderWithData(<ReceiptAiRead receiptId="r1" images={[PHOTO]} hasItems={false} onRead={onRead} />);
     const lines = [
       { name: 'Made-up plums', quantity: 1, unitCents: 0, totalCents: null, kind: 'item' as const, result: 'none' as const, key: null },
       { name: 'Made-up pears', quantity: 2, unitCents: 150, totalCents: 300, sure: 'est' as const, kind: 'item' as const, result: 'none' as const, key: null },
@@ -130,7 +130,8 @@ describe('reading a receipt photo', () => {
       }),
     ]);
     read.mockResolvedValueOnce(reply({ receipt: receipt({ totalCents: null, totalSure: null, reconciled: false, lines: [{ ...lines[0] }] }) }));
-    fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>('receipt-ai-read').disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('receipt-ai-read'));
     await waitFor(() => expect(onRead).toHaveBeenCalledTimes(2));
     expect(onRead.mock.calls[1]).toEqual([expect.objectContaining({ totalCents: null })]);
     expect(onRead.mock.calls[1]).not.toEqual([expect.objectContaining({ totalSure: expect.anything() })]);
@@ -145,10 +146,11 @@ describe('reading a receipt photo', () => {
     const line = { name: 'Test Tea', quantity: 1, unitCents: 1234, totalCents: 1234, kind: 'item' as const, result: 'none' as const, key: null };
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos');
     const onRead = vi.fn(async () => undefined);
-    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={onRead} />);
+    renderWithData(<ReceiptAiRead receiptId="r1" images={[PHOTO]} hasItems={false} onRead={onRead} />);
     for (const [index, currency] of ['JPY', 'EUR', 'KWD'].entries()) {
       read.mockResolvedValueOnce(reply({ receipt: receipt({ currency, totalCents: 1234, lines: [line] }) }));
-      fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+      await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>('receipt-ai-read').disabled).toBe(false));
+      fireEvent.click(screen.getByTestId('receipt-ai-read'));
       await waitFor(() => expect(onRead).toHaveBeenCalledTimes(index + 1));
       expect(onRead.mock.calls[index]).toEqual([expect.objectContaining({ currency, totalCents: 1234, items: [{ name: 'Test Tea', totalCents: 1234 }] })]);
     }
@@ -158,7 +160,7 @@ describe('reading a receipt photo', () => {
     receiptAi.setReceiptAiChoice('yes');
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos');
     const onRead = vi.fn(async () => undefined);
-    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems onRead={onRead} />);
+    renderWithData(<ReceiptAiRead receiptId="r1" images={[PHOTO]} hasItems onRead={onRead} />);
     const button = await screen.findByTestId('receipt-ai-read');
     expect(button.textContent).toBe('Read again');
 
@@ -189,18 +191,46 @@ describe('reading a receipt photo', () => {
     expect(read.mock.calls).toHaveLength(reads);
   });
 
-  it('the API is asked with the photos alone; no answer is "not available", never an error', async () => {
+  it('a reading that could not be written on the receipt is asked for again under the same id', async () => {
+    receiptAi.setReceiptAiChoice('yes');
+    const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
+    const onRead = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('the device is full'));
+    renderWithData(<ReceiptAiRead receiptId="r1" images={[PHOTO]} hasItems={false} onRead={onRead} />);
+    fireEvent.click(await screen.findByTestId('receipt-ai-read'));
+    expect((await screen.findByTestId('receipt-ai-note')).getAttribute('data-state')).toBe('lost');
+    fireEvent.click(screen.getByTestId('receipt-ai-read'));
+    await waitFor(() => expect(screen.queryByTestId('receipt-ai-note')).toBeNull());
+    await waitFor(() => expect(onRead).toHaveBeenCalledTimes(2));
+    expect(read.mock.calls[1][1]).toBe(read.mock.calls[0][1]);
+
+    // answered and stored: reading again on purpose is a read of its own
+    await waitFor(() => expect(screen.getByTestId<HTMLButtonElement>('receipt-ai-read').disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('receipt-ai-read'));
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    expect(read.mock.calls[2][1]).not.toBe(read.mock.calls[0][1]);
+  });
+
+  it('the API is asked with the photos and the read’s id alone; no answer is "lost" and a refusal "not available", never an error', async () => {
     const apiFetch = vi.spyOn(api, 'apiFetch').mockResolvedValue(new Response(JSON.stringify(reply({})), { status: 200 }));
-    const answer = await receiptAi.readReceiptPhotos([PHOTO]);
+    const answer = await receiptAi.readReceiptPhotos([PHOTO], 'read-1');
     expect(answer.state).toBe('ok');
     const [path, init] = apiFetch.mock.calls[0];
     expect(path).toBe('/receipts/read');
-    expect(JSON.parse(String(init?.body))).toEqual({ images: [PHOTO] });
+    expect(JSON.parse(String(init?.body))).toEqual({ images: [PHOTO], readId: 'read-1' });
 
-    apiFetch.mockResolvedValue(new Response(null, { status: 502 }));
-    expect((await receiptAi.readReceiptPhotos([PHOTO])).state).toBe('unavailable');
+    for (const status of [502, 503, 401, 429]) {
+      apiFetch.mockResolvedValue(new Response(null, { status }));
+      expect((await receiptAi.readReceiptPhotos([PHOTO], 'read-1')).state).toBe('lost');
+    }
+    // the line was cut inside the answer
+    apiFetch.mockResolvedValue(new Response('{"state":"ok","rec', { status: 200 }));
+    expect((await receiptAi.readReceiptPhotos([PHOTO], 'read-1')).state).toBe('lost');
     apiFetch.mockRejectedValue(new Error('offline'));
-    expect(await receiptAi.readReceiptPhotos([PHOTO])).toEqual({ state: 'unavailable', receipt: null, until: null });
+    expect(await receiptAi.readReceiptPhotos([PHOTO], 'read-1')).toEqual({ state: 'lost', receipt: null, until: null });
+    for (const status of [400, 404, 410]) {
+      apiFetch.mockResolvedValue(new Response(null, { status }));
+      expect((await receiptAi.readReceiptPhotos([PHOTO], 'read-1')).state).toBe('unavailable');
+    }
   });
 
   it('the lines of a stored receipt are asked by the receipt’s place alone; no answer at all is nothing to keep', async () => {
@@ -301,7 +331,7 @@ describe('reading a receipt photo', () => {
   it('#648: the standing order reads a photo taken a moment ago without the button, once; a no to the reader ends the order', async () => {
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
     const onRead = vi.fn(async () => undefined);
-    const door = () => renderWithData(<ReceiptAiRead variant="row" testIdPrefix="card" images={[PHOTO]} hasItems={false} freshId="r1" onRead={onRead} />);
+    const door = () => renderWithData(<ReceiptAiRead receiptId="r1" variant="row" testIdPrefix="card" images={[PHOTO]} hasItems={false} freshId="r1" onRead={onRead} />);
 
     // no order: a new photo waits for the button
     receiptAi.markFreshPhoto('r1');
@@ -330,7 +360,7 @@ describe('reading a receipt photo', () => {
   it('#648: a reading that came to nothing says so under the card’s door', async () => {
     vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({ state: 'unreadable', receipt: null }));
     receiptAi.setReceiptAiChoice('yes');
-    renderWithData(<ReceiptAiRead variant="row" testIdPrefix="card" images={[PHOTO]} hasItems={false} onRead={async () => undefined} />);
+    renderWithData(<ReceiptAiRead receiptId="r1" variant="row" testIdPrefix="card" images={[PHOTO]} hasItems={false} onRead={async () => undefined} />);
     fireEvent.click(await screen.findByTestId('card-read'));
     expect((await screen.findByTestId('card-note')).getAttribute('data-state')).toBe('unreadable');
     expect(screen.queryByTestId('receipt-ai-on')).toBeNull();
@@ -340,7 +370,7 @@ describe('reading a receipt photo', () => {
     receiptAi.setReceiptAiChoice('yes');
     const read = vi.spyOn(receiptAi, 'readReceiptPhotos').mockResolvedValue(reply({}));
     const onRead = vi.fn(async () => undefined);
-    renderWithData(<ReceiptAiRead variant="row" testIdPrefix="card" images={[PHOTO]} hasItems onRead={onRead} />);
+    renderWithData(<ReceiptAiRead receiptId="r1" variant="row" testIdPrefix="card" images={[PHOTO]} hasItems onRead={onRead} />);
 
     fireEvent.click(await screen.findByTestId('card-read'));
     expect(screen.getByTestId('card-again-ask').textContent).toMatch(/Replace what was read\?.*corrections you made by hand go too/);
@@ -385,7 +415,7 @@ describe('reading a receipt photo', () => {
     expect(receiptAi.takeFreshPhoto('r1')).toBe(false);
     useSession.getState().logout();
 
-    renderWithData(<ReceiptAiRead images={[PHOTO]} hasItems={false} onRead={vi.fn(async () => undefined)} />);
+    renderWithData(<ReceiptAiRead receiptId="r1" images={[PHOTO]} hasItems={false} onRead={vi.fn(async () => undefined)} />);
     fireEvent.click(await screen.findByTestId('receipt-ai-read'));
     expect((await screen.findByTestId('receipt-ai-ask')).textContent).toContain('Claude, by Anthropic');
     expect(read).not.toHaveBeenCalled();

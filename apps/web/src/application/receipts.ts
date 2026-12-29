@@ -210,6 +210,53 @@ export function logReceiptNotes(store: StorageBackend, repo: Repo, spaceId: stri
   }
 }
 
+/** an amount (typed or read) is what a scan is recognised by: it is offered to the payment it fits */
+async function offerScan(store: StorageBackend, repo: Repo, spaceId: string, receipt: ReceiptRef): Promise<void> {
+  const row = await store.get('receipt', receipt.id);
+  if (row?.deleted === 0 && row.totalCents !== null && row.totalCents > 0 && row.spaceId !== spaceId) await matchReceiptEverywhere(store, repo, row);
+}
+
+/** what a reading writes, for the space it was asked in: an answer fetched later lands there, whatever is on screen */
+export function receiptReadingOps(store: StorageBackend, repo: Repo, spaceId: string): Pick<ReceiptOps, 'setRead' | 'removePhoto'> {
+  return {
+    setRead: async (receipt, read) => {
+      // the total is the receipt's own from here on: a photo starts with its transaction's amount as a stand-in;
+      // a photo taken on a payment keeps that payment's shop and day, a scan has only what is printed
+      const scan = receipt.spaceId !== spaceId;
+      // the answers in the same write as their lines: no copy ever holds the one without the other
+      await repo.upsert('receipt', receipt.spaceId, receipt.id, {
+        items: read.items,
+        lineCats: read.lineCats,
+        reconciled: checked(read) ? read.reconciled : (null as never),
+        ...foundTotal(read),
+        ...(read.currency ? { currency: read.currency } : {}),
+        ...(scan && read.merchant ? { merchant: read.merchant } : {}),
+        ...(scan && read.date ? { date: read.date } : {}),
+        ...(read.time ? { time: read.time } : {}),
+        ...(read.number ? { number: read.number } : {}),
+      });
+      if (scan) void completeActivity(store, repo, scanActivityId(receipt.id), read.merchant);
+      // the lines are new, so picks made on the old ones point at other lines now — in every space that picked
+      const upkeep = repo.upkeep();
+      for (const link of await store.allRows('receiptLink')) {
+        if (link.deleted === 0 && link.receiptId === receipt.id && link.picks && Object.keys(link.picks).length > 0) {
+          await upkeep.upsert('receiptLink', link.spaceId, link.id, { picks: {} });
+        }
+      }
+      await offerScan(store, repo, spaceId, receipt);
+    },
+    removePhoto: async (receipt) => {
+      const row = await store.get('receipt', receipt.id);
+      const fileIds = receiptImageIds(row);
+      if (fileIds.length === 0) return;
+      await repo.batch(async () => {
+        await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: null as never, ...morePictures(undefined, row?.moreImageIds) });
+        await dropReceiptFiles(repo, receipt.spaceId, fileIds);
+      });
+    },
+  };
+}
+
 export function useReceiptOps(): ReceiptOps {
   const { store, repo, spaceId } = useData();
   const logOn = (kind: ReceiptNote['kind'], txIds: readonly string[]) => logReceiptNotes(store, repo, spaceId, [{ kind, txIds }]);
@@ -237,12 +284,8 @@ export function useReceiptOps(): ReceiptOps {
     const link = await store.get('receiptLink', receiptLinkId(spaceId, receipt.id));
     logOn('receiptRetake', link?.deleted === 0 ? linkedTxIds(link) : []);
   };
-  /** an amount (typed or read) is what a scan is recognised by: it is offered to the payment it fits */
-  const offer = async (receipt: ReceiptRef) => {
-    const row = await store.get('receipt', receipt.id);
-    if (row?.deleted === 0 && row.totalCents !== null && row.totalCents > 0 && row.spaceId !== spaceId) await matchReceiptEverywhere(store, repo, row);
-  };
   return {
+    ...receiptReadingOps(store, repo, spaceId),
     attachPhoto: async (tx, pictures) => {
       const images = await storedPictures(pictures);
       const hash = await pictureHash(images[0]);
@@ -267,41 +310,6 @@ export function useReceiptOps(): ReceiptOps {
     canEdit: (receipt) => repo.canWrite(receipt.spaceId),
     setItems: async (receipt, items) => {
       await repo.upsert('receipt', receipt.spaceId, receipt.id, { items });
-    },
-    setRead: async (receipt, read) => {
-      // the total is the receipt's own from here on: a photo starts with its transaction's amount as a stand-in;
-      // a photo taken on a payment keeps that payment's shop and day, a scan has only what is printed
-      const scan = receipt.spaceId !== spaceId;
-      // the answers in the same write as their lines: no copy ever holds the one without the other
-      await repo.upsert('receipt', receipt.spaceId, receipt.id, {
-        items: read.items,
-        lineCats: read.lineCats,
-        reconciled: checked(read) ? read.reconciled : (null as never),
-        ...foundTotal(read),
-        ...(read.currency ? { currency: read.currency } : {}),
-        ...(scan && read.merchant ? { merchant: read.merchant } : {}),
-        ...(scan && read.date ? { date: read.date } : {}),
-        ...(read.time ? { time: read.time } : {}),
-        ...(read.number ? { number: read.number } : {}),
-      });
-      if (scan) void completeActivity(store, repo, scanActivityId(receipt.id), read.merchant);
-      // the lines are new, so picks made on the old ones point at other lines now — in every space that picked
-      const upkeep = repo.upkeep();
-      for (const link of await store.allRows('receiptLink')) {
-        if (link.deleted === 0 && link.receiptId === receipt.id && link.picks && Object.keys(link.picks).length > 0) {
-          await upkeep.upsert('receiptLink', link.spaceId, link.id, { picks: {} });
-        }
-      }
-      await offer(receipt);
-    },
-    removePhoto: async (receipt) => {
-      const row = await store.get('receipt', receipt.id);
-      const fileIds = receiptImageIds(row);
-      if (fileIds.length === 0) return;
-      await repo.batch(async () => {
-        await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: null as never, ...morePictures(undefined, row?.moreImageIds) });
-        await dropReceiptFiles(repo, receipt.spaceId, fileIds);
-      });
     },
     replacePhotos: async (receipt, pictures) => {
       const images = await storedPictures(pictures);
@@ -368,7 +376,7 @@ export function useReceiptOps(): ReceiptOps {
       // a total a person typed is stated
       await repo.upsert('receipt', receipt.spaceId, receipt.id, { ...facts, ...(facts.totalCents === undefined ? {} : { totalSure: null as never }) });
       void completeActivity(store, repo, scanActivityId(receipt.id), facts.merchant);
-      await offer(receipt);
+      await offerScan(store, repo, spaceId, receipt);
     },
     acceptMatch: (link) => linkChange((ops) => ops.acceptMatch(link)),
     rejectMatch: (link) => linkChange((ops) => ops.rejectMatch(link)),

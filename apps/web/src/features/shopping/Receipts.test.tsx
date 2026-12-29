@@ -2161,7 +2161,7 @@ describe('Receipts (demo identity)', () => {
   it('#748: a reading that lands after the person went on to the next scan goes into the receipt kept before, and leaves them on the scan screen', async () => {
     const restore = await readAs();
     const receiptAi = await import('./receiptAi');
-    const reply = await receiptAi.readReceiptPhotos([]);
+    const reply = await receiptAi.readReceiptPhotos([], 'read-1');
     let land = () => {};
     vi.mocked(receiptAi.readReceiptPhotos).mockImplementation(
       () =>
@@ -2172,7 +2172,9 @@ describe('Receipts (demo identity)', () => {
     await seedKeptScan({ time: '14:32', number: '1187', reconciled: true, items: [{ name: 'Line 1', totalCents: 450 }] });
     try {
       const { router } = renderApp('/scan');
+      const before = vi.mocked(receiptAi.readReceiptPhotos).mock.calls.length;
       await scanAndRead('second');
+      await waitFor(() => expect(vi.mocked(receiptAi.readReceiptPhotos).mock.calls.length).toBe(before + 1));
       fireEvent.click(screen.getByTestId('receipt-scan-next'));
       await screen.findByTestId('screen-receipt-scan');
       land();
