@@ -138,15 +138,30 @@ public class OneEffectTests(SyncApiFactory factory) : IClassFixture<SyncApiFacto
         Assert.Equal(HttpStatusCode.OK, (await ann.GetAsync($"/splits/{split}", Ct)).StatusCode);
     }
 
+    /// MUNNI_TEST_POSTGRES names a server (Host=…;Username=…;Password=…): what is kept is then cleared by the one
+    /// statement production runs
+    private static async Task<AppDbContext> StoreAsync()
+    {
+        var server = Environment.GetEnvironmentVariable("MUNNI_TEST_POSTGRES");
+        if (string.IsNullOrEmpty(server))
+        {
+            return new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase($"one-effect-{Guid.NewGuid():N}").Options);
+        }
+        var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql($"{server};Database=one_effect_{Guid.NewGuid():N}").Options);
+        await db.Database.MigrateAsync(Ct);
+        return db;
+    }
+
     [Fact]
     public async Task What_is_kept_goes_after_its_time_and_with_the_person()
     {
-        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase($"one-effect-{Guid.NewGuid():N}").Options);
+        await using var db = await StoreAsync();
         var now = new DateTimeOffset(2026, 12, 29, 10, 0, 0, TimeSpan.Zero);
         Guid person = Guid.NewGuid(), other = Guid.NewGuid();
         RequestOutcome Row(Guid user, string key, TimeSpan ago) => new() { UserId = user, RequestKey = key, Asked = "m", Status = 200, At = now - ago };
         db.RequestOutcomes.AddRange(Row(person, "old", RequestOutcomes.Kept + TimeSpan.FromMinutes(1)), Row(person, "new", TimeSpan.Zero), Row(other, "new", TimeSpan.Zero));
         await db.SaveChangesAsync(Ct);
+        db.ChangeTracker.Clear();
 
         await RequestOutcomes.ForgetOldAsync(db, now, Ct);
         Assert.Equal(2, await db.RequestOutcomes.CountAsync(Ct));

@@ -1114,6 +1114,8 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
         await connection.OpenAsync(CancellationToken.None);
         await using var command = connection.CreateCommand();
         command.CommandText = statement;
+        // a drop waits for a checkpoint, and a busy runner takes longer over one than the default half minute
+        command.CommandTimeout = 180;
         await command.ExecuteNonQueryAsync(CancellationToken.None);
     }
 
