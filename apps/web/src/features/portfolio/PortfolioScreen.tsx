@@ -105,7 +105,7 @@ export function HoldingFormSheet({
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const priceCurrency = editing?.currency ?? currency;
   // saved, a typed price that is no amount would be no price at all and take the stored one away
-  const priceRefused = !price.live && price.typed.trim() !== '' && amountProblem(price.typed, { currency: priceCurrency, lang, allows: (cents) => cents >= 0 }) !== null;
+  const priceRefused = !price.live && price.typed.trim() !== '' && amountProblem(price.typed, { currency: priceCurrency, lang, allows: 'zeroToo' }) !== null;
   const priceBlocked = attempted && priceRefused;
 
   useEffect(() => {

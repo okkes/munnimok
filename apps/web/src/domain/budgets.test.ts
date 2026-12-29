@@ -243,6 +243,15 @@ describe('status + urgency', () => {
     expect(status.ratio).toBeCloseTo(0.75);
   });
 
+  it('of a budget set to nothing, anything spent is over it', () => {
+    const none = (spent: number) => budgetStatus(budget({ amountCents: 0 }), spent ? [tx('2026-06-02', -spent)] : [], catalog, '2026-06-03', EUR);
+    expect(none(0)).toMatchObject({ limitCents: 0, leftCents: 0, ratio: 0 });
+    expect(none(500).leftCents).toBe(-500);
+    expect(none(500).ratio).toBeGreaterThan(1);
+    const over = budgetStatus(budget({}), [tx('2026-06-02', -90_000)], catalog, '2026-06-03', EUR);
+    expect(sortByUrgency([over, none(0), none(500), none(700)]).map((s) => s.spentCents)).toEqual([500, 700, 90_000, 0]);
+  });
+
   it('orders over-budget first, then closest to the limit', () => {
     const mk = (name: string, spent: number) =>
       budgetStatus(budget({ id: name, name, catIds: ['groceries'] }), [tx('2026-06-02', -spent)], catalog, '2026-06-03', EUR);

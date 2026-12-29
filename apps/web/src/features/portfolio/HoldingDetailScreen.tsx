@@ -85,13 +85,14 @@ export function HoldingDetailScreen() {
     setLotAttempted(true);
     const quantity = parseDecimal(qty) ?? Number.NaN;
     const priceCents = fieldCents(unitPrice, view.holding.currency, lang);
-    if (priceCents === null || priceCents <= 0) return false;
+    if (priceCents === null || priceWrong) return false;
     if (isTrade && (!Number.isFinite(quantity) || quantity <= 0)) return false;
     let totalCents = priceCents;
     if (isTrade) {
       const traded = tradeCents(priceCents, qty, view.holding.currency);
       if (traded === null) return false;
-      totalCents = kind === 'buy' ? -traded : traded;
+      // taken from nothing: a purchase that cost nothing totals 0, never -0
+      totalCents = kind === 'buy' ? 0 - traded : traded;
     }
     return ops.addLot(view.holding.id, {
       kind,
@@ -109,7 +110,8 @@ export function HoldingDetailScreen() {
   };
   const isTrade = kind === 'buy' || kind === 'sell';
   const qtyBad = lotAttempted && isTrade && (parseDecimal(qty) ?? 0) <= 0;
-  const priceWrong = amountProblem(unitPrice, { currency: view.holding.currency, lang });
+  // pieces can come or go for nothing; money paid out is an amount
+  const priceWrong = amountProblem(unitPrice, { currency: view.holding.currency, lang, allows: isTrade ? 'zeroToo' : 'aboveZero' });
 
   const renderLot = (lot: LotRow) => (
     <div key={lot.id} className="flex items-center gap-3 border-b border-line-2 py-2.5 last:border-0" data-testid={`pf-lot-${lot.id}`}>

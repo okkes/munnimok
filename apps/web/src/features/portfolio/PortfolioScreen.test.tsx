@@ -121,6 +121,26 @@ describe('Portfolio (demo identity)', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-testid^="pf-lot-del-"]')).toHaveLength(1));
   }, 15_000);
 
+  it('a worthless holding: its price can be nothing, and pieces can come for nothing; a dividend of nothing is refused', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    fireEvent.click(await createManualHolding('Old mine', '0', 'EUR'));
+    fireEvent.click(await screen.findByTestId('pfdetail-addlot'));
+    fireEvent.change(await screen.findByTestId('pf-lot-qty'), { target: { value: '3' } });
+    fireEvent.change(screen.getByTestId('pf-lot-price'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('pf-lotkind-dividend'));
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    expect((await screen.findByTestId('pf-lot-price-blocker')).textContent).toBe('Enter an amount above zero');
+    fireEvent.click(screen.getByTestId('pf-lotkind-buy'));
+    expect(screen.queryByTestId('pf-lot-price-blocker')).toBeNull();
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.lots.toArray()).map((lot) => [lot.quantity, lot.priceCents, lot.totalCents])).toEqual([[3, 0, 0]]));
+    expect((await db.holdings.toArray())[0].manualPriceCents).toBe(0);
+    db.close();
+  }, 15_000);
+
   it('a space kept in dollars shows its holdings in dollars and stores that on a new holding', async () => {
     renderApp('/portfolio');
     await screen.findByTestId('pf-empty');

@@ -142,7 +142,7 @@ export function EventFormSheet({
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => uploadRef.current?.click(), name.trim());
 
   // an estimate may stay empty; one that reads as no amount is never dropped in silence
-  const estimateWrongIn = (money: string) => estimateTyped && estimate.trim() !== '' && amountProblem(estimate, { currency: money, lang, allows: () => true }) !== null;
+  const estimateWrongIn = (money: string) => estimateTyped && estimate.trim() !== '' && amountProblem(estimate, { currency: money, lang, allows: 'zeroToo' }) !== null;
   const estimateWrong = estimateWrongIn(budgetCurrency);
   const write = async (): Promise<void | false> => {
     // a save made before the space is read waits for its currency
