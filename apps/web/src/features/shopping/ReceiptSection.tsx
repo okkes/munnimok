@@ -13,7 +13,8 @@ import type { ReceiptEntry } from '@/application/receiptLinks';
 import { useAttachableReceipts } from '@/application/connections';
 import { useReceiptConverter } from '@/application/receiptMatching';
 import { useSpaceTransactions } from '@/application/transactions';
-import { UNCATEGORIZED_ID } from '@/domain/categories';
+import { correctionsOf, preferredItems } from '@/domain/linePreferences';
+import type { LineReading } from '@/domain/linePreferences';
 import { leftoverCat, picksSpread, picksStandAll, receiptLines, suggestedPicks, txMoneyOf, unpricedLines } from '@/domain/receiptCats';
 import type { TxMoney } from '@/domain/receiptCats';
 import { foreignTotal, inOtherCurrency, knownTotal, receiptSetFor } from '@/domain/storeReceipts';
@@ -38,6 +39,7 @@ import { ReceiptPickSheet, ReceiptProposalCard } from './ReceiptPickSheet';
 import { attachedElsewhere, candidatesFor, describeTxFor, itemCount, suggestionsFor } from './receiptPick';
 import { useFileByReceipt } from './useFileByReceipt';
 import { useReceiptCurrencyOf } from './useReceiptCurrency';
+import { useLineReading } from './useLineReading';
 
 // the ranking lives in receiptPick.ts so the review's helpers share it without importing this component
 export { rankForTx } from './receiptPick';
@@ -73,6 +75,7 @@ function AttachedReceiptCard({
   const items = receipt.items?.length ? ` · ${itemCount(receipt.items.length, t)}` : '';
   const pictures = useReceiptFiles(receiptImageIds(receipt)) ?? NO_PICTURES;
   const picture = pictures[0];
+  const shownItems = preferredItems(receipt, useLineReading(useCategories()));
   return (
     <div className="overflow-hidden rounded-card border border-line bg-surface">
       <button data-testid="receipt-card" data-receipt={receipt.id} onClick={onOpen} className="m-tap block w-full border-none bg-transparent p-0 text-left">
@@ -96,9 +99,9 @@ function AttachedReceiptCard({
           </span>
         </span>
       </button>
-      {!!receipt.items?.length && (
+      {!!shownItems?.length && (
         <div className="border-t border-line-2 px-4" data-testid="receipt-card-items">
-          <ReceiptItems items={receipt.items} currency={currency} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix="receipt-card" limit={CARD_LINES} />
+          <ReceiptItems items={shownItems} currency={currency} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix="receipt-card" limit={CARD_LINES} />
         </div>
       )}
       {doors}
@@ -174,7 +177,7 @@ function filesByLines(mayFile: boolean, entries: readonly ReceiptEntry[], curren
 }
 
 /** the receipts as the categorise sheet reads them: what was filed stands for all of them or for none */
-function catsReceipts(entries: readonly ReceiptEntry[], tx: SpaceTx, money: TxMoney, known: (catId: string) => boolean, t: TFunc): CatsReceipt[] {
+function catsReceipts(entries: readonly ReceiptEntry[], tx: SpaceTx, money: TxMoney, reading: LineReading, t: TFunc): CatsReceipt[] {
   const stand = picksStandAll(entries.map((one) => ({ picks: one.picks?.[tx.id], items: one.data.items })), money.held);
   return entries.map((one) => ({
     key: one.linkId ?? one.data.id,
@@ -183,7 +186,7 @@ function catsReceipts(entries: readonly ReceiptEntry[], tx: SpaceTx, money: TxMo
     lineCats: one.data.lineCats,
     receiptCents: foreignTotal(one.data, tx.currency),
     initial: stand ? (one.picks?.[tx.id] ?? []) : [],
-    suggestions: new Map(suggestedPicks(one.data, known).map((pick) => [pick.line, pick.catId])),
+    suggestions: new Map(suggestedPicks(one.data, reading).map((pick) => [pick.line, pick.catId])),
   }));
 }
 
@@ -226,16 +229,18 @@ export function ReceiptSection({
   const attached = (write: Promise<unknown>) => void write.then(() => fileByReceipt(tx.id));
 
   const money = useMemo(() => txMoneyOf(tx), [tx]);
-  const sheetReceipts = useMemo(() => {
-    const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-    return catsReceipts(entries ?? [], tx, money, known, t);
-  }, [entries, tx, money, cats, t]);
-  const categorisable = filesByLines(!!onCategorise, entries ?? [], tx.currency, money.netCents);
+  const reading = useLineReading(cats);
+  const sheetReceipts = useMemo(() => (reading ? catsReceipts(entries ?? [], tx, money, reading, t) : []), [entries, tx, money, reading, t]);
+  const categorisable = !!reading && filesByLines(!!onCategorise, entries ?? [], tx.currency, money.netCents);
 
   const applyPicks = (groups: CatsPicks[]) => {
     if (!onCategorise) return;
     const picks = groups.flatMap((group) => group.picks);
     void receiptOps.setPicksOn(tx.id, groups.map((group) => ({ linkId: group.key, picks: group.picks })));
+    const corrections = (entries ?? []).flatMap((one, at) =>
+      correctionsOf(one.data, groups.find((group) => group.key === one.linkId)?.picks ?? [], sheetReceipts[at]?.initial ?? [], sheetReceipts[at]?.suggestions ?? new Map()),
+    );
+    if (corrections.length > 0) void receiptOps.rememberCorrections(corrections);
     onCategorise(picksSpread(picks, money.netCents, leftoverCat(picks, cats)));
     // #648: using a photo's lines is the person saying the reading is right — with that standing order the photo goes
     for (const one of entries ?? []) {

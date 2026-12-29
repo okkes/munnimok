@@ -4,9 +4,11 @@ import { LOCALES, useLang } from '@/i18n';
 import type { TFunc, TranslationKey } from '@/i18n';
 import { receiptImageIds, useReceiptFile, useReceiptPictures } from '@/application/receiptFiles';
 import type { ReceiptPicture } from '@/application/receiptFiles';
+import { preferredItems } from '@/domain/linePreferences';
 import { linesDisagree } from '@/domain/receiptCats';
 import { lineNotes } from '@/domain/receiptLineCats';
 import type { LineNotes } from '@/domain/receiptLineCats';
+import { useCategories } from '@/features/categories/useCategories';
 import { partyName } from '@/features/connectors/logos';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
@@ -17,7 +19,8 @@ import { ReceiptFigure } from './ReceiptFigure';
 import { ReceiptState } from './ReceiptState';
 import { ReceiptItems } from './ReceiptItems';
 import { useReaderVersion } from './useCategoriser';
-import type { ReceiptDocument, ReceiptRow } from '@/db/types';
+import { useLineReading } from './useLineReading';
+import type { ReceiptDocument, ReceiptRow, ShownItem } from '@/db/types';
 
 export const receiptTitle = (receipt: ReceiptRow, t: TFunc): string => {
   if (receipt.source === 'photo') return t('receipt.sourcePhoto');
@@ -27,6 +30,10 @@ export const receiptTitle = (receipt: ReceiptRow, t: TFunc): string => {
 type Viewed = { kind: 'invoice'; document: ReceiptDocument } | { kind: 'picture'; src: string };
 
 const NO_PICTURES: ReceiptPicture[] = [];
+
+/** the reader's answers for the lines that show no category: one the space files itself has nothing left to tell */
+const stillOpen = (receipt: Pick<ReceiptRow, 'lineCats'>, items: readonly ShownItem[]): ReceiptRow['lineCats'] =>
+  Object.fromEntries(Object.entries(receipt.lineCats ?? {}).filter(([line]) => !items[Number(line)]?.catId));
 
 /** #630: an invoice is read when it is opened, never with the receipt */
 function InvoiceView({ document, testIdPrefix }: Readonly<{ document: ReceiptDocument; testIdPrefix: string }>) {
@@ -122,6 +129,7 @@ export function ReceiptBody({
     setViewOpen(true);
   };
   const id = (suffix: string): string => `${testIdPrefix}-${suffix}`;
+  const items = preferredItems(receipt, useLineReading(useCategories()));
   const pictures = useReceiptPictures(receiptImageIds(receipt)) ?? NO_PICTURES;
   const fmtDate = (iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' });
 
@@ -184,20 +192,20 @@ export function ReceiptBody({
         </button>
       ))}
 
-      {!!receipt.items?.length && (
+      {!!items?.length && (
         <div>
           <div className="m-cap mb-1 px-1">
-            {t('receipt.itemsTitle')} · {receipt.items.length}
+            {t('receipt.itemsTitle')} · {items.length}
           </div>
           <div className="rounded-card border border-line bg-surface px-4 py-1" data-testid={id('items')}>
-            <ReceiptItems items={receipt.items} currency={currency} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix={testIdPrefix} />
+            <ReceiptItems items={items} currency={currency} lineCats={receipt.lineCats} chosen={chosen} testIdPrefix={testIdPrefix} />
           </div>
           {linesDisagree(receipt) && (
             <p className="mt-1 px-1 text-[11px] text-ink-3" data-testid={id('unreconciled')}>
               {t('receipt.unreconciled')}
             </p>
           )}
-          <LineNotesText receipt={receipt} id={id} />
+          <LineNotesText receipt={{ ...receipt, lineCats: stillOpen(receipt, items) }} id={id} />
         </div>
       )}
 

@@ -19,6 +19,8 @@ import {
   txMoneyOf,
 } from './receiptCats';
 import type { ReceiptLine } from './receiptCats';
+import { NO_LINE_PREFERENCES, linePreferences } from './linePreferences';
+import type { LineReading } from './linePreferences';
 import { lineMark } from './receiptLineCats';
 
 // the ticket's own receipt: four lines of 110 together, 10 off, 100 paid
@@ -29,7 +31,7 @@ const ITEMS: ReceiptItem[] = [
   { name: 'Gift card', totalCents: 1000 },
   { name: 'Discount', totalCents: -1000, kind: 'discount' },
 ];
-const known = (catId: string) => catId !== 'gone';
+const known: LineReading = { known: (catId) => catId !== 'gone', preferences: NO_LINE_PREFERENCES };
 /** lines with the reader's key on some of them, as a reading keeps them */
 const keyed = (items: readonly ReceiptItem[], keys: Record<number, string>): { items: ReceiptItem[]; lineCats: Record<string, LineCat> } => ({
   items: [...items],
@@ -81,6 +83,20 @@ describe('receipt lines as categories', () => {
     // "none fits" is no suggestion, nor an answer said for the line before the shop changed it
     expect(suggestedCat({ items: ITEMS, lineCats: answer(ITEMS, 3, { s: 'none' }) }, 3, known)).toBeUndefined();
     expect(suggestedCat({ ...receipt, items: ITEMS.map((item, index) => (index === 0 ? { ...item, totalCents: 2999 } : item)) }, 0, known)).toBeUndefined();
+  });
+
+  it('what a person of the space corrected such a line to comes before the reader’s answer, in that shop, while the space has the category', () => {
+    const receipt = { merchant: 'Corner Shop', ...keyed(ITEMS, { 0: 'groceries', 2: 'snacks' }) };
+    const corrected = (catId: string): LineReading => ({
+      ...known,
+      preferences: linePreferences([{ id: 'p', spaceId: 's', shop: 'corner shop', item: ITEMS[0].name.toUpperCase(), catId, deleted: 0, fieldVersions: {} }]),
+    });
+    expect(suggestedCat(receipt, 0, corrected('breakfast'))).toBe('breakfast');
+    expect(suggestedCat({ ...receipt, lineCats: answer(ITEMS, 0, { s: 'none' }) }, 0, corrected('breakfast'))).toBe('breakfast');
+    expect(suggestedCat(receipt, 2, corrected('breakfast'))).toBe('snacks');
+    expect(suggestedCat(receipt, 0, corrected('gone'))).toBe('groceries');
+    expect(suggestedCat({ ...receipt, merchant: 'Elsewhere' }, 0, corrected('breakfast'))).toBe('groceries');
+    expect(suggestedPicks(receipt, corrected('breakfast')).map((pick) => pick.catId)).toEqual(['breakfast', 'snacks']);
   });
 
   it('the suggestions as picks: every line with a category, at what was paid for it', () => {

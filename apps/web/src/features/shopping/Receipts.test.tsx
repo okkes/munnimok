@@ -435,6 +435,14 @@ describe('Receipts (demo identity)', () => {
     });
     // #648: the photo is kept unless the person chose otherwise — using its lines leaves it alone
     expect((await repo.store.get('receipt', link.receiptId))?.imageId).toBeTruthy();
+
+    // the shop's next receipt with that product: the space's own word stands before the reader's, which is kept as said
+    const { writeReceiptLink } = await import('@/application/receiptLinks');
+    const shop = (await repo.store.get('receipt', link.receiptId))?.merchant;
+    const items = [{ name: 'CHOCOLADE', totalCents: 500 }];
+    const lineCats = { '0': { of: lineMark(items[0]), s: 'cat' as const, k: 'groceries', v: 'c1' } };
+    await repo.upsert('receipt', 'demo_space', 'r-next', { source: 'photo', date: '2026-11-13', totalCents: 500, merchant: shop, items, lineCats });
+    await writeReceiptLink(repo, 'demo_space', { id: 'r-next', spaceId: 'demo_space' }, 'dm102', false);
     db.close();
 
     // opened again later, the sheet starts from what was kept
@@ -443,7 +451,14 @@ describe('Receipts (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('receipt-categorise', {}, { timeout: 5000 }));
     expect((await screen.findByTestId('receiptcats-cat-1')).textContent).toBe('Eating out › Treats');
     expect(screen.getByTestId('receiptcats-placed').textContent).toContain('7.22');
-  }, 20_000);
+
+    cleanup();
+    renderApp('/transactions/dm102');
+    await waitFor(() => expect(screen.getByTestId('receipt-card-item-cat-0').textContent).toBe('Eating out › Treats'), { timeout: 5000 });
+    const after = await demoRepo();
+    expect((await after.repo.store.get('receipt', 'r-next'))?.lineCats).toEqual(lineCats);
+    after.db.close();
+  }, 25_000);
 
   it('a scan made on no payment is kept in the space’s currency, so its figures name one from the start', async () => {
     renderApp('/home');

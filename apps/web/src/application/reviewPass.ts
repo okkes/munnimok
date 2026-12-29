@@ -13,6 +13,9 @@ import { predictTx } from '@/domain/predictCategory';
 import { canBeRecurringCost, recurringAmountMatches, recurringCurrency } from '@/domain/recurring';
 import { storyBasis, suggestDraft } from '@/domain/reviewSuggest';
 import { receiptsFiling } from '@/domain/receiptCats';
+import { NO_LINE_PREFERENCES } from '@/domain/linePreferences';
+import type { LinePreferences, LineReading } from '@/domain/linePreferences';
+import { linePreferencesOf } from './linePreferenceRows';
 import { compareFits, expensesByCost, foreignReceiptDays, rateDaysOf, receiptFit } from '@/domain/storeReceipts';
 import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { withCategory, withCats } from '@/domain/reviewDraft';
@@ -92,10 +95,15 @@ type SeenReceipts = Record<string, string>;
 
 const ANSWER_FIELDS = ['items', 'lineCats', 'totalCents', 'currency', 'date'] as const;
 
-/** moves when a row gets, loses or is asked about a receipt, when that is read, and when its lines get an answer */
-const receiptStamp = (tied: TiedReceipt | undefined): string =>
+/** what the space's people corrected such lines to, line by line */
+const preferredStamp = (receipt: ReceiptRow, preferences: LinePreferences): string =>
+  preferences === NO_LINE_PREFERENCES ? '' : (receipt.items ?? []).map((item) => preferences.of(receipt, item) ?? '').join(',');
+
+/** moves when a row gets, loses or is asked about a receipt, when that is read, when its lines get an answer, and when
+ *  the space comes to file such lines elsewhere */
+const receiptStamp = (tied: TiedReceipt | undefined, preferences: LinePreferences): string =>
   tied && tied.how !== 'fits'
-    ? [tied.how, ...tied.all.flatMap(({ receipt }) => [receipt.id, ...ANSWER_FIELDS.map((field) => receipt.fieldVersions[field] ?? '')])].join('|')
+    ? [tied.how, ...tied.all.flatMap(({ receipt }) => [receipt.id, ...ANSWER_FIELDS.map((field) => receipt.fieldVersions[field] ?? ''), preferredStamp(receipt, preferences)])].join('|')
     : '';
 
 export async function prepareSpaceMap(store: StorageBackend, spaceId: string, views: SpaceViews, rates: ReceiptRates): Promise<ReviewSuggestions> {
@@ -106,7 +114,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
   const all = await views(spaceId);
   const queue = all.filter(queued);
   if (queue.length === 0) return { byTx: {}, receipts: {} };
-  const [accounts, outside, spaces, categories, doc, recurrings, events, memory, receipts, links, rederive] = await Promise.all([
+  const [accounts, outside, spaces, categories, doc, recurrings, events, memory, receipts, links, rederive, preferences] = await Promise.all([
     visibleAccounts(store, spaceId),
     outsideAccounts(store, spaceId),
     store.allRows('space'),
@@ -118,6 +126,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
     attachableReceiptsOf(store, spaceId),
     store.bySpace('receiptLink', spaceId),
     txRederiver(store, spaceId),
+    linePreferencesOf(store, spaceId),
   ]);
   const visible = visibleCategoryRows(spaces, categories, spaceId);
   const cats = buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, (doc?.value as CatalogDoc | undefined) ?? CATALOG_BASELINE);
@@ -134,10 +143,11 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
   }
 
   const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, known, accounts, reachable: [...accounts, ...outside.map((entry) => entry.account)], typeOf, liveRecurrings, spaceCurrency, liveEvents, tied, rederive, foreign };
+  const reading: LineReading = { known, preferences };
+  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, reading, accounts, reachable: [...accounts, ...outside.map((entry) => entry.account)], typeOf, liveRecurrings, spaceCurrency, liveEvents, tied, rederive, foreign };
   return {
     byTx: Object.fromEntries(queue.map((tx) => [tx.id, suggestRow(tx, ctx)])),
-    receipts: Object.fromEntries(queue.map((tx) => [tx.id, receiptStamp(tied.get(tx.id))])),
+    receipts: Object.fromEntries(queue.map((tx) => [tx.id, receiptStamp(tied.get(tx.id), preferences)])),
   };
 }
 
@@ -206,7 +216,7 @@ interface RowContext {
   titles: ReadonlyMap<string, string>;
   cats: DraftCatalog;
   /** a category this space's catalogue holds */
-  known: (catId: string) => boolean;
+  reading: LineReading;
   accounts: Awaited<ReturnType<typeof visibleAccounts>>;
   /** the space's accounts, then the person's others: an account number names either */
   reachable: readonly AccountRow[];
@@ -288,7 +298,7 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
   const filing =
     recurring?.catId || !tied
       ? null
-      : receiptsFiling({ ...draft, amountCents: tx.amountCents, currency: tx.currency }, tied.all.map(({ receipt }) => receipt), ctx.known, ctx.foreign?.convert);
+      : receiptsFiling({ ...draft, amountCents: tx.amountCents, currency: tx.currency }, tied.all.map(({ receipt }) => receipt), ctx.reading, ctx.foreign?.convert);
   const eventId = prediction?.eventId && ctx.liveEvents.has(prediction.eventId) ? prediction.eventId : undefined;
   return {
     // of the row as it is stored: that is what the card is asked for
@@ -427,7 +437,8 @@ export async function spacesWithNewReceipts(store: StorageBackend): Promise<stri
     const txIds = Object.keys(seen);
     if (txIds.length === 0) continue;
     const tied = await tiedReceipts(store, await store.bySpace('receiptLink', space.id), txIds);
-    if (txIds.some((txId) => receiptStamp(tied.get(txId)) !== seen[txId])) moved.push(space.id);
+    const preferences = await linePreferencesOf(store, space.id);
+    if (txIds.some((txId) => receiptStamp(tied.get(txId), preferences) !== seen[txId])) moved.push(space.id);
   }
   return moved;
 }

@@ -1,4 +1,4 @@
-import type { LinePreferenceRow, ReceiptItem, ReceiptPick } from '@/db/types';
+import type { LinePreferenceRow, ReceiptItem, ReceiptPick, ShownItem } from '@/db/types';
 import { linePreferenceId } from './feedIds';
 import { merchantKey } from './merchantKey';
 
@@ -51,6 +51,29 @@ export function linePreferences(rows: readonly LinePreferenceRow[]): LinePrefere
   }
   if (byKey.size === 0) return NO_LINE_PREFERENCES;
   return { of: (receipt, item) => byKey.get(keyOf(shopOf(receipt), item.name))?.catId };
+}
+
+/** how a space reads a receipt's lines: which categories it has, and what it files lines under */
+export interface LineReading {
+  known: (catId: string) => boolean;
+  preferences: LinePreferences;
+}
+
+/** the space's own word for a line, while it still has that category */
+export function preferredCat(receipt: ShopOf, item: Pick<ReceiptItem, 'name'>, { known, preferences }: LineReading): string | undefined {
+  const catId = preferences.of(receipt, item);
+  return catId && known(catId) ? catId : undefined;
+}
+
+/** the lines as a screen of the space shows them; the same ones where it prefers nothing. Never written back */
+export function preferredItems(receipt: ShopOf & { items?: readonly ShownItem[] }, reading: LineReading | undefined): readonly ShownItem[] | undefined {
+  const { items } = receipt;
+  if (!reading || !items) return items;
+  const shown = items.map((item) => {
+    const catId = preferredCat(receipt, item, reading);
+    return catId && catId !== item.catId ? { ...item, catId } : item;
+  });
+  return shown.every((item, index) => item === items[index]) ? items : shown;
 }
 
 /** a line a person filed elsewhere than munni suggested */

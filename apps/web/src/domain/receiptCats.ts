@@ -4,6 +4,8 @@ import type { Catalog } from './catalog';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from './categories';
 import { lineCatOf } from './receiptLineCats';
 import type { LineCatsOf } from './receiptLineCats';
+import { preferredCat } from './linePreferences';
+import type { LineReading, ShopOf } from './linePreferences';
 import { inOtherCurrency, receiptAsk, settles } from './storeReceipts';
 import type { ConvertOnDay } from './storeReceipts';
 import { largestRemainder } from './splits';
@@ -369,22 +371,25 @@ export function linesDisagree(receipt: {
   return Math.abs(receiptBalance(receipt).sum - totalCents) > ADD_UP_TOLERANCE_CENTS;
 }
 
-// a line's suggestion is what the reader said of this receipt's line — a new scan is read afresh, and what a space
-// filed the same product under before suggests nothing; a key the space's catalogue does not hold suggests nothing
-export function suggestedCat(receipt: LineCatsOf, index: number, known: (catId: string) => boolean): string | undefined {
+// a line's suggestion is what a person of this space corrected such a line to, else what the reader said of this
+// receipt's line. What was filed without a correction says nothing, nor does a category the space does not hold
+export function suggestedCat(receipt: LineCatsOf & ShopOf, index: number, reading: LineReading): string | undefined {
+  const item = receipt.items?.[index];
+  const preferred = item && preferredCat(receipt, item, reading);
+  if (preferred) return preferred;
   const said = lineCatOf(receipt, index);
-  return said?.s === 'cat' && said.k && known(said.k) ? said.k : undefined;
+  return said?.s === 'cat' && said.k && reading.known(said.k) ? said.k : undefined;
 }
 
 /** `lines` are the items' own unless they were carried over into another currency */
 export function suggestedPicks(
-  receipt: LineCatsOf,
-  known: (catId: string) => boolean,
+  receipt: LineCatsOf & ShopOf,
+  reading: LineReading,
   lines: readonly ReceiptLine[] = receiptLines(receipt.items, receipt.lineCats),
 ): ReceiptPick[] {
   const picks: ReceiptPick[] = [];
   for (const line of lines) {
-    const catId = suggestedCat(receipt, line.index, known);
+    const catId = suggestedCat(receipt, line.index, reading);
     if (catId) picks.push({ line: line.index, catId, amountCents: line.paidCents });
   }
   return picks;
@@ -432,7 +437,7 @@ export interface FilingPayment {
   linkedAccountId?: string;
 }
 
-export interface FilingReceipt {
+export interface FilingReceipt extends ShopOf {
   /** null = not known: such a receipt files nothing by itself */
   totalCents: number | null;
   items?: readonly ReceiptItem[];
@@ -472,13 +477,13 @@ function filingOf(payment: FilingPayment, picks: readonly ReceiptPick[]): TxSpli
 export function receiptFiling(
   payment: FilingPayment,
   receipt: FilingReceipt | null | undefined,
-  known: (catId: string) => boolean,
+  reading: LineReading,
   convert?: ConvertOnDay,
 ): { cats: TxSplitCat[]; picks: ReceiptPick[] } | null {
   if (!receipt || !fileable(payment)) return null;
   const lines = linesForPayment(receipt, payment.currency, Math.abs(payment.amountCents), convert);
   if (!lines) return null;
-  const picks = suggestedPicks(receipt, known, lines);
+  const picks = suggestedPicks(receipt, reading, lines);
   const cats = filingOf(payment, picks);
   return cats ? { cats, picks } : null;
 }
@@ -488,16 +493,16 @@ export function receiptFiling(
 export function receiptsFiling(
   payment: FilingPayment,
   receipts: readonly FilingReceipt[],
-  known: (catId: string) => boolean,
+  reading: LineReading,
   convert?: ConvertOnDay,
 ): { cats: TxSplitCat[]; picks: ReceiptPick[][] } | null {
   if (receipts.length <= 1) {
-    const one = receiptFiling(payment, receipts[0], known, convert);
+    const one = receiptFiling(payment, receipts[0], reading, convert);
     return one ? { cats: one.cats, picks: [one.picks] } : null;
   }
   if (!fileable(payment) || receipts.some((receipt) => receipt.totalCents === null || inOtherCurrency(receipt, payment.currency))) return null;
   if (sumOf(receipts.map((receipt) => receipt.totalCents ?? 0)) !== Math.abs(payment.amountCents)) return null;
-  const picks = receipts.map((receipt) => suggestedPicks(receipt, known));
+  const picks = receipts.map((receipt) => suggestedPicks(receipt, reading));
   const cats = filingOf(payment, picks.flat());
   return cats ? { cats, picks } : null;
 }

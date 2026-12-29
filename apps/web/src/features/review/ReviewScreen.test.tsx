@@ -2254,6 +2254,35 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     db.close();
   }, 25_000);
 
+  it('a line put elsewhere than the reader said is remembered for the space with the confirm, not before; the reader’s answer stays', async () => {
+    await seedShopsAndCard();
+    const seed = new MunniDB('munni_demo');
+    const seedRepo = new Repo(new DexieBackend(seed), new HlcClock('revlearn'), { trackOutbox: false });
+    const items = [{ name: 'Desk lamp', totalCents: 3956 }, { name: 'Notebook', totalCents: 2000 }];
+    const lineCats = Object.fromEntries(items.map((item, index) => [String(index), { of: lineMark(item), s: 'cat' as const, k: 'sweets', v: 'c1' }]));
+    await seedRepo.upsert('receipt', AMZ_FEED, AMAZON, { items, lineCats });
+    seed.close();
+
+    renderApp('/review');
+    await screen.findByTestId('review-card');
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Treats/), { timeout: 5000 });
+    await fileFirstLineAsCoffee();
+    // looked at once more: what was corrected on this card is still a correction
+    fireEvent.click(screen.getByTestId('review-receipt-categorise'));
+    await waitFor(() => expect(screen.getByTestId('receiptcats-cat-0').textContent).toContain('Coffee'));
+    const apply = screen.getByTestId<HTMLButtonElement>('receiptcats-apply');
+    if (!apply.disabled) fireEvent.click(apply);
+
+    const db = new MunniDB('munni_demo');
+    expect(await db.linePreferences.count()).toBe(0);
+    await waitFor(() => expect(screen.getByTestId('review-cats').textContent).toMatch(/Coffee/));
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => expect((await db.transactions.get('ra1'))?.needsReview).toBe(0), { timeout: 8000 });
+    expect((await db.linePreferences.toArray()).map(({ spaceId, item, catId }) => ({ spaceId, item, catId }))).toEqual([{ spaceId: DEMO_SPACE_ID, item: 'Desk lamp', catId: 'coffee' }]);
+    expect((await db.receipts.get(AMAZON))?.lineCats).toEqual(lineCats);
+    db.close();
+  }, 30_000);
+
   it('#802: a filing by the receipt’s lines stays when the fill pass attaches that receipt meanwhile; the confirm writes it, the receipt and its picks in one go', async () => {
     await seedShopsAndCard();
     const seed = new MunniDB('munni_demo');

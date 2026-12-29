@@ -15,6 +15,7 @@ import type { LineCat, ReceiptItem } from '@/db/types';
 import { RATES_META_KEY } from '@/lib/rates';
 import { autoFillSpace, autoFillSpaces } from './autoFill';
 import { writeReceiptLink } from './receiptLinkRows';
+import { rememberCorrections } from './linePreferenceRows';
 import { prepareReviewSuggestions, spacesWithNewReceipts } from './reviewSuggestions';
 import { shownBalanceIn } from '@/test/balances';
 
@@ -452,6 +453,31 @@ describe('#565: a transaction is filled with what munni works out the moment it 
       await seed.upsert('receipt', SPACE, 'r1', { lineCats: said(SOCKS, { 0: 'restaurants', 1: 'restaurants' }) });
       await pass();
       expect((await row('p1')).catId).toBe('sports');
+    });
+
+    it('what the space’s people corrected such lines to asks for a pass by itself and files the waiting row, before the reader’s answer; a row the person filed stays', async () => {
+      const { seed, repo, store, land, pass, row } = await fixture();
+      const answered = { ...receipt, lineCats: said(SOCKS, { 0: 'clothing', 1: 'clothing' }) };
+      for (const [id, txId] of [['r1', 'p1'], ['r2', 'p2']]) {
+        await seed.upsert('receipt', SPACE, id, answered as never);
+        await land(txId, shoes);
+        await writeReceiptLink(seed, SPACE, { id, spaceId: SPACE }, txId, false);
+      }
+      await pass();
+      expect([(await row('p1')).catId, (await row('p2')).catId]).toEqual(['clothing', 'clothing']);
+      await writeTxTransform(repo, await row('p2'), { catId: 'gifts', needsReview: 0 });
+      await pass();
+      expect(await spacesWithNewReceipts(store)).toEqual([]);
+
+      await rememberCorrections(seed, SPACE, [{ shop: 'Shoe Corner', item: SOCKS[0].name, catId: 'restaurants' }]);
+      expect(await spacesWithNewReceipts(store)).toEqual([SPACE]);
+      await pass();
+
+      const filed = [...new Set([...((await row('p1')).cats ?? []).map((entry) => entry.catId), (await row('p1')).catId])];
+      expect(filed).toContain('restaurants');
+      expect(await row('p2')).toMatchObject({ catId: 'gifts', needsReview: 0 });
+      expect((await store.get('receipt', 'r1'))?.lineCats).toEqual(answered.lineCats);
+      expect(await spacesWithNewReceipts(store)).toEqual([]);
     });
 
     it('a receipt the matcher asks about is taken by the row it is for, and files it', async () => {
