@@ -7,12 +7,27 @@ export interface BankConnectionRow extends SessionRow {
   userName: string;
 }
 
+/** how a shop's runs over older receipts ended in the last three months; waiting and deviceAway are of now */
+export interface ShopHistoryRow {
+  provider: string;
+  started: number;
+  completed: number;
+  stoppedMunni: number;
+  stoppedShop: number;
+  stoppedSignIn: number;
+  stoppedLimit: number;
+  stoppedRemoved: number;
+  waiting: number;
+  deviceAway: number;
+}
+
 /** GET /admin/bank-connections; capped = the list was cut */
 export interface BankConnectionsDoc {
   all: boolean;
   total: number;
   capped: boolean;
   connections: BankConnectionRow[];
+  shopHistory?: ShopHistoryRow[];
 }
 
 const matches = (row: BankConnectionRow, q: string): boolean =>
@@ -28,6 +43,55 @@ function Stat({ label, value, warn = false }: Readonly<{ label: string; value: n
       <div className="tile-value">{value}</div>
       <div className="tile-label">{label}</div>
     </div>
+  );
+}
+
+const HISTORY_COLUMNS: readonly [keyof Omit<ShopHistoryRow, 'provider'>, string][] = [
+  ['started', 'Started'],
+  ['completed', 'Completed'],
+  ['stoppedMunni', 'Stopped by munni'],
+  ['stoppedShop', 'Stopped by the shop'],
+  ['stoppedSignIn', 'Sign-in expired'],
+  ['stoppedLimit', 'Out of steps'],
+  ['stoppedRemoved', 'Removed'],
+  ['waiting', 'Waiting now'],
+  ['deviceAway', 'No device for a week'],
+];
+
+// what says whether a shop's older receipts can go on needing a device's next sync, or stop too often for that
+function ShopHistoryCard({ rows }: Readonly<{ rows: readonly ShopHistoryRow[] }>) {
+  return (
+    <section className="card" data-testid="shop-history">
+      <div className="card-head">
+        <h2>Older receipts of shops</h2>
+      </div>
+      <p className="sub">
+        How the background runs over older receipts ended in the last three months, per shop. A run that stopped goes on at the next sync of
+        one of the person&apos;s devices. Counts only.
+      </p>
+      <div style={{ overflowX: 'auto' }}>
+      <table>
+        <thead>
+          <tr>
+            <th>Shop</th>
+            {HISTORY_COLUMNS.map(([key, label]) => (
+              <th key={key}>{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.provider} data-testid={`shop-history-${row.provider}`}>
+              <td>{partyLabel(row.provider)}</td>
+              {HISTORY_COLUMNS.map(([key]) => (
+                <td key={key}>{row[key]}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      </div>
+    </section>
   );
 }
 
@@ -80,6 +144,8 @@ export function BankConnectionsScreen({
         <Stat label="Stale" value={stale.length} warn={stale.length > 0} />
         <Stat label="Users" value={new Set(rows.map((row) => row.userSub)).size} />
       </div>
+
+      {(loaded?.shopHistory?.length ?? 0) > 0 && <ShopHistoryCard rows={loaded?.shopHistory ?? []} />}
 
       <section className="card">
         <div className="card-head">
