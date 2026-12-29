@@ -218,11 +218,13 @@ drill_start() { # drill_start SERVICE
   [ -n "$image" ] || return 1
   docker rm -f -v "$DRILL" >/dev/null 2>&1 || true
   bounded "$CALL_LIMIT" docker run -d --name "$DRILL" --network none -e POSTGRES_USER=munni -e POSTGRES_PASSWORD="drill-$ID" -e POSTGRES_INITDB_ARGS=--no-sync "$image" $DRILL_SETTINGS >/dev/null 2>>"$LOG" || return 1
+  # the first start answers on its socket for as long as the disk makes it take, and is stopped again: only the
+  # server that stays listens on an address, so that is where it is asked
   answers=0
   tries=0
   while [ "$answers" -lt 3 ] && [ "$tries" -lt 90 ]; do
     tries=$(( tries + 1 ))
-    if docker exec "$DRILL" psql -U munni -d postgres -A -t -c 'select 1' >/dev/null 2>&1; then answers=$(( answers + 1 )); else answers=0; fi
+    if docker exec "$DRILL" psql -h 127.0.0.1 -U munni -d postgres -A -t -c 'select 1' >/dev/null 2>&1; then answers=$(( answers + 1 )); else answers=0; fi
     sleep 1
   done
   [ "$answers" -ge 3 ]
