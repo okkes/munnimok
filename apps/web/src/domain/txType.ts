@@ -171,6 +171,10 @@ export function movementCatsForCounter(counterType: AccountType, direction: Dire
   return new Set(fitting.map(([catId]) => catId));
 }
 
+/** a payment filed so may have an account of this kind on its other side; an ordinary category has none */
+export const counterGoesWith = (catId: string | undefined, ledger: AccountType | undefined, counterType: AccountType, direction: Direction): boolean =>
+  !!specialCatType(catId) && (counterTypesFor(catId, ledger, direction)?.includes(counterType) ?? false);
+
 /** what a payment is filed as once its counterparty is picked: a movement that account can stand for stays as filed (a
  *  card paid off is "Repaid" or a transfer), any other category gives way to what the account's kind means */
 export function pickedCounterCat(filed: string | undefined, ledger: AccountType | undefined, counterType: AccountType, amountCents: number): string {

@@ -4,6 +4,7 @@ import {
   allowedSpecialCats,
   applyTypeChange,
   categoryConflictsWithType,
+  counterGoesWith,
   counterTypesFor,
   familyForCounter,
   fitToMatrix,
@@ -239,6 +240,13 @@ describe('#133 r5 — the bijection: category ⟺ counter kind ⟺ sign', () => 
     it('on a regular account the pick files what the counter’s kind means', () => {
       for (const counter of KINDS) expect(movementCatOn('checking', counter, -1200)).toBe(movementCatFor(counter, -1200));
     });
+  });
+
+  it('counterGoesWith — an account fits a category on its side, and an ordinary category has no other side', () => {
+    expect(counterGoesWith('loanRepayment', 'credit', 'checking', 'credit')).toBe(true);
+    expect(counterGoesWith('loanRepayment', 'credit', 'loan', 'credit')).toBe(false);
+    expect(counterGoesWith('savingInterest', 'savings', 'checking', 'credit')).toBe(true);
+    for (const catId of ['groceries', 'uncategorized', undefined]) expect(counterGoesWith(catId, 'savings', 'checking', 'credit')).toBe(false);
   });
 
   describe('pickedCounterCat — what a payment is filed as once its counterparty is picked', () => {

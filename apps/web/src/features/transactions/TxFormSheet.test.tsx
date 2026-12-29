@@ -1814,6 +1814,123 @@ describe('a hand-entered payment edited here while another device writes it', ()
     expect(await stored()).toMatchObject({ adjustment: 0, catId: 'restaurants', date: '2026-01-05', amountCents: -10_000 });
   }, 30_000);
 
+  // the ask is walked away from: the category alone is what the person confirms
+  const confirmBare = async (catId: string) => {
+    fireEvent.click(screen.getByTestId('txform-category'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId(`catpicker-${catId}`));
+    await screen.findByTestId('counter-accounts');
+    fireEvent.keyDown(window, { key: 'Escape' });
+  };
+  const confirmSheet = () => fireEvent.click(screen.getByTestId('part-cat-save'));
+  const conflictText = () => screen.getByTestId('txform-counter-conflict').textContent;
+
+  it('a counterparty set elsewhere while the category is confirmed here stays when the two go together', async () => {
+    await openEditor();
+    await confirmBare('savingDeposit');
+    await elsewhere({ linkedAccountId: 'demo_save', date: '2026-01-05' });
+    confirmSheet();
+    await waitFor(() => expect(screen.getByTestId('txform-counter').textContent).toContain('Demo Savings'));
+    expect(screen.queryByTestId('txform-counter-conflict')).toBeNull();
+    const written = await savedFields();
+    expect(written).toContain('catId');
+    expect(written).not.toContain('linkedAccountId');
+    expect(await stored()).toMatchObject({ catId: 'savingDeposit', linkedAccountId: 'demo_save', date: '2026-01-05', transferPeerId: mintId(ID, 'demo_save') });
+    expect(await stored(mintId(ID, 'demo_save'))).toMatchObject({ amountCents: 10_000, deleted: 0 });
+  }, 30_000);
+
+  it('one that does not go with the category holds the save and is named; keeping it files the payment by it', async () => {
+    await openEditor();
+    await pickCategory('restaurants');
+    await elsewhere({ linkedAccountId: 'demo_save', catId: 'savingDeposit' });
+    await waitFor(() => expect(conflictText()).toContain('Demo Savings'));
+    expect(conflictText()).toContain('Dining out');
+    expect(screen.getByTestId('txform-category').textContent).toContain('Dining out');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect(hasOpenSheet()).toBe(true);
+    expect(await stored()).toMatchObject({ catId: 'savingDeposit', linkedAccountId: 'demo_save' });
+
+    fireEvent.click(screen.getByTestId('txform-counter-keep'));
+    await waitFor(() => expect(screen.queryByTestId('txform-counter-conflict')).toBeNull());
+    expect(screen.getByTestId('txform-category').textContent).toContain('Set aside');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await closed();
+    expect(await stored()).toMatchObject({ catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: mintId(ID, 'demo_save') });
+  }, 30_000);
+
+  it('taken off again, the payment is saved with the category alone', async () => {
+    await openEditor();
+    await pickCategory('restaurants');
+    await elsewhere({ linkedAccountId: 'demo_save', catId: 'savingDeposit' });
+    fireEvent.click(await screen.findByTestId('txform-counter-drop'));
+    await waitFor(() => expect(screen.queryByTestId('txform-counter-conflict')).toBeNull());
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await closed();
+    const row = await stored();
+    expect([row.catId, row.linkedAccountId ?? null, row.transferPeerId ?? null]).toEqual(['restaurants', null, null]);
+  }, 30_000);
+
+  it('a save pressed before the form has heard of it is held as well, and then says which account', async () => {
+    await openEditor();
+    await pickCategory('restaurants');
+    const release = holdReads('transaction');
+    await db.transactions.update(ID, { linkedAccountId: 'demo_save', catId: 'savingDeposit' });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await release();
+    await waitFor(() => expect(conflictText()).toContain('Demo Savings'), { timeout: 5000 });
+    expect(await stored()).toMatchObject({ catId: 'savingDeposit', linkedAccountId: 'demo_save' });
+  }, 30_000);
+
+  it('a category that lets the payment’s own counterparty go does not take along another one set elsewhere', async () => {
+    const leg = mintId(ID, 'demo_save');
+    await openEditor({ catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: leg }, async (repo) => {
+      await repo.upsert('account', 'demo_space', 'second-pot', { name: 'Second Pot', type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
+      await repo.upsert('transaction', 'demo_space', leg, { ...FIELDS, accountId: 'demo_save', amountCents: 10_000, catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: ID });
+    });
+    fireEvent.click(screen.getByTestId('txform-category'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-clear-counter'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-restaurants')).at(-1)!);
+    confirmSheet();
+    await waitFor(() => expect(screen.getByTestId('txform-counter').textContent).toContain('No counter account'));
+    await elsewhere({ linkedAccountId: 'second-pot' });
+    await waitFor(() => expect(conflictText()).toContain('Second Pot'));
+    expect(screen.getByTestId('txform-counter-drop').textContent).toBe('Leave it out');
+  }, 30_000);
+
+  it('a category confirmed twice lets the same counterparty go: the one still stored is no news from elsewhere', async () => {
+    const leg = mintId(ID, 'demo_save');
+    await openEditor({ catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: leg }, async (repo) => {
+      await repo.upsert('transaction', 'demo_space', leg, { ...FIELDS, accountId: 'demo_save', amountCents: 10_000, catId: 'savingDeposit', linkedAccountId: 'demo_main', transferPeerId: ID });
+    });
+    fireEvent.click(screen.getByTestId('txform-category'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-clear-counter'));
+    fireEvent.click((await screen.findAllByTestId('catpicker-restaurants')).at(-1)!);
+    confirmSheet();
+    await waitFor(() => expect(screen.getByTestId('txform-category').textContent).toContain('Dining out'));
+    await pickCategory('groceries');
+    await waitFor(() => expect(screen.getByTestId('txform-category').textContent).toContain('Groceries'));
+    expect(screen.queryByTestId('txform-counter-conflict')).toBeNull();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await closed();
+    const row = await stored();
+    expect([row.catId, row.linkedAccountId ?? null, row.transferPeerId ?? null]).toEqual(['groceries', null, null]);
+    expect((await stored(leg)).deleted).toBe(1);
+  }, 30_000);
+
+  it('a balance correction marked here does not drop a counterparty set elsewhere without a word', async () => {
+    await openEditor();
+    fireEvent.click(screen.getByTestId('txform-adjustment'));
+    await elsewhere({ linkedAccountId: 'demo_save', catId: 'savingDeposit' });
+    await waitFor(() => expect(conflictText()).toContain('Demo Savings'));
+    fireEvent.click(screen.getByTestId('txform-counter-drop'));
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await closed();
+    const row = await stored();
+    expect([row.adjustment, row.catId, row.linkedAccountId ?? null]).toEqual([1, 'balanceAdjustment', null]);
+  }, 30_000);
+
   it('a balance to land on stays a correction when another device makes the payment an ordinary one', async () => {
     await openEditor({ adjustment: 1, catId: 'balanceAdjustment' });
     const without = (await shownBalance(db, 'demo_main'))! + 10_000;

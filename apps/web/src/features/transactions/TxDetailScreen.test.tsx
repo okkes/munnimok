@@ -12,6 +12,7 @@ import { MunniDB } from '@/db/schema';
 import { normalizeReimbursements } from '@/application/catalogMaintenance';
 import { shownBalance } from '@/test/balances';
 import { fromAnotherDevice } from '@/test/lateData';
+import { hasOpenSheet } from '@/ui/Sheet';
 import { refuseWrites } from '@/test/refusedWrites';
 import { offeredIn, seedEveryKind } from '@/test/ledgers';
 import { settingsArrived } from '@/lib/settingsBus';
@@ -3818,6 +3819,64 @@ describe('a split of a linked payment: the pot holds what the parts say', () => 
     expect((await db.transactions.get('dm6'))?.notes).toBe('from the train again');
     db.close();
   }, 20_000);
+
+describe('a counterparty another device sets while the category sheet is open on the payment’s page (demo tx dm6)', () => {
+  beforeEach(async () => {
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+  const saveButton = () => screen.getAllByTestId('part-cat-save').at(-1)!;
+  /** the sheet stands on `catId`, the ask it opened walked away from; then the other device names the savings account */
+  const pickThenElsewhere = async (catId: string, asks: boolean) => {
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId(`catpicker-${catId}`));
+    if (asks) {
+      await screen.findByTestId('counter-accounts');
+      fireEvent.keyDown(window, { key: 'Escape' });
+    }
+    await fromAnotherDevice('munni_demo', (repo) => repo.upsert('transaction', DEMO_SPACE_ID, 'dm6', { linkedAccountId: 'demo_save', catId: 'savingDeposit' }));
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-account').textContent).toContain('Demo Savings'));
+  };
+  const stored = async () => {
+    const db = new MunniDB('munni_demo');
+    const row = await db.transactions.get('dm6');
+    db.close();
+    return [row?.catId, row?.linkedAccountId ?? null];
+  };
+
+  it('is kept when it goes with the category confirmed', async () => {
+    await pickThenElsewhere('savingDeposit', true);
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(hasOpenSheet()).toBe(false), { timeout: 5000 });
+    expect(await stored()).toEqual(['savingDeposit', 'demo_save']);
+  }, 25_000);
+
+  it('holds the sheet and is named when it does not; the person keeps it, and the category follows it', async () => {
+    await pickThenElsewhere('groceries', false);
+    fireEvent.click(saveButton());
+    expect((await screen.findByTestId('part-cat-counter-conflict')).textContent).toContain('Demo Savings');
+    expect(hasOpenSheet()).toBe(true);
+    expect(await stored()).toEqual(['savingDeposit', 'demo_save']);
+    fireEvent.click(screen.getByTestId('part-cat-counter-keep'));
+    await waitFor(() => expect(screen.queryByTestId('part-cat-counter-conflict')).toBeNull());
+    expect(screen.getAllByTestId('part-cat-0').at(-1)!.textContent).toContain('Set aside');
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(hasOpenSheet()).toBe(false), { timeout: 5000 });
+    expect(await stored()).toEqual(['savingDeposit', 'demo_save']);
+  }, 25_000);
+
+  it('left out, the category is saved without it', async () => {
+    await pickThenElsewhere('groceries', false);
+    fireEvent.click(saveButton());
+    fireEvent.click(await screen.findByTestId('part-cat-counter-drop'));
+    fireEvent.click(saveButton());
+    await waitFor(async () => expect(await stored()).toEqual(['groceries', null]), { timeout: 5000 });
+  }, 25_000);
+});
 
 describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#857)', () => {
   beforeEach(() => {

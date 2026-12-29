@@ -45,6 +45,7 @@ import type { FormState as RecurringFormState } from '@/features/recurring/Recur
 import { merchantKey } from '@/domain/merchantKey';
 import { draftReady, initDraft, withCategory, withCats, withKind, withLinkedAccount, withSplits, withType } from '@/domain/reviewDraft';
 import { EXPECTED_REIMBURSE_ID, RECEIVED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, isMovementCat, specialCatType } from '@/domain/categories';
+import { stillOwnFill } from '@/domain/autoFill';
 import { accountStamp, counterTypesFor, pickedCounterCat } from '@/domain/txType';
 import { partNetCents } from '@/domain/reimbursement';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
@@ -2810,6 +2811,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         includePct
         excludeAccountId={tx.accountId}
         askDisabled={!!ownStamp}
+        // munni's own guess landing while the sheet is open is no answer of a person
+        counterSettledByHost={stillOwnFill(tx)}
         // the create-category detour stashes the deck's place and returns to this card with the editor reopened (#275)
         onCreateCustomNav={() => setReviewReturn({ skippedIds: [...skipped], txId: tx.id, reopenCats: true })}
         // pick-by-counter: counter-able accounts as filter chips (#339)

@@ -29,7 +29,7 @@ const NOTHING: TxFormTouched = {
 function edit(typed: Partial<TxFormValues>, row: TransactionRow, { opened = row, adjustTarget = false } = {}) {
   const touched = { ...NOTHING, ...Object.fromEntries(Object.keys(typed).map((key) => [key, true])) };
   const values = valuesOnRow({ ...storedValues(opened, 'en'), ...typed }, touched, row, 'en');
-  const reading = readForm(formEntry(values), {
+  const reading = readForm(formEntry({ values, elsewhere: null }), {
     row, accounts: ACCOUNTS, writable: ACCOUNTS, counterAccounts: ACCOUNTS, cats: buildCatalog([], false), historyStartDate: undefined, adjustTarget, lang: 'en',
   });
   return { valid: reading.valid, fields: editedTxFields(values, touched, { ...reading, accountId: reading.accountId ?? '' }, row, adjustTarget) };

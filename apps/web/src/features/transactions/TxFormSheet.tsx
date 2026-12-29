@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate, useRouter, useSearch } from '@tanstack/react-router';
 import { useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
@@ -57,6 +58,7 @@ import { Icon } from '@/ui/Icon';
 import { InfoHint } from '@/ui/InfoHint';
 import { Sheet } from '@/ui/Sheet';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
+import { CounterConflict } from './CounterConflict';
 import { CatsSheet } from './PartCatsSheet';
 import { ReimburseLinkPicker, StagedLinkRows, linkEntriesFor } from './ReimburseLinkScreen';
 import type { PickedLink } from './ReimburseLinkScreen';
@@ -65,8 +67,8 @@ import { minaSuggestedTx } from '@/features/mina/steps';
 import { CounterpartySheet } from './TxKindSheet';
 import { readForm } from './txFormReading';
 import type { TxFormReading } from './txFormReading';
-import { editedTxFields, formEntry, movesTheLeg, newTxFields, storedValues, valuesOnRow } from './txFormSave';
-import type { TxFormTouched, TxFormValues } from './txFormSave';
+import { editedTxFields, formEntry, heldCounter, movesTheLeg, newTxFields, storedValues, valuesOnRow } from './txFormSave';
+import type { TxFiling, TxFormTouched, TxFormValues } from './txFormSave';
 
 interface TxFormSheetProps {
   open: boolean;
@@ -112,12 +114,15 @@ function CounterAdjustRows({
   adjustment,
   counterBlocker,
   counterNote,
+  conflict,
   onCounter,
   onToggleAdjustment,
   noAdjustment = false,
 }: Readonly<{
   /** a warning about the counterparty picked, under its row (#693) */
   counterNote?: string;
+  /** #834: the counterparty was set elsewhere and does not go with the category confirmed here */
+  conflict?: ReactNode;
   /** #547: a bank fills the account — its balance is the bank's, there is nothing to correct by hand */
   noAdjustment?: boolean;
   counterName: string | undefined;
@@ -146,6 +151,7 @@ function CounterAdjustRows({
         <Icon name={locked ? 'lock-outline' : 'chevron-right'} size={locked ? 14 : 18} color="var(--m-ink-4)" />
       </button>
       <FormBlockerNote show={!!counterBlocker} text={counterBlocker ?? ''} testId="txform-save-blocker" />
+      {conflict}
       {counterNote && (
         <p className="flex items-start gap-1.5 px-1 text-[11px] leading-snug font-medium text-warning" data-testid="txform-loan-over">
           <Icon name="alert-outline" size={14} />
@@ -166,6 +172,15 @@ function CounterAdjustRows({
       )}
     </>
   );
+}
+
+/** what a category confirmed in the sheet says of the counterparty: an account picked there is the person's own answer;
+ *  else the one the sheet opened with stays, or goes with the category. One an earlier confirm let go still stands on the
+ *  stored payment */
+function confirmedBeside(answer: string | null, opened: string | null, before: TxFiling): { picked: string } | Pick<TxFiling, 'beside' | 'letsGo'> {
+  if (answer && answer !== opened) return { picked: answer };
+  const beside = opened === null && before.letsGo ? (before.beside ?? null) : opened;
+  return { beside, letsGo: !answer };
 }
 
 /** what an empty form opens with; Mina's demo suggestion pre-fills, category included, and the act accepts any values */
@@ -419,6 +434,7 @@ function manualBlockerFor(args: {
   merchant: string;
   amountWrong: AmountProblem | null;
   lostCat: boolean;
+  counterConflict: boolean;
   adjustNoop: boolean;
   effectiveAccount: string | null;
   counterMissing: boolean;
@@ -438,7 +454,8 @@ function manualBlockerFor(args: {
   if (args.linkedBlock) return ['amount', args.linkedBlock];
   if (!args.effectiveAccount) return ['account', t('form.needAccount')];
   if (args.futureOnBank) return ['date', t('txform.futureDate')];
-  // said under the category from the moment it is lost, not only once a save was tried
+  // these two are said under their field from the moment they are so, not only once a save was tried
+  if (args.counterConflict) return ['counter', ''];
   if (args.lostCat) return ['category', ''];
   if (args.counterMissing) return ['counter', t('review.counterRequired')];
   if (args.legWrong) return ['counterAmount', ''];
@@ -884,14 +901,14 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const [accountId, setAccountId, accountTyped] = useFormField(form, stored.accountId);
   // #211: a spread stays ONE transaction; real splits are the detail's flow
   const [filing, setFiling, filingTyped] = useFormField(form, stored.filing);
-  const [linkedAccountId, setLinkedAccountId, counterTyped] = useFormField(form, stored.linkedAccountId);
+  const [counterField, setLinkedAccountId, counterTyped] = useFormField(form, stored.linkedAccountId);
   const [recurringId, setRecurringId, recurringTyped] = useFormField(form, stored.recurringId);
   const [notes, setNotes, notesTyped] = useFormField(form, stored.notes);
   const [eventId, setEventId, eventTyped] = useFormField(form, stored.eventId);
   const [countIn, setCountIn, countInTyped] = useFormField(form, stored.countIn);
   // #269: what the typed number means while Adjustment is on: the transaction's value (default) or the balance to land on
   const [adjustTarget, setAdjustTarget, targetTyped] = useFormField(form, false);
-  const values: TxFormValues = { amount, isExpense, merchant, date, accountId, filing, linkedAccountId, recurringId, notes, eventId, countIn };
+  const values: TxFormValues = { amount, isExpense, merchant, date, accountId, filing, linkedAccountId: counterField, recurringId, notes, eventId, countIn };
   const touched: TxFormTouched = {
     amount: amountTyped,
     isExpense: signTyped,
@@ -906,6 +923,8 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     countIn: countInTyped,
   };
   const { adjustment } = filing;
+  const held = heldCounter(values, touched);
+  const { linkedAccountId } = held.values;
   const [catsSheetOpen, setCatsSheetOpen] = useState(false);
   const [eventOpen, setEventOpen] = useState(false);
   const [counterOpen, setCounterOpen] = useState(false);
@@ -944,9 +963,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   }, [open, form.opening]);
 
   const facts = { accounts, writable, counterAccounts, cats, historyStartDate: space?.historyStartDate, adjustTarget, lang };
-  const reading = readForm(formEntry(values), { ...facts, row: tx });
+  const reading = readForm(formEntry(held), { ...facts, row: tx });
   const { onBank, futureOnBank, canCount, cents, catId, ownStamp, effectiveType, adjustBase, adjustDelta, adjustNoop, counterMissing } = reading;
-  const { cats: stagedCats, lostCatId } = reading;
+  const { cats: stagedCats, lostCatId, counterConflict } = reading;
   const { accountId: effectiveAccount, account: selectedAccount, currency: formCurrency, linkedAccount, bookedCounter, amountWrong, startGateBlocking } = reading;
   const cat = cats.byId(catId);
   const loanRows = useSpaceHistoryTransactions(asksDebtRows(tx, adjustment, bookedCounter));
@@ -971,7 +990,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   const linkedBlock = linkedBlockOn(tx, reading, isExpense);
   const valid = reading.valid && !reimb.over && !linkedBlock && !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({
-    attempted, valid, merchant, amountWrong, lostCat: !!lostCatId, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
+    attempted, valid, merchant, amountWrong, lostCat: !!lostCatId, counterConflict: !!counterConflict, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
     stagedOver: reimb.over,
     linkedBlock,
     legWrong: legCounter.invalid,
@@ -981,20 +1000,21 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
    *  another device wrote: the form then shows that row and says what is wrong with it */
   const editOf = async (store: StorageBackend, row: SpaceTx | undefined): Promise<Partial<TransactionRow> | null> => {
     if (row?.deleted !== 0) return null;
-    const now = valuesOnRow(values, touched, row, lang);
+    const settled = heldCounter(valuesOnRow(values, touched, row, lang), touched);
+    const now = settled.values;
     // the balance a correction lands on is the account's at this very moment
     const accountsNow = adjustTarget ? await Promise.all(writable.map((a) => (a.id === now.accountId ? withManualBalance(store, a) : a))) : writable;
-    const read = readForm(formEntry(now), { ...facts, writable: accountsNow, row });
+    const read = readForm(formEntry(settled), { ...facts, writable: accountsNow, row });
     if (!read.valid || !read.accountId || linkedBlockOn(row, read, now.isExpense, await mostPaidBackElsewhere(store, spaceId, row.id))) return null;
     // the number was typed beside another currency's code: it is shown in this one before it counts
     if (touched.amount && read.currency !== formCurrency) return null;
-    return editedTxFields(now, touched, { ...read, accountId: read.accountId }, row, adjustTarget);
+    return editedTxFields(now, settled.touched, { ...read, accountId: read.accountId }, row, adjustTarget);
   };
 
   const writeEntry = async (set: Repo, rowId: string, bank: { link?: BankRowRef; apart?: string } | undefined): Promise<boolean> => {
     if (!effectiveAccount) return false;
     const { record, row } = tx ? await storedPayment(set.store, spaceId, rowId) : {};
-    const edit = tx ? await editOf(set.store, row) : newTxFields(values, { ...reading, accountId: effectiveAccount });
+    const edit = tx ? await editOf(set.store, row) : newTxFields(held.values, { ...reading, accountId: effectiveAccount });
     if (!edit) return false;
     // saving the editor confirms the payment: one that waits for its review is marked seen whatever was changed
     const seen = row?.needsReview === 1 ? { needsReview: 0 as const } : {};
@@ -1065,6 +1085,24 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     setLinkAsk(null);
     save(link ? { link: asked.bank } : { apart: asked.bank.raw.id });
   };
+
+  // the account set elsewhere stays and names the category, or the one the category was confirmed with takes its place
+  const keepElsewhere = () => {
+    setLinkedAccountId(linkedAccountId);
+    const next = pickedCounterCat(undefined, selectedAccount?.type, linkedAccount?.type ?? 'checking', isExpense ? -1 : 1);
+    setFiling({ catId: next, fromCounter: true, cats: null, adjustment: false });
+  };
+  const shownBeside = adjustment || filing.letsGo ? null : (filing.beside ?? null);
+  const conflict = counterConflict && (
+    <CounterConflict
+      testId="txform-counter"
+      name={linkedAccount?.name ?? t('tx.counterOutsideUnknown')}
+      category={catParts(cats.byId(adjustment ? 'balanceAdjustment' : catId), cats, t).name}
+      shownName={counterAccounts?.find((a) => a.id === shownBeside)?.name}
+      onKeep={keepElsewhere}
+      onOther={() => setLinkedAccountId(shownBeside)}
+    />
+  );
 
   const flipSign = (expense: boolean) => {
     // the side it already stands on is no choice made: the sign goes on following the stored payment
@@ -1200,10 +1238,11 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
             adjustment={adjustment}
             counterBlocker={fieldBlocker('counter', blockerField, blockerText)}
             counterNote={loanOverNote}
+            conflict={conflict}
             noAdjustment={onBank}
             onCounter={() => setCounterOpen(true)}
             onToggleAdjustment={() => {
-              setFiling((prev) => ({ ...prev, adjustment: !prev.adjustment }));
+              setFiling((prev) => ({ ...prev, adjustment: !prev.adjustment, correctedBeside: counterField }));
               setAdjustTarget(false);
             }}
           />
@@ -1315,17 +1354,21 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         includePct
         excludeAccountId={effectiveAccount ?? ''}
         askDisabled={!!ownStamp}
-        onApply={(entries) => {
+        counterSettledByHost
+        onApply={(entries, beside) => {
+          // a single entry's link IS the row's counterparty; a bare entry clears it (#218), and the entries of a spread
+          // carry none: a whole-row link moved into its entry when the spread was seeded
+          const answer = entries.length === 1 ? (entries[0].linkedAccountId ?? null) : null;
+          const said = confirmedBeside(answer, beside, filing);
+          const on = 'picked' in said ? { beside: undefined, letsGo: undefined } : said;
+          // where the person had already chosen a counterparty in this form, the sheet's answer is theirs as well
+          if ('picked' in said || counterTyped) setLinkedAccountId(answer);
           if (entries.length === 1) {
-            setFiling((prev) => ({ ...prev, catId: entries[0].catId, fromCounter: false, cats: null }));
-            // a single entry's link IS the row's counterparty; a bare entry clears it (#218)
-            setLinkedAccountId(entries[0].linkedAccountId ?? null);
+            setFiling((prev) => ({ ...prev, ...on, catId: entries[0].catId, fromCounter: false, cats: null }));
             return;
           }
           const primary = entries.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), entries[0]);
-          setFiling((prev) => ({ ...prev, catId: primary.catId, fromCounter: false, cats: entries }));
-          // the entries own their counterparties now: the whole-row link moved into its entry when the spread was seeded
-          setLinkedAccountId(null);
+          setFiling((prev) => ({ ...prev, ...on, catId: primary.catId, fromCounter: false, cats: entries }));
         }}
       />
 
