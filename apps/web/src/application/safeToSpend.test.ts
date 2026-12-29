@@ -5,6 +5,8 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import { mirroredSubjectId, planId } from '@/domain/planning';
+import { SET_ASIDES_SET } from '@/domain/safeToSpend';
+import { tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
 import { buildPlanning, loadPlanningData } from './planningModel';
 import { buildSafeToSpendOps, planHeld } from './safeToSpend';
@@ -44,7 +46,7 @@ describe('safe to spend settings (#541)', () => {
     await ops.toggleSetAside('goals');
     await ops.toggleSetAside('events');
     await ops.toggleSetAside('goals');
-    expect((await store.get('space', SPACE))?.spendSetAsides).toEqual(['events']);
+    expect(tickedIn((await store.get('space', SPACE))!, SET_ASIDES_SET)).toEqual(['events']);
 
     const kinds = (await store.bySpace('activity', SPACE)).filter((r) => r.deleted === 0).map((r) => r.kind);
     expect(kinds).toEqual(['spendEdit', 'spendEdit', 'spendEdit', 'spendEdit', 'spendEdit']);

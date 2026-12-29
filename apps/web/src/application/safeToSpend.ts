@@ -3,8 +3,10 @@ import { useData } from '@/app/data';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { SpendSetAside } from '@/db/types';
+import { SET_ASIDES_SET } from '@/domain/safeToSpend';
 import { logActivity } from './activity';
 import type { PlanningModel } from './planningModel';
+import { flipSpaceTick } from './ticks';
 
 // space facts under field LWW, so everyone in a shared space reads the same number (#541)
 
@@ -29,10 +31,7 @@ export function buildSafeToSpendOps(store: StorageBackend, repo: Repo, spaceId: 
       logged();
     },
     toggleSetAside: async (kind) => {
-      // read the row fresh: two quick taps from a render-stale row would drop the first
-      const current = (await store.get('space', spaceId))?.spendSetAsides ?? [];
-      const next = current.includes(kind) ? current.filter((k) => k !== kind) : [...current, kind];
-      await repo.upsert('space', spaceId, spaceId, { spendSetAsides: next });
+      await flipSpaceTick(repo, spaceId, SET_ASIDES_SET, kind);
       logged();
     },
   };

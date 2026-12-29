@@ -1,0 +1,174 @@
+{
+  "about": "Made-up space rows with their picks as whole lists, the changes the server’s TickSetsFold and every device’s tickSetsFold write for each, and what counts as picked after. Read by server/tests/Munni.Api.Tests/TickSetsFoldTests.cs and apps/web/src/application/tickSetsFold.test.ts.",
+  "spaceId": "space-1",
+  "cases": [
+    {
+      "name": "spendSetAsides: never picked",
+      "field": "spendSetAsides",
+      "row": {},
+      "fieldVersions": {},
+      "ops": [],
+      "counts": []
+    },
+    {
+      "name": "spendSetAsides: an empty list",
+      "field": "spendSetAsides",
+      "row": {
+        "spendSetAsides": []
+      },
+      "fieldVersions": {
+        "spendSetAsides": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendSetAsides": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "b305b5da-eeaf-5eeb-8ca9-109bf7fc504c"
+        }
+      ],
+      "counts": []
+    },
+    {
+      "name": "spendSetAsides: two picked",
+      "field": "spendSetAsides",
+      "row": {
+        "spendSetAsides": [
+          "events",
+          "goals"
+        ]
+      },
+      "fieldVersions": {
+        "spendSetAsides": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendSetAsides": null,
+            "setAsides/events": 1,
+            "setAsides/goals": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "b305b5da-eeaf-5eeb-8ca9-109bf7fc504c"
+        }
+      ],
+      "counts": [
+        "events",
+        "goals"
+      ]
+    },
+    {
+      "name": "spendSetAsides: a member that is gone, one named twice, and what is no id",
+      "field": "spendSetAsides",
+      "row": {
+        "spendSetAsides": [
+          "goals",
+          "retired",
+          "goals",
+          7,
+          null
+        ]
+      },
+      "fieldVersions": {
+        "spendSetAsides": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendSetAsides": null,
+            "setAsides/goals": 1,
+            "setAsides/retired": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "b305b5da-eeaf-5eeb-8ca9-109bf7fc504c"
+        }
+      ],
+      "counts": [
+        "goals"
+      ]
+    },
+    {
+      "name": "spendSetAsides: moved already",
+      "field": "spendSetAsides",
+      "row": {
+        "spendSetAsides": null,
+        "setAsides/goals": 1,
+        "setAsides/events": 1
+      },
+      "fieldVersions": {
+        "spendSetAsides": "0mj4k2b00-0000-devB~",
+        "setAsides/goals": "0mj4k2b00-0000-devB~",
+        "setAsides/events": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [],
+      "counts": [
+        "events",
+        "goals"
+      ]
+    },
+    {
+      "name": "spendSetAsides: moved by another device, and changed since",
+      "field": "spendSetAsides",
+      "row": {
+        "spendSetAsides": null,
+        "setAsides/goals": 1,
+        "setAsides/events": 0,
+        "setAsides/budgets": 1
+      },
+      "fieldVersions": {
+        "spendSetAsides": "0mj4k2b00-0000-devB~",
+        "setAsides/goals": "0mj4k2b00-0000-devB~",
+        "setAsides/events": "0mj4k3000-0000-devA",
+        "setAsides/budgets": "0mj4k3000-0000-devA"
+      },
+      "ops": [],
+      "counts": [
+        "budgets",
+        "goals"
+      ]
+    },
+    {
+      "name": "spendSetAsides: an older build saved its list after the move: a tick made since stands",
+      "field": "spendSetAsides",
+      "row": {
+        "spendSetAsides": [
+          "events",
+          "goals"
+        ],
+        "setAsides/goals": 1,
+        "setAsides/events": 0,
+        "setAsides/budgets": 1
+      },
+      "fieldVersions": {
+        "spendSetAsides": "0mj4k2c00-0000-devC",
+        "setAsides/goals": "0mj4k2b00-0000-devB~",
+        "setAsides/events": "0mj4k3000-0000-devA",
+        "setAsides/budgets": "0mj4k3000-0000-devA"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendSetAsides": null,
+            "setAsides/events": 1,
+            "setAsides/goals": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "bb959bb0-bd6b-5e32-97cf-949f6eb8e2ca"
+        }
+      ],
+      "counts": [
+        "budgets",
+        "goals"
+      ]
+    }
+  ]
+}

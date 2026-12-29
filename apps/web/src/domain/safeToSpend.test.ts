@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountRow, RecurringRow, SpaceRow, SpendSetAside, TxView } from '@/db/types';
-import { isDefaultSpendPick, isSpendAccount, safeToSpend } from './safeToSpend';
+import { SET_ASIDES_SET, isDefaultSpendPick, isSpendAccount, safeToSpend } from './safeToSpend';
 import type { SpaceLens } from './spaceLens';
 import { NO_RATES, datedBook } from '@/test/rateBooks';
+import { tickedFields } from '@/test/ticks';
 
 const account = (id: string, type: AccountRow['type'], balanceCents: number, over: Partial<AccountRow> = {}): AccountRow => ({
   id,
@@ -46,7 +47,7 @@ const tx = (over: Partial<TxView>): TxView => ({
   ...over,
 });
 
-type Space = Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccountIds' | 'spendSetAsides'>;
+type Space = Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccountIds' | `setAsides/${string}`>;
 const MONTH: Space = { periodType: 'month', periodDay: 1 };
 const TODAY = '2026-07-10';
 const NO_PLAN = null;
@@ -185,7 +186,7 @@ describe('safe to spend — the plan’s set-asides', () => {
 
   it('only the picked set-asides come off; the rest stay on offer with their amounts', () => {
     const result = run({
-      space: { ...MONTH, spendSetAsides: ['goals', 'ahead'] },
+      space: { ...MONTH, ...tickedFields(SET_ASIDES_SET, ['goals', 'ahead']) },
       held: held({ goals: 20_000, events: 5_000, expenses: 40_000, ahead: 30_000 }),
     })!;
     expect(result.setAsides).toEqual([

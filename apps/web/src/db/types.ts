@@ -52,8 +52,8 @@ export interface SpaceRow extends SyncEnvelope {
    *  and cash account (null, not undefined, clears it — JSON drops an
    *  undefined field on the way to the server) */
   spendAccountIds?: string[] | null;
-  /** #541: the plan's set-asides safe to spend takes off as well; absent = none */
-  spendSetAsides?: SpendSetAside[];
+  /** #541: the plan's set-asides safe to spend takes off as well, a set synced member by member (domain/tickSet) */
+  [kind: `setAsides/${string}`]: Tick | undefined;
   /** #531: the accounts the built-in "All expenses" card reads, a set synced member by member (domain/tickSet); absent
    *  = every account */
   allExpenses?: TickScope;

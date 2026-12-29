@@ -7,6 +7,7 @@ import type { Period } from './periods';
 import { addDays, cycleMonths, occurrencesBetween, recurringCurrency } from './recurring';
 import { inLens } from './spaceLens';
 import type { SpaceLens } from './spaceLens';
+import { tickedIn } from './tickSet';
 import { txSliceViews } from './txSlices';
 
 // #541: the balances of the accounts spent from, minus the hard facts (recurring costs and loan payments due before
@@ -19,6 +20,9 @@ const DEFAULT_TYPES: ReadonlySet<AccountType> = new Set<AccountType>(['checking'
 
 /** the planner's set-asides on offer — recurring costs and debts are the hard facts already */
 export const SET_ASIDE_KINDS: readonly SpendSetAside[] = ['goals', 'events', 'expenses', 'budgets', 'ahead'];
+
+/** on the space row: the set-asides that come off, a tick each */
+export const SET_ASIDES_SET = 'setAsides';
 
 type SpendAccount = Pick<AccountRow, 'id' | 'type' | 'deleted' | 'archived'>;
 type SpendSpace = Pick<SpaceRow, 'spendAccountIds'> | null | undefined;
@@ -233,7 +237,7 @@ export function safeToSpend(input: {
   accounts: readonly AccountRow[];
   /** the ledger currency every balance and payment is converted into */
   lens: SpaceLens;
-  space: Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccountIds' | 'spendSetAsides'>;
+  space: Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccountIds' | `setAsides/${string}`>;
   recurrings: readonly RecurringRow[];
   txs: readonly TxView[];
   /** what the plan holds per set-aside; null while the space plans nothing */
@@ -258,7 +262,7 @@ export function safeToSpend(input: {
   const foreign = new Set([...counted.filter((a) => namedCurrency(a.currency) && a.currency !== input.lens.currency).map((a) => a.id), ...costs.converted]);
   const estimated = accounts.some((a) => foreign.has(a.id)) || dues.some((due) => foreign.has(due.id));
   const dueCents = dues.reduce((sum, due) => sum + due.cents, 0);
-  const chosen = new Set(input.space.spendSetAsides ?? []);
+  const chosen = new Set(tickedIn(input.space, SET_ASIDES_SET));
   const held = input.held;
   const setAsides = held ? SET_ASIDE_KINDS.map((kind) => ({ kind, cents: Math.max(0, held[kind]), picked: chosen.has(kind) })) : [];
   const setAsideCents = setAsides.reduce((sum, line) => sum + (line.picked ? line.cents : 0), 0);

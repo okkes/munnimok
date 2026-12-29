@@ -253,6 +253,9 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     // #841: the graphs of Trends leave the space row for rows of their own, once per database; after the category moves
     // above, which read them on the space row
     await GraphRowsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #865: a space's other picks leave their whole lists for a tick per member, once per database; after the category
+    // moves above, which read the switched-off mains as a list
+    await TickSetsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #734: invoices that came after their receipt were filed, but the receipt never named them, once per database
     await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // a reader model chosen by name moves to its successor, once per database
