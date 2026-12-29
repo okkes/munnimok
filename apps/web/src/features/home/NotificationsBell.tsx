@@ -145,6 +145,8 @@ const ACT_VISUAL: Record<string, { key: TranslationKey; icon: string; bare?: Tra
   deviceAfresh: { key: 'act.deviceAfresh', icon: 'restart' },
   syncResend: { key: 'act.syncResend', icon: 'cloud-upload-outline' },
   syncDismiss: { key: 'act.syncDismiss', icon: 'cloud-off-outline' },
+  syncHeldSend: { key: 'act.syncHeldSend', icon: 'cloud-upload-outline' },
+  syncHeldDrop: { key: 'act.syncHeldDrop', icon: 'cloud-off-outline' },
   backupOpened: { key: 'act.backupOpened', icon: 'file-lock-open-outline' },
   goOffline: { key: 'act.goOffline', icon: 'cloud-off-outline' },
   reconcile: { key: 'act.reconcile', icon: 'bank-check' },

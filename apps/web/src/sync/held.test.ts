@@ -2,13 +2,18 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { useEvicted } from '@/app/evicted';
+import { Repo } from '@/db/repo';
 import { identityDbName } from '@/db/schema';
+import { SqlStorageBackend } from '@/db/sqlBackend';
+import { initSqlSchema } from '@/db/sqlSchema';
+import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 import { Server, TRIP, device, forgetDevices, household } from '@/test/putBackServer';
 import type { Device } from '@/test/putBackServer';
 import { SyncHttpError } from './backend';
 import { SyncEngine } from './engine';
-import { readAwaiting, readRecovery, readRestoredNotice } from './generation';
-import { discardHeld, readHeldSpaces, sendHeld } from './heldChoice';
+import { beginRecovery, readAwaiting, readRecovery, readRestoredNotice, spaceSettled } from './generation';
+import { countHeld, discardHeld, readHeldSpaces, sendHeld } from './heldChoice';
+import { HlcClock } from './hlc';
 import { heldKey, parkedKey, undoKey } from './purge';
 import { flushOutbox } from './swSync';
 import { readUnsavedUndone } from './spaceAccess';
@@ -21,6 +26,33 @@ vi.mock('@/lib/perf', () => ({
 const heldOps = async (d: Device, spaceId = 's1'): Promise<{ entityId: string }[]> =>
   ((await d.store.metaGet(heldKey(spaceId)))?.value as { ops: { entityId: string }[] } | undefined)?.ops ?? [];
 const pushesOf = (server: Server, user: string) => server.requests.filter((request) => request.startsWith(`${user} push`));
+
+// on a phone a write that does not go through the set's own view waits for the set to end, and so for ever
+describe('the same in a phone’s encrypted store', () => {
+  it.each(['send', 'discard'] as const)('hold and %s end, each in one set', async (act) => {
+    const SQL = await sqlJs();
+    const executor = sqlJsExecutor(new SQL.Database());
+    await initSqlSchema(executor);
+    const store = new SqlStorageBackend(executor);
+    const repo = new Repo(store, new HlcClock('phone'), { trackOutbox: true });
+    await repo.upsert('space', 's1', 's1', TRIP);
+    await repo.upsert('category', 's1', 'c1', { name: 'Offline' });
+    await beginRecovery(store, { generation: 'g1', mode: 'rollback', roles: {} });
+    expect(await store.outboxAll()).toEqual([]);
+    expect(await countHeld(store)).toBe(0); // not before the space is settled
+    await spaceSettled(store, 's1');
+    expect(await countHeld(store)).toBe(2);
+    if (act === 'send') {
+      expect(await sendHeld(store, 's1')).toBe(true);
+      expect(await store.outboxAll()).toHaveLength(2);
+    } else {
+      await discardHeld(store, 's1');
+      expect(await store.outboxAll()).toEqual([]);
+      expect((await store.metaGet(undoKey('s1')))?.value).toEqual(['space:s1', 'category:c1']);
+    }
+    expect(await countHeld(store)).toBe(0);
+  });
+});
 
 describe('changes that were never sent, on a server that was set back on purpose', () => {
   let server: Server;
@@ -142,7 +174,7 @@ describe('changes that were never sent, on a server that was set back on purpose
     expect(await b.store.get('category', 'c1')).toBeUndefined();
     expect(await b.store.metaGet(heldKey('s1'))).toBeUndefined();
 
-    expect(await readHeldSpaces(a.store)).toMatchObject([{ spaceId: 's1', name: 'Home', sendable: true, absent: false, changes: [{ entity: 'account' }, { entity: 'category' }] }]);
+    expect(await readHeldSpaces(a.store)).toMatchObject([{ spaceId: 's1', name: 'Home', sendable: true, leaves: false, changes: [{ entity: 'account' }, { entity: 'category' }] }]);
     expect(await sendHeld(a.store, 's1')).toBe(true);
     expect(await a.store.metaGet(heldKey('s1'))).toBeUndefined();
     await a.engine.syncAll();
@@ -298,7 +330,7 @@ describe('changes that were never sent, on a server that was set back on purpose
       expect((await a.store.get('category', 'c2'))?.name).toBe('Ann offline');
       // everything else of it went with the server
       expect(await a.store.get('account', 'acc2')).toBeUndefined();
-      expect(await readHeldSpaces(a.store)).toMatchObject([{ spaceId: 's2', name: 'Trip', sendable: true, absent: true }]);
+      expect(await readHeldSpaces(a.store)).toMatchObject([{ spaceId: 's2', name: 'Trip', sendable: true, leaves: true }]);
       expect(useEvicted.getState().evicted).toBeNull();
 
       expect(await sendHeld(a.store, 's2')).toBe(true);
@@ -342,7 +374,7 @@ describe('changes that were never sent, on a server that was set back on purpose
       await a.engine.syncAll();
 
       expect((await a.store.get('category', 'c2'))?.name).toBe('In between');
-      expect(await readHeldSpaces(a.store)).toMatchObject([{ spaceId: 's2', sendable: true, absent: true, changes: [{ entity: 'category' }] }]);
+      expect(await readHeldSpaces(a.store)).toMatchObject([{ spaceId: 's2', sendable: true, leaves: true, changes: [{ entity: 'category' }] }]);
       expect(await a.db.outbox.count()).toBe(0);
       expect(server.db.members.has('s2')).toBe(false);
     });
@@ -350,7 +382,7 @@ describe('changes that were never sent, on a server that was set back on purpose
     it('another person’s is not made anybody else’s: a member’s changes wait until the server has the space for them', async () => {
       const { a, b } = await trip();
       await b.engine.syncAll();
-      expect(await readHeldSpaces(b.store)).toMatchObject([{ spaceId: 's2', sendable: false, absent: true }]);
+      expect(await readHeldSpaces(b.store)).toMatchObject([{ spaceId: 's2', sendable: false, leaves: true }]);
       expect(await sendHeld(b.store, 's2')).toBe(false);
       await b.engine.syncAll();
       expect(server.db.members.has('s2')).toBe(false);
@@ -362,7 +394,7 @@ describe('changes that were never sent, on a server that was set back on purpose
       server.grant('s2', 'ben', 'contributor');
       await b.engine.syncAll();
       expect(server.row('s2', 'category', 'c3')).toBeUndefined();
-      expect(await readHeldSpaces(b.store)).toMatchObject([{ spaceId: 's2', sendable: true, absent: false }]);
+      expect(await readHeldSpaces(b.store)).toMatchObject([{ spaceId: 's2', sendable: true, leaves: false }]);
       expect(await sendHeld(b.store, 's2')).toBe(true);
       await b.engine.syncAll();
       expect(server.row('s2', 'category', 'c3')?.name).toBe('Ben offline');
@@ -411,7 +443,7 @@ describe('changes that were never sent, on a server that was set back on purpose
     server.putBack(night, 'rollback');
     await b.engine.syncAll();
     expect(await b.db.outbox.count()).toBe(0);
-    expect(await readHeldSpaces(b.store)).toMatchObject([{ spaceId: 's2', sendable: false, absent: true }]);
+    expect(await readHeldSpaces(b.store)).toMatchObject([{ spaceId: 's2', sendable: false, leaves: false }]);
     expect(await readRestoredNotice(b.store)).toMatchObject({ mode: 'rollback' });
 
     await discardHeld(b.store, 's2');

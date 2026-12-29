@@ -30,8 +30,8 @@ export interface HeldSpace {
   name: string;
   /** false: the server has no such space for this person, and a push from here would not make it theirs again */
   sendable: boolean;
-  /** the server does not have the space at all: discarding takes it off this device */
-  absent: boolean;
+  /** the server does not have the space: discarding takes it off this device */
+  leaves: boolean;
   /** newest first */
   changes: HeldChange[];
 }
@@ -64,11 +64,12 @@ async function decidable(store: StorageBackend): Promise<string[]> {
 
 export async function readHeldSpaces(store: StorageBackend): Promise<HeldSpace[]> {
   const spaces: HeldSpace[] = [];
+  const awaited = new Set((await readAwaiting(store)).map((entry) => entry.spaceId));
   for (const spaceId of await decidable(store)) {
     const record = await readHeld(store, spaceId);
     if (!record) continue;
     const absent = record.absent ?? false;
-    spaces.push({ spaceId, name: await nameOf(store, spaceId), sendable: !absent || record.mine, absent, changes: changesOf(record) });
+    spaces.push({ spaceId, name: await nameOf(store, spaceId), sendable: !absent || record.mine, leaves: absent && !awaited.has(spaceId), changes: changesOf(record) });
   }
   return spaces;
 }
