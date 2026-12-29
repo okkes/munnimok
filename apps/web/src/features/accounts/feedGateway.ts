@@ -9,7 +9,7 @@ export function apiFeedGateway(): FeedGateway {
   return {
     async register(accountRef) {
       const res = await apiFetch('/feeds', { method: 'POST', body: JSON.stringify({ accountRef }) });
-      if (!res.ok) throw new Error(`feed registration failed (${res.status})`);
+      if (!res.ok) throw new ServerSaidNo('feed registration', res.status);
       const { feedSpaceId } = (await res.json()) as { feedSpaceId: string };
       return feedSpaceId;
     },

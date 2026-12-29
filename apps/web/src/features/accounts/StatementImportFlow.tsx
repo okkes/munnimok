@@ -11,6 +11,7 @@ import type { ParsedStatement, StatementKind } from '@/lib/statements/parseState
 import asnLogo from '@/assets/banks/asn.svg';
 import ingLogo from '@/assets/banks/ing.svg';
 import paypalLogo from '@/assets/banks/paypal.svg';
+import { outcomeOfError } from '@/lib/serverChange';
 import { fmtEtaShort, fmtTimeAgo } from '@/lib/text';
 import { apiFeedGateway, fetchKnownFeedIds, fetchMyFeedIds } from './feedGateway';
 import { setSpaceAttachIntent } from './openHandoff';
@@ -137,7 +138,7 @@ export function StatementImportFlow({
   const [importPreview, setImportPreview] = useState<ParsedStatement[] | null>(null);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [importError, setImportError] = useState(false);
-  const [runFailed, setRunFailed] = useState(false);
+  const [runFailed, setRunFailed] = useState<'failed' | 'unknown' | null>(null);
   const [importing, setImporting] = useState(false);
   const [bankQuery, setBankQuery] = useState('');
   const [accept, setAccept] = useState<string>(ANY_ACCEPT);
@@ -278,7 +279,8 @@ export function StatementImportFlow({
       // a failed run must SAY so (a silent screen reads as broken) and leave a trace (#186); the preview stays for a retry
       const { reportError } = await import('@/lib/report');
       reportError('import', err);
-      setRunFailed(true);
+      // an answer that got lost is no failure: the next run finds what the first one made
+      setRunFailed(outcomeOfError(err) === 'unknown' ? 'unknown' : 'failed');
       return;
     } finally {
       setImporting(false);
@@ -286,7 +288,7 @@ export function StatementImportFlow({
       setEtaSec(null);
       etaRef.current = null;
     }
-    setRunFailed(false);
+    setRunFailed(null);
     void logActivity(store, repo, spaceId, 'importRun', `${chosen.length}`);
     logRouteActivity(store, repo, spaceId, result.accounts);
     // a just-imported account may BE the counterparty of older rows (and vice versa): retro-link them; every space
@@ -297,7 +299,7 @@ export function StatementImportFlow({
   };
 
   const closeImport = () => {
-    setRunFailed(false);
+    setRunFailed(null);
     setImportPreview(null);
     setImportResult(null);
     setImportError(false);
@@ -430,7 +432,7 @@ export function StatementImportFlow({
             {runFailed && (
               <div className="flex items-center gap-2 rounded-card bg-negative-soft px-4 py-3 text-[14px] text-negative" data-testid="import-run-error">
                 <Icon name="alert-circle-outline" size={18} />
-                {t('import.runFailed')}
+                {t(runFailed === 'unknown' ? 'change.unconfirmed' : 'import.runFailed')}
               </div>
             )}
             {(importPreview ?? []).map((stmt, i) => {

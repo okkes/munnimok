@@ -140,6 +140,10 @@ export function useServerChange(): ServerChange {
 /** the words for a sheet that takes a text; nothing for a change that is there */
 export const troubleSays = (t: ReturnType<typeof useLang>['t'], said: ChangeSaid | null): string | null => (said && said !== 'arrived' ? t(WORDS[said]) : null);
 
+/** `troubleSays` for a step that has words of its own for a try that never left the device */
+export const troubleSaysOr = (t: ReturnType<typeof useLang>['t'], said: ChangeSaid | null, neverLeft: TranslationKey): string | null =>
+  said === 'notSent' ? t(neverLeft) : troubleSays(t, said);
+
 /** `only`: a sheet shows what went wrong, the page behind it, once the sheet is gone, that the change is there */
 export function ChangeNote({
   said,

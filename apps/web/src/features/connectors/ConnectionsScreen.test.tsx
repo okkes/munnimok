@@ -1891,7 +1891,7 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     db.close();
   }, 25_000);
 
-  it('a share the server does not take says so, and the space stays unticked', async () => {
+  it('a share whose answer broke off says that it could not be confirmed, and the space stays unticked', async () => {
     await seedConnection('c-offline', { lastSyncAt: new Date(Date.now() - 60_000).toISOString() });
     const feed = receiptFeedId('c-offline', USER_TEST_SUB);
     renderAppAsUser('/connections', {
@@ -1907,7 +1907,7 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     await screen.findByTestId('conn-space-s-two', {}, { timeout: 5000 });
     expect(screen.queryByTestId('conn-manage-spaces-failed')).toBeNull();
     fireEvent.click(screen.getByTestId('conn-space-s-two'));
-    expect((await screen.findByTestId('conn-manage-spaces-failed', {}, { timeout: 5000 })).textContent).toContain('Sharing needs a connection');
+    expect((await screen.findByTestId('conn-manage-spaces-failed', {}, { timeout: 5000 })).textContent).toBe('Couldn\'t confirm the change. Check your connection and try again.');
     expect(ticked('s-two')).toBe(false);
     const db = await userDb();
     expect((await db.storeConnLinks.toArray()).filter((l) => l.deleted === 0).map((l) => l.spaceId)).toEqual(['s-user']);
@@ -2064,7 +2064,7 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     await screen.findByTestId('conn-spaces-step', {}, { timeout: 5000 });
     fireEvent.click(screen.getByTestId('conn-space-s-two'));
     fireEvent.click(screen.getByTestId('conn-spaces-save'));
-    expect((await screen.findByTestId('conn-spaces-failed', {}, { timeout: 5000 })).textContent).toContain('Sharing needs a connection');
+    expect((await screen.findByTestId('conn-spaces-failed', {}, { timeout: 5000 })).textContent).toBe('Couldn\'t confirm the change. Check your connection and try again.');
     expect(screen.getByTestId('conn-spaces-step')).toBeTruthy();
     const db = await userDb();
     expect((await db.storeConnLinks.toArray()).filter((l) => l.deleted === 0)).toHaveLength(0);

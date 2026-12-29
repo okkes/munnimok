@@ -3,7 +3,10 @@ import type { ReactNode } from 'react';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { paymentsHolding } from '@/application/receiptLinks';
+import { outcomeOfError } from '@/lib/serverChange';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
+import { troubleSaysOr } from '@/ui/serverChange';
+import type { ChangeSaid } from '@/ui/serverChange';
 import { SpacePicker } from './SpacePicker';
 
 type Translate = ReturnType<typeof useLang>['t'];
@@ -37,18 +40,18 @@ export function useFeedSharing({
   const { t } = useLang();
   const { store } = useData();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<ChangeSaid | null>(null);
   // what is asked stays while the question closes: the sheet leaves with its words on it
   const [leaving, setLeaving] = useState<{ spaceId: string; name: string; impact: number } | null>(null);
   const [asking, setAsking] = useState(false);
 
   const set = async (next: string[]) => {
     setBusy(true);
-    setFailed(false);
+    setFailed(null);
     try {
       await apply(next);
-    } catch {
-      setFailed(true);
+    } catch (err) {
+      setFailed(outcomeOfError(err));
     } finally {
       setBusy(false);
     }
@@ -73,7 +76,7 @@ export function useFeedSharing({
       <SpacePicker spaces={spaces} selected={selected} disabled={disabled || busy} onToggle={(id) => void toggle(id)} testId={testId} />
       {failed && (
         <p className="px-1 text-[12px] text-ink-3" data-testid={`${testId}-failed`}>
-          {t('receipt.shareFailed')}
+          {troubleSaysOr(t, failed, 'receipt.shareFailed')}
         </p>
       )}
     </>

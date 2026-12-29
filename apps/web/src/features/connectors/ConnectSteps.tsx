@@ -4,8 +4,11 @@ import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { useConnectionOps } from '@/application/connections';
 import type { AdoptResult } from '@/application/connections';
+import { outcomeOfError } from '@/lib/serverChange';
 import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
+import { troubleSaysOr } from '@/ui/serverChange';
+import type { ChangeSaid } from '@/ui/serverChange';
 import { Sheet } from '@/ui/Sheet';
 import { connectorApi } from './api';
 import { ConnectFlowSheet } from './ConnectFlowSheet';
@@ -57,21 +60,21 @@ export function ConnectSteps({
     const meta = (await store.allRows('storeConn')).find((c) => c.id === named && c.deleted === 0);
     const kind = meta?.kind ?? (meta ? catalogue.byId.get(meta.store)?.kind : undefined) ?? 'store';
     if (meta && kind === 'store' && (allSpaces ?? []).length > 0) {
-      setSpacesFailed(false);
+      setSpacesFailed(null);
       setSpacesStep({ connectionId: named, picked: [] });
     }
   };
 
   // #648: a pick is the server's grant to read the connection's receipts: without a network the step stays, and says so
-  const [spacesFailed, setSpacesFailed] = useState(false);
+  const [spacesFailed, setSpacesFailed] = useState<ChangeSaid | null>(null);
   const saveSpaces = async () => {
     if (!spacesStep) return;
-    setSpacesFailed(false);
+    setSpacesFailed(null);
     try {
       if (spacesStep.picked.length > 0) await ops.setIncludedSpaces(spacesStep.connectionId, spacesStep.picked);
       setSpacesStep(null);
-    } catch {
-      setSpacesFailed(true);
+    } catch (err) {
+      setSpacesFailed(outcomeOfError(err));
     }
   };
 
@@ -148,7 +151,7 @@ export function ConnectSteps({
             <SpacePicker spaces={allSpaces ?? []} selected={spacesStep.picked} onToggle={togglePicked} testId="conn-spaces-list" />
             {spacesFailed && (
               <p className="px-1 text-[12px] leading-snug text-negative" data-testid="conn-spaces-failed">
-                {t('receipt.shareFailed')}
+                {troubleSaysOr(t, spacesFailed, 'receipt.shareFailed')}
               </p>
             )}
             <Button data-testid="conn-spaces-save" onClick={() => void saveSpaces()}>

@@ -3,7 +3,20 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LangProvider } from '@/i18n';
 import type { ChangeOutcome } from '@/lib/serverChange';
-import { ChangeNote, changeTuning, useServerChange } from './serverChange';
+import { ChangeNote, changeTuning, troubleSaysOr, useServerChange } from './serverChange';
+import type { ChangeSaid } from './serverChange';
+
+describe('a step with words of its own for a try that never left the device', () => {
+  const t = ((key: string) => key) as Parameters<typeof troubleSaysOr>[0];
+  const says = (said: ChangeSaid | null) => troubleSaysOr(t, said, 'receipt.shareFailed');
+
+  it('keeps those words for a try that never left, and takes the shared ones for an answer that got lost or a refusal', () => {
+    expect(says('notSent')).toBe('receipt.shareFailed');
+    expect(says('unknown')).toBe('change.unconfirmed');
+    expect(says('refused')).toBe('change.refused');
+    expect(says(null)).toBeNull();
+  });
+});
 
 const standard = [...changeTuning.checkAfterMs];
 const send = vi.fn<(key: string) => Promise<ChangeOutcome>>();
