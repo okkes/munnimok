@@ -930,6 +930,29 @@ public sealed class RestoreAccessStoryTests : IDisposable
         Assert.Equal(1, (await CarryAsync())!.Done[AccessKinds.Memberships]);
     }
 
+    private async Task<string?> AccessToldAsync() =>
+        (await _night.ClientFor("ada").GetFromJsonAsync<JsonElement>("/sync/generation", Ct)).GetProperty("restores")[0].GetProperty("access").GetString();
+
+    [Fact]
+    public async Task An_app_is_told_whether_who_has_access_was_taken_over_or_stands_as_the_backup_had_it()
+    {
+        await SharedTripAsync();
+        await BackupAsync();
+        await MarkAsync(RestoreGenerations.Recover);
+        Assert.Equal("as-of-backup", await AccessToldAsync());
+
+        await CarryAsync(new Before(async _ => await _day.InDb(db => LiveAccess.ReadAsync(db, Ct)) with { Invites = null, Unread = [AccessKinds.Invitations] }));
+        Assert.Equal("as-of-backup", await AccessToldAsync());
+
+        await _night.InDb(async db =>
+        {
+            db.Remove(await db.AppSettings.SingleAsync(s => s.Key.StartsWith(RestoreGenerations.CarriedPrefix), Ct));
+            return await db.SaveChangesAsync(Ct);
+        });
+        await CarryAsync();
+        Assert.Equal("carried", await AccessToldAsync());
+    }
+
     [Fact]
     public async Task What_the_pass_says_names_nobody()
     {
@@ -1209,6 +1232,8 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
             Assert.Contains(SpaceErasure.GoneError, await (await bo.GetAsync($"/sync/{Club}/pull?since=0", Ct)).Content.ReadAsStringAsync(Ct));
             Assert.Equal(HttpStatusCode.Gone, (await ClientOf(host, "ada", "lost").GetAsync("/sync/heads", Ct)).StatusCode);
             Assert.Equal([Trip], (await ClientOf(host, "ada").GetFromJsonAsync<List<SpaceHead>>("/sync/heads", Ct))!.Select(h => h.SpaceId));
+            var told = (await ClientOf(host, "ada").GetFromJsonAsync<RestoreGenerationResponse>("/sync/generation", Ct))!;
+            Assert.Equal([new ServerRestore(Generation, RestoreGenerations.Recover, RestoreGenerations.AsOfBackup)], told.Restores);
         }
 
         Assert.DoesNotContain(RestoreAccessCarry.NotCarried, errors);
