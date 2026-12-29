@@ -324,6 +324,8 @@ describe('changes that were never sent, on a server that was set back on purpose
 
     it('stays for the changes held in it, round after round, with nothing asked about it; sent, its owner’s device makes it again', async () => {
       const { a } = await trip();
+      await a.engine.syncAll();
+      server.requests = [];
       for (let round = 0; round < 3; round++) await a.engine.syncAll();
       expect(server.requests.filter((request) => request.endsWith('s2'))).toEqual([]);
       expect((await a.store.get('space', 's2'))?.name).toBe('Trip');

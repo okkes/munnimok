@@ -343,8 +343,8 @@ describe('#829: a server put back from a backup', () => {
     server.requests = [];
     await b.engine.syncAll();
 
-    // Ben's phone: nothing asked about it (a push would have made the space his), nothing erased, and he is told
-    expect(server.requests.filter((r) => r.startsWith('ben') && r.endsWith('s2'))).toEqual([]);
+    // Ben's phone: nothing sent for it (a push would have made the space his), nothing erased, and he is told
+    expect(server.requests.filter((r) => r === 'ben push s2')).toEqual([]);
     expect((await b.store.get('account', 'acc2'))?.name).toBe('Trip cash');
     expect(await readAwaiting(b.store)).toEqual([{ spaceId: 's2', name: 'Trip' }]);
     expect(await readRestoredNotice(b.store)).toMatchObject({ mode: 'recover', kept: ['Trip'] });
@@ -381,6 +381,7 @@ describe('#829: a server put back from a backup', () => {
     expect(server.row('feed-savings', 'account', 'facc')?.name).toBe('Savings');
 
     server.putBack(night);
+    await a.engine.syncAll();
     server.requests = [];
     for (let round = 0; round < 3; round++) await a.engine.syncAll();
 
@@ -585,6 +586,169 @@ describe('#829: a server put back from a backup', () => {
     expect(await readRecovery(a.store)).toMatchObject({ pending: ['s1'] });
     expect((await a.store.get('account', 'acc2'))?.name).toBe('Trip cash');
     expect((await a.store.get('account', 'acc1'))?.name).toBe('Current');
+  });
+
+  describe('what was deleted stays deleted', () => {
+    it('a device that only received the delete brings it back when the one that deleted never returns, and the record never stands on its screen in between', async () => {
+      const { a, b } = await household(server);
+      const night = server.backup();
+      await a.repo.remove('account', 's1', 'acc1');
+      await a.engine.syncAll();
+      await b.engine.syncAll();
+      expect((await fieldsOf(b, 'account', 'acc1'))?.deleted).toBe(1);
+
+      server.putBack(night);
+      const seen = new Set<number>();
+      const putMany = b.store.putMany.bind(b.store);
+      vi.spyOn(b.store, 'putMany').mockImplementation(async (entity, rows) => {
+        for (const row of rows) if (row.id === 'acc1') seen.add(row.deleted as number);
+        await putMany(entity, rows);
+      });
+      server.arriving = () => void fieldsOf(b, 'account', 'acc1').then((row) => seen.add(row?.deleted ?? -1));
+      await b.engine.syncAll();
+      await b.engine.syncAll();
+      server.arriving = null;
+
+      expect([...seen]).toEqual([1]);
+      expect(server.row('s1', 'account', 'acc1')?.deleted).toBe(1);
+      const fresh = device('benLaptop', 'ben', server);
+      await fresh.engine.syncAll();
+      expect((await fieldsOf(fresh, 'account', 'acc1'))?.deleted).toBe(1);
+    });
+
+    it('a device that came after the delete knows of it from the server’s rows, and is enough to bring it back', async () => {
+      const { a } = await household(server);
+      const night = server.backup();
+      await a.repo.remove('account', 's1', 'acc1');
+      await a.engine.syncAll();
+      const later = device('annLaptop', 'ann', server);
+      await later.engine.syncAll();
+
+      server.putBack(night);
+      await later.engine.syncAll();
+
+      expect(server.row('s1', 'account', 'acc1')?.deleted).toBe(1);
+    });
+
+    it('set back on purpose, the record is back on every device, and none deletes it again by itself', async () => {
+      const { a, b } = await household(server);
+      const night = server.backup();
+      await a.repo.remove('account', 's1', 'acc1');
+      await a.engine.syncAll();
+      await b.engine.syncAll();
+
+      server.putBack(night, 'rollback');
+      server.requests = [];
+      for (let round = 0; round < 3; round++) for (const d of [a, b]) await d.engine.syncAll();
+
+      for (const d of [a, b]) expect(await fieldsOf(d, 'account', 'acc1')).toMatchObject({ name: 'Current', deleted: 0 });
+      expect(server.row('s1', 'account', 'acc1')?.deleted).toBe(0);
+      expect(server.requests.filter((request) => request.includes(' push '))).toEqual([]);
+    });
+
+    it('a space brought back on purpose is not deleted by a later restore either: the note of its delete is gone', async () => {
+      const { a } = await household(server);
+      await a.repo.upsert('space', 's2', 's2', TRIP);
+      await a.engine.syncAll();
+      const night = server.backup();
+      await a.repo.remove('space', 's2', 's2');
+      await a.engine.syncAll();
+      await a.engine.syncAll();
+      expect(await a.store.metaGet(DELETED_HERE_KEY)).toBeDefined();
+
+      server.putBack(night, 'rollback');
+      await a.engine.syncAll();
+      expect(await a.store.metaGet(DELETED_HERE_KEY)).toBeUndefined();
+      server.putBack(night);
+      await a.engine.syncAll();
+      await a.engine.syncAll();
+      expect(server.db.erased.has('s2')).toBe(false);
+      expect((await a.store.get('space', 's2'))?.name).toBe('Trip');
+    });
+
+    it.each([
+      ['recover', 'its owner’s', 'ann'],
+      ['recover', 'a member’s', 'ben'],
+      ['rollback', 'its owner’s', 'ann'],
+      ['rollback', 'a member’s', 'ben'],
+    ] as const)('a space deleted before the backup is not made again by a device that was away since, and leaves it: %s, %s device', async (mode, _whose, user) => {
+      const { a } = await household(server);
+      await a.repo.upsert('space', 's2', 's2', TRIP);
+      await a.repo.upsert('account', 's2', 'acc2', { name: 'Trip cash' });
+      await a.engine.syncAll();
+      server.grant('s2', 'ben', 'contributor');
+      const away = device('away', user, server);
+      await away.engine.syncAll();
+      await away.repo.upsert('account', 's2', 'acc2', { color: '#123' });
+      await a.repo.remove('space', 's2', 's2');
+      await a.engine.syncAll();
+      expect(server.db.erased.has('s2')).toBe(true);
+      server.putBack(server.backup(), mode);
+
+      await away.engine.syncAll();
+      await away.engine.syncAll();
+
+      expect(server.db.members.has('s2')).toBe(false);
+      expect(server.opsOf('acc2').some((op) => op.fields.color !== undefined)).toBe(false);
+      expect(await away.store.get('space', 's2')).toBeUndefined();
+      expect(await away.store.get('account', 'acc2')).toBeUndefined();
+      expect(await readAwaiting(away.store)).toEqual([]);
+      expect(await away.db.outbox.count()).toBe(0);
+      expect(useEvicted.getState().evicted).toMatchObject({ spaceName: 'Trip', deleted: true });
+    });
+  });
+
+  describe('a member who was taken out after the backup', () => {
+    async function removed(): Promise<{ a: Device; b: Device; night: ReturnType<Server['backup']> }> {
+      const { a, b } = await household(server);
+      const night = server.backup();
+      await b.repo.upsert('category', 's1', 'c1', { name: 'Ben’s' });
+      await b.engine.syncAll();
+      await a.engine.syncAll();
+      server.revoke('s1', 'ben');
+      await b.repo.upsert('category', 's1', 'c2', { name: 'Ben offline' });
+      return { a, b, night };
+    }
+
+    it('stays out where the server carried that over: nothing their device still holds is sent, and the others’ devices are untouched', async () => {
+      const { a, b, night } = await removed();
+      server.putBack(night);
+      server.revoke('s1', 'ben');
+      server.requests = [];
+      const before = await fieldsOf(a, 'account', 'acc1');
+      for (let round = 0; round < 2; round++) await b.engine.syncAll();
+
+      expect(server.requests.filter((request) => request.startsWith('ben push'))).toEqual([]);
+      expect(server.opsOf('c2')).toEqual([]);
+      expect(server.opsOf('c1')).toEqual([]);
+      expect(await readAwaiting(b.store)).toEqual([{ spaceId: 's1', name: 'Home' }]);
+      expect(await readRestoredNotice(b.store)).toMatchObject({ kept: ['Home'] });
+      await a.engine.syncAll();
+      expect(await fieldsOf(a, 'account', 'acc1')).toEqual(before);
+      expect(await fieldsOf(a, 'category', 'c2')).toBeUndefined();
+    });
+
+    it('is refused, told and let go where the server says so only as their device sends', async () => {
+      const { a, b, night } = await removed();
+      server.putBack(night);
+      // the server listed the space for them still, and has taken them out by the time the changes arrive
+      server.arriving = (request) => {
+        if (request === 'ben push s1') server.revoke('s1', 'ben');
+      };
+      await b.engine.syncAll();
+      server.arriving = null;
+      await b.engine.syncAll();
+
+      expect(server.opsOf('c1')).toEqual([]);
+      expect(server.opsOf('c2')).toEqual([]);
+      expect(await b.store.get('space', 's1')).toBeUndefined();
+      expect(await b.db.outbox.count()).toBe(0);
+      expect(useEvicted.getState().evicted).toMatchObject({ spaceName: 'Home' });
+      await a.engine.syncAll();
+      expect((await fieldsOf(a, 'account', 'acc1'))?.name).toBe('Current');
+      // Ann holds what Ben wrote while he was a member: that is hers to bring back
+      expect(server.row('s1', 'category', 'c1')?.name).toBe('Ben’s');
+    });
   });
 });
 

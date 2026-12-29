@@ -433,6 +433,7 @@ export class SyncEngine {
     const recovery = this.recovery;
     if (!recovery?.pending.includes(spaceId)) return this.absent.has(spaceId) && this.keepAbsent(spaceId, listed);
     if (listed) return this.settleBy(spaceId, recovery.mode, true);
+    if (await this.settleErased(spaceId)) return true;
     if (recovery.mode === 'rollback') {
       if (await this.holdAbsent(spaceId, recovery.owned.includes(spaceId))) return true;
       // it was in step with the server, and the state the server was set back to has no such space
@@ -445,7 +446,7 @@ export class SyncEngine {
     // this identity's own space, which the put-back server never saw: the push that follows makes it again, theirs
     if (space?.deleted === 0 && recovery.owned.includes(spaceId)) return this.settleBy(spaceId, 'recover', false);
     // anyone else's, or an account's or an event's rows: a push would make this identity the owner of a space of that
-    // name, so nothing is asked and nothing erased until the server lists it again
+    // name, so nothing is sent and nothing erased until the server lists it again
     if (await holdsRows(this.store, spaceId)) {
       const name = await nameOf(this.store, spaceId);
       await awaitServer(this.store, { spaceId, name });
@@ -454,6 +455,22 @@ export class SyncEngine {
     } else {
       await spaceSettled(this.store, spaceId);
     }
+    return true;
+  }
+
+  // deleted before the backup, while this device was away: kept, or held for a decision, it would stand on here as if it
+  // still were. Asked with a pull: unlike a push it can make nothing
+  private async settleErased(spaceId: string): Promise<boolean> {
+    if (!(await holdsRows(this.store, spaceId))) return false;
+    try {
+      await this.backend.pull(spaceId, 0);
+      return false;
+    } catch (err) {
+      if (!(err instanceof SyncHttpError) || err.status !== 403) throw err;
+      if (err.reason !== SPACE_DELETED) return false;
+    }
+    await this.evictSpace(spaceId, true);
+    await spaceSettled(this.store, spaceId);
     return true;
   }
 
