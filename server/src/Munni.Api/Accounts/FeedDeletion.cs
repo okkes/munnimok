@@ -68,7 +68,7 @@ public static class FeedDeletion
     /// ownership follows a remaining coverer so they can attach. What the leaving holder attached passes to a holder
     /// who stays and is a member of that space; a space none of them is in stops showing the account: nobody who still
     /// holds it could see it there or take it out
-    private static async Task RemoveMyViewAsync(AppDbContext db, FeedSpace feed, Guid me)
+    internal static async Task RemoveMyViewAsync(AppDbContext db, FeedSpace feed, Guid me)
     {
         db.FeedOwners.RemoveRange(await db.FeedOwners.Where(o => o.FeedSpaceId == feed.Id && o.UserId == me).ToListAsync());
         await AccountSourceBook.RetireHolderAsync(db, feed.Id, me, DateTimeOffset.UtcNow, CancellationToken.None);
@@ -148,7 +148,7 @@ public static class FeedDeletion
     }
 
     /// deletes must travel the oplog, or other devices revive the rows
-    private static async Task WriteDeletionOpsAsync(AppDbContext db, List<string> spaceIds, string feedSpaceId, List<string>? txIds)
+    internal static async Task WriteDeletionOpsAsync(AppDbContext db, List<string> spaceIds, string feedSpaceId, List<string>? txIds)
     {
         var writer = new SyncWriter(db);
         foreach (var spaceId in spaceIds)

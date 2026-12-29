@@ -24,6 +24,14 @@ public static class RestoreGenerations
     /// the procedure can write its row into a database older than this code.</summary>
     public const string KeyPrefix = "restore:";
 
+    /// <summary>The database a restore set aside, named by the restore procedure beside its own row.</summary>
+    public const string BeforePrefix = "restore-before:";
+
+    /// <summary>What <see cref="RestoreAccessCarry"/> took over from it: written once, when it is done.</summary>
+    public const string CarriedPrefix = "restore-carried:";
+
+    private const string OwnersPrefix = "restore-owners:";
+
     /// <summary>The devices send back what they still hold and the server lost.</summary>
     public const string Recover = "recover";
 
@@ -51,6 +59,15 @@ public static class RestoreGenerations
         var newest = await Rows(db).OrderByDescending(s => s.Key).Take(Listed).ToListAsync(ct);
         newest.Reverse();
         return newest.ConvertAll(s => new ServerRestore(s.Key[KeyPrefix.Length..], ModeOf(s.Value)));
+    }
+
+    /// <summary>A space made after the backup is not on this server; its owner's device makes it again, and nobody
+    /// else's may. False when that is kept already. The caller saves.</summary>
+    internal static async Task<bool> KeepForOwnersAsync(AppDbContext db, string spaceId, IReadOnlyList<Guid> owners, CancellationToken ct)
+    {
+        if (await db.AppSettings.FindAsync([OwnersPrefix + spaceId], ct) is not null) return false;
+        db.AppSettings.Add(new AppSetting { Key = OwnersPrefix + spaceId, Value = string.Join(',', owners) });
+        return true;
     }
 
     internal static string ModeOf(string? value) =>

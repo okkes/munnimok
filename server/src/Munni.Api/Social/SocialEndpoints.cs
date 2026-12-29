@@ -259,7 +259,7 @@ public static class SocialEndpoints
         db.SpaceMembers.AnyAsync(m => m.SpaceId == spaceId && m.UserId == senderId && m.Role == SpaceRoles.Owner, ct);
 
     /// what a person sent as an owner of the space goes with that ownership
-    private static async Task WithdrawInvitationsAsync(AppDbContext db, string spaceId, Guid senderId, CancellationToken ct)
+    internal static async Task WithdrawInvitationsAsync(AppDbContext db, string spaceId, Guid senderId, CancellationToken ct)
     {
         var invites = await db.SpaceInvites.Where(i => i.SpaceId == spaceId && i.FromUserId == senderId && i.Status == StatusPending).ToListAsync(ct);
         db.SpaceInvites.RemoveRange(invites);
@@ -439,7 +439,7 @@ public static class SocialEndpoints
         return Results.Ok();
     }
 
-    private static async Task RemoveMembershipAsync(AppDbContext db, string spaceId, Guid userId, SpaceMember member, CancellationToken ct)
+    internal static async Task RemoveMembershipAsync(AppDbContext db, string spaceId, Guid userId, SpaceMember member, CancellationToken ct)
     {
         db.SpaceMembers.Remove(member);
         if (SpaceRoles.IsOwner(member.Role)) await WithdrawInvitationsAsync(db, spaceId, userId, ct);

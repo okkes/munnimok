@@ -261,6 +261,9 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // a reader model chosen by name moves to its successor, once per database
     await ReaderModelFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #829: who lost access since a backup was made stays without it once the backup is put back; once per restore, last,
+    // when every row has the shape its own paths know, and before anybody is answered
+    await RestoreAccessCarry.RunAsync(scope.ServiceProvider, app.Logger, CancellationToken.None);
 }
 
 // the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it

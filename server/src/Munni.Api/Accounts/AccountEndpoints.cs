@@ -242,7 +242,11 @@ public static class AccountEndpoints
         var links = await db.SpaceAccountLinks
             .Where(l => l.SpaceId == spaceId && l.AttachedBy == leavingUserId && !l.Archived)
             .ToListAsync();
-        if (links.Count == 0) return;
+        if (links.Count > 0) await ArchiveAsync(db, spaceId, links);
+    }
+
+    internal static async Task ArchiveAsync(AppDbContext db, string spaceId, List<SpaceAccountLink> links)
+    {
         var feedIds = links.Select(l => l.FeedSpaceId).Distinct().ToList();
         var cursors = await db.Spaces.Where(s => feedIds.Contains(s.Id))
             .ToDictionaryAsync(s => s.Id, s => s.LastSeq);
@@ -253,6 +257,24 @@ public static class AccountEndpoints
         }
         // remaining members' devices learn the state through the synced mirror row; without this op the archived badge never renders
         await WriteMirrorOpsAsync(db, spaceId, links, archived: true);
+    }
+
+    /// <summary>Out of the space with its row there, for a detach no device of the space made itself. The caller saves.</summary>
+    internal static async Task DetachAsync(AppDbContext db, SpaceAccountLink link)
+    {
+        db.SpaceAccountLinks.Remove(link);
+        await FeedDeletion.WriteDeletionOpsAsync(db, [link.SpaceId], link.FeedSpaceId, txIds: null);
+    }
+
+    /// <summary>The space reads the account from a later day on; its row there says so to every device. The caller saves.</summary>
+    internal static async Task NarrowHistoryAsync(AppDbContext db, SpaceAccountLink link, string historyFrom)
+    {
+        link.HistoryFrom = historyFrom;
+        var rowId = ImportIds.AccountLinkId(link.SpaceId, link.FeedSpaceId);
+        if (await db.Spaces.FindAsync(link.SpaceId) is not { } space
+            || await db.EntityRows.FindAsync(link.SpaceId, "accountLink", rowId) is not { Deleted: false }) return;
+        var fields = new Dictionary<string, JsonElement> { ["historyFrom"] = Json(historyFrom) };
+        await new SyncWriter(db).ApplyAsync(space, null, [new SyncOpDto(Guid.NewGuid().ToString(), link.SpaceId, "accountLink", rowId, fields, ServerHlc.Now())]);
     }
 
     public static async Task ReviveLinksOnJoinAsync(AppDbContext db, string spaceId, Guid joiningUserId)

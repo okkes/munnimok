@@ -82,10 +82,17 @@ public static partial class EventScopes
         var erased = new List<string>();
         foreach (var link in await db.SpaceEventLinks.Where(l => l.SpaceId == spaceId).ToListAsync(ct))
         {
-            if (await UnlinkAsync(db, link, ct)) erased.Add(link.EventSpaceId);
-            else await EndLinkRowAsync(db, link, ct);
+            if (await LeaveSpaceAsync(db, link, ct)) erased.Add(link.EventSpaceId);
         }
         return erased;
+    }
+
+    /// the server's own unlink, where no device ended the link row itself; true when that was the event's last space
+    internal static async Task<bool> LeaveSpaceAsync(AppDbContext db, SpaceEventLink link, CancellationToken ct = default)
+    {
+        if (await UnlinkAsync(db, link, ct)) return true;
+        await EndLinkRowAsync(db, link, ct);
+        return false;
     }
 
     private static async Task EndLinkRowAsync(AppDbContext db, SpaceEventLink link, CancellationToken ct)

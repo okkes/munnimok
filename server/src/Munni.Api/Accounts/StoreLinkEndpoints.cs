@@ -87,7 +87,7 @@ public static class StoreLinkEndpoints
 
     /// A space that stops reading a feed loses its row for the feed and its links to the feed's receipts — nothing of a
     /// receipt is kept in a space. Through the oplog, so every member's device follows; the caller saves
-    private static async Task ForgetAsync(AppDbContext db, IReadOnlyList<SpaceStoreLink> links)
+    internal static async Task ForgetAsync(AppDbContext db, IReadOnlyList<SpaceStoreLink> links)
     {
         var counter = 0;
         foreach (var link in links)
