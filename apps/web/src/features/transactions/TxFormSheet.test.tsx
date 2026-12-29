@@ -1731,6 +1731,18 @@ describe('a hand-entered payment edited here while another device writes it', ()
     expect(row).toMatchObject({ amountCents: -10_000, needsReview: 1 });
   }, 30_000);
 
+  it('interest turned into money out is not a fee: the form asks for a category, and turned back it is interest again', async () => {
+    await openEditor({ accountId: 'demo_save', amountCents: 10_000, catId: 'savingInterest', linkedAccountId: 'demo_main' });
+    fireEvent.click(screen.getByTestId('txform-expense'));
+    expect((await screen.findByTestId('txform-category-lost')).textContent).toContain('Interest');
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect(hasOpenSheet()).toBe(true);
+    fireEvent.click(screen.getByTestId('txform-income'));
+    await waitFor(() => expect(screen.queryByTestId('txform-category-lost')).toBeNull());
+    expect(screen.getByTestId('txform-category').textContent).toContain('Interest');
+    expect(await stored()).toMatchObject({ amountCents: 10_000, catId: 'savingInterest' });
+  }, 30_000);
+
   it('the entry munni keeps for a payment is not turned by itself', async () => {
     const leg = mintId('source-pay', 'demo_main');
     renderApp('/transactions');

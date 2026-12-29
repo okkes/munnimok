@@ -43,6 +43,23 @@ describe('what a payment is filed as once its money runs the other way', () => {
     expect(turnedCategory('transferOut', undefined, at('debit', 'savings'))).toBeNull();
   });
 
+  it.each<[string, AccountType, 'debit' | 'credit', string]>([
+    ['interest a savings account paid', 'savings', 'credit', 'savingInterest'],
+    ['fees of a savings account', 'savings', 'debit', 'savingFees'],
+    ['interest of a loan', 'loan', 'debit', 'debtInterest'],
+    ['fees of a loan', 'loan', 'debit', 'debtFees'],
+    ['interest of a credit card', 'credit', 'debit', 'debtInterest'],
+    ['fees of a credit card', 'credit', 'debit', 'debtFees'],
+    ['a dividend', 'brokerage', 'credit', 'investDividend'],
+    ['fees of a brokerage account', 'brokerage', 'debit', 'investFees'],
+  ])('%s: stays on its own side; turned round it is no fee, no interest and no movement, also beside a named account', (_name, ledger, side, catId) => {
+    const other = side === 'debit' ? 'credit' : 'debit';
+    for (const counterId of [undefined, 'checking']) {
+      expect(turnedCategory(catId, counterId, at(side, ledger))).toBe(catId);
+      expect(turnedFiling({ catId, cats: undefined, counterId }, at(other, ledger))).toEqual({ catId: 'uncategorized', cats: undefined, lost: catId });
+    }
+  });
+
   it('a spread that still fits is the same one; an entry nothing fits for is left open and named', () => {
     const cats = [{ catId: 'groceries', amountCents: 60 }, { catId: 'my-hobby', amountCents: 40 }];
     expect(turnedFiling({ catId: 'groceries', cats, counterId: null }, at('credit')).cats).toBe(cats);

@@ -1,5 +1,5 @@
 import type { TransactionRow, TxSplitCat } from '@/db/types';
-import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, stampMovementSub } from '@/domain/categories';
+import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isValueStory, stampMovementSub } from '@/domain/categories';
 import { catsAtAmount } from '@/domain/txSlices';
 import { centsToInput } from '@/lib/money';
 import type { Lang } from '@/i18n';
@@ -98,8 +98,10 @@ function filedCatId(values: TxFormValues, reading: TxFormReading): string {
   // #269: an adjustment is its category
   if (values.filing.adjustment) return 'balanceAdjustment';
   const { catId, ownStamp, signed, effectiveType } = reading;
-  // Q8: a stamped row naming a counterparty is a movement: the category is forced from the special account's own side
-  const forced = ownStamp && (values.linkedAccountId || catId === UNCATEGORIZED_ID) ? stampMovementSub(ownStamp, signed) : undefined;
+  // Q8: a stamped row naming a counterparty is a movement: the category is forced from the special account's own side;
+  // interest, fees and the like stay what the person filed
+  const names = !!values.linkedAccountId && !isValueStory(catId);
+  const forced = ownStamp && (names || catId === UNCATEGORIZED_ID) ? stampMovementSub(ownStamp, signed) : undefined;
   if (forced) return forced;
   // an uncategorized transfer-family row files under the family's sign-picked sub, not the hidden placeholder
   const family = catId === UNCATEGORIZED_ID && !values.filing.cats?.length ? autoSubFor(effectiveType, signed) : undefined;

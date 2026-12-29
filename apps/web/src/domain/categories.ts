@@ -262,6 +262,9 @@ const MOVEMENT_CAT_IDS = new Set([
   'fundingOut', 'fundingIn',
 ]);
 export const isMovementCat = (catId: string | undefined): boolean => !!catId && MOVEMENT_CAT_IDS.has(catId);
+/** what an account earns or costs by itself: no money moved between accounts, and none of these is another's other side */
+const VALUE_STORIES: ReadonlySet<string> = new Set(['savingInterest', 'savingFees', 'debtInterest', 'debtFees', 'investDividend', 'investFees']);
+export const isValueStory = (catId: string | undefined): boolean => !!catId && VALUE_STORIES.has(catId);
 /** special = locked family trees: buckets count them, movements force them, pickers mark them; custom ones never join */
 export const isSpecialCategory = (cat: { id: string; parentId?: string }): boolean =>
   LOCKED_MAIN_IDS.has(cat.parentId ?? cat.id);

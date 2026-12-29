@@ -1,5 +1,5 @@
 import type { AccountType, CatDirection, TxSplit, TxSplitCat } from '@/db/types';
-import { EXPECTED_REIMBURSE_ID, RECEIVED_REIMBURSE_ID, UNCATEGORIZED_ID, isIncomeFamily, isMovementCat, specialCatType, stampMovementSub } from './categories';
+import { EXPECTED_REIMBURSE_ID, RECEIVED_REIMBURSE_ID, UNCATEGORIZED_ID, isIncomeFamily, isMovementCat, isValueStory, specialCatType, stampMovementSub } from './categories';
 import { directionAllows } from './categoryRules';
 import { accountStamp, fitToMatrix, movementCatsForCounter, sideIn } from './txType';
 
@@ -23,6 +23,8 @@ function turnedReimbursement(catId: string, direction: 'debit' | 'credit'): stri
 /** The category that still says the truth: itself where it fits, the other half of its pair, or null: a person has to
  *  pick. Money in on an expense category stays, it is a refund; an income category cannot say where money went */
 export function turnedCategory(catId: string, counterId: string | null | undefined, at: TurnedAt): string | null {
+  // interest, fees and a dividend have no other side, and an account named beside one makes no movement of it
+  if (isValueStory(catId)) return fitToMatrix(catId, at.ledger, at.direction);
   const stamp = accountStamp(at.ledger);
   const sign = at.direction === 'debit' ? -1 : 1;
   const forced = stamp && counterId ? stampMovementSub(stamp, sign) : undefined;
