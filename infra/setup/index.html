@@ -2778,7 +2778,8 @@ function backupKeepWarning() {
   return msg('msg-backup-keep', '', true);
 }
 for (const id of ['in-backup-hour', 'in-backup-keep']) {
-  document.getElementById(id)?.addEventListener('input', (e) => { e.target.dataset.touched = '1'; backupKeepWarning(); });
+  // the line under Save spoke of the fields as they were at the last press
+  document.getElementById(id)?.addEventListener('input', (e) => { e.target.dataset.touched = '1'; msg('msg-platform-save', '', true); backupKeepWarning(); });
 }
 async function savePlatformConfig({ publishedPath, controlEnv, agentEgressKind, branch, backupHour, backupKeep, quiet = false } = {}) {
   const body = { platform: 'nas' };
