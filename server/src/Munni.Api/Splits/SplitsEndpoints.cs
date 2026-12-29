@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Munni.Api.Auth;
 using Munni.Api.Data;
 using Munni.Api.Push;
+using Munni.Api.Requests;
 using Munni.Api.Validation;
 
 namespace Munni.Api.Splits;
@@ -18,9 +19,9 @@ public static class SplitsEndpoints
         group.MapGet("/{splitId}", GetAsync);
         group.MapPut("/{splitId}", UpdateAsync);
         group.MapPost("/{splitId}/attach", AttachAsync);
-        group.MapPost("/{splitId}/leave", LeaveAsync);
+        group.MapPost("/{splitId}/leave", LeaveAsync).WithOneEffect();
         group.MapPost("/{splitId}/members/{userId:guid}/promote", PromoteAsync).RequireRateLimiting(Social.SocialEndpoints.MutationsPolicy);
-        group.MapDelete("/{splitId}/members/{userId:guid}", RemoveMemberAsync).RequireRateLimiting(Social.SocialEndpoints.MutationsPolicy);
+        group.MapDelete("/{splitId}/members/{userId:guid}", RemoveMemberAsync).WithOneEffect().RequireRateLimiting(Social.SocialEndpoints.MutationsPolicy);
         group.MapSplitInvites();
         group.MapSplitEntries();
         group.MapSplitSettling();

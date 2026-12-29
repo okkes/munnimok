@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Auth;
 using Munni.Api.Data;
+using Munni.Api.Requests;
 using Munni.Api.Validation;
 
 namespace Munni.Api.Connectors;
@@ -412,7 +413,7 @@ public static partial class ConnectorRelayEndpoints
         group.MapGet("/private-agents/mine", PrivateAgentMine);
         group.MapPost("/private-agents/requests", PrivateAgentRequest);
         group.MapDelete("/private-agents/requests/{requestId}", PrivateAgentWithdraw);
-        group.MapDelete("/private-agents/mine", PrivateAgentGiveBack);
+        group.MapDelete("/private-agents/mine", PrivateAgentGiveBack).WithOneEffect();
     }
 
     private static async Task<IResult> PrivateAgentMine(HttpContext http, ConnectorRelay relay, CancellationToken ct)

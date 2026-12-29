@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Munni.Api.Auth;
 using Munni.Api.Data;
 using Munni.Api.Push;
+using Munni.Api.Requests;
 using Munni.Api.Validation;
 
 namespace Munni.Api.Social;
@@ -40,17 +41,17 @@ public static class SocialEndpoints
         authed.MapDelete("/me", DeleteMe).RequireRateLimiting(MutationsPolicy);
         authed.MapGet("/friends", GetFriends);
         // writes that reach OTHER people get the stricter limiter (invite spam)
-        authed.MapPost("/friends/requests", SendFriendRequestAsync).WithValidation<SendFriendRequest>().RequireRateLimiting(MutationsPolicy);
+        authed.MapPost("/friends/requests", SendFriendRequestAsync).WithValidation<SendFriendRequest>().WithOneEffect<SendFriendRequest>().RequireRateLimiting(MutationsPolicy);
         authed.MapPost("/friends/requests/{id:guid}/accept", AcceptFriendRequest).RequireRateLimiting(MutationsPolicy);
-        authed.MapDelete("/friends/{userId:guid}", RemoveFriend).RequireRateLimiting(MutationsPolicy);
-        authed.MapPost("/spaces/{spaceId}/invites", SendSpaceInviteAsync).WithValidation<SendSpaceInvite>().RequireRateLimiting(MutationsPolicy);
+        authed.MapDelete("/friends/{userId:guid}", RemoveFriend).WithOneEffect().RequireRateLimiting(MutationsPolicy);
+        authed.MapPost("/spaces/{spaceId}/invites", SendSpaceInviteAsync).WithValidation<SendSpaceInvite>().WithOneEffect<SendSpaceInvite>().RequireRateLimiting(MutationsPolicy);
         authed.MapGet("/spaces/{spaceId}/invites", GetSpaceInvites);
-        authed.MapDelete("/spaces/invites/{id:guid}", RevokeInvite).RequireRateLimiting(MutationsPolicy);
+        authed.MapDelete("/spaces/invites/{id:guid}", RevokeInvite).WithOneEffect().RequireRateLimiting(MutationsPolicy);
         authed.MapGet("/me/invites", GetMyInvites);
-        authed.MapPost("/spaces/invites/{id:guid}/{action}", RespondToInvite).RequireRateLimiting(MutationsPolicy);
+        authed.MapPost("/spaces/invites/{id:guid}/{action}", RespondToInvite).WithOneEffect().RequireRateLimiting(MutationsPolicy);
         authed.MapGet("/spaces/{spaceId}/members", GetMembers);
-        authed.MapPut("/spaces/{spaceId}/members/{userId:guid}/role", ChangeMemberRole).WithValidation<ChangeRoleRequest>().RequireRateLimiting(MutationsPolicy);
-        authed.MapDelete("/spaces/{spaceId}/members/{userId:guid}", RemoveMember).RequireRateLimiting(MutationsPolicy);
+        authed.MapPut("/spaces/{spaceId}/members/{userId:guid}/role", ChangeMemberRole).WithValidation<ChangeRoleRequest>().WithOneEffect<ChangeRoleRequest>().RequireRateLimiting(MutationsPolicy);
+        authed.MapDelete("/spaces/{spaceId}/members/{userId:guid}", RemoveMember).WithOneEffect().RequireRateLimiting(MutationsPolicy);
     }
 
     /// IP to ISO country for the onboarding default: cached per IP, fails open to null (the client keeps its own default)
