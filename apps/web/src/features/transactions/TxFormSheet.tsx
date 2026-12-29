@@ -193,6 +193,15 @@ function confirmedBeside(answer: string | null, opened: string | null, before: T
 }
 
 /** what an empty form opens with; Mina's demo suggestion pre-fills, category included, and the act accepts any values */
+/** the account shown in place of a counterparty that does not fit; none while it is being let go, or on a correction */
+const besideOf = (filing: TxFiling): string | null => (filing.adjustment || filing.letsGo ? null : (filing.beside ?? null));
+
+/** the category a payment is filed under as the form stands: a correction has its own */
+const filedCat = (adjustment: boolean, catId: string): string => (adjustment ? 'balanceAdjustment' : catId);
+
+/** what the untouched fields show: the stored payment's values, or those the form opened with */
+const shownValues = (tx: SpaceTx | undefined, opening: TxFormValues, lang: Lang): TxFormValues => (tx ? storedValues(tx, lang) : opening);
+
 function openingValues(prefill: TxFormSheetProps['prefill']): TxFormValues {
   const suggested = minaSuggestedTx();
   const catId = suggested?.catId ?? UNCATEGORIZED_ID;
@@ -941,7 +950,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
   // held for the whole opening: neither midnight nor Mina's next step changes a form somebody is filling in
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const opening = useMemo(() => openingValues(prefill), [form.opening]);
-  const stored = tx ? storedValues(tx, lang) : opening;
+  const stored = shownValues(tx, opening, lang);
   const [amount, setAmount, amountTyped] = useFormField(form, stored.amount);
   const [isExpense, setIsExpense, signTyped] = useFormField(form, stored.isExpense);
   const [merchant, setMerchant, merchantTyped] = useFormField(form, stored.merchant);
@@ -1141,12 +1150,12 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const next = pickedCounterCat(undefined, selectedAccount?.type, linkedAccount?.type ?? 'checking', isExpense ? -1 : 1);
     setFiling({ catId: next, fromCounter: true, cats: null, adjustment: false });
   };
-  const shownBeside = adjustment || filing.letsGo ? null : (filing.beside ?? null);
+  const shownBeside = besideOf(filing);
   const conflict = counterConflict && (
     <CounterConflict
       testId="txform-counter"
       name={linkedAccount?.name ?? t('tx.counterOutsideUnknown')}
-      category={catParts(cats.byId(adjustment ? 'balanceAdjustment' : catId), cats, t).name}
+      category={catParts(cats.byId(filedCat(adjustment, catId)), cats, t).name}
       shownName={counterAccounts?.find((a) => a.id === shownBeside)?.name}
       onKeep={keepElsewhere}
       onOther={() => setLinkedAccountId(shownBeside)}
