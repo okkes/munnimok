@@ -351,8 +351,12 @@ does then is the `devices` word of the request:
   itself (a bank's payments, a shop's receipts) is not sent back: the
   server fetches those again.
 - `rollback` (the night was chosen to undo something). Each device takes
-  the night as it is and sends back nothing of what it had synced. Only
-  changes that were never sent, made offline, still go up.
+  the night as it is and sends back nothing of what it had synced.
+  Changes that were never sent, made offline, are kept on the device and
+  sent by nothing: the app asks on Settings → Sync, per space, whether to
+  send or discard them. Sending brings back what they changed, also where
+  the night no longer has it. An app from before protocol 22 would send
+  them by itself; the server refuses such an app until it is updated.
 
 A device that was away meets the mark whenever it comes back, and a swap
 made twice is settled twice. Three things a device cannot give back,
@@ -361,6 +365,62 @@ space, the bank and shop connections, and invitations. Made after the
 night, they are made again by hand: invite the member again, connect the
 bank again. Until then a device keeps such a space or account as it is
 and says so on its Sync page; nothing of it is erased.
+
+**Who has access after a swap.** The night knows who had access then.
+Who lost it since is known only to the database the swap set aside,
+whose name the swap writes beside its mark (`restore-before:<id>`). At
+its first start after the swap, before it answers anybody, the API reads
+that database and takes away again what was taken away since the night:
+
+- an account that was erased, with its data and its sign-in;
+- a member who left a space or was removed from it, and a role that was
+  narrowed;
+- a device that was disconnected, a withdrawn invitation, an ended
+  friendship;
+- a bank or shop connection that was removed, and an account, a shop or
+  an event that a space no longer shares;
+- a space that was erased: erased again after `recover`. After `rollback`
+  it is back, as the rollback asked.
+
+Nothing is ever given: a member, an invitation or a connection added
+since the night stays away until it is made again by hand. A space made
+after the night is not on the server; only a device of somebody who
+owned it makes it again (`restore-owners:<space>`).
+
+When it is done the API writes `restore-carried:<id>` with a count per
+kind and says the same in the log, in lines that begin with
+`restore access:`. Three things it cannot know and leaves as the night
+had them, counted in that row:
+
+- who had left a space that was erased since and that a `rollback`
+  brings back: it returns with the members of the night, without the
+  erased accounts;
+- a bank account or a shared event that was deleted since: no mark is
+  kept of those, so it is back. Its bank connection stays ended; the
+  person deletes the account again;
+- a space whose owner left, and whose new owner joined after the night,
+  has no owner: a warning line counts them, nobody is promoted, and one
+  is given by hand.
+
+An invitation or a friend request that was accepted since the night is
+spent: invite again. The apps are told whether everything was taken over
+(`access` in what `GET /sync/generation` answers); where it was not, the
+owner of a shared space is asked to check who is in it.
+
+Keep `<name>__before_<id>` until the row `restore-carried:<id>` is
+there. If that database cannot be read the API starts all the same,
+writes one error line (`restore access: the database from before the
+restore could not be used …`) and tries again at its next start; until
+then access stands as the night had it. To stop it trying, delete the
+row `restore-before:<id>`.
+
+Two neighbours are put back to the night as well and have no such pass
+of their own. A connection removed since is ended at the connector by
+the pass above, once: look at the connected services after a swap in
+case the connector was not up at that moment (#877). What was changed
+only inside the sign-in service since the night stands as the night had
+it: an operator's role, a password, a suspended sign-in, a withdrawn
+sign-up invitation (#878).
 
 Every mode that puts a database back writes the mark, a new one each
 time: `swap` and `fresh`. `check` and `rehearse` put nothing back and
@@ -496,7 +556,11 @@ typed on the NAS.
    server.
 8. **What people do again.** A shop asks for its sign-in on a device the
    next time it is needed. Members, connections and invitations made
-   after the night are made again by hand.
+   after the night are made again by hand. What was taken away after the
+   night is back as well, an erased account included: a server made anew
+   has no database from before to read it from. Look at accounts,
+   members, roles, devices and connections; the app asks every owner of
+   a shared space to check who is in it.
 9. **Look.** The readiness of each api, a sign-in, one sync, a kept
    receipt picture opened on a second device, one bank fetch. Then
    `backup.yml` with `run_now` for each stack: the new NAS has its first
@@ -536,6 +600,11 @@ done for you:
   By hand a half-restored database can go live.
 - **Nothing is set aside.** The workflow keeps what was live as
   `<name>__before_<id>`. A restore over the live database destroys it.
+- **Access is the copy's.** Who lost access since the copy was made is
+  known only to the database the workflow sets aside and names beside
+  its mark. Put back by hand, an erased account, a removed member, a
+  narrowed role, a disconnected device and a removed connection are all
+  back as the copy had them, and each is taken away again by hand.
 - **One night for the whole stack.** The app's, the sign-in service's
   and the connector's databases belong together: an account or a
   connection that one of them knows and another does not leaves rows
