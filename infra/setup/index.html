@@ -532,6 +532,15 @@ html{scrollbar-gutter:stable} /* the scroll lock must not reflow the page */
           <div class="grid2">
             <div><label class="f" for="in-agent-egress">this platform's line</label><select id="in-agent-egress"><option value="residential">residential (home)</option><option value="datacenter">datacenter</option></select></div>
           </div>
+          <p class="why"><b>Nightly backups.</b> The NAS backs up every stack once a night, starting at this hour <b>on the NAS's own clock</b> (<span id="nas-clock">its time zone is being read…</span>), one stack after the other, and keeps the last days. A backup somebody asks for by hand is made besides and never replaces the night's. A change here reaches a stack with <b>its next deploy</b>.</p>
+          <div class="grid2">
+            <div><label class="f" for="in-backup-hour">nightly backup starts at</label><select id="in-backup-hour"><option value="0">00:00</option><option value="1">01:00</option><option value="2">02:00</option><option value="3">03:00</option><option value="4">04:00</option><option value="5">05:00</option><option value="6">06:00</option><option value="7">07:00</option><option value="8">08:00</option><option value="9">09:00</option><option value="10">10:00</option><option value="11">11:00</option><option value="12">12:00</option><option value="13">13:00</option><option value="14">14:00</option><option value="15">15:00</option><option value="16">16:00</option><option value="17">17:00</option><option value="18">18:00</option><option value="19">19:00</option><option value="20">20:00</option><option value="21">21:00</option><option value="22">22:00</option><option value="23">23:00</option></select></div>
+            <div><label class="f" for="in-backup-keep">days kept (1–365)</label><input type="number" id="in-backup-keep" min="1" max="365" step="1" inputmode="numeric" autocomplete="off"/></div>
+          </div>
+          <div class="grid2">
+            <div><label class="f" for="in-backup-folder">backup folder on the NAS (not changed here)</label><input type="text" id="in-backup-folder" readonly tabindex="-1"/></div>
+          </div>
+          <div class="msg" id="msg-backup-keep"></div>
           <button class="ghost" id="btn-platform-save">Save platform config</button>
           <div class="msg" id="msg-platform-save"></div>
         </div>
@@ -2728,6 +2737,7 @@ function renderNasPlatformFields() {
   if (branch && document.activeElement !== branch) branch.value = p?.branch ?? '';
   const nights = document.getElementById('nas-backup-plan');
   if (nights) { nights.textContent = p?.backupSays ?? ''; nights.hidden = !p?.backupSays; }
+  renderBackupFields(p?.backup);
   const vaultDone = S.localStore.has('VAULT_ADMIN_EMAIL') && S.localStore.has('VAULT_MASTER_PASSWORD');
   setPill('vault-account-pill', vaultDone ? 'generated ✓' : 'not generated yet', vaultDone);
   const ghShared = S.envs[sharedEnvOf('nas')];
@@ -2735,14 +2745,51 @@ function renderNasPlatformFields() {
   const up = Boolean(lg?.dsm?.ok && lg?.wildcard && lg?.task?.enabled);
   setPill('shared-pill', up ? 'set up ✓' : (ghShared ? 'in progress' : 'not set up yet'), up);
 }
-async function savePlatformConfig({ publishedPath, controlEnv, agentEgressKind, branch, quiet = false } = {}) {
+// a field the person is in keeps what they typed; the others follow what is saved
+function renderBackupFields(plan) {
+  const hour = document.getElementById('in-backup-hour');
+  const keep = document.getElementById('in-backup-keep');
+  const folder = document.getElementById('in-backup-folder');
+  if (!plan || !hour || !keep || !folder) return;
+  S.backupSaved = plan;
+  if (document.activeElement !== hour && !hour.dataset.touched) hour.value = String(plan.hour);
+  if (document.activeElement !== keep && !keep.dataset.touched) keep.value = String(plan.keep);
+  folder.value = plan.folder;
+  backupKeepWarning();
+  if (!S.nasClockAsked) {
+    S.nasClockAsked = true;
+    hjson('/api/platforms/clock?platform=nas')
+      .then((r) => { document.getElementById('nas-clock').textContent = r.says ?? `its time zone is not known here: ${r.why}`; })
+      .catch(() => { document.getElementById('nas-clock').textContent = 'its time zone could not be read'; });
+  }
+}
+/** what the days field holds, or why it cannot be saved */
+function backupKeepTyped() {
+  const raw = document.getElementById('in-backup-keep').value.trim();
+  const days = /^\d{1,3}$/.test(raw) ? Number(raw) : NaN;
+  return Number.isInteger(days) && days >= 1 && days <= 365 ? { days } : { problem: 'Days kept must be a whole number from 1 to 365.' };
+}
+const fewerDaysWords = (days, was) => `Fewer days kept (${days} instead of ${was}): after each stack's next verified night the NAS removes that stack's backups older than the last ${days} day${days === 1 ? '' : 's'}. Removed backups cannot be brought back.`;
+function backupKeepWarning() {
+  const typed = backupKeepTyped();
+  const was = S.backupSaved?.keep;
+  if (typed.problem) return msg('msg-backup-keep', typed.problem, false);
+  if (was && typed.days < was) return msg('msg-backup-keep', `⚠ ${fewerDaysWords(typed.days, was)}`, false);
+  return msg('msg-backup-keep', '', true);
+}
+for (const id of ['in-backup-hour', 'in-backup-keep']) {
+  document.getElementById(id)?.addEventListener('input', (e) => { e.target.dataset.touched = '1'; backupKeepWarning(); });
+}
+async function savePlatformConfig({ publishedPath, controlEnv, agentEgressKind, branch, backupHour, backupKeep, quiet = false } = {}) {
   const body = { platform: 'nas' };
+  if (backupHour !== undefined) body.backupHour = backupHour;
+  if (backupKeep !== undefined) body.backupKeep = backupKeep;
   if (typeof publishedPath === 'string' && publishedPath) body.publishedPath = publishedPath;
   if (typeof controlEnv === 'string') body.controlEnv = controlEnv;
   if (typeof agentEgressKind === 'string') body.agentEgressKind = agentEgressKind;
   if (typeof branch === 'string') body.branch = branch;
   const r = await hjson('/api/platforms/save', { method: 'POST', body: JSON.stringify(body) });
-  if (!quiet) msg('msg-platform-save', `Saved ✓ — infra/platforms/nas/platform.json (published path ${r.platform?.publishedPath ?? '?'}, control environment ${r.platform?.controlEnv ?? 'lowest slot'}). Set up shared services / an environment's bootstrap applies it.`, true);
+  if (!quiet) msg('msg-platform-save', `Saved ✓ — infra/platforms/nas/platform.json (published path ${r.platform?.publishedPath ?? '?'}, control environment ${r.platform?.controlEnv ?? 'lowest slot'}; nightly backups from ${String(r.platform?.backup?.hour ?? 3).padStart(2, '0')}:00, ${r.platform?.backup?.keep ?? 7} days kept). Set up shared services / an environment's bootstrap applies it; the backup hour and days reach each stack with its next deploy.`, true);
   return r;
 }
 document.getElementById('btn-platform-save')?.addEventListener('click', async () => {
@@ -2750,8 +2797,16 @@ document.getElementById('btn-platform-save')?.addEventListener('click', async ()
   const controlEnv = document.getElementById('in-control-env').value;
   const agentEgressKind = document.getElementById('in-agent-egress').value;
   const branch = document.getElementById('in-branch').value.trim();
+  const backupHour = Number(document.getElementById('in-backup-hour').value);
+  const typed = backupKeepTyped();
+  if (typed.problem) return msg('msg-platform-save', `✗ ${typed.problem}`, false);
+  const was = S.backupSaved?.keep;
+  if (was && typed.days < was && !confirm(`${fewerDaysWords(typed.days, was)}\n\nOK: save ${typed.days} days. Cancel: nothing is saved and ${was} days stay.`)) {
+    return msg('msg-platform-save', `Nothing saved — ${was} days are still kept.`, true);
+  }
   try {
-    await savePlatformConfig({ publishedPath, controlEnv, agentEgressKind, branch });
+    await savePlatformConfig({ publishedPath, controlEnv, agentEgressKind, branch, backupHour, backupKeep: typed.days });
+    for (const id of ['in-backup-hour', 'in-backup-keep']) delete document.getElementById(id).dataset.touched;
     if (publishedPath) await storeValues({ SYNOLOGY_PATH: publishedPath });
     // #416: runs read the config from GitHub, never from this computer
     if (connected()) await streamLocal('/api/config/publish', { platform: S.platform, repo: S.slug }, 'publish the platform config', { refresh: false });

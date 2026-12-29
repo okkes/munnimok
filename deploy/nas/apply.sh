@@ -130,6 +130,8 @@ op_end() { # op_end ok|failed
 }
 op_write "NOW idle - - $(date +%s)"
 host_sample 2>/dev/null || true
+# a night starts at an hour on THIS clock: its zone, for whoever picks that hour without sitting at the NAS
+echo "$(date +%s) $(date '+%z %Z')" >"$LIVE/clock.txt.new" 2>/dev/null && mv -f "$LIVE/clock.txt.new" "$LIVE/clock.txt"
 
 stack_of() { echo "$1" | sed 's/^VERSION_//' | tr 'A-Z_' 'a-z-' | sed 's/^/munni-/'; }
 key_of() { echo "$1" | sed 's/^munni-//' | tr 'a-z-' 'A-Z_'; }

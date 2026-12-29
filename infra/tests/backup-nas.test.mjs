@@ -617,6 +617,14 @@ test('apply.sh: a night that was not verified is tried again an hour later, thre
   early.cleanup();
 });
 
+test('#860 apply.sh: every look says which clock the nights run on — the moment, the distance from UTC and the zone\'s name, one line', () => {
+  const p = poller(['munni-nas-prod']);
+  p.at('2026-12-26', 1);
+  p.cycle();
+  assert.match(p.held('clock.txt'), /^1798246800 [+-]\d{4} [A-Za-z0-9+-]{1,10}$/);
+  p.cleanup();
+});
+
 test('apply.sh: a cycle that deploys leaves backups to the next one', () => {
   const p = poller(['munni-nas-prod']);
   const stage = join(p.root, 'stage');

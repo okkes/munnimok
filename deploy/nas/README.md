@@ -198,7 +198,12 @@ after a new one was verified, and only folders this script made are ever
 removed: whatever else lies in that folder is left alone.
 
 **When.** From 03:00 on the NAS's clock (`backup.hour`), one stack per
-poller cycle, never in a cycle that deployed. A night that finds the NAS
+poller cycle, never in a cycle that deployed. The hour and the days kept
+are set on the wizard's platform card (the platform config stays the one
+place they are written; a stack gets them with its next deploy). The
+card names the NAS's time zone from `clock.txt`, a line the poller leaves
+in the live dir at every look, and asks before fewer days are saved:
+the next verified night removes what is older. A night that finds the NAS
 busy (a deploy, another stack's backup, a restore) is owed until it is
 made, also after midnight: it is late, never skipped. A night that was
 not verified is tried again an hour later, three times in all.

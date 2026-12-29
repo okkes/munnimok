@@ -10,7 +10,7 @@ const fx = scratchPlatforms();
 const gh = fakeGh();
 const { MANIFEST, BACKUP_PAIR, backupPair, backupKeyItem, generateValue, ensureSecrets, entriesFor, verifySecrets } = await import('../modules/secrets.mjs');
 const { renderStack, templatePlaceholders } = await import('../modules/render.mjs');
-const { loadStack, BACKUP_DEFAULTS, backupWords } = await import('../modules/stack.mjs');
+const { loadStack, BACKUP_DEFAULTS, backupChange, backupWords, nasClockWords, parseNasClock } = await import('../modules/stack.mjs');
 const { stampKey, parseBackupStatus, parseRestoreStatus, backupProblems, pairVerdict, restoreRequest, requestId, restoreId, SWAP_RESTORE_MINUTES } = await import('../modules/backup.mjs');
 test.after(() => { gh.cleanup(); fx.cleanup(); });
 
@@ -95,6 +95,24 @@ test('the env template of a nas stack names the certificate, the folder, the hou
 test('#860: the plan in words a person reads — once a night from an hour on the NAS\'s clock, so many days kept, and where', () => {
   assert.equal(backupWords(BACKUP_DEFAULTS), 'Backups: every stack once a night, from 03:00 on the NAS\'s clock; the last 7 days are kept, under /backups/munni on the NAS.');
   assert.equal(backupWords({ folder: '/vault/nights', hour: 23, keep: 1 }), 'Backups: every stack once a night, from 23:00 on the NAS\'s clock; only the last day is kept, under /vault/nights on the NAS.');
+});
+
+test('#860: the hour and the days kept can be changed, each checked like the platform file is; the folder stays; what is not an hour or a number of days is refused in words', () => {
+  assert.deepEqual(backupChange(BACKUP_DEFAULTS, { hour: 1, keep: 14 }), { folder: '/backups/munni', hour: 1, keep: 14 });
+  assert.deepEqual(backupChange(BACKUP_DEFAULTS, { hour: '23', keep: ' 30 ' }), { folder: '/backups/munni', hour: 23, keep: 30 }, 'a form sends text');
+  assert.deepEqual(backupChange({ folder: '/vault/nights', hour: 2, keep: 9 }, { keep: 3 }), { folder: '/vault/nights', hour: 2, keep: 3 }, 'what is not named stays');
+  assert.deepEqual(backupChange(BACKUP_DEFAULTS, {}), BACKUP_DEFAULTS);
+  for (const hour of [24, -1, '3.5', 'three', '', null]) assert.throws(() => backupChange(BACKUP_DEFAULTS, { hour }), /is not an hour \(0-23\)/, String(hour));
+  for (const keep of [0, 366, '7 days', '1e2', '', null, 2.5]) assert.throws(() => backupChange(BACKUP_DEFAULTS, { keep }), /is not a number of days \(1-365\)/, String(keep));
+});
+
+test('#860: the NAS says which clock its nights run on — one line with the zone and its distance from UTC; anything else is no clock', () => {
+  assert.deepEqual(parseNasClock('1798254000 +0100 CET\n'), { at: 1798254000, offset: '+01:00', zone: 'CET' });
+  assert.equal(nasClockWords(parseNasClock('1798254000 +0100 CET')), 'CET, UTC+01:00');
+  assert.equal(nasClockWords(parseNasClock('1798254000 -0330 NST')), 'NST, UTC-03:30');
+  assert.equal(nasClockWords(parseNasClock('1798254000 +0200 +02')), 'UTC+02:00', 'a clock that names its zone by the offset says it once');
+  for (const raw of ['', null, 'CET', '1798254000 CET', '1798254000 +01 CET', '<html>no such file</html>']) assert.equal(parseNasClock(raw), null, String(raw));
+  assert.equal(nasClockWords(null), null);
 });
 
 test('the status a backup leaves: its lines, its verdict and the file CI opens; what is wrong with it is said in sentences', () => {
