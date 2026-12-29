@@ -47,15 +47,18 @@ export const movementCatOn = (ledger: AccountType | undefined, counterType: Acco
 export type Direction = 'debit' | 'credit';
 type Counters = readonly AccountType[];
 
+const HOLDS_MONEY: Counters = ['checking', 'cash', 'savings', 'brokerage'];
 // a pot is filled from, and emptied to, any account that holds money, a card's credit among them; never a debt. A funding
 // pot stays out: named from a pot's own ledger it would count as funded nowhere
-const POT_COUNTERS: Counters = ['checking', 'cash', 'credit', 'savings', 'brokerage'];
+const POT_COUNTERS: Counters = [...HOLDS_MONEY, 'credit'];
 // a loan is paid from any of those, and a new loan can pay off an old one
 const LOAN_COUNTERS: Counters = [...POT_COUNTERS, 'loan', 'mortgage'];
 // #218: a credit card can take a debt payment too: the one kind in two families (transfer is the default)
 const OWED: Counters = ['loan', 'mortgage', 'credit'];
 // #574: a cash counter is the ATM pair's alone: "Transfer out" to the wallet only repeated "Cash withdraw"
 const PAYMENT_ACCOUNTS: Counters = ['checking', 'credit'];
+// #857: a shared pot is an account attached as one, or simply the account the money lands on in the other space
+const SHARED_POT: Counters = ['funding', ...HOLDS_MONEY];
 // the bank charges these itself: no account of the person stands on the other side
 const NOBODY: Counters = [];
 
@@ -63,7 +66,7 @@ const REGULAR_OUT: Readonly<Record<string, Counters>> = {
   savingDeposit: ['savings'],
   loanRepayment: OWED,
   investContribution: ['brokerage'],
-  fundingOut: ['funding'],
+  fundingOut: SHARED_POT,
   transferOut: PAYMENT_ACCOUNTS,
   cashWithdraw: ['cash'],
 };
@@ -71,7 +74,7 @@ const REGULAR_IN: Readonly<Record<string, Counters>> = {
   savingWithdraw: ['savings'],
   debtBorrowed: OWED,
   investWithdraw: ['brokerage'],
-  fundingIn: ['funding'],
+  fundingIn: SHARED_POT,
   transferIn: PAYMENT_ACCOUNTS,
   cashDeposit: ['cash'],
 };

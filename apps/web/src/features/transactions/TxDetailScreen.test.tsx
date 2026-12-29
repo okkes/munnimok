@@ -1216,7 +1216,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     db.close();
   }, 20_000);
 
-  it('#152 r2: the ◆ Funding pick asks WHICH funding account — candidates filtered, pick keeps the story', async () => {
+  it('#152 r2: the ◆ Funding pick asks WHICH shared account — candidates filtered, pick keeps the story', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');
     const seed = new MunniDB('munni_demo');
@@ -1226,6 +1226,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'fund1', {
       name: 'Family pot', type: 'funding', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
     });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'pot-loan', { name: 'Loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     seed.close();
 
     fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
@@ -1234,7 +1235,9 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
 
     await screen.findByTestId('counter-pick-fund1', {}, { timeout: 8000 });
     expect(screen.queryByTestId('counter-default')).toBeNull();
-    expect(screen.queryByTestId('counter-pick-demo_save')).toBeNull();
+    // the account the other space uses may be the pot itself; a loan never is
+    expect(screen.getByTestId('counter-pick-demo_save')).toBeTruthy();
+    expect(screen.queryByTestId('counter-pick-pot-loan')).toBeNull();
     fireEvent.click(screen.getByTestId('counter-pick-fund1'));
     await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('fund1'));
     fireEvent.click(screen.getByTestId('part-cat-save'));
@@ -2173,6 +2176,33 @@ it('the sheet lists the person’s accounts outside the space under their own he
     fireEvent.click((await screen.findAllByTestId('part-cat-0')).at(-1)!);
     fireEvent.click((await screen.findAllByTestId('catpicker-savingDeposit')).at(-1)!);
     expect(within(await screen.findByTestId('counter-outside')).getByTestId('counter-pick-out-jar')).toBeTruthy();
+  }, 25_000);
+
+  it('money filed as Funding names the savings account of the other space, stays Funding, and leaves that space as it was', async () => {
+    await seedOutside();
+    const db = new MunniDB('munni_demo');
+    await fromAnotherDevice('munni_demo', async (repo) => {
+      // a savings account of the bank, shown in the other space alone: the bank itself calls it a checking account
+      await repo.upsert('account', 'feed-jar', 'out-save', { name: 'Shared Savings', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+      await repo.upsert('accountLink', 'other-space', accountLinkId('other-space', 'feed-jar'), { feedSpaceId: 'feed-jar', accountId: 'out-save', type: 'savings', archived: 0 });
+      await repo.upsert('transaction', 'feed-jar', 'their-side', { accountId: 'out-save', date: isoDaysAgo(1), amountCents: 5_240, currency: 'EUR', merchant: 'Arrived' });
+      await repo.upsert('txMeta', 'other-space', txMetaId('other-space', 'their-side'), { txId: 'their-side', catId: 'savingDeposit', needsReview: 0 });
+    });
+    const theirs = async () => [await db.txMeta.where('spaceId').equals('other-space').toArray(), await db.transactions.filter((row) => row.accountId === 'out-save').toArray()];
+    const before = await theirs();
+    await askCounterFor('fundingOut');
+    const outside = await screen.findByTestId('counter-outside');
+    expect(screen.getByTestId('counter-outside-title').textContent).toBe('Not in this space');
+    expect(within(outside).getByTestId('counter-pick-out-save').textContent).toContain('Savings');
+    fireEvent.click(within(outside).getByTestId('counter-pick-out-save'));
+    expect(screen.queryByTestId('counter-fork')).toBeNull();
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('out-save'));
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+    await waitFor(async () => expect((await db.transactions.get('dm6'))?.linkedAccountId).toBe('out-save'));
+    expect((await db.transactions.get('dm6'))?.catId).toBe('fundingOut');
+    expect((await db.transactions.get('dm6'))?.transferPeerId ?? undefined).toBeUndefined();
+    expect(await theirs()).toEqual(before);
+    db.close();
   }, 25_000);
 
   it('a part that names an account outside the space says so, and gets no row and no counter transaction', async () => {

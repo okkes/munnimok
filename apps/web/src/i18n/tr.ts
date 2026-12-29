@@ -2672,7 +2672,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'tx.counterOutsideIn': '{space} alanında',
   'tx.counterOutsideHint': 'Senin, ama bu alan onları göstermiyor. Böyle bir hesap yalnızca karşı taraf olarak adlandırılır: buradan üzerinde işlem oluşturulmaz ve beklenmez.',
   'tx.counterOutsideUnknown': 'Bu alanın dışında bir hesap',
-  'tx.counterFundingHint': 'Bu paranın gittiği ortak kasa hesabını seçin — yalnızca ortak kasa olarak bağlanan hesaplar gösterilir.',
+  'tx.counterFundingHint': 'Bu paranın gittiği veya geldiği ortak hesabı seçin: bir ortak kasa hesabı ya da diğer alanın kullandığı hesap.',
   'tx.originalCounterparty': 'Orijinal karşı taraf',
   'tx.counterDefaultSub': 'Kurulum gerekmez — alanın kendi nakit cüzdanı',
   'tx.counterBankBadge': 'Banka',

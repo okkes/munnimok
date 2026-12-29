@@ -10,6 +10,7 @@ import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import type { DefaultFamily } from '@/domain/defaultAccounts';
 import { accountStamp, counterTypesFor, fitToMatrix, movementCatFor } from '@/domain/txType';
 import { walletForAutoLink } from './defaultAccounts';
+import { reachableAccounts } from './outsideAccounts';
 
 /** a user rename counts as a title clue too (#228 r3) */
 const clueOf = (raw: TransactionRow, meta: TxMetaRow | undefined): ClueTx => ({
@@ -136,7 +137,7 @@ export async function migrateBareSpecialRows(store: StorageBackend, repo: Repo):
   const candidatesFor = async (spaceId: string): Promise<SpaceAccount[]> => {
     const cached = candidatesBySpace.get(spaceId);
     if (cached) return cached;
-    const fresh = await visibleAccounts(store, spaceId);
+    const fresh = await reachableAccounts(store, spaceId);
     candidatesBySpace.set(spaceId, fresh);
     return fresh;
   };

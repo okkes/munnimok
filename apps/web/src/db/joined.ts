@@ -360,6 +360,15 @@ export async function visibleAccounts(store: StorageBackend, spaceId: string): P
   return Promise.all(shown.map((account) => withEntries(store, account, entries)));
 }
 
+/** #857: the type of an account as a space reads it that does not show it. A bank or statement account carries none of its
+ *  own (#152), so the word of a space that does show it stands; "funding" is that space's use of it, not what it is */
+export function otherSpacesType(account: AccountRow, links: readonly AccountLinkRow[]): AccountType {
+  if (account.source === 'manual') return account.type;
+  const words = links.filter((link) => link.deleted === 0 && link.accountId === account.id && !!link.type && link.type !== 'funding');
+  const first = words.reduce<AccountLinkRow | undefined>((best, link) => (best && best.id < link.id ? best : link), undefined);
+  return partyTypeOf(account) ?? first?.type ?? account.type;
+}
+
 /** #545: visibleAccounts' name and type for an attached account; a row the space does not attach keeps its own */
 export async function asSpaceAccount(
   store: StorageBackend,
@@ -370,7 +379,8 @@ export async function asSpaceAccount(
   const shown = await withManualBalance(store, account);
   if (account.spaceId === spaceId) return shown;
   const link = (await spaceAccountLinks(store, spaceId)).find((l) => l.accountId === account.id);
-  return link ? { ...shown, name: link.displayName || account.name, type: linkEffectiveType(link, account), link } : { ...shown, outside: true };
+  if (link) return { ...shown, name: link.displayName || account.name, type: linkEffectiveType(link, account), link };
+  return { ...shown, type: otherSpacesType(account, await store.allRows('accountLink')), outside: true };
 }
 
 export type TxTransformFields = Partial<

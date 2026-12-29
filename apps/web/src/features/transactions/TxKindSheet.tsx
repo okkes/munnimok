@@ -347,7 +347,8 @@ const counterRecords = (picked: AccountType, ledger: AccountType | undefined): T
 };
 
 function counterHintKey(counterTypes: readonly AccountType[] | undefined, withOutside: boolean) {
-  if (counterTypes?.length === 1 && counterTypes[0] === 'funding') return 'tx.counterFundingHint' as const;
+  // only the Funding pair may name a shared pot
+  if (counterTypes?.includes('funding')) return 'tx.counterFundingHint' as const;
   return withOutside ? ('tx.counterAccountHintBoth' as const) : ('tx.counterAccountHint' as const);
 }
 

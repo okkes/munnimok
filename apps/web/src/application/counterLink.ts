@@ -1,17 +1,23 @@
-import { visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
-import type { SpaceTx, TxTransformFields } from '@/db/joined';
+import { visibleTransactions, writeTxTransform } from '@/db/joined';
+import type { SpaceAccount, SpaceTx, TxTransformFields } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { AccountType } from '@/db/types';
 import { normalizeIban } from '@/domain/feedIds';
+import type { AccountType } from '@/db/types';
 import { accountStamp, applyTypeChange, familyForCounter, movementCatOn, pickedCounterCat } from '@/domain/txType';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
 import type { Catalog } from '@/domain/catalog';
-import { REIMBURSEMENT_MAIN_ID, isMovementCat, mainCatOf } from '@/domain/categories';
+import { REIMBURSEMENT_MAIN_ID, UNCATEGORIZED_ID, isMovementCat, mainCatOf } from '@/domain/categories';
+import { reachableAccounts } from './outsideAccounts';
 import { cachedCatalog } from '@/sync/catalogSync';
 
-/** what naming the numbered account makes of a row; null = the person filed it as a movement that account cannot stand for */
-function linkedFields(tx: SpaceTx, account: { id: string; type: AccountType }, ledger: AccountType | undefined, catalog: Pick<Catalog, 'byId'>): TxTransformFields | null {
+/** money sent to another space is spending as well as a move: which of the two is the person's word, once they gave it */
+const filedAsOrdinary = (tx: SpaceTx): boolean =>
+  tx.needsReview !== 1 && !!tx.catId && tx.catId !== UNCATEGORIZED_ID && !isMovementCat(tx.catId);
+
+/** what naming the numbered account makes of a row; null = the person filed it as what that account cannot stand for */
+function linkedFields(tx: SpaceTx, account: Pick<SpaceAccount, 'id' | 'type' | 'outside'>, ledger: AccountType | undefined, catalog: Pick<Catalog, 'byId'>): TxTransformFields | null {
+  if (account.outside && filedAsOrdinary(tx)) return null;
   const ownStamp = accountStamp(ledger);
   if (!ownStamp && isMovementCat(tx.catId)) {
     if (pickedCounterCat(tx.catId, ledger, account.type, tx.amountCents) === tx.catId) return { linkedAccountId: account.id };
@@ -32,10 +38,12 @@ function linkedFields(tx: SpaceTx, account: { id: string; type: AccountType }, l
 // retroactive: a new account links every transaction whose counterparty IBAN is its own; linked rows and
 // deliberate types survive, category conflicts resolve like a manual link (applyTypeChange)
 export async function linkAllCounterparties(store: StorageBackend, repo: Repo, spaceId: string): Promise<number> {
-  const accounts = await visibleAccounts(store, spaceId);
+  // #857: an account of another space is named as well, and only named; the space's own comes first
+  const accounts = await reachableAccounts(store, spaceId);
   const byIban = new Map<string, (typeof accounts)[number]>();
   for (const account of accounts) {
-    if (account.iban) byIban.set(normalizeIban(account.iban), account);
+    const number = account.iban && normalizeIban(account.iban);
+    if (number && (!account.outside || !byIban.has(number))) byIban.set(number, account);
   }
   if (byIban.size === 0) return 0;
   const typeOf = new Map(accounts.map((a) => [a.id, a.type]));

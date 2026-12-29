@@ -2670,7 +2670,7 @@ export const en = {
   'tx.counterOutsideIn': 'in {space}',
   'tx.counterOutsideHint': 'Yours, but this space does not show them. One of these is only named as the other side: no transaction is made on it from here, and none is waited for.',
   'tx.counterOutsideUnknown': 'An account outside this space',
-  'tx.counterFundingHint': 'Pick the funding account this money went to — only accounts attached as funding are shown.',
+  'tx.counterFundingHint': 'Pick the shared account this money moved to or from: a funding account, or the account the other space uses.',
   'tx.originalCounterparty': 'Original counterparty',
   'tx.counterDefaultSub': 'No setup — the space’s own cash wallet',
   'tx.counterBankBadge': 'Bank',

@@ -27,6 +27,7 @@ import type { ForeignMoney } from '@/features/review/reviewReceipt';
 import { candidatesFor } from '@/features/shopping/receiptPick';
 import { attachableReceiptsOf, isLinkedTo, linkedReceipts, linkedTxIds, proposedFor } from './receiptLinkRows';
 import type { AttachableReceipts } from './receiptLinkRows';
+import { outsideAccounts } from './outsideAccounts';
 import { eventsOfSpace } from './eventStore';
 import { buildSpaceMerchantMemory } from './prediction';
 import type { SpaceViews } from './prediction';
@@ -64,7 +65,7 @@ export interface ReviewSuggestion {
 export type ReviewSuggestions = Record<string, ReviewSuggestion>;
 
 /** bumped whenever the stored shape or the rules change — an older map is simply prepared again */
-const VERSION = 9;
+const VERSION = 10;
 const keyFor = (spaceId: string) => `reviewSuggest:${spaceId}`;
 const receiptsKey = (spaceId: string) => `reviewSuggestReceipts:${spaceId}`;
 
@@ -105,9 +106,9 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
   const all = await views(spaceId);
   const queue = all.filter(queued);
   if (queue.length === 0) return { byTx: {}, receipts: {} };
-  const [accounts, allAccounts, spaces, categories, doc, recurrings, events, memory, receipts, links, rederive] = await Promise.all([
+  const [accounts, outside, spaces, categories, doc, recurrings, events, memory, receipts, links, rederive] = await Promise.all([
     visibleAccounts(store, spaceId),
-    store.allRows('account'),
+    outsideAccounts(store, spaceId),
     store.allRows('space'),
     store.allRows('category'),
     store.metaGet('catalog'),
@@ -133,7 +134,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
   }
 
   const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
-  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, known, accounts, allAccounts, typeOf, liveRecurrings, spaceCurrency, liveEvents, tied, rederive, foreign };
+  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, known, accounts, reachable: [...accounts, ...outside.map((entry) => entry.account)], typeOf, liveRecurrings, spaceCurrency, liveEvents, tied, rederive, foreign };
   return {
     byTx: Object.fromEntries(queue.map((tx) => [tx.id, suggestRow(tx, ctx)])),
     receipts: Object.fromEntries(queue.map((tx) => [tx.id, receiptStamp(tied.get(tx.id))])),
@@ -207,7 +208,8 @@ interface RowContext {
   /** a category this space's catalogue holds */
   known: (catId: string) => boolean;
   accounts: Awaited<ReturnType<typeof visibleAccounts>>;
-  allAccounts: readonly AccountRow[];
+  /** the space's accounts, then the person's others: an account number names either */
+  reachable: readonly AccountRow[];
   typeOf: ReadonlyMap<string, AccountType>;
   liveRecurrings: readonly RecurringRow[];
   /** the currency a recurring cost that names none is in */
@@ -262,12 +264,12 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
     amountCents: tx.amountCents,
     sourceAccountType: sourceType,
   });
-  const own = ownCounterFor(tx, ctx.allAccounts);
+  const own = ownCounterFor(tx, ctx.reachable);
   const composed = suggestDraft(tx, {
     cats: ctx.cats,
     accounts: ctx.accounts,
     sourceType,
-    ownCounter: own && { id: own.id, type: ctx.typeOf.get(own.id) ?? own.type },
+    ownCounter: own && { id: own.id, type: own.type },
     prediction,
   });
   const key = merchantKey(tx.merchant);

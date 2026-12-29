@@ -2672,7 +2672,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'tx.counterOutsideIn': 'in {space}',
   'tx.counterOutsideHint': 'Van jou, maar deze space toont ze niet. Zo’n rekening wordt alleen genoemd als de andere kant: er wordt van hieruit geen transactie op gemaakt en er wordt er geen verwacht.',
   'tx.counterOutsideUnknown': 'Een rekening buiten deze space',
-  'tx.counterFundingHint': 'Kies de potrekening waar dit geld heen ging — alleen rekeningen die als pot gekoppeld zijn, worden getoond.',
+  'tx.counterFundingHint': 'Kies de gedeelde rekening waar dit geld heen ging of vandaan kwam: een potrekening, of de rekening die de andere space gebruikt.',
   'tx.originalCounterparty': 'Oorspronkelijke tegenpartij',
   'tx.counterDefaultSub': 'Geen instelling nodig — de eigen contante portemonnee van deze space',
   'tx.counterBankBadge': 'Bank',

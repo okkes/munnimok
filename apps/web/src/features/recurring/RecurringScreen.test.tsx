@@ -23,6 +23,7 @@ import { nl } from '@/i18n/nl';
 import { tr } from '@/i18n/tr';
 import { propagateRecurringCategory, reconcileRecurringLinks } from '@/application/recurring';
 import { mintId } from '@/domain/feedIds';
+import { seedEveryKind } from '@/test/ledgers';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
@@ -167,6 +168,22 @@ describe('RecurringScreen (demo identity)', () => {
       { timeout: 5000 },
     );
     db.close();
+  }, 15_000);
+
+  it('#857: a recurring cost may name an account outside the space, marked as one', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    await fromAnotherDevice('munni_demo', (repo) => seedEveryKind(repo, 'demo_space'));
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Loan elsewhere' } });
+    fireEvent.click(screen.getByTestId('recform-cat'));
+    fireEvent.click(await screen.findByTestId('catpicker-loanRepayment'));
+    fireEvent.click(await screen.findByTestId('recform-counter'));
+    expect((await screen.findByTestId('recform-counter-outside-out-loan')).textContent).toBe('Not in this space');
+    expect(screen.queryByTestId('recform-counter-outside-k-loan')).toBeNull();
+    expect(screen.queryByTestId('recform-counter-acct-out-checking')).toBeNull();
+    fireEvent.click(screen.getByTestId('recform-counter-acct-out-loan'));
+    await waitFor(() => expect(screen.getByTestId('recform-counter').textContent).toContain('out-loan'));
   }, 15_000);
 
   it('#274: propagation carries the counterparty to linked rows — the manual pot leg mints', async () => {
