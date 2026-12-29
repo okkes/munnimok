@@ -173,6 +173,62 @@ describe('AmountInput', () => {
     expect(field().getAttribute('aria-invalid')).toBe('true');
   });
 
+  it.each([
+    ['en', 'EUR', '1,234', '€1,234.00', '1234.00'],
+    ['en', 'EUR', '1.000', '€1.00', '1.00'],
+    ['nl', 'EUR', '1.234', '€ 1.234,00', '1234,00'],
+    ['tr', 'JPY', '1.234', '¥1.234', '1234'],
+  ])('%s, %s: %s says what it was read as, while it stands and after the field is left', (lang, currency, text, amount, left) => {
+    localStorage.setItem('munni_lang', lang);
+    render(<Harness entry="decimal" start={currency} />);
+    fireEvent.change(field(), { target: { value: text } });
+    const said = () => screen.getByTestId('read-as-amount').textContent?.replaceAll(/\s/gu, ' ');
+    expect(said()).toContain(amount);
+    expect(field().getAttribute('aria-describedby')).toBe(screen.getByTestId('read-as-amount').id);
+    fireEvent.blur(field());
+    expect(field().value).toBe(left);
+    expect(said()).toContain(amount);
+    fireEvent.change(field(), { target: { value: '7' } });
+    expect(screen.queryByTestId('read-as-amount')).toBeNull();
+  });
+
+  it('an amount only one way of writing fits says nothing of how it was read', () => {
+    render(<Harness entry="decimal" start="KWD" />);
+    for (const text of ['1.234', '1234', '1,234.500', '12,5']) {
+      fireEvent.change(field(), { target: { value: text } });
+      expect(screen.queryByTestId('read-as-amount'), text).toBeNull();
+      expect(field().getAttribute('aria-invalid'), text).toBe('false');
+    }
+  });
+
+  it.each([
+    ['en', '1,234', 'fraction', 'KWD 1.234', '1.234'],
+    ['en', '1,234', 'grouped', 'KWD 1,234.000', '1234.000'],
+    ['nl', '1.234', 'fraction', 'KWD 1,234', '1,234'],
+    ['tr', '1.234', 'grouped', 'KWD 1.234,000', '1234,000'],
+  ])('%s: %s dinar is asked about, and picking the %s writes it out', (lang, text, way, amount, written) => {
+    localStorage.setItem('munni_lang', lang);
+    render(<Harness entry="decimal" start="KWD" />);
+    typeKeys(text);
+    fireEvent.blur(field());
+    expect(field().value).toBe(text);
+    expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(screen.queryByTestId('unreadable-amount')).toBeNull();
+    const pick = screen.getByTestId(`two-ways-amount-${way}`);
+    expect(pick.textContent?.replaceAll(/\s/gu, ' ')).toBe(amount);
+    fireEvent.click(pick);
+    expect(field().value).toBe(written);
+    expect(field().getAttribute('aria-invalid')).toBe('false');
+    expect(screen.queryByTestId('two-ways-amount')).toBeNull();
+  });
+
+  it('a sum with an amount to settle keeps the rest of the sum when one is picked', () => {
+    render(<Harness entry="sum" start="KWD" />);
+    typeKeys('10+1,234');
+    fireEvent.click(screen.getByTestId('two-ways-amount-fraction'));
+    expect(field().value).toBe('10+1.234');
+  });
+
   it('EUR to JPY under a typed amount: the text stays, notes say so, and what follows is the person’s to mend', () => {
     render(<Harness entry="decimal" start="EUR" />);
     typeKeys('5.5');

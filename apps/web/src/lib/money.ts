@@ -13,15 +13,23 @@ const ungrouped = (groups: readonly string[]): string | null =>
 interface TypedDigits {
   whole: string;
   decimals: string;
-  /** a fraction read from a text the other language reads as a thousand ("1.234" in English) */
-  twoWays?: boolean;
+  /**
+   * The text fits two ways of writing. settled: the language's own way decides, and the field says what it read
+   * ("1,234" euro in English is 1234). open: it groups a thousand in the language and is a fraction the currency holds
+   * ("1,234" dinar in English): the two are a thousand times apart, so the person picks one.
+   */
+  twoWays?: 'settled' | 'open';
 }
+
+const SPACED_GROUPS = /(^|[^\d.,])(\d{1,3}(?:[ \u00A0\u202F'’]\d{3})+)(?!\d)/gu;
+
+/** "1 234,50" and "1'234.50" group with a mark that is never a decimal mark: it says nothing the digits do not */
+const withoutSpacedGroups = (text: string): string => text.replaceAll(SPACED_GROUPS, (_, before: string, groups: string) => before + groups.replaceAll(/\D/gu, ''));
 
 /** The digits of a typed amount; null when it is no number.
  *  Both marks: the last one is the decimal mark, the other groups thousands. One mark: it groups thousands when it
  *  repeats, and is the decimal mark in every language otherwise, except before exactly three digits after one to three
- *  that do not start with 0 in a currency with fewer than three decimals: that text reads two ways, and the language
- *  decides ("1,234" is 1234 in English, "1.234" in Dutch). */
+ *  that do not start with 0: that text reads two ways (`twoWays`). */
 function typedDigits(token: string, currencyDecimals: number, lang: Lang): TypedDigits | null {
   if (!/^[\d.,]+$/.test(token) || !/\d/.test(token)) return null;
   const point = token.lastIndexOf('.');
@@ -44,24 +52,39 @@ function withOneMark(pieces: readonly string[], currencyDecimals: number, groups
     return whole === null ? null : { whole, decimals: '' };
   }
   const [whole, decimals = ''] = pieces;
-  const twoWays = currencyDecimals < 3 && decimals.length === 3 && /^[1-9]\d{0,2}$/.test(whole);
-  if (twoWays && groupsInLang) return { whole: whole + decimals, decimals: '' };
-  return { whole, decimals, twoWays };
+  if (decimals.length !== 3 || !/^[1-9]\d{0,2}$/.test(whole)) return { whole, decimals };
+  if (currencyDecimals >= 3) return groupsInLang ? { whole, decimals, twoWays: 'open' } : { whole, decimals };
+  return groupsInLang ? { whole: whole + decimals, decimals: '', twoWays: 'settled' } : { whole, decimals, twoWays: 'settled' };
 }
 
-/** one typed amount's digits in the currency; null as well for a fraction it cannot hold where cutting it would be a
- *  guess: "12,5" yen is a slip, and so is "1.234" euro typed in English */
+/** one typed amount's digits in the currency; null as well where a reading would be a guess: "1,234" dinar in English,
+ *  and a fraction the currency cannot hold, such as "12,5" yen or "1.234" euro in English */
 function amountDigits(token: string, currency: string, lang: Lang): TypedDigits | null {
   const decimals = minorUnits(currency);
   const digits = typedDigits(token, decimals, lang);
-  if (!digits) return null;
+  if (!digits || digits.twoWays === 'open') return null;
   const tooFine = /[1-9]/.test(digits.decimals.slice(decimals));
   return tooFine && (decimals === 0 || digits.twoWays) ? null : digits;
 }
 
+const amountTokens = (input: string): string[] => withoutSpacedGroups(input).split(/[^\d.,]+/u).filter(Boolean);
+
+/** a text the language settled between two readings: what it was read as is said beside it */
+export const settledTwoWays = (input: string, currency: string, lang: Lang): boolean =>
+  amountTokens(input).some((token) => typedDigits(token, minorUnits(currency), lang)?.twoWays === 'settled');
+
+/** the first amount in the text only the person can settle, with it written out both ways; null: there is none */
+export function openTwoWays(input: string, currency: string, lang: Lang): { token: string; grouped: number; fraction: number } | null {
+  const token = amountTokens(input).find((one) => typedDigits(one, minorUnits(currency), lang)?.twoWays === 'open');
+  if (token === undefined) return null;
+  const fraction = toMinor(token.replace(',', '.'), currency);
+  const grouped = toMinor(token.replace(/[.,]/u, ''), currency);
+  return fraction === null || grouped === null ? null : { token, grouped, fraction };
+}
+
 /** a typed amount in the currency's minor units; null when it is no number */
 export function parseCents(input: string, currency: string, lang: Lang): number | null {
-  const s = input.trim();
+  const s = withoutSpacedGroups(input.trim());
   const digits = amountDigits(s.startsWith('-') || s.startsWith('+') ? s.slice(1) : s, currency, lang);
   if (!digits) return null;
   const minor = toMinor(`${digits.whole || '0'}.${digits.decimals}`, currency);
@@ -72,13 +95,10 @@ export function parseCents(input: string, currency: string, lang: Lang): number 
 /** a typed amount, or any number of a typed sum, with digits past the currency's minor unit: "5,50" yen, "0,125" euro */
 export function finerThanCurrency(input: string, currency: string, lang: Lang): boolean {
   const decimals = minorUnits(currency);
-  return input
-    .split(/[^\d.,]+/u)
-    .filter(Boolean)
-    .some((token) => {
-      const digits = typedDigits(token, decimals, lang);
-      return !!digits && /[1-9]/.test(digits.decimals.slice(decimals));
-    });
+  return amountTokens(input).some((token) => {
+    const digits = typedDigits(token, decimals, lang);
+    return !!digits && /[1-9]/.test(digits.decimals.slice(decimals));
+  });
 }
 
 /** what an amount field holds in minor units: null for a fraction the currency cannot hold, never cut to fit it */
@@ -133,7 +153,7 @@ function combine(a: Ratio, op: string, b: Ratio): Ratio {
 
 // recursive-descent, never eval; every number in it is read as an amount field reads one; null when not an expression or /0
 export function evalAmountCents(input: string, currency: string, lang: Lang): number | null {
-  const s = input.trim();
+  const s = withoutSpacedGroups(input.trim());
   if (!s) return null;
   if (!/^[\d.,+\-*/() ]+$/.test(s)) return null;
   let pos = 0;

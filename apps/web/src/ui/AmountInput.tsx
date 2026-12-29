@@ -1,12 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import type { ChangeEvent, InputHTMLAttributes } from 'react';
+import type { ChangeEvent, InputHTMLAttributes, MouseEvent } from 'react';
 import { useLang } from '@/i18n';
 import type { TFunc } from '@/i18n';
 import { minorUnits, statesNoCurrency } from '@/domain/currency';
 import { leaveAmount, typeAmount } from '@/lib/amountTyping';
 import type { AmountEntry } from '@/lib/amountTyping';
 import { amountProblem } from '@/lib/amountProblem';
-import { amountPlaceholder } from '@/lib/money';
+import { amountPlaceholder, centsToInput, evalAmountCents, fmtCents, openTwoWays, settledTwoWays } from '@/lib/money';
 import { blockerRing } from '@/ui/FormBlockerNote';
 
 type Props = Omit<
@@ -44,6 +44,37 @@ const decimalsNote = (t: TFunc, code: string): string => {
   return decimals === 0 ? t('form.amountNoDecimals', { currency: code }) : t('form.amountMaxDecimals', { currency: code, n: decimals });
 };
 
+/** a pick writes the text itself: the field left first would only keep the open one */
+const keepFocus = (event: MouseEvent) => event.preventDefault();
+
+/** the text reads two ways and only the person knows which: both, written out, to pick from */
+function TwoWays({ value, currency, testId, id, onPick }: Readonly<{ value: string; currency: string; testId: string; id: string; onPick: (text: string) => void }>) {
+  const { t, lang } = useLang();
+  const open = openTwoWays(value, currency, lang);
+  if (!open) return null;
+  return (
+    <div data-testid={`two-ways-${testId}`} className="px-1 pt-1">
+      <p id={id} className="text-[12px] leading-snug text-negative">
+        {t('form.amountTwoWays')}
+      </p>
+      <div className="flex flex-wrap gap-x-4">
+        {([['fraction', open.fraction], ['grouped', open.grouped]] as const).map(([way, cents]) => (
+          <button
+            key={way}
+            type="button"
+            data-testid={`two-ways-${testId}-${way}`}
+            onMouseDown={keepFocus}
+            onClick={() => onPick(value.replace(open.token, centsToInput(cents, currency, lang)))}
+            className="m-tap m-num min-h-11 border-none bg-transparent p-0 text-[13px] font-semibold text-accent-deep"
+          >
+            {fmtCents(cents, currency, lang)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /**
  * The one field a money amount is typed in, the same way everywhere (`lib/amountTyping`). A currency that changes under a typed amount keeps the text as typed and
  * says so: the text is read in the currency shown beside it, never rescaled, and a fraction it cannot hold stays visible
@@ -75,13 +106,18 @@ export function AmountInput({
   const [switchedTo, setSwitchedTo] = useState<string | null>(null);
   // what the person typed is put in the language's form as they leave the field; a text they only looked at stays
   const typed = useRef(false);
+  // the text left in the field in place of one that could be read two ways: what that was read as stays said
+  const [settledAs, setSettledAs] = useState<string | null>(null);
   // adjusted while rendering, so the note comes with the very render that shows the new code
   if (shown !== code) {
     setShown(code);
     setSwitchedTo(value === '' ? null : code);
   }
-  const problem = amountProblem(value, { currency: code, lang, entry, allows: () => true });
+  const problem = amountProblem(value, { currency: code, lang, entry, allows: 'anySign' });
   const tooFine = problem === 'tooFine';
+  const open = problem === 'twoWays';
+  const settled = problem === null && (settledAs === value || settledTwoWays(value, code, lang));
+  const readAs = settled && !masked ? evalAmountCents(value, code, lang) : null;
   // said while typing only of digits that make no number: a sum, a sign or a lone mark may still become one
   const unreadable = problem === 'unreadable' && (invalid || (entry === 'decimal' && /\d/u.test(value)));
 
@@ -91,23 +127,33 @@ export function AmountInput({
     if (next !== e.target.value) keepCaret(e.target);
     if (next === value) return;
     typed.current = true;
+    setSettledAs(null);
     onValue(next);
   };
   const leave = () => {
     if (!typed.current) return;
     typed.current = false;
     const next = leaveAmount(entry, value, code, lang);
+    if (settled) setSettledAs(next);
     if (next !== value) onValue(next);
   };
 
-  const refused = tooFine || unreadable;
-  const refusal = useRef<HTMLParagraphElement>(null);
+  const refused = tooFine || unreadable || open;
+  const refusal = useRef<HTMLDivElement>(null);
   const stoppedSave = invalid && refused;
   // #195: the save that was refused brings what refused it into view
   useEffect(() => {
     if (stoppedSave) refusal.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
   }, [stoppedSave]);
-  const notes = [switchedTo ? `${noteId}-switched` : '', tooFine ? `${noteId}-decimals` : '', unreadable ? `${noteId}-unreadable` : ''].filter(Boolean).join(' ');
+  const notes = [
+    switchedTo ? `${noteId}-switched` : '',
+    tooFine ? `${noteId}-decimals` : '',
+    unreadable ? `${noteId}-unreadable` : '',
+    open ? `${noteId}-two-ways` : '',
+    readAs === null ? '' : `${noteId}-read-as`,
+  ]
+    .filter(Boolean)
+    .join(' ');
   return (
     <div className={wrapClassName}>
       <div className="relative">
@@ -144,16 +190,24 @@ export function AmountInput({
           {t('form.amountNowIn', { currency: switchedTo })}
         </output>
       )}
-      {tooFine && (
-        <p ref={refusal} id={`${noteId}-decimals`} data-testid={`decimals-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
-          {decimalsNote(t, code)}
-        </p>
+      {readAs !== null && (
+        <output id={`${noteId}-read-as`} data-testid={`read-as-${testId}`} className="block px-1 pt-1 text-[12px] leading-snug text-ink-3">
+          {t('form.amountReadAs', { amount: fmtCents(readAs, code, lang) })}
+        </output>
       )}
-      {unreadable && (
-        <p ref={refusal} id={`${noteId}-unreadable`} data-testid={`unreadable-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
-          {t('form.amountUnreadable')}
-        </p>
-      )}
+      <div ref={refusal}>
+        {tooFine && (
+          <p id={`${noteId}-decimals`} data-testid={`decimals-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
+            {decimalsNote(t, code)}
+          </p>
+        )}
+        {unreadable && (
+          <p id={`${noteId}-unreadable`} data-testid={`unreadable-${testId}`} className="px-1 pt-1 text-[12px] leading-snug text-negative">
+            {t('form.amountUnreadable')}
+          </p>
+        )}
+        {open && <TwoWays id={`${noteId}-two-ways`} value={value} currency={code} testId={testId} onPick={onValue} />}
+      </div>
     </div>
   );
 }

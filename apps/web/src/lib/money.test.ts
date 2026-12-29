@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountPlaceholder, centsToInput, decimalMark, decimalPlaceholder, decimalToInput, evalAmountCents, fieldCents, finerThanCurrency, parseDecimal, parsePct } from './money';
+import { amountPlaceholder, centsToInput, decimalMark, decimalPlaceholder, decimalToInput, evalAmountCents, fieldCents, finerThanCurrency, openTwoWays, parseDecimal, parsePct, settledTwoWays } from './money';
 
 describe('evalAmountCents (little arithmetic in amount fields)', () => {
   it('evaluates + − * / with precedence and parentheses', () => {
@@ -119,15 +119,30 @@ describe('parseCents (user input -> integer cents)', () => {
     expect(parseCents('1,230', 'EUR', 'en')).toBe(123_000);
   });
 
-  it('reads three decimals in a dinar as written, in every language', () => {
-    for (const lang of ['en', 'nl', 'tr'] as const) {
-      expect(parseCents('1,234', 'KWD', lang), lang).toBe(1234);
-      expect(parseCents('1.234', 'KWD', lang), lang).toBe(1234);
+  it('reads three decimals in a dinar where the language writes them so; its thousands mark before three digits is the person’s to settle', () => {
+    for (const [lang, own, other] of [['en', '.', ','], ['nl', ',', '.'], ['tr', ',', '.']] as const) {
+      expect(parseCents(`1${own}234`, 'KWD', lang), lang).toBe(1234);
+      expect(openTwoWays(`1${own}234`, 'KWD', lang), lang).toBeNull();
+      expect(parseCents(`1${other}234`, 'KWD', lang), lang).toBeNull();
+      expect(openTwoWays(`1${other}234`, 'KWD', lang), lang).toEqual({ token: `1${other}234`, grouped: 1_234_000, fraction: 1234 });
+      // nothing is left to settle once the text says more than those four digits
+      expect(parseCents(`1${other}234${own}500`, 'KWD', lang), lang).toBe(1_234_500);
+      expect(parseCents(`1${other}23`, 'KWD', lang), lang).toBe(1230);
+      expect(parseCents(`0${other}234`, 'KWD', lang), lang).toBe(234);
+      expect(parseCents(`1234${other}567`, 'KWD', lang), lang).toBe(1_234_567);
     }
+  });
+
+  it('says of a text two ways of writing fit that the language settled it', () => {
+    expect(settledTwoWays('1,234', 'EUR', 'en')).toBe(true);
+    expect(settledTwoWays('1.000', 'EUR', 'en')).toBe(true);
+    expect(settledTwoWays('1.234', 'JPY', 'nl')).toBe(true);
+    for (const text of ['1234', '1,23', '1,234.50', '1,234,567', '0.500']) expect(settledTwoWays(text, 'EUR', 'en'), text).toBe(false);
+    expect(settledTwoWays('1.234', 'KWD', 'en')).toBe(false);
   });
 });
 
-// what each text reads as, in English and in Dutch; Turkish reads as Dutch
+// what each text reads as, in English and in Dutch; Turkish reads as Dutch. null: refused, or asked about (`openTwoWays`)
 const READINGS: ReadonlyArray<readonly [string, Record<'EUR' | 'JPY' | 'KWD', readonly [number | null, number | null]>]> = [
   ['12.5', { EUR: [1250, 1250], JPY: [null, null], KWD: [12_500, 12_500] }],
   ['12,5', { EUR: [1250, 1250], JPY: [null, null], KWD: [12_500, 12_500] }],
@@ -135,9 +150,24 @@ const READINGS: ReadonlyArray<readonly [string, Record<'EUR' | 'JPY' | 'KWD', re
   ['1234.56', { EUR: [123_456, 123_456], JPY: [null, null], KWD: [1_234_560, 1_234_560] }],
   ['1.234,56', { EUR: [123_456, 123_456], JPY: [null, null], KWD: [1_234_560, 1_234_560] }],
   ['1,234.56', { EUR: [123_456, 123_456], JPY: [null, null], KWD: [1_234_560, 1_234_560] }],
-  ['1.234', { EUR: [null, 123_400], JPY: [null, 1234], KWD: [1234, 1234] }],
-  ['1,234', { EUR: [123_400, null], JPY: [1234, null], KWD: [1234, 1234] }],
-  ['1 234,56', { EUR: [null, null], JPY: [null, null], KWD: [null, null] }],
+  ['1.234', { EUR: [null, 123_400], JPY: [null, 1234], KWD: [1234, null] }],
+  ['1,234', { EUR: [123_400, null], JPY: [1234, null], KWD: [null, 1234] }],
+  ['12.345', { EUR: [null, 1_234_500], JPY: [null, 12_345], KWD: [12_345, null] }],
+  ['1.234,5', { EUR: [123_450, 123_450], JPY: [null, null], KWD: [1_234_500, 1_234_500] }],
+  ['1,234.5', { EUR: [123_450, 123_450], JPY: [null, null], KWD: [1_234_500, 1_234_500] }],
+  ['1.23', { EUR: [123, 123], JPY: [null, null], KWD: [1230, 1230] }],
+  ['1,23', { EUR: [123, 123], JPY: [null, null], KWD: [1230, 1230] }],
+  ['0,5', { EUR: [50, 50], JPY: [null, null], KWD: [500, 500] }],
+  ['.5', { EUR: [50, 50], JPY: [null, null], KWD: [500, 500] }],
+  ['1.000', { EUR: [100, 100_000], JPY: [1, 1000], KWD: [1000, null] }],
+  ['1,000', { EUR: [100_000, 100], JPY: [1000, 1], KWD: [null, 1000] }],
+  ['1.000.000', { EUR: [100_000_000, 100_000_000], JPY: [1_000_000, 1_000_000], KWD: [1_000_000_000, 1_000_000_000] }],
+  ['1,0000', { EUR: [100, 100], JPY: [1, 1], KWD: [1000, 1000] }],
+  ['1 234,56', { EUR: [123_456, 123_456], JPY: [null, null], KWD: [1_234_560, 1_234_560] }],
+  ['1 234,50', { EUR: [123_450, 123_450], JPY: [null, null], KWD: [1_234_500, 1_234_500] }],
+  ["1'234.50", { EUR: [123_450, 123_450], JPY: [null, null], KWD: [1_234_500, 1_234_500] }],
+  ['1\u00A0234', { EUR: [123_400, 123_400], JPY: [1234, 1234], KWD: [1_234_000, 1_234_000] }],
+  ['1 23', { EUR: [null, null], JPY: [null, null], KWD: [null, null] }],
   ['12,345.6', { EUR: [1_234_560, 1_234_560], JPY: [null, null], KWD: [12_345_600, 12_345_600] }],
   ['-12,5', { EUR: [-1250, -1250], JPY: [null, null], KWD: [-12_500, -12_500] }],
   ['12,50 + 3', { EUR: [null, null], JPY: [null, null], KWD: [null, null] }],
@@ -163,7 +193,11 @@ describe('the one reader of a typed amount, text by text', () => {
     expect(evalAmountCents('12,50 + 3', 'EUR', 'en')).toBe(1550);
     expect(evalAmountCents('12,50 + 3', 'KWD', 'nl')).toBe(15_500);
     expect(evalAmountCents('12,50 + 3', 'JPY', 'nl')).toBeNull();
-    expect(evalAmountCents('1 234,56', 'EUR', 'nl')).toBeNull();
+    expect(evalAmountCents('1 234,56 + 10', 'EUR', 'nl')).toBe(124_456);
+    expect(evalAmountCents('1 23', 'EUR', 'nl')).toBeNull();
+    // one amount the person has to settle leaves the whole sum open
+    expect(evalAmountCents('10+1,234', 'KWD', 'en')).toBeNull();
+    expect(openTwoWays('10+1,234', 'KWD', 'en')).toEqual({ token: '1,234', grouped: 1_234_000, fraction: 1234 });
   });
 });
 
@@ -317,7 +351,6 @@ describe('amounts in a currency without two decimals (ISO 4217 minor units)', ()
     expect(parseCents('1.234', 'JPY', 'nl')).toBe(1234);
     expect(parseCents('1234', 'JPY', 'nl')).toBe(1234);
     expect(parseCents('1234,00', 'JPY', 'nl')).toBe(1234);
-    expect(parseCents('1.234', 'KWD', 'nl')).toBe(1234);
     expect(parseCents('1,234', 'KWD', 'nl')).toBe(1234);
     expect(parseCents('1.234,567', 'KWD', 'nl')).toBe(1_234_567);
     expect(parseCents('0,0005', 'KWD', 'nl')).toBe(1);
@@ -392,7 +425,7 @@ describe('evalAmountCents in the currency of the amount', () => {
     expect(evalAmountCents('3*250+100', 'EUR', 'nl')).toBe(85_000);
     expect(evalAmountCents('3*250+100', 'KWD', 'nl')).toBe(850_000);
     expect(evalAmountCents('1.234+1', 'JPY', 'nl')).toBe(1235);
-    expect(evalAmountCents('1.234+0,001', 'KWD', 'nl')).toBe(1235);
+    expect(evalAmountCents('1,234+0,001', 'KWD', 'nl')).toBe(1235);
     expect(evalAmountCents('1.250,50+100', 'EUR', 'nl')).toBe(135_050);
   });
 

@@ -18,12 +18,27 @@ describe('what is wrong with an amount field', () => {
     ['5.50', 'EUR', null],
     ['550', 'JPY', null],
     ['1.234', 'KWD', null],
+    ['1,234', 'KWD', 'twoWays'],
+    ['1,234', 'EUR', null],
   ] as const)('"%s" in %s: %s', (text, currency, problem) => {
     expect(amountProblem(text, { currency, lang: 'en' })).toBe(problem);
   });
 
+  it.each([
+    ['aboveZero', 'range', 'range'],
+    ['zeroToo', null, 'range'],
+    ['anySign', null, null],
+  ] as const)('a field that takes %s: zero is %s, below it %s', (allows, zero, below) => {
+    for (const [currency, lang, nothing] of [['EUR', 'en', '0.00'], ['EUR', 'nl', '0,00'], ['JPY', 'tr', '0'], ['KWD', 'nl', '0,000']] as const) {
+      expect(amountProblem(nothing, { currency, lang, allows }), `${currency} ${lang}`).toBe(zero);
+      expect(amountProblem('-5', { currency, lang, allows }), `${currency} ${lang}`).toBe(below);
+      expect(amountProblem('5', { currency, lang, allows }), `${currency} ${lang}`).toBeNull();
+      expect(amountProblem('', { currency, lang, allows }), `${currency} ${lang}`).toBe('missing');
+    }
+  });
+
   it('the form says which amounts it takes, and a sum is read as one', () => {
-    expect(amountProblem('0', { currency: 'EUR', lang: 'en', allows: () => true })).toBeNull();
+    expect(amountProblem('0', { currency: 'EUR', lang: 'en', allows: (cents) => cents !== 0 })).toBe('range');
     expect(amountProblem('10+5', { currency: 'EUR', lang: 'en', entry: 'sum' })).toBeNull();
     expect(amountProblem('10+', { currency: 'EUR', lang: 'en', entry: 'sum' })).toBe('unreadable');
   });
