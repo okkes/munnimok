@@ -12,7 +12,7 @@ export interface DeviceDto {
 
 export type DeviceListStatus = 'loading' | 'ready' | 'failed';
 
-async function fetchDevices(): Promise<DeviceDto[] | null> {
+export async function fetchDevices(): Promise<DeviceDto[] | null> {
   // no-store: a list another device just changed must never come from an HTTP cache
   const res = await apiFetch('/me/devices', { cache: 'no-store' }).catch(() => null);
   if (!res?.ok) return null;

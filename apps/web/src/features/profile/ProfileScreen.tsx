@@ -13,6 +13,7 @@ import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { decimalPlaceholder, decimalToInput } from '@/lib/money';
 import { apiFetch } from '@/lib/api';
+import { sendChange } from '@/lib/serverChange';
 import { disablePush } from '@/lib/push';
 import { downscaleImage, isDataImage } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
@@ -132,7 +133,7 @@ export function ProfileScreen() {
   const [deleteTyped, setDeleteTyped] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deletePhase, setDeletePhase] = useState<'server' | 'local' | null>(null);
-  const [deleteError, setDeleteError] = useState(false);
+  const [deleteError, setDeleteError] = useState<'refused' | 'unknown' | 'notSent' | null>(null);
   const [deleteProfileOpen, setDeleteProfileOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const webcamDoor = useWebcamDoor();
@@ -145,13 +146,14 @@ export function ProfileScreen() {
     const current = identity;
     if (current?.kind !== 'user') return;
     setDeleteBusy(true);
-    setDeleteError(false);
+    setDeleteError(null);
     setDeletePhase('server');
-    const res = await apiFetch('/me', { method: 'DELETE' }).catch(() => null);
-    if (!res?.ok) {
+    // asked twice it deletes what still stands, so pressing again after a lost answer is safe
+    const { outcome } = await sendChange('/me', { method: 'DELETE' });
+    if (outcome !== 'done') {
       setDeleteBusy(false);
       setDeletePhase(null);
-      setDeleteError(true);
+      setDeleteError(outcome);
       return;
     }
     setDeletePhase('local');
@@ -462,7 +464,7 @@ export function ProfileScreen() {
               data-testid="settings-delete-account"
               onClick={() => {
                 setDeleteTyped('');
-                setDeleteError(false);
+                setDeleteError(null);
                 setDeleteOpen(true);
               }}
               className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-4 py-3.5 text-left text-[15px] text-negative"
@@ -525,7 +527,7 @@ export function ProfileScreen() {
           />
           {deleteError && (
             <p className="text-[12px] text-negative" data-testid="delete-account-error">
-              {t('settings.deleteFailed')}
+              {t(deleteError === 'unknown' ? 'change.unconfirmed' : 'settings.deleteFailed')}
             </p>
           )}
           {deleteBusy && (

@@ -27,6 +27,25 @@ async function outcomeOf(response: Response): Promise<ChangeOutcome> {
   return body?.error === TAKEN ? 'unknown' : 'refused';
 }
 
+/** a request the server answered with something else than done; for calls that are made of several requests */
+export class ServerSaidNo extends Error {
+  constructor(
+    what: string,
+    readonly status: number,
+  ) {
+    super(`${what}: the server answered ${status}`);
+    this.name = 'ServerSaidNo';
+  }
+}
+
+/** what an error of such a call says about it */
+export function outcomeOfError(err: unknown): Exclude<ChangeOutcome, 'done'> {
+  if (err instanceof UnreachableError) return err.sent ? 'unknown' : 'notSent';
+  if (err instanceof ServerSaidNo) return err.status >= 500 ? 'unknown' : 'refused';
+  // anything else ended before a request was made
+  return 'notSent';
+}
+
 /** sends a change once. Never throws; `key` for a change that is not harmless to do twice */
 export async function sendChange(path: string, init: RequestInit, key?: string, expectStatuses: readonly number[] = []): Promise<SentChange> {
   const headers = new Headers(init.headers);
@@ -35,7 +54,6 @@ export async function sendChange(path: string, init: RequestInit, key?: string, 
     const response = await apiFetch(path, { ...init, headers }, { expectStatuses: key ? [...expectStatuses, 409] : expectStatuses });
     return { outcome: await outcomeOf(response), response };
   } catch (err) {
-    // anything else ended before the request was made
-    return { outcome: err instanceof UnreachableError && err.sent ? 'unknown' : 'notSent', response: null };
+    return { outcome: outcomeOfError(err), response: null };
   }
 }

@@ -26,6 +26,7 @@ import { Sheet } from '@/ui/Sheet';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { FieldSaveNote, WriteFailedNote, useFieldSave, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
+import { outcomeOfError } from '@/lib/serverChange';
 import { AccountConnections } from './AccountConnections';
 import { rollbackImportBatch } from './importCamt';
 import { connectorsAvailable } from '@/application/connections';
@@ -178,7 +179,7 @@ export function AttachSheet({
   const [renameAsk, setRenameAsk] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const [deleteFailed, setDeleteFailed] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState<ReturnType<typeof outcomeOfError> | null>(null);
   // #185: a big account deletes in visible stages: server first, then the local purge
   const [deleteStage, setDeleteStage] = useState<'server' | 'local'>('server');
   // q8: whether another holder keeps the account, so only this person's own connection goes; undefined: not known
@@ -260,14 +261,16 @@ export function AttachSheet({
   const deleteAccount = async () => {
     if (deleteBusy) return;
     setDeleteBusy(true);
-    setDeleteFailed(false);
+    const again = deleteFailed === 'unknown';
+    setDeleteFailed(null);
     setDeleteStage('server');
     try {
       // server first: consent revocation + cascade, or partial removal when someone else still covers the account
-      const { erased } = await deleteFeedAccount(feedSpaceId);
+      const { erased } = await deleteFeedAccount(feedSpaceId, again);
       if (erased === false) {
         // another holder keeps it: the server says which spaces keep showing it, and the next round brings that here
         void logActivity(store, repo, spaceId, 'accountDisconnect', account.name);
+        if (again) void engine?.syncAll().catch(() => undefined);
         setDeleteOpen(false);
         onOpenChange(false);
         return;
@@ -285,8 +288,8 @@ export function AttachSheet({
       void logActivity(store, repo, spaceId, 'accountRemove', account.name);
       setDeleteOpen(false);
       onOpenChange(false);
-    } catch {
-      setDeleteFailed(true);
+    } catch (err) {
+      setDeleteFailed(outcomeOfError(err));
     } finally {
       setDeleteBusy(false);
     }
@@ -469,7 +472,8 @@ export function AttachSheet({
           className="mt-4 w-full"
           data-testid="attach-delete"
           onClick={() => {
-            setDeleteFailed(false);
+            // an ask whose answer got lost stays known, so the next one can tell its own work
+            setDeleteFailed((before) => (before === 'unknown' ? before : null));
             setOthersHold(undefined);
             setDeleteOpen(true);
             void othersHoldFeed(feedSpaceId).then(setOthersHold);
@@ -548,7 +552,7 @@ export function AttachSheet({
       confirmLabel={deleteSheet.confirm}
       busy={deleteBusy}
       busyText={deleteStage === 'local' ? t('acct.deleteStageLocal') : t('acct.deleteStageServer')}
-      error={deleteFailed ? t('acct.deleteFailed') : null}
+      error={deleteFailed && t(deleteFailed === 'unknown' ? 'change.unconfirmed' : 'acct.deleteFailed')}
       onConfirm={() => void deleteAccount()}
       testId="attach-delete"
     />

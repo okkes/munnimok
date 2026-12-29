@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { feedSpaceId, personalFeedSpaceId } from '@/domain/feedIds';
 import { apiFetch } from '@/lib/api';
-import { apiFeedGateway, attachAccount, detachAccount, fetchBroughtAccountIds, fetchMyFeedIds, fetchSpaceLinks } from './feedGateway';
+import { apiFeedGateway, attachAccount, deleteFeedAccount, detachAccount, fetchBroughtAccountIds, fetchMyFeedIds, fetchSpaceLinks } from './feedGateway';
 
 vi.mock('@/lib/api', () => ({ apiFetch: vi.fn() }));
 const apiFetchMock = vi.mocked(apiFetch);
@@ -48,6 +48,13 @@ describe('feed helpers', () => {
     expect([...(await fetchMyFeedIds())]).toEqual(['f1', 'f2']);
     apiFetchMock.mockResolvedValueOnce(respond(401));
     expect((await fetchMyFeedIds()).size).toBe(0);
+  });
+
+  it('an account deletion asked again after a lost answer reads "not yours" as its own work; asked once it is a refusal', async () => {
+    apiFetchMock.mockImplementation(async () => respond(404));
+    await expect(deleteFeedAccount('f1')).rejects.toMatchObject({ status: 404 });
+    // whether it was erased is not known: nothing is taken out of the spaces on a guess
+    expect(await deleteFeedAccount('f1', true)).toEqual({ erased: false });
   });
 
   it('the accounts whose source this person brought, across their feeds; a server that does not say answers null', async () => {

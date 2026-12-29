@@ -6,17 +6,17 @@ import type { Lang } from '@/i18n';
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { getDeviceId } from '@/db/device';
-import { apiFetch } from '@/lib/api';
+import { sendChange } from '@/lib/serverChange';
 import { fmtTimeAgo } from '@/lib/text';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { ChoiceMark } from '@/ui/ChoiceMark';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
-import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
+import { ChangeNote, troubleSays, useServerChange } from '@/ui/serverChange';
 import { Sheet } from '@/ui/Sheet';
 import { DeviceAfresh } from './DeviceAfresh';
-import { revokeDevices, useDeviceList } from './deviceList';
+import { fetchDevices, revokeDevices, useDeviceList } from './deviceList';
 import type { DeviceDto, DeviceListStatus } from './deviceList';
 
 const PLATFORM_ICONS: Record<string, string> = {
@@ -321,7 +321,7 @@ export function DevicesScreen() {
   const [revoking, setRevoking] = useState<DeviceDto | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkBusy, setBulkBusy] = useState(false);
-  const [actionFailed, setActionFailed] = useState(false);
+  const change = useServerChange();
   const [bulkNote, setBulkNote] = useState<{ done: number; total: number } | null>(null);
   const myId = getDeviceId();
   const select = useSelectMode(devices, myId);
@@ -343,23 +343,32 @@ export function DevicesScreen() {
 
   const saveRename = async () => {
     if (!renaming || !name.trim()) return;
-    const res = await apiFetch(`/me/devices/${renaming.id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim() }) }).catch(
-      () => null,
-    );
-    setActionFailed(!res?.ok);
-    if (!res?.ok) return;
-    setRenaming(null);
-    await reload();
+    const { id } = renaming;
+    const wanted = name.trim();
+    await change.run({
+      intent: `rename:${id}:${wanted}`,
+      send: async () => (await sendChange(`/me/devices/${id}`, { method: 'PATCH', body: JSON.stringify({ name: wanted }) })).outcome,
+      stands: async () => (await fetchDevices())?.some((device) => device.id === id && device.name === wanted) ?? null,
+      landed: () => {
+        setRenaming(null);
+        return reload();
+      },
+    });
   };
 
   const confirmRevoke = async () => {
     if (!revoking) return;
-    const res = await apiFetch(`/me/devices/${revoking.id}/revoke`, { method: 'POST' }).catch(() => null);
-    setActionFailed(!res?.ok);
-    if (!res?.ok) return;
-    void logActivity(store, repo, spaceId, 'deviceRevoke', logName(revoking));
-    setRevoking(null);
-    await reload();
+    const device = revoking;
+    await change.run({
+      intent: `revoke:${device.id}`,
+      send: async () => (await sendChange(`/me/devices/${device.id}/revoke`, { method: 'POST' })).outcome,
+      stands: async () => (await fetchDevices())?.every((now) => now.id !== device.id || now.revoked) ?? null,
+      landed: () => {
+        void logActivity(store, repo, spaceId, 'deviceRevoke', logName(device));
+        setRevoking(null);
+        return reload();
+      },
+    });
   };
 
   const confirmBulk = async () => {
@@ -394,12 +403,12 @@ export function DevicesScreen() {
       selected={select.chosen.includes(device.id)}
       onToggle={() => select.toggle(device.id)}
       onRename={() => {
-        setActionFailed(false);
+        change.clear();
         setRenaming(device);
         setName(logName(device));
       }}
       onRevoke={() => {
-        setActionFailed(false);
+        change.clear();
         setRevoking(device);
       }}
     />
@@ -418,6 +427,7 @@ export function DevicesScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
         <p className="mt-1 mb-3 text-[12px] text-ink-3">{t('devices.sub')}</p>
+        <ChangeNote said={change.said} only="arrived" testId="devices-arrived" className="mb-2" />
         <ListStatusNote status={status} hasList={devices !== null} fetchedAt={fetchedAt} />
         <SelectToolbar
           selecting={select.selecting}
@@ -467,7 +477,7 @@ export function DevicesScreen() {
             onChange={(e) => setName(e.target.value)}
             className="h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none"
           />
-          <FormBlockerNote show={actionFailed} text={t('friends.actionFailed')} testId="device-name-failed" />
+          <ChangeNote said={change.said} testId="device-name-failed" />
           <Button data-testid="device-name-save" onClick={() => void saveRename()}>
             {t('action.save')}
           </Button>
@@ -479,7 +489,7 @@ export function DevicesScreen() {
         onOpenChange={(open) => !open && setRevoking(null)}
         title={t('devices.disconnect')}
         body={t('devices.disconnectBody', { name: revoking ? logName(revoking) : '' })}
-        error={actionFailed ? t('friends.actionFailed') : null}
+        error={troubleSays(t, change.said)}
         onConfirm={() => void confirmRevoke()}
         testId="device-revoke-confirm"
       />

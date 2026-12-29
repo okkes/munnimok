@@ -7,6 +7,7 @@ import { isAutomatic, switchOf } from '@/domain/accountSources';
 import { isIngCardRow, matchRows } from '@/domain/rowMatch';
 import { partyName } from '@/features/connectors/logos';
 import { apiFetch } from '@/lib/api';
+import { outcomeOfError } from '@/lib/serverChange';
 import { logActivityAs } from './activity';
 import { appendNotification } from './notifications';
 import { settleReplacedRows } from './rowReplace';
@@ -97,7 +98,7 @@ export async function settleSourceSwitches(store: StorageBackend, repo: Repo): P
   return paired;
 }
 
-export type PrimaryOutcome = 'ok' | 'offline' | 'refused' | 'serverError' | 'notLive' | 'unverified';
+export type PrimaryOutcome = 'ok' | 'offline' | 'unconfirmed' | 'refused' | 'serverError' | 'notLive' | 'unverified';
 
 /** server first: the server decides which connection's rows the account takes. The history line is written under the
  *  switch's own id, in every space that shows the account and this identity may write */
@@ -108,8 +109,9 @@ export async function makePrimary(store: StorageBackend, repo: Repo, account: Ac
       method: 'POST',
       body: JSON.stringify({ sourceId: source.id }),
     });
-  } catch {
-    return 'offline';
+  } catch (err) {
+    // choosing the same connection again changes nothing, so asking twice is harmless
+    return outcomeOfError(err) === 'unknown' ? 'unconfirmed' : 'offline';
   }
   if (response.status === 409) {
     const body = (await response.json().catch(() => ({}))) as { error?: string };

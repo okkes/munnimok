@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api';
+import { ServerSaidNo } from '@/lib/serverChange';
 import type { AccountType } from '@/db/types';
 import type { FeedGateway } from './importCamt';
 
@@ -83,10 +84,13 @@ export async function othersHoldFeed(feedSpaceId: string): Promise<boolean | und
   return feeds.find((f) => f.feedSpaceId === feedSpaceId)?.othersHold;
 }
 
-/** my bank consent always goes; the feed itself is erased only when nobody else still covers it */
-export async function deleteFeedAccount(feedSpaceId: string): Promise<{ erased: boolean }> {
+/** my bank consent always goes; the feed itself is erased only when nobody else still covers it. `again`: an earlier
+ *  ask got no answer, so a feed that is not mine any more is that ask's work. Whether it was erased is not said then: the
+ *  spaces that showed it learn that from the server, as they do for an account someone else keeps */
+export async function deleteFeedAccount(feedSpaceId: string, again = false): Promise<{ erased: boolean }> {
   const res = await apiFetch(`/me/feeds/${feedSpaceId}`, { method: 'DELETE' });
-  if (!res.ok) throw new Error(`delete failed (${res.status})`);
+  if (again && res.status === 404) return { erased: false };
+  if (!res.ok) throw new ServerSaidNo('account deletion', res.status);
   return (await res.json()) as { erased: boolean };
 }
 

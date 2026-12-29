@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 import { DexieBackend } from '@/db/backend';
@@ -140,6 +140,28 @@ describe('DevicesScreen (logged-in devices)', () => {
     const note = await screen.findByTestId('devices-refresh-failed', {}, { timeout: 5000 });
     expect(note.textContent).toContain('Couldn’t fetch the latest list');
     expect(screen.getByTestId(`device-row-${otherDevice.id}`)).toBeTruthy();
+  }, 20_000);
+
+  it('a disconnect whose answer got lost is read back from the list, told, and not asked again', async () => {
+    let revoked = false;
+    let asked = 0;
+    renderAppAsUser('/devices', {
+      api: {
+        'GET /me/devices': () => [{ ...otherDevice, id: getDeviceId(), platform: 'web' }, { ...otherDevice, revoked }],
+        [`POST /me/devices/${otherDevice.id}/revoke`]: () => {
+          asked += 1;
+          throw new DOMException('signal timed out', 'TimeoutError');
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId(`device-revoke-${otherDevice.id}`, {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('device-revoke-confirm-confirm'));
+    expect((await screen.findByTestId('device-revoke-confirm-error')).textContent).toBe("Couldn't confirm the change. Check your connection and try again.");
+
+    revoked = true;
+    act(() => void window.dispatchEvent(new Event('online')));
+    expect((await screen.findByTestId('devices-arrived')).textContent).toBe('The change went through after all.');
+    expect(asked).toBe(1);
   }, 20_000);
 
   it('a rename and a disconnect that did not go through say so where they were pressed', async () => {

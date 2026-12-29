@@ -1,5 +1,6 @@
 import { reportError } from '@/lib/report';
 import { apiFetch } from '@/lib/api';
+import { ServerSaidNo } from '@/lib/serverChange';
 import type { StorageBackend } from '@/db/backend';
 import type { ConnectorBackfill, ConnectorConnRow } from '@/db/types';
 import { decryptJson, encryptJson, generateDeviceKeys, mintCsk, unwrapCsk, wrapCsk } from '@/lib/connCrypto';
@@ -64,7 +65,7 @@ const registerBody = (device: DeviceRecord): RequestInit => ({
 // "later" or "no" is not "there is no key yet": read as one, a second key was made and the devices could not read each other
 async function accepted(path: string, init?: RequestInit): Promise<Response> {
   const res = await apiFetch(path, init);
-  if (!res.ok) throw new Error(`connection sync: the server answered ${res.status}`);
+  if (!res.ok) throw new ServerSaidNo('connection sync', res.status);
   return res;
 }
 
