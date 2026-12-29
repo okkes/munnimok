@@ -945,6 +945,81 @@ public sealed class RestoreAccessStoryTests : IDisposable
     }
 }
 
+/// <summary>#829: an app sends back after a restore what the server lost, through the ordinary push. The ordinary checks
+/// judge it, by who has access now.</summary>
+public sealed class ResentAfterRestoreTests : IDisposable
+{
+    private const string Generation = "29990101T000000Z-run2-1";
+    private readonly OwnDatabaseFactory _server = new($"resent-{Guid.NewGuid():N}");
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    public void Dispose() => _server.Dispose();
+
+    private static SyncOpDto Resent(string spaceId, string entity, string id) =>
+        new(Guid.NewGuid().ToString(), spaceId, entity, id, new() { ["name"] = JsonSerializer.SerializeToElement("held") }, "000000500-0000-dev");
+
+    private async Task<HttpResponseMessage> SendBack(string sub, string spaceId, params SyncOpDto[] ops)
+    {
+        var client = _server.ClientFor(sub);
+        client.DefaultRequestHeaders.Add(RestoreGenerations.Header, Generation);
+        return await client.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev", [.. ops]), Ct);
+    }
+
+    private async Task<Dictionary<string, Guid>> PeopleAsync(params string[] subs)
+    {
+        var ids = new Dictionary<string, Guid>(StringComparer.Ordinal);
+        foreach (var sub in subs) ids[sub] = (await _server.ClientFor(sub).GetFromJsonAsync<MeResponse>("/me", Ct))!.UserId;
+        await _server.InDb(async db =>
+        {
+            db.AppSettings.Add(new AppSetting { Key = RestoreGenerations.KeyPrefix + Generation, Value = RestoreGenerations.Recover });
+            db.Spaces.Add(new Space { Id = "space_trip" });
+            db.SpaceMembers.Add(new SpaceMember { SpaceId = "space_trip", UserId = ids["ada"], Role = SpaceRoles.Owner });
+            return await db.SaveChangesAsync(Ct);
+        });
+        return ids;
+    }
+
+    [Fact]
+    public async Task What_a_device_sends_back_is_judged_by_who_has_access_now()
+    {
+        var people = await PeopleAsync("ada", "bo", "cas");
+        await _server.InDb(async db =>
+        {
+            db.SpaceMembers.Add(new SpaceMember { SpaceId = "space_trip", UserId = people["cas"], Role = SpaceRoles.Reader });
+            return await db.SaveChangesAsync(Ct);
+        });
+        var change = Resent("space_trip", "category", "c1");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendBack("bo", "space_trip", change)).StatusCode);
+        var reader = await SendBack("cas", "space_trip", change);
+        Assert.Equal(HttpStatusCode.Forbidden, reader.StatusCode);
+        Assert.Contains(SpaceRoles.ReadOnlyError, await reader.Content.ReadAsStringAsync(Ct));
+        Assert.False(await _server.InDb(db => db.EntityRows.AnyAsync(Ct)));
+        Assert.Equal(HttpStatusCode.OK, (await SendBack("ada", "space_trip", change)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_space_made_after_the_backup_is_made_again_by_its_owner_only()
+    {
+        var people = await PeopleAsync("ada", "bo");
+        await _server.InDb(async db =>
+        {
+            await RestoreGenerations.KeepForOwnersAsync(db, "space_later", [people["ada"]], Ct);
+            return await db.SaveChangesAsync(Ct);
+        });
+        var row = Resent("space_later", "space", "space_later");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendBack("bo", "space_later", row)).StatusCode);
+        Assert.False(await _server.InDb(db => db.Spaces.AnyAsync(s => s.Id == "space_later", Ct)));
+        Assert.Equal(HttpStatusCode.OK, (await SendBack("ada", "space_later", row)).StatusCode);
+        // from here on its members decide, as in any space
+        Assert.Equal(HttpStatusCode.Forbidden, (await SendBack("bo", "space_later", row)).StatusCode);
+        // a space no restore is known to have lost is made as ever
+        Assert.Equal(HttpStatusCode.OK, (await SendBack("bo", "space_new", Resent("space_new", "space", "space_new"))).StatusCode);
+    }
+}
+
 /// <summary>#829: the database a restore set aside stands on the app's own server: opened by its name, only ever read.</summary>
 public class AccessBeforeNameTests
 {

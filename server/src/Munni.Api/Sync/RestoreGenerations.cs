@@ -70,6 +70,13 @@ public static class RestoreGenerations
         return true;
     }
 
+    /// <summary>Whether a push may make this space: true for every space no restore is known to have lost.</summary>
+    internal static async Task<bool> MayMakeAsync(AppDbContext db, string spaceId, Guid userId, CancellationToken ct = default)
+    {
+        var owners = await db.AppSettings.AsNoTracking().Where(s => s.Key == OwnersPrefix + spaceId).Select(s => s.Value).FirstOrDefaultAsync(ct);
+        return owners is null || owners.Split(',').Contains(userId.ToString(), StringComparer.Ordinal);
+    }
+
     internal static string ModeOf(string? value) =>
         string.Equals(value?.Trim(), Rollback, StringComparison.OrdinalIgnoreCase) ? Rollback : Recover;
 
