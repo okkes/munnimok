@@ -2,8 +2,12 @@ import { CATEGORY_BY_ID, LOCKED_MAIN_IDS, UNCATEGORIZED_ID } from './categories'
 import type { BuiltinCategory } from './categories';
 import { mergedBuiltins } from './catalogDoc';
 import type { CatalogDoc } from './catalogDoc';
+import { tickedIn } from './tickSet';
 import type { Lang } from '@/i18n';
 import type { CatDirection, CategoryRow, SpaceRow, TxType } from '@/db/types';
+
+/** on the space row: the mains it switched off, a tick each */
+export const MAINS_OFF_SET = 'mainsOff';
 
 /** built purely from rows: shared by useCategories and the service worker (budget alerts), which cannot touch React */
 
@@ -77,7 +81,7 @@ export function visibleCategoryRows(spaces: readonly SpaceRow[], rows: readonly 
   return {
     rows: rows.filter((c) => c.deleted === 0 && c.spaceId === spaceId),
     sharedScope: active?.kind === 'shared',
-    hiddenMains: active?.hiddenMains ?? [],
+    hiddenMains: active ? tickedIn(active, MAINS_OFF_SET) : [],
   };
 }
 

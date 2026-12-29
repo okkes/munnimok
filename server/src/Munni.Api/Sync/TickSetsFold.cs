@@ -23,6 +23,9 @@ public static class TickSetsFold
     private const string GoalPool = "goalPoolAccountIds";
     private const string PlanPool = "planPoolAccountIds";
     private const string SpendAccounts = "spendAccountIds";
+    private const string HiddenMains = "hiddenMains";
+    /// the set the switched-off mains are kept in
+    internal const string MainsOff = "mainsOff";
 
     private static readonly OldList[] OldLists =
     [
@@ -31,6 +34,7 @@ public static class TickSetsFold
         new(GoalPool, "goalPool", Ruled: true),
         new(PlanPool, "planPool", Ruled: true),
         new(SpendAccounts, "spendAccounts", Ruled: true),
+        new(HiddenMains, MainsOff, Ruled: false),
     ];
 
     private static readonly string SetAsidesMark = $"\"{SetAsides}\"";
@@ -38,6 +42,7 @@ public static class TickSetsFold
     private static readonly string GoalPoolMark = $"\"{GoalPool}\"";
     private static readonly string PlanPoolMark = $"\"{PlanPool}\"";
     private static readonly string SpendAccountsMark = $"\"{SpendAccounts}\"";
+    private static readonly string HiddenMainsMark = $"\"{HiddenMains}\"";
 
     public static async Task<TickSetsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
     {
@@ -61,7 +66,7 @@ public static class TickSetsFold
         var (spaces, changes) = await SpaceRowFold.FoldAsync(
             db,
             r => r.DataJson.Contains(SetAsidesMark) || r.DataJson.Contains(BandAccountsMark) || r.DataJson.Contains(GoalPoolMark)
-                || r.DataJson.Contains(PlanPoolMark) || r.DataJson.Contains(SpendAccountsMark),
+                || r.DataJson.Contains(PlanPoolMark) || r.DataJson.Contains(SpendAccountsMark) || r.DataJson.Contains(HiddenMainsMark),
             OpsFor,
             ct);
         return new TickSetsFoldCounts(spaces, changes);

@@ -1124,6 +1124,175 @@
         "acc-card",
         "acc-main"
       ]
+    },
+    {
+      "name": "hiddenMains: never picked",
+      "field": "hiddenMains",
+      "row": {},
+      "fieldVersions": {},
+      "ops": [],
+      "counts": []
+    },
+    {
+      "name": "hiddenMains: an empty list",
+      "field": "hiddenMains",
+      "row": {
+        "hiddenMains": []
+      },
+      "fieldVersions": {
+        "hiddenMains": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "hiddenMains": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "22a0437f-a16a-561c-9cf4-4d885ba44550"
+        }
+      ],
+      "counts": []
+    },
+    {
+      "name": "hiddenMains: two picked",
+      "field": "hiddenMains",
+      "row": {
+        "hiddenMains": [
+          "grocery",
+          "transport"
+        ]
+      },
+      "fieldVersions": {
+        "hiddenMains": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "hiddenMains": null,
+            "mainsOff/grocery": 1,
+            "mainsOff/transport": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "22a0437f-a16a-561c-9cf4-4d885ba44550"
+        }
+      ],
+      "counts": [
+        "grocery",
+        "transport"
+      ]
+    },
+    {
+      "name": "hiddenMains: a member that is gone, one named twice, and what is no id",
+      "field": "hiddenMains",
+      "row": {
+        "hiddenMains": [
+          "transport",
+          "own-main",
+          "transport",
+          7,
+          null
+        ]
+      },
+      "fieldVersions": {
+        "hiddenMains": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "hiddenMains": null,
+            "mainsOff/transport": 1,
+            "mainsOff/own-main": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "22a0437f-a16a-561c-9cf4-4d885ba44550"
+        }
+      ],
+      "counts": [
+        "own-main",
+        "transport"
+      ]
+    },
+    {
+      "name": "hiddenMains: moved already",
+      "field": "hiddenMains",
+      "row": {
+        "hiddenMains": null,
+        "mainsOff/transport": 1,
+        "mainsOff/grocery": 1
+      },
+      "fieldVersions": {
+        "hiddenMains": "0mj4k2b00-0000-devB~",
+        "mainsOff/transport": "0mj4k2b00-0000-devB~",
+        "mainsOff/grocery": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [],
+      "counts": [
+        "grocery",
+        "transport"
+      ]
+    },
+    {
+      "name": "hiddenMains: moved by another device, and changed since",
+      "field": "hiddenMains",
+      "row": {
+        "hiddenMains": null,
+        "mainsOff/transport": 1,
+        "mainsOff/grocery": 0,
+        "mainsOff/health": 1
+      },
+      "fieldVersions": {
+        "hiddenMains": "0mj4k2b00-0000-devB~",
+        "mainsOff/transport": "0mj4k2b00-0000-devB~",
+        "mainsOff/grocery": "0mj4k3000-0000-devA",
+        "mainsOff/health": "0mj4k3000-0000-devA"
+      },
+      "ops": [],
+      "counts": [
+        "health",
+        "transport"
+      ]
+    },
+    {
+      "name": "hiddenMains: an older build saved its list after the move: a tick made since stands",
+      "field": "hiddenMains",
+      "row": {
+        "hiddenMains": [
+          "grocery",
+          "transport"
+        ],
+        "mainsOff/transport": 1,
+        "mainsOff/grocery": 0,
+        "mainsOff/health": 1
+      },
+      "fieldVersions": {
+        "hiddenMains": "0mj4k2c00-0000-devC",
+        "mainsOff/transport": "0mj4k2b00-0000-devB~",
+        "mainsOff/grocery": "0mj4k3000-0000-devA",
+        "mainsOff/health": "0mj4k3000-0000-devA"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "hiddenMains": null,
+            "mainsOff/grocery": 1,
+            "mainsOff/transport": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "4cd28945-2007-5b2c-8c34-f6b09e73d468"
+        }
+      ],
+      "counts": [
+        "health",
+        "transport"
+      ]
     }
   ]
 }

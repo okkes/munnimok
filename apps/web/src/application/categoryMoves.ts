@@ -1,6 +1,7 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { CategoryRow, ReceiptRow } from '@/db/types';
+import type { CategoryRow, ReceiptRow, SpaceRow } from '@/db/types';
+import { MAINS_OFF_SET } from '@/domain/catalog';
 import {
   GROCERY_MAIN_ID,
   GROCERY_MAIN_NAMES,
@@ -16,6 +17,7 @@ import {
 import type { CatMoves } from '@/domain/categoryMoves';
 import { importOpId } from '@/domain/feedIds';
 import { CATS_SET } from '@/domain/graphs';
+import { movedTicks } from '@/domain/tickSet';
 import { moveGraphTicks } from './graphs';
 import { myReceiptFeeds } from './storeFeed';
 
@@ -111,9 +113,9 @@ function lineCatsMove(receipt: ReceiptRow, moves: CatMoves): Parameters<Repo['up
 async function moveSpaceRow(store: StorageBackend, repo: Repo, spaceId: string, moves: CatMoves): Promise<number> {
   const space = await store.get('space', spaceId);
   if (space?.deleted !== 0) return 0;
-  const hiddenMains = movedIds(space.hiddenMains, moves);
-  if (!hiddenMains) return 0;
-  await repo.upsert('space', spaceId, spaceId, { hiddenMains });
+  const ticks = movedTicks(space, MAINS_OFF_SET, moves);
+  if (Object.keys(ticks).length === 0) return 0;
+  await repo.upsert('space', spaceId, spaceId, ticks as Partial<SpaceRow>);
   return 1;
 }
 

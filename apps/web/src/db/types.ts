@@ -37,7 +37,7 @@ export interface SpaceRow extends SyncEnvelope {
   /** #577: phone bar features after Home, in order (navFeatures ids; an unknown one is skipped); absent/null = default bar */
   navTabs?: string[] | null;
   /** main categories switched off for this space (picker filtering only — data never blocks) */
-  hiddenMains?: string[];
+  [main: `mainsOff/${string}`]: Tick | undefined;
   // #390 r4: copy offers from other spaces this space declined: per main (`main:<name>` it lacks, `into:<id>` that would
   // gain subs) the sub names then on offer; an offer returns when it brings a name not among them
   copyDeclined?: Record<string, string[]>;

@@ -9,6 +9,7 @@ import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
 import type { AccountRow, SpaceRow, SpendSetAside } from '@/db/types';
 import { BAND_ACCOUNTS_SET, bandIncludes } from '@/domain/balanceBand';
+import { MAINS_OFF_SET, visibleCategoryRows } from '@/domain/catalog';
 import { poolAccounts } from '@/domain/goals';
 import { planPoolAccounts } from '@/domain/planning';
 import type { FoldWrite } from '@/domain/rowFold';
@@ -111,6 +112,14 @@ const SETTINGS: readonly Setting[] = [
       await buildSafeToSpendOps(store, repo, SPACE).setAccounts(change);
     },
     sample: { on: ['acc-main', 'acc-save'], off: 'acc-card', untouched: ['acc-main', 'acc-cash'] },
+  },
+  {
+    field: 'hiddenMains',
+    // read as a set of ids: a double or an entry that is no id switched nothing off
+    before: (row) => [...new Set(listOf(row, 'hiddenMains') ?? [])].filter((id) => typeof id === 'string'),
+    now: (space) => visibleCategoryRows([space], [], SPACE).hiddenMains,
+    flip: ({ repo }, member) => flipSpaceTick(repo, SPACE, MAINS_OFF_SET, member),
+    sample: { on: ['transport', 'grocery'], off: 'health', untouched: [] },
   },
 ];
 const SETTING_OF = new Map(SETTINGS.map((setting) => [setting.field, setting]));

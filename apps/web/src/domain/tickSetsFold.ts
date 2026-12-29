@@ -1,5 +1,6 @@
 import type { SpaceRow } from '@/db/types';
 import { BAND_ACCOUNTS_SET } from './balanceBand';
+import { MAINS_OFF_SET } from './catalog';
 import { importOpId } from './feedIds';
 import { GOAL_POOL_SET } from './goals';
 import { PLAN_POOL_SET } from './planning';
@@ -26,6 +27,7 @@ export const OLD_LISTS: readonly OldList[] = [
   { field: 'goalPoolAccountIds', set: GOAL_POOL_SET, ruled: true },
   { field: 'planPoolAccountIds', set: PLAN_POOL_SET, ruled: true },
   { field: 'spendAccountIds', set: SPEND_ACCOUNTS_SET, ruled: true },
+  { field: 'hiddenMains', set: MAINS_OFF_SET, ruled: false },
 ];
 
 const ticked = (set: string, picked: readonly string[]): Record<string, unknown> => Object.fromEntries(picked.map((member) => [tickField(set, member), 1]));
