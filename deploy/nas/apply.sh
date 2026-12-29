@@ -218,24 +218,26 @@ for d in "$(dirname "$LIVE")"/munni-*; do
 done
 
 # backup.sh and restore.sh ride in every bundle. Each stack is backed up once a night (from the hour its env file
-# names, three tries an hour apart) and at once when a BACKUP_<STACK> stamp asks; a restore somebody sent
-# (RESTORE_<STACK> + restore-<stack>.key) is answered once. One of these per cycle: DSM starts no new cycle,
-# so no deploy either, while this one runs.
+# names, three tries an hour apart) and at once when a BACKUP_<STACK> stamp asks: two backups that never count for
+# each other. A restore somebody sent (RESTORE_<STACK> + restore-<stack>.key) is answered once. One of these per
+# cycle: DSM starts no new cycle, so no deploy either, while this one runs.
 export MUNNI_LIVE_DIR="$LIVE"
-run_backup() { # run_backup DIR STACK
-  log "backup of $2 started"
-  op_begin backup "$2"
+run_backup() { # run_backup DIR STACK night|asked
+  log "backup of $2 ($3) started"
+  op_begin backup "$2" "$3"
   backup_rc=0
   (cd "$1" && limited sh ./backup.sh "$(basename "$(compose_of "$1")")") >>"$LOG" 2>&1 || backup_rc=$?
   if [ "$backup_rc" -eq 124 ]; then
     log "backup of $2: still running after ${STEP_LIMIT}s and was stopped"
     echo "RESULT failed $(date +%s) $2 - 0 0" >"$LIVE/backup-status_$2.txt"
   fi
+  # each kind keeps its own verdict: one asked for in the afternoon must not stand in front of the night's
+  cp -f "$LIVE/backup-status_$2.txt" "$LIVE/backup-status-$3_$2.txt.new" 2>/dev/null && mv -f "$LIVE/backup-status-$3_$2.txt.new" "$LIVE/backup-status-$3_$2.txt"
   if [ "$backup_rc" -eq 0 ]; then
-    log "backup of $2 verified"
+    log "backup of $2 ($3) verified"
     op_end ok
   else
-    log "backup of $2 NOT verified (backup-status_$2.txt says why)"
+    log "backup of $2 ($3) NOT verified (backup-status_$2.txt says why)"
     op_end failed
   fi
   return "$backup_rc"
@@ -275,6 +277,7 @@ answer_restore() { # answer_restore DIR STACK KEY ASKED
 if [ "$deployed" -eq 0 ]; then
   today="$(date '+%Y-%m-%d')"
   hour="$(date '+%H' | sed 's/^0//')"
+  minute="$(date '+%M' | sed 's/^0//')"
   now="$(date +%s)"
   for d in "$(dirname "$LIVE")"/munni-*; do
     [ -d "$d" ] && [ -f "$d/.env" ] && [ "$d" != "$LIVE" ] || continue
@@ -298,21 +301,31 @@ if [ "$deployed" -eq 0 ]; then
     [ -f "$LIVE/.backup_$stack" ] && read -r b_day b_tries b_verdict b_at <"$LIVE/.backup_$stack"
     asked=""
     [ -f "$PUBLISHED/BACKUP_$key" ] && asked="$(tr -d '[:space:]' <"$PUBLISHED/BACKUP_$key")"
-    due=0
+    at="$(sed -n 's/^BACKUP_HOUR=//p' "$d/.env" | head -n 1 | tr -cd '0-9')"
+    # the night a stack owes is the newest one whose hour has come. It stays owed until it is made: a cycle that
+    # deployed, another stack's backup, even the day turning only make it later, never skipped
+    slot=$(( now - ${hour:-0} * 3600 - ${minute:-0} * 60 + ${at:-3} * 3600 ))
+    [ "$slot" -gt "$now" ] && slot=$(( slot - 86400 ))
+    kind=""
     if [ -n "$asked" ] && [ "$asked" != "$(cat "$LIVE/.backup-asked_$stack" 2>/dev/null)" ]; then
-      due=1
-    elif [ "$b_day" != "$today" ]; then
-      at="$(sed -n 's/^BACKUP_HOUR=//p' "$d/.env" | head -n 1 | tr -cd '0-9')"
-      if [ "${hour:-0}" -ge "${at:-3}" ]; then due=1; b_tries=0; fi
+      kind=asked
+    elif [ ! -f "$LIVE/.backup_$stack" ]; then
+      # a stack that never had a night owes none from before it was here
+      if [ "${hour:-0}" -ge "${at:-3}" ]; then kind=night; fi
+    elif [ "${b_at:-0}" -lt "$slot" ]; then
+      kind=night; b_tries=0
     elif [ "$b_verdict" != ok ] && [ "${b_tries:-0}" -lt 3 ] && [ $(( now - ${b_at:-0} )) -ge 3600 ]; then
-      due=1
+      kind=night
     fi
-    [ "$due" -eq 1 ] || continue
+    [ -n "$kind" ] || continue
     verdict=ok
-    run_backup "$d" "$stack" || { verdict=failed; rc=1; }
-    [ "$b_day" = "$today" ] || b_tries=0
-    echo "$today $(( ${b_tries:-0} + 1 )) $verdict $(date +%s)" >"$LIVE/.backup_$stack"
-    [ -n "$asked" ] && echo "$asked" >"$LIVE/.backup-asked_$stack"
+    run_backup "$d" "$stack" "$kind" || { verdict=failed; rc=1; }
+    # what was asked for is noted as answered and nothing else: it is no try of the night and never takes its place
+    if [ "$kind" = asked ]; then
+      echo "$asked" >"$LIVE/.backup-asked_$stack"
+    else
+      echo "$today $(( ${b_tries:-0} + 1 )) $verdict $(date +%s)" >"$LIVE/.backup_$stack"
+    fi
     break
   done
 fi

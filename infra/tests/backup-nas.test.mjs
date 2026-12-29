@@ -516,12 +516,14 @@ test('backup.sh and restore.sh: a throwaway server whose first start takes long 
 const FAKE_DATE = `#!/bin/sh
 case "$1" in
   +%H) [ -n "$FAKE_HOUR" ] && { echo "$FAKE_HOUR"; exit 0; } ;;
+  +%M) [ -n "$FAKE_MIN" ] && { echo "$FAKE_MIN"; exit 0; } ;;
   +%Y-%m-%d) [ -n "$FAKE_DAY" ] && { echo "$FAKE_DAY"; exit 0; } ;;
   +%s) [ -n "$FAKE_NOW" ] && { echo "$FAKE_NOW"; exit 0; } ;;
 esac
 exec "$FAKE_REAL_DATE" "$@"
 `;
-const FAKE_BACKUP = '#!/bin/sh\ncd "$(dirname "$0")"\nprintf "backup %s %s\\n" "$(basename "$(pwd)")" "$*" >> "$FAKE_LOG"\n[ -f .fails ] && exit 1\nexit 0\n';
+// each run leaves the status a real one would, numbered, so a test can tell whose status a file holds
+const FAKE_BACKUP = '#!/bin/sh\ncd "$(dirname "$0")"\nprintf "backup %s %s\\n" "$(basename "$(pwd)")" "$*" >> "$FAKE_LOG"\nn=$(( $(cat .runs 2>/dev/null || echo 0) + 1 ))\necho "$n" > .runs\nverdict=ok\n[ -f .fails ] && verdict=failed\necho "RESULT $verdict $(date +%s) $(basename "$(pwd)") run-$n 1 1" > "$MUNNI_LIVE_DIR/backup-status_$(basename "$(pwd)").txt"\n[ "$verdict" = ok ]\n';
 const FAKE_RESTORE = '#!/bin/sh\ncd "$(dirname "$0")"\nif [ "$1" = --limit ]; then cat .needs 2>/dev/null; exit 0; fi\nprintf "restore %s %s key=%s conf=%s\\n" "$(basename "$(pwd)")" "$1" "$(cat "$2/key.pem")" "$(tr "\\n" " " < "$2/request.conf")" >> "$FAKE_LOG"\nexit 0\n';
 
 function poller(stacks = ['munni-nas-dev', 'munni-nas-prod']) {
@@ -546,9 +548,15 @@ function poller(stacks = ['munni-nas-dev', 'munni-nas-prod']) {
     writeFileSync(join(root, s, 'backup.sh'), FAKE_BACKUP);
     writeFileSync(join(root, s, 'restore.sh'), FAKE_RESTORE);
   }
-  const clock = { FAKE_DAY: '2026-12-26', FAKE_HOUR: '03', FAKE_NOW: '1798254000' };
+  const clock = { FAKE_DAY: '2026-12-26', FAKE_HOUR: '03', FAKE_MIN: '00', FAKE_NOW: '1798254000' };
   return {
     root, live, published, clock,
+    // one moment for every question the script asks its clock
+    at: (day, hour, minute = 0) => {
+      const two = (n) => String(n).padStart(2, '0');
+      Object.assign(clock, { FAKE_DAY: day, FAKE_HOUR: two(hour), FAKE_MIN: two(minute), FAKE_NOW: String(Date.parse(`${day}T${two(hour)}:${two(minute)}:00Z`) / 1000) });
+    },
+    held: (name) => { try { return readFileSync(join(live, name), 'utf8').trim(); } catch { return null; } },
     dir: (s) => join(root, s),
     cycle: () => {
       const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_REAL_DATE: REAL_DATE, MUNNI_LIVE_DIR: posix(live), MUNNI_PUBLISHED_DIR: posix(published), TAR_OPTIONS: '--force-local', ...clock };
@@ -571,10 +579,9 @@ test('apply.sh: from the hour its env file names each stack is backed up once a 
   assert.deepEqual(p.cycle().ran, ['backup munni-nas-dev docker-compose.munni-nas-dev.yml']);
   assert.deepEqual(p.cycle().ran, ['backup munni-nas-prod docker-compose.munni-nas-prod.yml']);
   assert.deepEqual(p.cycle().ran, [], 'the stack without a certificate is left alone, the others are done for today');
-  p.clock.FAKE_HOUR = '23';
+  p.at('2026-12-26', 23);
   assert.deepEqual(p.cycle().ran, []);
-  p.clock.FAKE_DAY = '2026-12-27';
-  p.clock.FAKE_HOUR = '00';
+  p.at('2026-12-27', 0);
   assert.deepEqual(p.cycle().ran, [], 'a new day waits for its hour');
   writeFileSync(join(p.dir('munni-nas-prod'), '.env'), 'BACKUP_CERT=abc\nBACKUP_HOUR=0\n');
   assert.deepEqual(p.cycle().ran, ['backup munni-nas-prod docker-compose.munni-nas-prod.yml'], 'the hour is each stack\'s own');
@@ -587,16 +594,18 @@ test('apply.sh: a night that was not verified is tried again an hour later, thre
   const first = p.cycle();
   assert.deepEqual([first.rc, first.ran.length], [1, 1]);
   assert.deepEqual(p.cycle().ran, [], 'not again within the hour');
-  p.clock.FAKE_NOW = String(Number(p.clock.FAKE_NOW) + 3600);
+  p.at('2026-12-26', 4);
   assert.equal(p.cycle().ran.length, 1);
-  p.clock.FAKE_NOW = String(Number(p.clock.FAKE_NOW) + 3600);
+  p.at('2026-12-26', 5);
   assert.equal(p.cycle().ran.length, 1);
-  p.clock.FAKE_NOW = String(Number(p.clock.FAKE_NOW) + 3600);
-  assert.deepEqual(p.cycle().ran, [], 'three tries a day');
+  p.at('2026-12-26', 6);
+  assert.deepEqual(p.cycle().ran, [], 'three tries a night');
+  const night = p.held('.backup_munni-nas-prod');
   rmSync(join(p.dir('munni-nas-prod'), '.fails'));
   p.publish('BACKUP_NAS_PROD', '20261226120000.77\n');
   const asked = p.cycle();
   assert.deepEqual([asked.rc, asked.ran], [0, ['backup munni-nas-prod docker-compose.munni-nas-prod.yml']]);
+  assert.equal(p.held('.backup_munni-nas-prod'), night, 'a backup somebody asked for is no try of the night');
   assert.equal(readFileSync(join(p.live, '.backup-asked_munni-nas-prod'), 'utf8').trim(), '20261226120000.77', 'what CI waits for');
   assert.deepEqual(p.cycle().ran, [], 'the same stamp is answered once');
   p.cleanup();
@@ -620,6 +629,79 @@ test('apply.sh: a cycle that deploys leaves backups to the next one', () => {
   assert.equal(readFileSync(join(p.live, '.applied_munni-nas-prod'), 'utf8').trim(), 'abc.1');
   assert.equal(p.cycle().ran.length, 1, 'the backup follows in the next one');
   p.cleanup();
+});
+
+test('apply.sh: a backup somebody asked for and the night\'s are two backups — asked for before the hour, the night still comes at its hour; asked for at the hour, both are made, one a cycle; each leaves its own status and neither counts for the other', () => {
+  const BACKUP = ['backup munni-nas-prod docker-compose.munni-nas-prod.yml'];
+  const before = poller(['munni-nas-prod']);
+  before.at('2026-12-26', 1);
+  before.publish('BACKUP_NAS_PROD', 'ask.1\n');
+  assert.deepEqual(before.cycle().ran, BACKUP, 'asked for at one: made at once');
+  assert.equal(before.held('.backup_munni-nas-prod'), null, 'no night is noted as made');
+  assert.match(before.held('backup-status-asked_munni-nas-prod.txt'), / run-1 /);
+  before.at('2026-12-26', 2, 55);
+  assert.deepEqual(before.cycle().ran, [], 'the night waits for its hour');
+  before.at('2026-12-26', 3);
+  assert.deepEqual(before.cycle().ran, BACKUP, 'the night comes at its hour all the same');
+  assert.match(before.held('backup-status-night_munni-nas-prod.txt'), / run-2 /);
+  assert.match(before.held('backup-status-asked_munni-nas-prod.txt'), / run-1 /, 'what was asked for keeps its own status');
+  assert.deepEqual(before.cycle().ran, [], 'and once');
+  before.at('2026-12-26', 14);
+  writeFileSync(join(before.dir('munni-nas-prod'), '.fails'), '');
+  before.publish('BACKUP_NAS_PROD', 'ask.2\n');
+  assert.equal(before.cycle().rc, 1, 'one asked for in the afternoon fails');
+  assert.match(before.held('backup-status-night_munni-nas-prod.txt'), /^RESULT ok .* run-2 /, 'the night\'s verdict stands');
+  assert.match(before.held('backup-status-asked_munni-nas-prod.txt'), /^RESULT failed .* run-3 /);
+  before.at('2026-12-26', 15, 30);
+  assert.deepEqual(before.cycle().ran, [], 'a failed one that was asked for is not tried again as if it were the night');
+  before.cleanup();
+
+  const during = poller(['munni-nas-prod']);
+  during.at('2026-12-26', 3);
+  during.publish('BACKUP_NAS_PROD', 'ask.9\n');
+  assert.deepEqual(during.cycle().ran, BACKUP, 'the one somebody waits for goes first');
+  assert.equal(during.held('.backup-asked_munni-nas-prod'), 'ask.9');
+  assert.equal(during.held('.backup_munni-nas-prod'), null, 'the night is still owed');
+  during.at('2026-12-26', 3, 5);
+  assert.deepEqual(during.cycle().ran, BACKUP, 'the night follows in the next cycle');
+  assert.match(during.held('.backup_munni-nas-prod'), /^2026-12-26 1 ok /);
+  during.at('2026-12-26', 3, 10);
+  during.publish('BACKUP_NAS_PROD', 'ask.10\n');
+  assert.deepEqual(during.cycle().ran, BACKUP, 'asked for again after the night: made again');
+  during.at('2026-12-26', 3, 15);
+  assert.deepEqual(during.cycle().ran, [], 'nothing is owed');
+  during.cleanup();
+});
+
+test('apply.sh: a night that finds the NAS busy is owed until it is made — after a deploy, after another stack\'s backup, and after midnight; the next night still comes at its own hour', () => {
+  const p = poller(['munni-nas-prod']);
+  const stage = join(p.root, 'stage');
+  mkdirSync(stage);
+  writeFileSync(join(stage, 'update.sh'), '#!/bin/sh\nexit 0\n');
+  writeFileSync(join(stage, 'docker-compose.munni-nas-prod.yml'), 'services: {}\n');
+  execFileSync('tar', ['-czf', '../munni-nas/published/munni-nas-prod.tgz', '.'], { cwd: stage, env: { ...process.env, TAR_OPTIONS: '--force-local' } });
+  // a first night, so the stack has one behind it
+  assert.equal(p.cycle().ran.length, 1);
+  // the next night's hour comes while a deploy has the cycle, and then the day turns
+  p.at('2026-12-27', 3);
+  p.publish('VERSION_NAS_PROD', 'abc.1\n');
+  assert.deepEqual(p.cycle().ran, [], 'the deploy had the cycle');
+  p.at('2026-12-28', 0, 30);
+  assert.equal(p.cycle().ran.length, 1, 'the night of the 27th is made after midnight: it was owed, not skipped');
+  assert.deepEqual(p.cycle().ran, [], 'once');
+  p.at('2026-12-28', 2, 55);
+  assert.deepEqual(p.cycle().ran, []);
+  p.at('2026-12-28', 3);
+  assert.equal(p.cycle().ran.length, 1, 'the night of the 28th comes at its hour');
+  p.at('2026-12-28', 23, 55);
+  assert.deepEqual(p.cycle().ran, []);
+  p.cleanup();
+
+  // a stack that never had a night waits for its first hour: nothing is owed from before it existed
+  const fresh = poller(['munni-nas-prod']);
+  fresh.at('2026-12-26', 0, 30);
+  assert.deepEqual(fresh.cycle().ran, []);
+  fresh.cleanup();
 });
 
 test('apply.sh: a restore request is taken out of the shared folder with its key before anything runs, handed to the stack\'s restore.sh once, and noted as answered; a request without its key does nothing', () => {
@@ -758,8 +840,8 @@ test('apply.sh: a backup and a restore are named the same way while they run, an
   writeFileSync(join(p.dir('munni-nas-prod'), 'backup.sh'), `#!/bin/sh\n${NOTES_NOW}[ -f "$(dirname "$0")/.fails" ] && exit 1\nexit 0\n`);
   writeFileSync(join(p.dir('munni-nas-prod'), 'restore.sh'), `#!/bin/sh\n${NOTES_NOW}exit 0\n`);
   assert.equal(p.cycle().rc, 0);
-  assert.deepEqual(seen(), ['NOW backup munni-nas-prod - 1798254000']);
-  assert.deepEqual(ops().done.map((d) => `${d.kind} ${d.stack} ${d.ref} ${d.verdict}`), ['backup munni-nas-prod null ok']);
+  assert.deepEqual(seen(), ['NOW backup munni-nas-prod night 1798254000']);
+  assert.deepEqual(ops().done.map((d) => `${d.kind} ${d.stack} ${d.ref} ${d.verdict}`), ['backup munni-nas-prod night ok']);
 
   p.publish('restore-munni-nas-prod.key', 'KEY-PEM');
   p.publish('RESTORE_NAS_PROD', restoreRequest({ id: '20261226120000' }));
@@ -775,6 +857,6 @@ test('apply.sh: a backup and a restore are named the same way while they run, an
   p.publish('BACKUP_NAS_PROD', 'ask.1\n');
   assert.equal(p.cycle().rc, 1);
   assert.equal(ops().done.length, 20);
-  assert.deepEqual([ops().done[0].from, ops().done.at(-1).kind, ops().done.at(-1).verdict], [6, 'backup', 'failed'], 'the oldest lines made room for the newest');
+  assert.deepEqual([ops().done[0].from, ops().done.at(-1).kind, ops().done.at(-1).ref, ops().done.at(-1).verdict], [6, 'backup', 'asked', 'failed'], 'the oldest lines made room for the newest');
   p.cleanup();
 });

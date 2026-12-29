@@ -232,6 +232,34 @@ test('a backup asked for while the NAS deploys waits its turn and says so, is fo
   assert.equal(r.status, 1);
 });
 
+test('#870: the morning check reads the night\'s own verdict, whatever was asked for since; a request reads its own; a NAS from before the two were told apart is read as it was', async () => {
+  const at = Math.floor(Date.now() / 1000) - 600;
+  const line = (verdict, night) => `RESULT ${verdict} ${at} munni-nas-prod ${night} ${verdict === 'ok' ? '10 2' : '0 0'}\n`;
+  const hidden = await ask('check', () => ({ 'backup-status-night_munni-nas-prod.txt': line('failed', '-'), 'backup-status_munni-nas-prod.txt': line('ok', '2026-12-29_140000'), 'backup-status-asked_munni-nas-prod.txt': line('ok', '2026-12-29_140000') }));
+  assert.equal(hidden.status, 1, 'a good backup somebody asked for after it does not hide a night that failed');
+  assert.match(hidden.log, /### Backup of munni-nas-prod \(the night\)/);
+  assert.match(hidden.log, /the last backup was NOT verified/);
+
+  const blamed = await ask('check', () => ({ 'backup-status-night_munni-nas-prod.txt': line('ok', '2026-12-29'), 'backup-status_munni-nas-prod.txt': line('failed', '-'), 'backup-status-asked_munni-nas-prod.txt': line('failed', '-') }));
+  assert.ok(!/NOT verified/.test(blamed.log), 'a failed one somebody asked for is not laid at the night\'s door');
+  assert.match(blamed.log, /verified: 2026-12-29,/);
+
+  const older = await ask('check', () => ({ 'backup-status_munni-nas-prod.txt': line('failed', '-') }));
+  assert.match(older.log, /the last backup was NOT verified/, 'one status for both: that one is read');
+
+  let looks = 0;
+  const own = await ask('request', (sent) => {
+    looks += 1;
+    const stamp = (sent.BACKUP_NAS_PROD ?? '').trim();
+    if (looks < 6) return { 'operation.txt': 'NOW backup munni-nas-prod night 1798254300\n' };
+    if (looks < 10) return { 'operation.txt': 'NOW backup munni-nas-prod asked 1798254600\n' };
+    return { 'operation.txt': 'NOW idle - - 1798254900\n', '.backup-asked_munni-nas-prod': `${stamp}\n`, 'backup-status-night_munni-nas-prod.txt': line('ok', '2026-12-29'), 'backup-status-asked_munni-nas-prod.txt': line('failed', '-'), 'backup-status_munni-nas-prod.txt': line('ok', '2026-12-29') };
+  });
+  assert.match(own.log, /the NAS is busy with the backup of munni-nas-prod: this waits its turn/, 'the night of the same stack is not the request\'s own work');
+  assert.match(own.log, /### Backup of munni-nas-prod \(the one asked for\)/);
+  assert.equal(own.status, 1, 'its own verdict counts, not the night\'s');
+});
+
 test('a request whose turn does not come is red with what the NAS was doing; one the NAS never ends is red after the limit of the work, which starts when the NAS does', async () => {
   const queued = await ask('request', () => ({ 'operation.txt': 'NOW restore munni-nas-shared 20261227081340 1798254000\n' }), ['--wait-minutes', '0.005']);
   assert.equal(queued.status, 1);

@@ -67,11 +67,12 @@ log (read by every bootstrap and by `nas-diag.yml`).
 seed, a backup or a restore. `operation.txt` in the live dir says which,
 for whoever waits on it:
 
-    NOW backup munni-nas-dev - 1798254000
+    NOW backup munni-nas-dev night 1798254000
     DONE deploy munni-nas-prod 0a1b2c3d4e.967 ok 1798250000 1798250330
 
-`NOW` names the operation that runs (kind, stack, the deploy's stamp or
-the restore's id, since when), or `idle` with the time of the poller's
+`NOW` names the operation that runs (kind, stack, the deploy's stamp, the
+restore's id or which backup it is: `night` or `asked`; since when), or
+`idle` with the time of the poller's
 last look, which is also how a reader knows the poller runs at all. The
 `DONE` lines are the last twenty operations that ended, each with its
 verdict and its two times. The file is written beside and moved into
@@ -197,15 +198,31 @@ after a new one was verified, and only folders this script made are ever
 removed: whatever else lies in that folder is left alone.
 
 **When.** From 03:00 on the NAS's clock (`backup.hour`), one stack per
-poller cycle, never in a cycle that deployed. A night that was not
-verified is tried again an hour later, three times in all.
-`backup-status_<stack>.txt` in the live dir holds the script's own lines
-and its verdict. What a failing tool printed stays in `backup.log` in the
-stack's folder, which only root reads.
+poller cycle, never in a cycle that deployed. A night that finds the NAS
+busy (a deploy, another stack's backup, a restore) is owed until it is
+made, also after midnight: it is late, never skipped. A night that was
+not verified is tried again an hour later, three times in all.
+
+**The night's backup and one somebody asked for are two backups.** One
+asked for (a `BACKUP_<STACK>` stamp) is made at once, whatever the hour,
+verified like any other, and noted as answered in
+`.backup-asked_<stack>`. It is no try of the night and never takes the
+night's place: asked for at one o'clock, the night still comes at three;
+asked for at the hour, both are made, one a cycle. The night's own record
+is `.backup_<stack>` (day, tries, verdict, when). A second backup on one
+day gets the time in its folder's name and counts as that day for the
+days that are kept.
+
+`backup-status_<stack>.txt` in the live dir holds the last backup's own
+lines and its verdict; `backup-status-night_<stack>.txt` and
+`backup-status-asked_<stack>.txt` hold the last one of each kind, so a
+backup asked for in the afternoon neither hides a night that failed nor
+is laid at a good night's door. What a failing tool printed stays in
+`backup.log` in the stack's folder, which only root reads.
 
 **CI looks at it.** `backup.yml` runs every morning and by hand. Per
-stack it reads the verdict and is red when the night was not verified or
-none was made in thirty hours. It also opens one small file of the night
+stack it reads the night's own verdict and is red when the night was not
+verified or none was made in thirty hours. It also opens one small file of the night
 with `BACKUP_KEY`: proof that the key GitHub holds fits what the NAS
 encrypts. With `run_now` it asks the NAS for a backup at once (a
 `BACKUP_<STACK>` stamp) and follows it like a deploy: it says what the
