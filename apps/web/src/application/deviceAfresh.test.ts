@@ -63,6 +63,15 @@ describe('#739: start this device afresh', () => {
     expect(await checkAfresh(store, engine(true))).toEqual({ state: 'unsent', count: 2 });
   });
 
+  it('counts the changes held since the server was set back, and lets them go with the rows they belong to', async () => {
+    const { store } = await device();
+    await sent(store);
+    await store.metaPut(`heldOps_${SPACE}`, { ops: [{ opId: 'h1' }, { opId: 'h2' }], lacking: [], mine: true });
+    expect(await checkAfresh(store, engine(true))).toEqual({ state: 'unsent', count: 2 });
+    await startAfresh(store, { halt: async () => undefined, resume: vi.fn() });
+    expect(await store.metaGet(`heldOps_${SPACE}`)).toBeUndefined();
+  });
+
   it('waits while a space is not settled against a put-back server, unless the device itself is what fails', async () => {
     const { store } = await device();
     await sent(store);

@@ -200,8 +200,8 @@ export async function forgetDevices(): Promise<void> {
   while (dbs.length) await (dbs.pop() as MunniDB).delete();
 }
 
-export function device(name: string, user: string, server: Server) {
-  const db = new MunniDB(`put_back_${name}_${crypto.randomUUID()}`);
+export function device(name: string, user: string, server: Server, dbName = `put_back_${name}_${crypto.randomUUID()}`) {
+  const db = new MunniDB(dbName);
   dbs.push(db);
   const store = new DexieBackend(db);
   const access = new SpaceAccess(store);

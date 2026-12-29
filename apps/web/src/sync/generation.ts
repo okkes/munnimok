@@ -1,6 +1,7 @@
 import type { StorageBackend } from '@/db/backend';
 import type { ServerRestore } from './backend';
 import { cursorKey, snapshotKey } from './drain';
+import { heldSpaceIds, holdUnsent } from './held';
 import type { SpaceRole } from './spaceAccess';
 
 // #829: a device is in step with ONE database of the server: its cursors count that database's changes, and a change it
@@ -106,6 +107,8 @@ export async function noteDeletedHere(store: StorageBackend, spaceId: string, st
  * The device moves to the database that answers: every space it was in step with waits to be settled, and its place
  * in each is given up in the same write — a cursor of the other database skips what this one holds.
  * A recovery still open keeps its spaces, and a rollback among the two decides for all of them.
+ * At a rollback everything unsent is held in that same write (sync/held.ts), not as each space is settled: a cut before
+ * it leaves a device the server refuses every push of, a cut after it one with nothing left in its queue to send.
  */
 export async function beginRecovery(
   store: StorageBackend,
@@ -121,17 +124,26 @@ export async function beginRecovery(
     ),
   ];
   const prior = await readRecovery(store);
-  const pending = [...new Set([...(prior?.pending ?? []), ...stepped])];
-  const recovery: Recovery = {
-    ...plus(NOTHING, prior ?? {}),
-    generation: next.generation,
-    mode: prior?.mode === 'rollback' ? 'rollback' : next.mode,
-    pending,
-    // a space in step with the server that the server never named a role for was made here, between two rounds
-    owned: [...new Set([...(prior?.owned ?? []), ...stepped.filter((id) => (next.roles[id] ?? 'owner') === 'owner')])],
-  };
-  await store.transact(['meta'], async (tx) => {
+  let recovery: Recovery | null = null;
+  await store.transact(['space', 'outbox', 'meta'], async (tx) => {
+    // another tab moved the device between the caller's look and this write: a change made since is an ordinary one
+    if ((await tx.metaGet(GENERATION_KEY))?.value === next.generation) {
+      recovery = await readRecovery(tx);
+      return;
+    }
+    const awaiting = new Set((await readAwaiting(tx)).map((entry) => entry.spaceId));
+    const holding = next.mode === 'rollback' ? await holdUnsent(tx, { stepped: new Set(stepped), awaiting, roles: next.roles }) : [];
+    const pending = [...new Set([...(prior?.pending ?? []), ...stepped, ...holding])];
+    recovery = {
+      ...plus(NOTHING, prior ?? {}),
+      generation: next.generation,
+      mode: prior?.mode === 'rollback' ? 'rollback' : next.mode,
+      pending,
+      // a space in step with the server that the server never named a role for was made here, between two rounds
+      owned: [...new Set([...(prior?.owned ?? []), ...stepped.filter((id) => (next.roles[id] ?? 'owner') === 'owner')])],
+    };
     if (pending.length > 0) await tx.metaPut(RECOVERY_KEY, recovery);
+    else if (next.mode === 'rollback' && (await heldSpaceIds(tx)).length > 0) await tx.metaPut(RESTORED_KEY, { ...NOTHING, mode: 'rollback' } satisfies RestoredNotice);
     await tx.metaPut(GENERATION_KEY, next.generation);
     for (const id of stepped) {
       await tx.metaDelete(cursorKey(id));
@@ -140,7 +152,7 @@ export async function beginRecovery(
     // a rollback brings back on purpose what was deleted after it
     if (recovery.mode === 'rollback') await tx.metaDelete(DELETED_HERE_KEY);
   });
-  return pending.length > 0 ? recovery : null;
+  return (recovery as Recovery | null)?.pending.length ? recovery : null;
 }
 
 /** one space is settled; the last one closes the recovery and leaves what it did for the person to read — nothing when
@@ -156,7 +168,8 @@ export async function spaceSettled(store: StorageBackend, spaceId: string, did: 
     }
     await tx.metaDelete(RECOVERY_KEY);
     const mode = recovery?.mode ?? 'recover';
-    const told = mode === 'rollback' ? tally.taken > 0 || tally.removed.length > 0 : tally.sent > 0 || tally.kept.length > 0;
+    const holding = mode === 'rollback' && (await heldSpaceIds(tx)).length > 0;
+    const told = mode === 'rollback' ? holding || tally.taken > 0 || tally.removed.length > 0 : tally.sent > 0 || tally.kept.length > 0;
     if (!told) return;
     const unread = await readRestoredNotice(tx);
     await tx.metaPut(RESTORED_KEY, { ...plus(unread ?? NOTHING, tally), mode: unread?.mode === 'rollback' ? 'rollback' : mode } satisfies RestoredNotice);

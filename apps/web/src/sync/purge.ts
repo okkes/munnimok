@@ -3,6 +3,8 @@ import { cursorKey, snapshotKey } from './drain';
 
 /** ops the server refused (400), kept so a later server fix can take them */
 export const parkedKey = (spaceId: string) => `parkedOps_${spaceId}`;
+/** changes that had not been sent when the server was set back on purpose, waiting for the person's word (sync/held.ts) */
+export const heldKey = (spaceId: string) => `heldOps_${spaceId}`;
 /** rows whose own writes were undone, waiting for the pull that lays the server's values back */
 export const undoKey = (spaceId: string) => `undoPending_${spaceId}`;
 
@@ -27,6 +29,7 @@ export async function purgeSpaceData(store: StorageBackend, spaceId: string): Pr
     await tx.metaDelete(snapshotKey(spaceId));
     // parked ops die with the space (re-offered, they cost a 403 POST per boot)
     await tx.metaDelete(parkedKey(spaceId));
+    await tx.metaDelete(heldKey(spaceId));
     await tx.metaDelete(undoKey(spaceId));
   });
 }

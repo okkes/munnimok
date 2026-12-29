@@ -7,6 +7,7 @@ import { ApiSyncBackend, GenerationMovedError, SPACE_UNBORN, SyncHttpError } fro
 import type { SyncBackend } from './backend';
 import { drainPull } from './drain';
 import { heldGeneration, readAwaiting, readRecovery } from './generation';
+import { absentHeldIds } from './held';
 import { evictedKey, pushChunks } from './push';
 import { scopesLast } from './scopes';
 import { readSpaceRoles } from './spaceAccess';
@@ -91,7 +92,7 @@ export async function backgroundPull(spaceId?: string, deps: SwSyncDeps = {}): P
 async function leftToApp(store: DexieBackend, backend: SyncBackend): Promise<ReadonlySet<string> | null> {
   backend.expect?.(await heldGeneration(store));
   if (await readRecovery(store)) return null;
-  return new Set((await readAwaiting(store)).map((held) => held.spaceId));
+  return new Set([...(await readAwaiting(store)).map((held) => held.spaceId), ...(await absentHeldIds(store))]);
 }
 
 // a space holds only its view of bank rows and receipts: the rows themselves live in the feeds it reads, and the alerts

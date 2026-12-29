@@ -18,6 +18,7 @@ import { followReadableFrom } from './readableFrom';
 import { followFeedAttention } from './feedAttention';
 import { noteUnsavedUndone, readSpaceRoles } from './spaceAccess';
 import type { SpaceAccess } from './spaceAccess';
+import { absentHeldIds, holdQueued, markHeldAbsent, readHeld, releaseHeld } from './held';
 import { parkedKey, purgeSpaceData, undoKey } from './purge';
 import { sendable } from './refused';
 import type { ParkedRow } from './refused';
@@ -369,6 +370,7 @@ export class SyncEngine {
     await retakeScopesOnce(this.store, serverSpaces.filter((id) => isScopeShaped(id) && !spaceRows.has(id)));
     this.recovery = await readRecovery(this.store);
     this.awaiting = new Set((await readAwaiting(this.store)).map((held) => held.spaceId));
+    this.absent = new Set(await absentHeldIds(this.store));
     await this.deleteAgain(heads);
     // a space that waits to be settled is in the round even when nothing else names it: unsettled, the recovery never ends
     const named = [...spaces.map((s) => s.id), ...outboxSpaces, ...serverSpaces, ...(this.recovery?.pending ?? [])];
@@ -379,7 +381,7 @@ export class SyncEngine {
     // #829: while a space still waits to be settled against a put-back server, "the server does not list it" is no
     // reason to erase anything; and what the device keeps for the server to list again counts as listed
     if (!(await readRecovery(this.store))) {
-      const kept = [...serverSpaces, ...this.awaiting];
+      const kept = [...serverSpaces, ...this.awaiting, ...this.absent];
       await this.purgeDeletedSpaces(new Set(kept));
       await this.purgeOrphanFeeds(kept);
       await this.purgeOrphanScopes(kept);
@@ -394,6 +396,8 @@ export class SyncEngine {
   /** the recovery this round found open, and what the device keeps until the server lists it again */
   private recovery: Recovery | null = null;
   private awaiting = new Set<string>();
+  /** the spaces a rolled-back server does not have, kept while changes of them wait for the person's word */
+  private absent = new Set<string>();
 
   // the first answer a device gets names the database it is in step with from then on
   private async keepGeneration(): Promise<void> {
@@ -427,9 +431,10 @@ export class SyncEngine {
     const listed = serverSpaces.has(spaceId);
     if (this.awaiting.has(spaceId)) return this.settleAwaited(spaceId, listed);
     const recovery = this.recovery;
-    if (!recovery?.pending.includes(spaceId)) return false;
+    if (!recovery?.pending.includes(spaceId)) return this.absent.has(spaceId) && this.keepAbsent(spaceId, listed);
     if (listed) return this.settleBy(spaceId, recovery.mode, true);
     if (recovery.mode === 'rollback') {
+      if (await this.holdAbsent(spaceId, recovery.owned.includes(spaceId))) return true;
       // it was in step with the server, and the state the server was set back to has no such space
       const removed = (await holdsRows(this.store, spaceId)) ? [await nameOf(this.store, spaceId)] : [];
       await this.purgeSpace(spaceId);
@@ -452,9 +457,40 @@ export class SyncEngine {
     return true;
   }
 
+  // the state the server was set back to has no such space, and changes made in it were never sent: what they belong to
+  // stays for the person to decide. A space deleted here has nothing left to decide
+  private async holdAbsent(spaceId: string, owned: boolean): Promise<boolean> {
+    const space = await this.store.get('space', spaceId);
+    if (space?.deleted === 1) return false;
+    await holdQueued(this.store, spaceId, owned && !!space);
+    if (!(await readHeld(this.store, spaceId))) return false;
+    const done = await this.reconcile(spaceId, 'rollback', false);
+    if (!done) return true;
+    await markHeldAbsent(this.store, spaceId, true);
+    this.absent.add(spaceId);
+    await spaceSettled(this.store, spaceId, done);
+    return true;
+  }
+
+  private async keepAbsent(spaceId: string, listed: boolean): Promise<boolean> {
+    if (listed) {
+      await markHeldAbsent(this.store, spaceId, false);
+      this.absent.delete(spaceId);
+      return false;
+    }
+    if ((await this.store.get('space', spaceId))?.deleted === 1) await this.purgeSpace(spaceId);
+    return true;
+  }
+
   private async settleBy(spaceId: string, mode: RestoreMode, listed: boolean): Promise<boolean> {
+    if (mode === 'rollback' && listed && this.access?.isReadOnly(spaceId)) {
+      // nothing of a space this identity only reads can ever be sent: undone and said, as ever, with no choice to offer
+      await releaseHeld(this.store, spaceId);
+      await this.undoUnsaved(spaceId);
+    }
     const done = await this.reconcile(spaceId, mode, listed);
     if (!done) return true;
+    if (listed) await this.keepAbsent(spaceId, true);
     await spaceSettled(this.store, spaceId, done);
     return false;
   }
@@ -467,6 +503,7 @@ export class SyncEngine {
     } else {
       const done = await this.reconcile(spaceId, 'recover', true);
       if (!done) return true;
+      await this.keepAbsent(spaceId, true);
       await spaceSettled(this.store, spaceId, done);
     }
     await leaveAwaiting(this.store, spaceId);
@@ -589,10 +626,14 @@ export class SyncEngine {
   }
 
   private async park(spaceId: string, op: OutboxRow, err: SyncHttpError): Promise<void> {
-    const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
-    // no cut-off: a refused change is the person's data, and the Sync page counts and lists every one
-    await this.store.metaPut(parkedKey(spaceId), [...parked, err.limit ? { ...op, refusedFor: err.limit.code } : op]);
-    await this.store.outboxDelete([op.opId]);
+    await this.store.transact(['outbox', 'meta'], async (tx) => {
+      // another tab may have taken it out of the queue since it was sent: held for the person's word, or undone
+      if (!(await tx.outboxBySpace(spaceId)).some((queued) => queued.opId === op.opId)) return;
+      const parked = ((await tx.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
+      // no cut-off: a refused change is the person's data, and the Sync page counts and lists every one
+      await tx.metaPut(parkedKey(spaceId), [...parked, err.limit ? { ...op, refusedFor: err.limit.code } : op]);
+      await tx.outboxDelete([op.opId]);
+    });
     // a limit is the server's rule working, and its log says so; anything else may be a rule that is wrong
     // the kind and the answer are enough to find the server rule: a row's or space's id is the person's
     if (!err.limit) reportError('sync', new Error(`server rejected op (${err.status}), parked: entity=${op.entity}`));
@@ -605,8 +646,9 @@ export class SyncEngine {
 
   // nothing of a space past the person's count is taken: its whole queue is kept aside at once, not change by change
   private async parkSpace(spaceId: string, code: string): Promise<void> {
-    const queued = await this.store.outboxBySpace(spaceId);
     await this.store.transact(['outbox', 'meta'], async (tx) => {
+      const queued = await tx.outboxBySpace(spaceId);
+      if (queued.length === 0) return;
       const parked = ((await tx.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
       await tx.metaPut(parkedKey(spaceId), [...parked, ...queued.map((op) => ({ ...op, refusedFor: code }))]);
       await tx.outboxDelete(queued.map((op) => op.opId));
@@ -620,21 +662,30 @@ export class SyncEngine {
     this.parkedRetried.add(spaceId);
     const parked = ((await this.store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
     if (!parked.length) return;
-    const stillParked: ParkedRow[] = [];
-    for (const [i, op] of parked.entries()) {
+    const landed = new Set<string>();
+    let moved: GenerationMovedError | null = null;
+    for (const op of parked) {
       try {
         await this.backend.push(spaceId, this.clientId, [sendable(op)]);
+        landed.add(op.opId);
       } catch (err) {
-        stillParked.push(op);
-        // #306: 403 = the space denies us as a whole (read-only role or lost membership): the rest would fail identically
-        // a 429 = later, and a space past the count = not at all, for the rest as much as for this one
-        if (err instanceof SyncHttpError && (err.status === 403 || err.status === 429 || err.limit?.code === SPACES_TOTAL)) {
-          stillParked.push(...parked.slice(i + 1));
+        // nothing more is this server's to answer, and what landed before it did not land in the one that answers now
+        if (err instanceof GenerationMovedError) {
+          moved = err;
           break;
         }
+        // #306: 403 = the space denies us as a whole (read-only role or lost membership): the rest would fail identically
+        // a 429 = later, and a space past the count = not at all, for the rest as much as for this one
+        if (err instanceof SyncHttpError && (err.status === 403 || err.status === 429 || err.limit?.code === SPACES_TOTAL)) break;
       }
     }
-    if (stillParked.length !== parked.length) await this.store.metaPut(parkedKey(spaceId), stillParked);
+    if (moved) throw moved;
+    if (landed.size === 0) return;
+    await this.store.transact(['meta'], async (tx) => {
+      // only what landed goes from the list as it stands now: another tab may have moved the rest elsewhere meanwhile
+      const now = (await tx.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined;
+      if (now) await tx.metaPut(parkedKey(spaceId), now.filter((op) => !landed.has(op.opId)));
+    });
   }
 
   /** asked for on the Sync page: every space offers its refused changes again in a round of their own; true when it reached its end */

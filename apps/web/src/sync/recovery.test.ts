@@ -501,7 +501,7 @@ describe('#829: a server put back from a backup', () => {
     expect(server.row('s1', 'category', 'c1')?.name).toBe('Food');
   });
 
-  it('a rollback is followed, not undone: nothing synced before comes back, the device goes back with the server, and only what still waited is sent', async () => {
+  it('a rollback is followed, not undone: nothing synced before comes back, the device goes back with the server, and what had not been sent waits for the person', async () => {
     const { a } = await household(server);
     const night = server.backup();
     await a.repo.upsert('account', 's1', 'acc1', { name: 'Renamed' });
@@ -517,9 +517,10 @@ describe('#829: a server put back from a backup', () => {
     server.putBack(night, 'rollback');
     await a.engine.syncAll();
 
-    expect(server.row('s1', 'account', 'acc1')).toMatchObject({ name: 'Current', color: '#123' });
+    expect(server.row('s1', 'account', 'acc1')).toMatchObject({ name: 'Current' });
+    expect(server.row('s1', 'account', 'acc1')?.color).toBeUndefined();
     expect(server.row('s1', 'category', 'c1')).toBeUndefined();
-    expect(server.row('s1', 'category', 'c9')?.name).toBe('Offline');
+    expect(server.row('s1', 'category', 'c9')).toBeUndefined();
     expect(server.db.members.has('s2')).toBe(false);
     expect(await fieldsOf(a, 'account', 'acc1')).toMatchObject({ name: 'Current', color: '#123' });
     expect(await a.store.get('category', 'c1')).toBeUndefined();
@@ -528,21 +529,6 @@ describe('#829: a server put back from a backup', () => {
     expect(await a.db.outbox.count()).toBe(0);
     expect(await readRecovery(a.store)).toBeNull();
     expect(await readRestoredNotice(a.store)).toMatchObject({ mode: 'rollback', sent: 0, taken: 2, removed: ['Trip'] });
-  });
-
-  it('a change that waited for a row the rollback took away goes with the row: it would arrive as a row of that one field', async () => {
-    const { a } = await household(server);
-    const night = server.backup();
-    await a.repo.upsert('category', 's1', 'c1', { name: 'Food' });
-    await a.engine.syncAll();
-    await a.repo.upsert('category', 's1', 'c1', { color: '#f00' });
-
-    server.putBack(night, 'rollback');
-    await a.engine.syncAll();
-
-    expect(await a.store.get('category', 'c1')).toBeUndefined();
-    expect(await a.db.outbox.count()).toBe(0);
-    expect(server.row('s1', 'category', 'c1')).toBeUndefined();
   });
 
   it('a space its owner deleted after the backup is deleted again when the backup brings it back — unless the server was rolled back on purpose', async () => {
@@ -654,7 +640,7 @@ describe('#829: what becomes of one row', () => {
     expect(put).toMatchObject({ deleted: 0, fieldVersions: { amountCents: OLD } });
   });
 
-  it('after a rollback a row goes back field by field, and a row the server no longer has leaves unless all of it still waits', () => {
+  it('after a rollback a row goes back field by field, and a row the server no longer has leaves unless something of it still waits', () => {
     const back = { spaceId: 's1', mode: 'rollback' as const, writable: true };
     const row = local({ name: 'A', color: 'red' }, { name: NEW, color: stamp(500, 'phone') });
     expect(settleRow('account', row, held({ name: 'Before' }, { name: OLD }), { ...back, waiting: new Set([stamp(500, 'phone')]) }).put).toMatchObject({
@@ -662,7 +648,10 @@ describe('#829: what becomes of one row', () => {
       color: 'red',
       fieldVersions: { name: OLD, color: stamp(500, 'phone') },
     });
-    expect(settleRow('account', row, null, { ...back, waiting: new Set([stamp(500, 'phone')]) })).toEqual({ remove: true, ops: [], dropQueued: true });
+    expect(settleRow('account', row, null, { ...back, waiting: new Set([stamp(500, 'phone')]) })).toEqual({ hold: true, ops: [] });
+    expect(settleRow('account', row, null, back)).toEqual({ remove: true, ops: [] });
+    // taken back by one restore and standing here for its held changes, it is not sent by the next
+    expect(settleRow('account', row, null, { ...back, mode: 'recover', lacking: true })).toEqual({ ops: [] });
     expect(settleRow('account', row, null, { ...back, waiting: new Set([NEW, stamp(500, 'phone')]) })).toEqual({ ops: [] });
   });
 

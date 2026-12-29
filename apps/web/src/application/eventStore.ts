@@ -3,6 +3,7 @@ import type { Repo } from '@/db/repo';
 import type { EventFileRow, EventRow, EventSpaceRow, SpaceRow } from '@/db/types';
 import { withoutEvent } from '@/domain/eventClaims';
 import { eventScopeId, eventSpaceId } from '@/domain/eventIds';
+import { heldSpaceIds } from '@/sync/held';
 import { purgeSpaceData } from '@/sync/purge';
 import { heldScopeIds } from '@/sync/scopes';
 import { reportError } from '@/lib/report';
@@ -168,13 +169,13 @@ export async function unlinkEventsOfSpace(repo: Repo, spaceId: string): Promise<
 }
 
 /** a scope no held, live space links leaves the device, unless something of it still waits to be sent: the queue is how
- *  the server learns of the unlink. `keepQueued: false` where nothing will ever be sent again */
+ *  the server learns of the unlink, and what is held there waits for the person's word. `keepQueued: false` where nothing will ever be sent again */
 export async function dropUnlinkedScopes(store: StorageBackend, { keepQueued = true }: { keepQueued?: boolean } = {}): Promise<number> {
   const scopes = await heldScopeIds(store);
   if (scopes.length === 0) return 0;
   const held = new Set((await store.allRows('space')).filter((space) => space.deleted === 0).map((space) => space.id));
   const linked = new Set((await liveLinks(store)).filter((link) => held.has(link.linkedSpaceId)).map((link) => link.spaceId));
-  const queued = new Set(keepQueued ? await store.outboxSpaceIds() : []);
+  const queued = new Set(keepQueued ? [...(await store.outboxSpaceIds()), ...(await heldSpaceIds(store))] : []);
   let dropped = 0;
   for (const scope of scopes) {
     if (linked.has(scope) || queued.has(scope)) continue;

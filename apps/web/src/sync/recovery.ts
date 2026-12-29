@@ -9,6 +9,7 @@ import type { RestoreMode } from './generation';
 import { compareHlc, decodeHlc } from './hlc';
 import { DELETED_FIELD, deriveDeleted, snapshotOps } from './merge';
 import type { SnapshotRow, SyncEnvelope } from './merge';
+import { addHeld, heldRowKey, readHeld } from './held';
 import { parkedKey } from './purge';
 import type { ParkedRow } from './refused';
 
@@ -20,16 +21,19 @@ import type { ParkedRow } from './refused';
 // - a field the SERVER wrote (a bank's payment, a shop's receipt) goes back to what the server holds: it writes those
 //   again from where it had them, and a copy sent up from here could stand beside the one it makes;
 // - a change that still waits in the queue is left to the queue.
-// After a rollback nothing is sent again: every field follows the server, and only what still waits in the queue stays.
+// After a rollback nothing is sent again: every field follows the server. What had not been sent is held (sync/held.ts):
+// its fields stay as the person left them, and so does a whole row the server no longer has.
 
-type Row = Record<string, unknown> & SyncEnvelope & { id: string };
+export type Row = Record<string, unknown> & SyncEnvelope & { id: string };
 
 const KNOWN: ReadonlySet<string> = new Set(ENTITY_NAMES);
 const RESENT_NS = 'c2a4f7d1-58b3-4e9a-8d06-71f3b9e4a5c2';
 /** rows of a kind read at once where the server holds none of them: a kind of pictures is the size of its pictures */
 const LACKING_PAGE = 20;
 
-const rowKey = (entity: string, entityId: string): string => `${entity}:${entityId}`;
+const rowKey = heldRowKey;
+/** what a space or an event is known by on the screen: with changes held in it, it stays for them */
+const CONTAINERS: ReadonlySet<EntityName> = new Set<EntityName>(['space', 'eventInfo', 'eventSpace']);
 
 // the same order on every device whatever its language: the names are part of an id every device derives alike
 const byCodeUnit = (a: string, b: string): number => (a < b ? -1 : Number(a > b));
@@ -52,8 +56,9 @@ export interface Verdict {
   remove?: boolean;
   /** what is queued for the server again */
   ops: OutboxRow[];
-  /** the changes of this row that still wait go with it: they would arrive as a row of those fields alone */
-  dropQueued?: boolean;
+  /** the row stays for the person to decide, with what waits of it: sent by itself it would arrive as a row of those
+   *  fields alone */
+  hold?: boolean;
 }
 
 const takes = (verdict: Verdict): boolean => verdict.put !== undefined || verdict.remove === true;
@@ -65,11 +70,16 @@ export interface SettleOptions {
   mode: RestoreMode;
   /** false: this identity only reads the space, so nothing is queued for it */
   writable: boolean;
-  /** stamps of this row's changes that still wait in the queue or were kept aside */
+  /** stamps of this row's changes that still wait in the queue, were kept aside or are held */
   waiting?: ReadonlySet<string>;
+  /** an earlier rollback took this row back and it stands here for its held changes alone */
+  lacking?: boolean;
+  /** the row stays even where nothing of it waits: what is held is found under it */
+  carries?: boolean;
 }
 
-function opsFor(entity: EntityName, local: Row, fields: readonly string[], spaceId: string): OutboxRow[] {
+/** fields of a row as changes for the server, each with the stamp it was written with */
+export function opsFor(entity: EntityName, local: Row, fields: readonly string[], spaceId: string): OutboxRow[] {
   const byStamp = new Map<string, string[]>();
   for (const field of fields) {
     const stamp = local.fieldVersions[field];
@@ -112,9 +122,11 @@ export function settleRow(entity: EntityName, local: Row, server: SnapshotRow | 
 
   if (options.mode === 'rollback') {
     // part of it was in step with the server, and the server no longer has it: the rollback took the row back
-    if (!server) return { remove: true, ops: [], dropQueued: true };
+    if (!server) return options.waiting || options.carries ? { hold: true, ops: [] } : { remove: true, ops: [] };
     return { put: takeBack(local, server, free), ops: [] };
   }
+  // sent now, what the rollback took back would return without the person's word
+  if (options.lacking) return KEEP;
   if (!server) {
     // only the server ever wrote it: it is the server's to make again
     if (ahead.every((field) => byServer(stamps[field]))) return { remove: true, ops: [] };
@@ -143,17 +155,21 @@ interface Walk {
   writable: boolean;
   /** row → stamps of its changes that wait */
   waiting: Map<string, Set<string>>;
-  /** row → ids of its queued ops */
-  queuedOf: Map<string, string[]>;
-  /** ids of every op that waits or was kept aside: one is never queued twice */
+  /** row → its queued ops */
+  queuedOf: Map<string, OutboxRow[]>;
+  /** ids of every op that waits, was kept aside or is held: one is never queued twice */
   held: Set<string>;
+  /** rows an earlier rollback took back, kept for their held changes */
+  lacking: ReadonlySet<string>;
+  /** the set-back server does not have the space, and changes of it are held */
+  carries: boolean;
   done: Reconciled;
 }
 
 async function applyVerdicts(walk: Walk, entity: EntityName, verdicts: readonly { id: string; verdict: Verdict }[]): Promise<void> {
-  const acting = verdicts.filter(({ verdict }) => takes(verdict) || verdict.ops.length > 0);
+  const acting = verdicts.filter(({ verdict }) => takes(verdict) || verdict.hold || verdict.ops.length > 0);
   if (acting.length === 0) return;
-  const dropped = acting.filter(({ verdict }) => verdict.dropQueued).map(({ id }) => rowKey(entity, id));
+  const lacking = acting.filter(({ verdict }) => verdict.hold).map(({ id }) => rowKey(entity, id));
   await walk.store.transact([entity, 'outbox', 'meta'], async (tx) => {
     const puts = acting.flatMap(({ verdict }) => (verdict.put ? [verdict.put] : []));
     if (puts.length > 0) await tx.putMany(entity, puts);
@@ -165,14 +181,11 @@ async function applyVerdicts(walk: Walk, entity: EntityName, verdicts: readonly 
         walk.held.add(op.opId);
       }
     }
-    if (dropped.length === 0) return;
-    await tx.outboxDelete(dropped.flatMap((key) => walk.queuedOf.get(key) ?? []));
-    const gone = new Set(dropped);
-    const parked = ((await tx.metaGet(parkedKey(walk.spaceId)))?.value as ParkedRow[] | undefined) ?? [];
-    const kept = parked.filter((op) => !gone.has(rowKey(op.entity, op.entityId)));
-    if (kept.length === parked.length) return;
-    if (kept.length === 0) await tx.metaDelete(parkedKey(walk.spaceId));
-    else await tx.metaPut(parkedKey(walk.spaceId), kept);
+    if (lacking.length === 0) return;
+    const ops = lacking.flatMap((key) => walk.queuedOf.get(key) ?? []);
+    // the space is one the server lists, or it holds changes already: only then does `mine` matter
+    await addHeld(tx, walk.spaceId, { ops, lacking, mine: false });
+    await tx.outboxDelete(ops.map((op) => op.opId));
   });
   walk.done.sent += acting.filter(({ verdict }) => verdict.ops.length > 0).length;
   walk.done.taken += acting.filter(({ verdict }) => takes(verdict)).length;
@@ -187,6 +200,8 @@ async function settleAgainst(walk: Walk, entity: EntityName, ids: readonly strin
       mode: walk.mode,
       writable: walk.writable,
       waiting: walk.waiting.get(rowKey(entity, local.id)),
+      lacking: walk.lacking.has(rowKey(entity, local.id)),
+      carries: walk.carries && CONTAINERS.has(entity),
     }),
   }));
   await applyVerdicts(walk, entity, verdicts);
@@ -206,18 +221,30 @@ async function settleLacking(walk: Walk, onServer: ReadonlySet<string>): Promise
 }
 
 /** what waits for the server already: its stamps per row, so a field of them is not queued twice, and its op ids */
-async function walkOf(store: StorageBackend, spaceId: string, options: { mode: RestoreMode; writable: boolean }): Promise<Walk> {
+async function walkOf(store: StorageBackend, spaceId: string, options: { mode: RestoreMode; listed: boolean; writable: boolean }): Promise<Walk> {
   const queued = await store.outboxBySpace(spaceId);
   const parked = ((await store.metaGet(parkedKey(spaceId)))?.value as ParkedRow[] | undefined) ?? [];
-  const walk: Walk = { store, spaceId, mode: options.mode, writable: options.writable, waiting: new Map(), queuedOf: new Map(), held: new Set(), done: { sent: 0, taken: 0 } };
-  for (const op of [...queued, ...parked]) {
+  const record = await readHeld(store, spaceId);
+  const walk: Walk = {
+    store,
+    spaceId,
+    mode: options.mode,
+    writable: options.writable,
+    waiting: new Map(),
+    queuedOf: new Map(),
+    held: new Set(),
+    lacking: new Set(record?.lacking),
+    carries: !options.listed && record !== null,
+    done: { sent: 0, taken: 0 },
+  };
+  for (const op of [...queued, ...parked, ...(record?.ops ?? [])]) {
     const key = rowKey(op.entity, op.entityId);
     walk.waiting.set(key, (walk.waiting.get(key) ?? new Set()).add(op.hlc));
     walk.held.add(op.opId);
   }
   for (const op of queued) {
     const key = rowKey(op.entity, op.entityId);
-    walk.queuedOf.set(key, [...(walk.queuedOf.get(key) ?? []), op.opId]);
+    walk.queuedOf.set(key, [...(walk.queuedOf.get(key) ?? []), op]);
   }
   return walk;
 }
@@ -257,7 +284,8 @@ async function settleListed(ctx: { repo: Repo; backend: SyncBackend }, walk: Wal
 
 /**
  * One space against the server that was put back. `listed` false: the server does not know the space at all, and every
- * row is settled against nothing (a space this identity owned: its first push makes it again).
+ * row is settled against nothing (a space this identity owned: its first push makes it again; after a rollback, a space
+ * with held changes: what they belong to stays).
  * Safe to run again after a cut: what was queued has ids of its own, what the server took meanwhile is no longer ahead.
  * Leaves the space's place at the head the rows were read at, so the pull that follows brings only what came after.
  */
@@ -281,11 +309,13 @@ export async function reconcileSpace(
   return walk.done;
 }
 
-/** how a space is named to the person: its own name, or — a feed has none — the account kept in it */
+/** how a space is named to the person: its own name, or — a feed or an event's rows have none — the account or the event
+ *  kept in it */
 export async function nameOf(store: StorageBackend, spaceId: string): Promise<string> {
   const space = await store.get('space', spaceId);
   if (space?.name) return space.name;
-  return (await store.bySpace('account', spaceId)).find((account) => account.deleted === 0)?.name ?? '';
+  const account = (await store.bySpace('account', spaceId)).find((row) => row.deleted === 0);
+  return account?.name ?? (await store.bySpace('eventInfo', spaceId)).find((row) => row.deleted === 0)?.name ?? '';
 }
 
 /** whether anything of a space is on this device */
