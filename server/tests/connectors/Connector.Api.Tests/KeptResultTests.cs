@@ -3,13 +3,16 @@ using System.Net.Http.Headers;
 using Connector.Api.Tests.Infrastructure;
 using Connector.Kit;
 using Connector.Kit.AgentProtocol;
+using Connector.Kit.Errors;
 using Connector.Kit.Hosting.Auth;
 using Connector.Kit.Hosting.Challenges;
 using Connector.Kit.Hosting.Data;
+using Connector.Kit.Hosting.Jobs;
 using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
 using Connector.Kit.Sessions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Connector.Api.Tests;
 
@@ -37,6 +40,28 @@ public sealed class KeptResultTests(ShopApiFactory factory)
 
         Assert.Equal(JobState.Succeeded, Db.Read(factory, db => db.Jobs.AsNoTracking().Single(j => j.Id == jobId).State));
         Assert.Equal(SessionState.Active, Db.Read(factory, db => db.Sessions.AsNoTracking().Single(s => s.Id == sessionId).State));
+    }
+
+    // a credential went to the shop and the agent was lost: a sign-in is begun again, a fetch is munni's own trouble
+    [Theory]
+    [InlineData(JobKind.Fetch, ErrorCode.AgentUnavailable)]
+    [InlineData(JobKind.Login, ErrorCode.SessionExpired)]
+    public async Task A_lost_agent_ends_a_sign_in_and_never_a_session_that_was_being_fetched_with(JobKind kind, ErrorCode expected)
+    {
+        var (jobId, _) = LeasedFetch("cta_" + Guid.NewGuid().ToString("N"));
+        Db.Write(factory, db =>
+        {
+            var job = db.Jobs.Single(j => j.Id == jobId);
+            job.Kind = kind;
+            job.CredentialSubmitted = true;
+            job.LeaseExpiresAt = DateTimeOffset.UtcNow.AddMinutes(-1);
+        });
+
+        using var scope = factory.Services.CreateScope();
+        await scope.ServiceProvider.GetRequiredService<ILeasedJobQueue>().RequeueExpiredLeasesAsync(CancellationToken.None);
+
+        var ended = Db.Read(factory, db => db.Jobs.AsNoTracking().Single(j => j.Id == jobId));
+        Assert.Equal((JobState.Failed, expected), (ended.State, ended.ErrorCode));
     }
 
     [Fact]

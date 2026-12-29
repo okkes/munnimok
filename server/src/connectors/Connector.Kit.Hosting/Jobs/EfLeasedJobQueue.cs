@@ -580,10 +580,13 @@ public sealed class EfLeasedJobQueue(
                 .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
                 .SetProperty(j => j.UpdatedAt, now), ct);
 
-        // unrecoverable, two reasons: a submitted credential may have counted, so the user signs in again.
+        // unrecoverable, two reasons: a submitted credential may have counted, so a sign-in is begun again by the person,
+        // while a fetch leaves its session as it was: the agent was lost, not the consent.
         // an agent gone twice is just gone
         var submitted = await BurnAsync(now, credentialSubmitted: true,
-            ErrorCode.SessionExpired, "lease lost after a credential went upstream; never retried", ct);
+            ErrorCode.SessionExpired, "lease lost after a credential went upstream; never retried", ct, fetches: false);
+        submitted += await BurnAsync(now, credentialSubmitted: true,
+            ErrorCode.AgentUnavailable, "the agent was lost after a credential went upstream; never retried", ct, fetches: true);
 
         var exhausted = await BurnAsync(now, credentialSubmitted: false,
             ErrorCode.AgentUnavailable, "no agent completed this job within its attempts", ct);
@@ -628,13 +631,17 @@ public sealed class EfLeasedJobQueue(
     }
 
     // one conditional update per reason: keeps a CASE over a value-converted enum out of the SET list (not portable)
-    private Task<int> BurnAsync(DateTimeOffset now, bool credentialSubmitted, ErrorCode code, string detail, CancellationToken ct) =>
-        db.Jobs
+    private Task<int> BurnAsync(DateTimeOffset now, bool credentialSubmitted, ErrorCode code, string detail, CancellationToken ct, bool? fetches = null)
+    {
+        var lost = db.Jobs
             .Where(j => j.LeaseExpiresAt != null
                         && j.LeaseExpiresAt < now
                         && (j.State == JobState.Leased || j.State == JobState.Running || j.State == JobState.AwaitingInput)
                         && j.CredentialSubmitted == credentialSubmitted
-                        && (credentialSubmitted || j.Attempts >= MaxAttempts))
+                        && (credentialSubmitted || j.Attempts >= MaxAttempts));
+        if (fetches is { } only) lost = only ? lost.Where(j => j.Kind == JobKind.Fetch) : lost.Where(j => j.Kind != JobKind.Fetch);
+
+        return lost
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.State, JobState.Failed)
                 .SetProperty(j => j.ErrorCode, code)
@@ -644,6 +651,7 @@ public sealed class EfLeasedJobQueue(
                 .SetProperty(j => j.InputsJson, (string?)null)
                 .SetProperty(j => j.MaterialJson, (string?)null)
                 .SetProperty(j => j.UpdatedAt, now), ct);
+    }
 
     private static bool MayRetry(JobRow job, ErrorCode code) =>
         !ErrorCatalog.NeverRetry.Contains(code)
