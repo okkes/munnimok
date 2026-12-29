@@ -212,9 +212,14 @@ database as a `pg_dump` in custom format, the roles, and the row count of
 every table. That is an environment's `munni`, `logto` and `connector`
 databases, and the shared stack's GlitchTip database. The shared stack's
 night also holds the vault's data: its own online copy of its database,
-its key files and attachments. Not in a night, because they are rebuilt
-or signed in again: caches (Valkey, the OCR models, the vault's icons),
-pgAdmin's settings and the connector agents' browser profiles.
+its key files and attachments. Receipt pictures and invoices that people
+chose to keep are rows of the app's own database (the kind
+`receiptFile`), not files beside it, so every night's `munni` dump holds
+them; a photo that is only being read is never stored by the server. Not
+in a night, because they are rebuilt or signed in again: caches (Valkey,
+the OCR models, the vault's icons), pgAdmin's settings, and the connector
+agents' own state and browser profiles. The full list is under
+"Everything a stack keeps on the NAS" below.
 
 **The restore drill.** Before a night counts, each dump is restored into
 a throwaway Postgres of the same image, without a network, and every
@@ -357,9 +362,10 @@ night, they are made again by hand: invite the member again, connect the
 bank again. Until then a device keeps such a space or account as it is
 and says so on its Sync page; nothing of it is erased.
 
-Only a swap by `restore.sh` writes the mark. A database put back by other
-means leaves the apps unaware, as before: add the row the script adds
-(`mark_restored` in `restore.sh`) once the database is in place.
+Every mode that puts a database back writes the mark, a new one each
+time: `swap` and `fresh`. `check` and `rehearse` put nothing back and
+write nowhere. A database put back by other means leaves the apps
+unaware: see "Putting a database back without the workflow" below.
 
 A new pair (`rotate=BACKUP_KEY`) cannot open the nights written before
 it, and the vault keeps the newest key only. Rotate only when the key
@@ -377,14 +383,35 @@ bad migration or a mistake. Losing the NAS itself is the next section.
 |---|---|---|
 | Code, templates, scripts, images | the repository and its registry | still there |
 | The platform's config | the `MUNNI_PLATFORM_NAS` variable on GitHub | still there |
-| Every secret of `infra/secrets.manifest.json`: the generated ones (database passwords, the key that seals connector sessions, push keys, machine credentials) and the operator's own (banks, shops, stores) | each stack's GitHub environment; a workflow can use them, nobody can read them back | still there, for a workflow |
+| Every secret of `infra/secrets.manifest.json`: the generated ones (database passwords, the key that seals connector sessions, push keys, machine credentials, the agents' fleet code) and the operator's own (banks, shops, stores) | each stack's GitHub environment; a workflow can use them, nobody can read them back | still there, for a workflow |
 | `BACKUP_KEY`, the key that opens a stack's nights | the stack's GitHub environment, and a note in the platform's vault | for a workflow only: the vault is on the NAS |
-| The databases (the app's, the sign-in service's, the connector's, the error monitor's) and the vault's data | the NAS, and the nights in the backup folder **on the same NAS** | **gone, unless the backup folder was copied elsewhere** |
+| The databases: the app's (with the kept receipt pictures and invoices in it), the sign-in service's, the connector's, the error monitor's, each with its server's roles; and the vault's data | the NAS, and the nights in the backup folder **on the same NAS** | **gone, unless the backup folder was copied elsewhere** |
 | DSM's settings for munni: reverse-proxy rules, the certificate, the live dir, the poller task | DSM | made again by the Bootstrap |
-| Caches, pgAdmin's settings, the connector agents' browser profiles | the NAS | gone and not needed: rebuilt, or signed in again |
+| Caches, pgAdmin's settings, the connector agents' state and browser profiles, the poller's own records | the NAS | gone and not needed: rebuilt, enrolled or signed in again |
+| What each phone and browser holds | the device | still there: a device sends back what the night lacks (`recover`) |
 
-Two things must therefore leave the NAS while it still runs, and neither
-does so by itself:
+### Everything a stack keeps on the NAS
+
+Nothing of anybody's data is written to a folder of the NAS outside
+these volumes: the servers keep no files of their own, and a statement
+file or a receipt picture reaches the server as rows, never as a file.
+
+| Volume or folder | What it holds | In a night |
+|---|---|---|
+| `pgdata` (each environment) | the database server: `munni` (everything people entered or imported: payments, accounts, spaces, plans, receipts with their lines, and the kept receipt pictures and invoices as rows), `logto` (accounts, sign-in methods, passkeys), `connector` (bank and shop connections with their sealed sessions, jobs), and the server's roles | yes: a dump of each database, the roles, the count of every table |
+| `glitchtipdb` (shared) | the error monitor's database | yes |
+| `vaultdata` (shared) | the vault: its database, key files and attachments | yes; its icon cache not |
+| `agentstate…`, `privatestate…` (each environment) | which agent a container is to the connector platform | no: an agent enrols again by itself with its stack's fleet code |
+| `agentprofiles…`, `privateprofiles…` (each environment) | the agents' browser profiles | no: a shop or bank is signed in again when it is next needed |
+| `pgadmindata` (shared) | pgAdmin's own settings | no: rendered again |
+| no volume: Valkey, the OCR service | a cache, the models | no: rebuilt |
+| the live dir | bundles, the env files rendered from GitHub, logs, the poller's records and samples | no: made again by the Bootstrap and the first deploys |
+| the backup folder | the nights | it is the backup: this is what must also exist elsewhere |
+
+### Before it happens
+
+A recovery can only give back what left the NAS while it still ran.
+Neither of the first two does so by itself:
 
 1. **The backup folder.** It holds encrypted files only, so any place
    will do: another NAS, a bucket, a disk that is taken away. A DSM Hyper
@@ -395,6 +422,14 @@ does so by itself:
    "Backup key (`<stack>`)" shows it. Keep a copy where the NAS is not.
    GitHub alone is enough for the recovery below, but then GitHub is the
    only place that has it, and only a workflow can use it there.
+3. **The nights are looked at.** `backup.yml` is green every morning; a
+   `check` of a night now and then proves that it opens and restores; a
+   `rehearse` says how long the real thing would take.
+4. **The platform config is published.** The wizard says so when this
+   computer's copy differs from the one on GitHub.
+5. **The operator's own secrets** (banks, shops, stores) can be had again
+   from where they were issued. GitHub gives them to workflows only; the
+   wizard's store on the set-up computer is the one readable copy.
 
 ### A database server made anew: mode `fresh`
 
@@ -421,31 +456,100 @@ or rights given to a database as a whole; today no database here has any.
 
 ### The recovery, step by step
 
-1. **The new NAS**, prepared as for a first set-up (the wizard's platform
-   page): DSM, Container Manager, the shared folders, the deploy account,
-   the address. Put the saved backup folder back where the platform
-   config says (`backup.folder`, by default `/backups/munni`).
-2. **A new address or account?** Store it with the wizard, so the
-   platform's secrets on GitHub name the new NAS.
-3. **The shared stack.** Run its Bootstrap: it makes the proxy rules, the
+In this order. Every step is a workflow run or the wizard; nothing is
+typed on the NAS.
+
+1. **Nothing is rotated.** Every secret stays as GitHub holds it. The
+   night's connector sessions open only with the key that sealed them,
+   and a night only with its stack's backup key. A Bootstrap mints what
+   is missing and leaves the rest.
+2. **The new NAS**, prepared as for a first set-up (the wizard's platform
+   page): DSM, Container Manager, the shared folders, the deploy account.
+   Give it the address the old one had if at all possible: the installed
+   apps know that address.
+3. **The backup folder**, put back where the platform config says
+   (`backup.folder`, by default `/backups/munni`), from the copy that was
+   kept elsewhere.
+4. **Configuration.** The platform's document is on GitHub and every job
+   reads it from there. A computer that is to run the wizard fetches it
+   on the platform card. A new address or DSM account is stored with the
+   wizard, so the platform's secrets on GitHub name the new NAS.
+5. **The shared stack.** Run its Bootstrap: it makes the proxy rules, the
    certificate, the live dir and the poller task, and chains a Deploy.
    Once that is applied, run `restore.yml` with mode `fresh`, the stack
-   and its name once more in `confirm`. The vault and the error monitor
-   are back. Run the Bootstrap once more.
-4. **Each environment.** Run its Bootstrap (it chains a Deploy). Once
-   that is applied, run `restore.yml` with mode `fresh` for its stack;
-   `devices` stays `recover`. Then its Bootstrap once more, which chains
-   a Deploy: what the Bootstrap keeps on GitHub (app ids, machine
+   and its name once more in `confirm`. The error monitor's database and
+   the vault's data are back: its database, its keys and its attachments,
+   so every note in it, the backup keys among them. Run the Bootstrap
+   once more.
+6. **Each environment.** Run its Bootstrap (it chains a Deploy): that
+   gives an empty stack on a database server made anew. Once it is
+   applied, run `restore.yml` with mode `fresh` for its stack; `devices`
+   stays `recover`. The night's roles go in first, then `munni`, `logto`
+   and `connector`. The kept receipt pictures and invoices come with
+   `munni`: they are rows of it. Then its Bootstrap once more, which
+   chains a Deploy: what the Bootstrap keeps on GitHub (app ids, machine
    credentials) is then that of the sign-in database that came back.
-5. **Look.** The readiness of each api, a sign-in, one sync. The apps
-   settle themselves against the night (`recover`, above); members,
-   connections and invitations made after the night are made again by
-   hand.
-6. **Later.** What the first deploy made is kept beside the night
-   (`__before_<id>`, `before-<id>` in the vault). Drop it when sure.
+7. **What comes back by itself.** The agents enrol again with their
+   stack's fleet code. Caches fill again. The apps settle themselves
+   against the night at their next sync and send back what they still
+   hold (`recover`, above). Banks and shops are fetched again by the
+   server.
+8. **What people do again.** A shop asks for its sign-in on a device the
+   next time it is needed. Members, connections and invitations made
+   after the night are made again by hand.
+9. **Look.** The readiness of each api, a sign-in, one sync, a kept
+   receipt picture opened on a second device, one bank fetch. Then
+   `backup.yml` with `run_now` for each stack: the new NAS has its first
+   verified night. Set the copy of the backup folder up again.
+10. **Later.** What the first deploy made is kept beside the night
+    (`__before_<id>`, `before-<id>` in the vault). Drop it when sure.
 
 A night is only ever put back on the stack whose name its manifest
 carries: production's night cannot be restored into another stack.
+
+**What is lost for good** is what was written after the last night that
+had left the NAS and that no device still holds: the error monitor's
+events and the vault's changes since that night, and the memberships,
+connections and invitations named in step 8.
+
+### Putting a database back without the workflow: the limits
+
+`restore.yml` is the supported way. A database can also be put back by
+hand: a `pg_restore` of a dump that was opened with the key, a volume
+copied back, a snapshot of the NAS. It then runs, but none of this is
+done for you:
+
+- **The apps are not told.** A device keeps its place in the database it
+  synced with and forgets a change once the server took it. Both are only
+  true for the database that answered. Put back without the mark, the
+  server lacks what devices believe it has and nothing sends it again:
+  devices then differ from each other and from the server without any
+  message, what was deleted since the night is back for a newly installed
+  device only, and nobody is told. The mark is one row in the app's
+  database, written before its services start:
+  `insert into "AppSettings" ("Key", "Value") values
+  ('restore:<UTC time, as 20270131T030000Z>-<a name>', 'recover')`, or
+  `'rollback'` to have devices take the night as it is. Written later it
+  still works: the devices settle at their next sync.
+- **Nothing is counted.** The workflow restores beside the live database
+  and counts every table against the night before anything is renamed.
+  By hand a half-restored database can go live.
+- **Nothing is set aside.** The workflow keeps what was live as
+  `<name>__before_<id>`. A restore over the live database destroys it.
+- **One night for the whole stack.** The app's, the sign-in service's
+  and the connector's databases belong together: an account or a
+  connection that one of them knows and another does not leaves rows
+  nobody can reach. The workflow puts back all of them or none.
+- **Roles.** On a server that was made anew the night's roles go in first
+  (that is `fresh`), or the sign-in service cannot sign in to its own
+  database.
+- **Only into its own stack.** Sealed connector sessions and push keys
+  fit the stack whose secrets sealed them. A night in another stack is a
+  stack that cannot open them, and, given production's secrets, one that
+  acts as production towards banks, shops and phones.
+- **A copy of the volume taken while the server runs** is not a backup of
+  a database unless the whole volume is frozen in one instant. That is
+  why a night is made of dumps.
 
 ### What was tried, and what was not
 
