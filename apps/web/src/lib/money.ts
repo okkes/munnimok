@@ -10,7 +10,7 @@ export const decimalMark = (lang: Lang): '.' | ',' => (lang === 'en' ? '.' : ','
 const ungrouped = (groups: readonly string[]): string | null =>
   /^\d{1,3}$/.test(groups[0]) && groups.slice(1).every((group) => /^\d{3}$/.test(group)) ? groups.join('') : null;
 
-interface TypedDigits {
+export interface TypedDigits {
   whole: string;
   decimals: string;
   /**
@@ -24,13 +24,13 @@ interface TypedDigits {
 const SPACED_GROUPS = /(^|[^\d.,])(\d{1,3}(?:[ \u00A0\u202F'’]\d{3})+)(?!\d)/gu;
 
 /** "1 234,50" and "1'234.50" group with a mark that is never a decimal mark: it says nothing the digits do not */
-const withoutSpacedGroups = (text: string): string => text.replaceAll(SPACED_GROUPS, (_, before: string, groups: string) => before + groups.replaceAll(/\D/gu, ''));
+export const withoutSpacedGroups = (text: string): string => text.replaceAll(SPACED_GROUPS, (_, before: string, groups: string) => before + groups.replaceAll(/\D/gu, ''));
 
 /** The digits of a typed amount; null when it is no number.
  *  Both marks: the last one is the decimal mark, the other groups thousands. One mark: it groups thousands when it
  *  repeats, and is the decimal mark in every language otherwise, except before exactly three digits after one to three
  *  that do not start with 0: that text reads two ways (`twoWays`). */
-function typedDigits(token: string, currencyDecimals: number, lang: Lang): TypedDigits | null {
+export function typedDigits(token: string, currencyDecimals: number, lang: Lang): TypedDigits | null {
   if (!/^[\d.,]+$/.test(token) || !/\d/.test(token)) return null;
   const point = token.lastIndexOf('.');
   const comma = token.lastIndexOf(',');
@@ -224,19 +224,20 @@ export const knownCents = (cents: number | undefined): number => (typeof cents =
 export function fmtCents(cents: number, currency: string, lang: Lang, opts?: { sign?: boolean }): string {
   // an account whose bank states no balance carries none: a dash, never "NaN"
   if (!Number.isFinite(cents)) return NO_AMOUNT;
-  // a wallet whose bank names no currency shows the bare amount, not "XXX 12.34"
-  const noCurrency = !namedCurrency(currency);
-  // the ISO digits stated outright: Intl's own come from CLDR, which gives HUF and IQD none
-  const digits = minorUnits(currency);
-  const formatted = new Intl.NumberFormat(
-    LOCALE[lang],
-    noCurrency
-      ? { minimumFractionDigits: digits, maximumFractionDigits: digits }
-      : // #150: bare symbol: en-IE spells USD as "US$1.00", the prefix reads as noise in-app
-        { style: 'currency', currency, currencyDisplay: 'narrowSymbol', minimumFractionDigits: digits, maximumFractionDigits: digits },
-  ).format(majorValue(cents, currency));
+  const formatted = fmtDecimals(majorValue(cents, currency), currency, lang, minorUnits(currency));
   if (opts?.sign && cents > 0) return `+${formatted}`;
   return formatted;
+}
+
+/** a major amount in the currency's writing with up to `decimals`, never fewer than the currency has: for a price per piece */
+export function fmtDecimals(major: number, currency: string, lang: Lang, decimals: number): string {
+  // the ISO digits stated outright: Intl's own come from CLDR, which gives HUF and IQD none
+  const digits = { minimumFractionDigits: minorUnits(currency), maximumFractionDigits: decimals };
+  // a wallet whose bank names no currency shows the bare amount, not "XXX 12.34"
+  const named = namedCurrency(currency) !== '';
+  // #150: bare symbol: en-IE spells USD as "US$1.00", the prefix reads as noise in-app
+  const style = named ? ({ style: 'currency', currency, currencyDisplay: 'narrowSymbol' } as const) : {};
+  return new Intl.NumberFormat(LOCALE[lang], { ...style, ...digits }).format(major);
 }
 
 export function fmtSignedPct(pct: number, decimals = 1): string {

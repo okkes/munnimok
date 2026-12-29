@@ -65,6 +65,7 @@ export const en = {
   'form.amountUnreadable': "This can't be read as an amount.",
   'form.amountReadAs': 'Read as {amount}',
   'form.amountTwoWays': 'This can be read two ways. Which one do you mean?',
+  'form.priceMaxDecimals': 'A price has at most {n} decimals.',
   'form.needId': 'Enter a user ID first',
   'form.needDate': 'Pick a date first',
   'form.needAccount': 'Pick an account first',

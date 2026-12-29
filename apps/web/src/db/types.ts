@@ -955,6 +955,8 @@ export interface HoldingRow extends SyncEnvelope, MinorUnitMark {
   /** yahoo ticker or coingecko coin id, depending on priceSource */
   priceKey?: string;
   manualPriceCents?: number;
+  /** the typed price per piece in major units, "1234.5678", where minor units cannot hold it (`exactPrice`) */
+  manualPriceExact?: string | null;
   archived?: 0 | 1;
 }
 
@@ -966,6 +968,8 @@ export interface LotRow extends SyncEnvelope, MinorUnitMark {
   date: string;
   quantity?: number;
   priceCents?: number;
+  /** as a holding's `manualPriceExact` */
+  priceExact?: string | null;
   /** signed total in cents: buys negative cash, sells/dividends positive */
   totalCents: number;
 }

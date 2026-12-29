@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, InputHTMLAttributes, MouseEvent } from 'react';
 import { useLang } from '@/i18n';
-import type { TFunc } from '@/i18n';
+import type { Lang, TFunc } from '@/i18n';
 import { minorUnits, statesNoCurrency } from '@/domain/currency';
 import { leaveAmount, typeAmount } from '@/lib/amountTyping';
 import type { AmountEntry } from '@/lib/amountTyping';
@@ -47,32 +47,47 @@ const decimalsNote = (t: TFunc, code: string): string => {
 /** a pick writes the text itself: the field left first would only keep the open one */
 const keepFocus = (event: MouseEvent) => event.preventDefault();
 
+export interface TwoWaysChoice {
+  way: 'fraction' | 'grouped';
+  label: string;
+  /** the field's text once it is picked */
+  text: string;
+}
+
 /** the text reads two ways and only the person knows which: both, written out, to pick from */
-function TwoWays({ value, currency, testId, id, onPick }: Readonly<{ value: string; currency: string; testId: string; id: string; onPick: (text: string) => void }>) {
-  const { t, lang } = useLang();
-  const open = openTwoWays(value, currency, lang);
-  if (!open) return null;
+export function TwoWays({ choices, testId, id, onPick }: Readonly<{ choices: readonly TwoWaysChoice[]; testId: string; id: string; onPick: (text: string) => void }>) {
+  const { t } = useLang();
   return (
     <div data-testid={`two-ways-${testId}`} className="px-1 pt-1">
       <p id={id} className="text-[12px] leading-snug text-negative">
         {t('form.amountTwoWays')}
       </p>
       <div className="flex flex-wrap gap-x-4">
-        {([['fraction', open.fraction], ['grouped', open.grouped]] as const).map(([way, cents]) => (
+        {choices.map(({ way, label, text }) => (
           <button
             key={way}
             type="button"
             data-testid={`two-ways-${testId}-${way}`}
             onMouseDown={keepFocus}
-            onClick={() => onPick(value.replace(open.token, centsToInput(cents, currency, lang)))}
+            onClick={() => onPick(text)}
             className="m-tap m-num min-h-11 border-none bg-transparent p-0 text-[13px] font-semibold text-accent-deep"
           >
-            {fmtCents(cents, currency, lang)}
+            {label}
           </button>
         ))}
       </div>
     </div>
   );
+}
+
+function amountWays(value: string, currency: string, lang: Lang): TwoWaysChoice[] {
+  const open = openTwoWays(value, currency, lang);
+  if (!open) return [];
+  return (['fraction', 'grouped'] as const).map((way) => ({
+    way,
+    label: fmtCents(open[way], currency, lang),
+    text: value.replace(open.token, centsToInput(open[way], currency, lang)),
+  }));
 }
 
 /**
@@ -206,7 +221,7 @@ export function AmountInput({
             {t('form.amountUnreadable')}
           </p>
         )}
-        {open && <TwoWays id={`${noteId}-two-ways`} value={value} currency={code} testId={testId} onPick={onValue} />}
+        {open && <TwoWays id={`${noteId}-two-ways`} choices={amountWays(value, code, lang)} testId={testId} onPick={onValue} />}
       </div>
     </div>
   );

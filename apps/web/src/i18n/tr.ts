@@ -67,6 +67,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'form.amountUnreadable': 'Bu, tutar olarak okunamıyor.',
   'form.amountReadAs': '{amount} olarak okundu',
   'form.amountTwoWays': 'Bu iki şekilde okunabilir. Hangisini kastediyorsun?',
+  'form.priceMaxDecimals': 'Bir fiyat en fazla {n} ondalık basamak alır.',
   'form.needId': 'Önce bir kullanıcı kimliği gir',
   'form.needDate': 'Önce bir tarih seç',
   'form.needAccount': 'Önce bir hesap seç',

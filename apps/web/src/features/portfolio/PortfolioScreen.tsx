@@ -10,8 +10,9 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { AssetClass, HoldingRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
-import { amountPlaceholder, centsToInput, fieldCents, fmtSignedPct } from '@/lib/money';
-import { amountProblem } from '@/lib/amountProblem';
+import { exactPrice, keptPrice } from '@/domain/unitPrice';
+import { amountPlaceholder, fmtSignedPct } from '@/lib/money';
+import { readUnitPrice, unitPriceToInput } from '@/lib/unitPrice';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import type { HoldingView } from '@/domain/portfolio';
@@ -25,7 +26,7 @@ import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { SearchField } from '@/ui/SearchField';
-import { AmountInput } from '@/ui/AmountInput';
+import { UnitPriceInput } from '@/ui/UnitPriceInput';
 import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { usePortfolioOpen } from './portfolioGate';
 
@@ -65,19 +66,21 @@ interface PriceChoice {
 const NO_PRICE: PriceChoice = { live: null, typed: '' };
 
 function priceChoiceOf(holding: HoldingRow, lang: Lang): PriceChoice {
-  const { priceKey, priceSource, manualPriceCents } = holding;
+  const { priceKey, priceSource, manualPriceCents, manualPriceExact, currency } = holding;
   const live = priceKey && (priceSource === 'yahoo' || priceSource === 'coingecko') ? { source: priceSource, key: priceKey } : null;
-  return { live, typed: manualPriceCents == null ? '' : centsToInput(manualPriceCents, holding.currency, lang) };
+  return { live, typed: manualPriceCents == null ? '' : unitPriceToInput(exactPrice(manualPriceCents, manualPriceExact, currency), currency, lang) };
 }
 
 // null, never undefined: JSON drops an undefined field, so a price taken off would not reach the other devices
 function priceFields(price: PriceChoice, currency: string, lang: Lang): Partial<HoldingRow> {
-  const cents = fieldCents(price.typed, currency, lang);
+  const { price: typed } = readUnitPrice(price.typed, currency, lang);
+  const kept = typed === null ? null : keptPrice(typed, currency);
   return {
     ...(price.live?.source === 'yahoo' ? { symbol: price.live.key } : {}),
     priceSource: price.live?.source ?? 'manual',
     priceKey: price.live?.key ?? (null as never),
-    manualPriceCents: cents !== null && cents >= 0 ? cents : (null as never),
+    manualPriceCents: kept?.cents ?? (null as never),
+    manualPriceExact: kept?.exact ?? null,
   };
 }
 
@@ -105,7 +108,7 @@ export function HoldingFormSheet({
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const priceCurrency = editing?.currency ?? currency;
   // saved, a typed price that is no amount would be no price at all and take the stored one away
-  const priceRefused = !price.live && price.typed.trim() !== '' && amountProblem(price.typed, { currency: priceCurrency, lang, allows: 'zeroToo' }) !== null;
+  const priceRefused = !price.live && price.typed.trim() !== '' && readUnitPrice(price.typed, priceCurrency, lang).problem !== null;
   const priceBlocked = attempted && priceRefused;
 
   useEffect(() => {
@@ -251,9 +254,8 @@ export function HoldingFormSheet({
         ) : (
             <label className="text-[12px] text-ink-3">
               {t('pf.manualPrice')}
-              <AmountInput
+              <UnitPriceInput
                 testId="pf-manual-price"
-                entry="decimal"
                 currency={priceCurrency}
                 label={t('pf.manualPrice')}
                 value={price.typed}
