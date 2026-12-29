@@ -11,8 +11,9 @@ export interface ChangeAsked {
   /** names what the person wants: the same words are the same wish, asked again under the same key */
   intent: string;
   send: (key: string) => Promise<ChangeOutcome>;
-  /** reads from the server whether the change is in its state; null where it could not say */
-  stands: () => Promise<boolean | null>;
+  /** reads from the server whether the change is in its state; null where it could not say. Absent for a change that is
+   *  harmless to do twice: pressing again is all there is to it */
+  stands?: () => Promise<boolean | null>;
   /** the change is there: by its answer, or found afterwards */
   landed: () => unknown;
 }
@@ -57,6 +58,7 @@ export function useServerChange(): ServerChange {
   /** true: it is there now, and was told; false: it is not; null: still not known */
   const look = useCallback(
     async (asked: ChangeAsked): Promise<boolean | null> => {
+      if (!asked.stands) return null;
       const wish = current.current;
       const there = await asked.stands().catch(() => null);
       // something else was asked, or another look settled it meanwhile
@@ -106,7 +108,7 @@ export function useServerChange(): ServerChange {
         await asked.landed();
         return true;
       }
-      settle(outcome, outcome === 'unknown' ? asked : null);
+      settle(outcome, outcome === 'unknown' && asked.stands ? asked : null);
       return false;
     },
     [look, settle],

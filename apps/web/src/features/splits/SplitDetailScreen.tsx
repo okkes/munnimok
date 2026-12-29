@@ -7,6 +7,7 @@ import { localToday } from '@/application/recurring';
 import type { SplitDetail, SplitEntry, SplitEntryDraft, SplitMember, SplitPayment, SplitsApi, SplitTransfer } from '@/application/splitsApi';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { SplitRef } from '@/db/types';
+import type { ChangeOutcome } from '@/lib/serverChange';
 import { netPositions } from '@/domain/splitLedger';
 import { EVENT_PICTURES } from '@/features/events/EventsScreen';
 import { amountPlaceholder, centsToInput, fieldCents, fmtCents } from '@/lib/money';
@@ -16,6 +17,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { ScrollRow } from '@/ui/ScrollRow';
+import { ChangeNote, useServerChange } from '@/ui/serverChange';
 import { Sheet } from '@/ui/Sheet';
 import { SplitEventsSection } from './SplitEventsSection';
 import { SplitEntrySheet } from './SplitEntrySheet';
@@ -23,7 +25,7 @@ import type { EntrySeed } from './SplitEntrySheet';
 import { SplitFormSheet } from './SplitFormSheet';
 import { SplitPeopleSheet } from './SplitPeopleSheet';
 import { SplitTxPickSheet } from './SplitTxPickSheet';
-import { memberName, splitDates, useSplitDetail, useSplitsApi } from './splitsCore';
+import { entryStands, memberName, splitDates, useSplitDetail, useSplitsApi } from './splitsCore';
 
 type Translate = ReturnType<typeof useLang>['t'];
 type Ask = 'settle' | 'reopen' | 'archive' | 'delete' | 'leave';
@@ -237,39 +239,39 @@ function PaymentSheet({
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [amount, setAmount] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const change = useServerChange();
   // one id per sheet: the server knows a payment by it, so a save tried again after a lost answer is the same payment
   const newId = useRef(uuidv7());
   useEffect(() => {
     if (!start) return;
     newId.current = uuidv7();
-    setFailed(false);
+    change.clear();
     setFrom(start.fromUserId);
     setTo(start.toUserId);
     setAmount(start.amountCents > 0 ? centsToInput(start.amountCents, detail.split.currency, lang) : '');
   }, [start]);
   const cents = fieldCents(amount, detail.split.currency, lang) ?? 0;
   const save = async () => {
-    setBusy(true);
-    setFailed(false);
-    const saved = await api.addEntry(detail.split.id, {
-      id: newId.current,
-      kind: 'settlement',
-      paidByUserId: from,
-      description: 'settlement',
-      amountCents: cents,
-      date: localToday(),
-      shareMode: 'exact',
-      shares: [{ userId: to, cents }],
+    const id = newId.current;
+    await change.run({
+      intent: `pay:${id}`,
+      send: () =>
+        api.addEntry(detail.split.id, {
+          id,
+          kind: 'settlement',
+          paidByUserId: from,
+          description: 'settlement',
+          amountCents: cents,
+          date: localToday(),
+          shareMode: 'exact',
+          shares: [{ userId: to, cents }],
+        }),
+      stands: () => entryStands(api, detail.split.id, id),
+      landed: () => {
+        onOpenChange(false);
+        onSaved();
+      },
     });
-    setBusy(false);
-    if (!saved) {
-      setFailed(true);
-      return;
-    }
-    onOpenChange(false);
-    onSaved();
   };
   const pickers: [string, string, (id: string) => void, string][] = [
     ['splits.payment.from', from, setFrom, 'split-payment-from'],
@@ -301,12 +303,8 @@ function PaymentSheet({
           onValue={setAmount}
           className="m-num h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none"
         />
-        {failed && (
-          <p className="text-[12px] text-negative" role="alert" data-testid="split-payment-failed">
-            {t('splits.saveFailed')}
-          </p>
-        )}
-        <Button data-testid="split-payment-save" disabled={busy || cents <= 0 || !from || !to || from === to} onClick={() => void save()}>
+        <ChangeNote said={change.said} testId="split-payment-failed" />
+        <Button data-testid="split-payment-save" disabled={change.busy || cents <= 0 || !from || !to || from === to} onClick={() => void save()}>
           {t('action.save')}
         </Button>
       </div>
@@ -377,27 +375,30 @@ function Actions({
   );
 }
 
-const doneOr = (ok: boolean): 'done' | 'failed' => (ok ? 'done' : 'failed');
-
-/** What a confirmed question does. 'behind': the split is behind the person afterwards — left, or deleted at once;
- *  'failed': the server did not do it, so nothing may look as if it had. */
-async function carryOut(api: SplitsApi, asked: Ask, splitId: string): Promise<'behind' | 'done' | 'failed'> {
+/** What a confirmed question does. `gone`: the split is behind the person afterwards, left or deleted at once. */
+async function carryOut(api: SplitsApi, asked: Ask, splitId: string, key: string): Promise<{ outcome: ChangeOutcome; gone: boolean }> {
   switch (asked) {
     case 'settle':
-      return doneOr(await api.settle(splitId));
+      return { outcome: await api.settle(splitId), gone: false };
     case 'reopen':
-      return doneOr(await api.reopen(splitId));
+      return { outcome: await api.reopen(splitId, key), gone: false };
     case 'archive':
-      return doneOr(await api.archive(splitId));
+      return { outcome: await api.archive(splitId), gone: false };
     case 'leave':
-      return (await api.leave(splitId)) ? 'behind' : 'failed';
-    default: {
-      const answer = await api.deleteEvent(splitId);
-      if (!answer) return 'failed';
-      return answer.deleted ? 'behind' : 'done';
-    }
+      return { outcome: await api.leave(splitId, key), gone: true };
+    default:
+      return api.deleteEvent(splitId, key);
   }
 }
+
+/** whether what a question asks for is so in the event as the server holds it now */
+const ANSWERED: Record<Ask, (now: SplitDetail | 'gone') => boolean> = {
+  settle: (now) => now !== 'gone' && now.split.status !== 'open',
+  reopen: (now) => now !== 'gone' && now.split.status === 'open',
+  archive: (now) => now !== 'gone' && now.split.status === 'archived',
+  leave: (now) => now === 'gone',
+  delete: (now) => now === 'gone' || now.split.deleteAt !== null,
+};
 
 export function SplitDetailScreen() {
   const { t } = useLang();
@@ -417,8 +418,8 @@ export function SplitDetailScreen() {
   const [formOpen, setFormOpen] = useState(false);
   const [payment, setPayment] = useState<SplitTransfer | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const change = useServerChange();
+  const { busy } = change;
 
   const open = detail?.split.status === 'open';
   useEffect(() => {
@@ -439,10 +440,9 @@ export function SplitDetailScreen() {
   const members = detail.members.filter((member) => member.state === 'active');
   const waiting = detail.requests?.length ?? 0;
 
-  const run = async (act: () => Promise<boolean>) => {
-    setBusy(true);
-    setFailed(!(await act()));
-    setBusy(false);
+  /** a change that is harmless to send twice */
+  const run = async (intent: string, send: () => Promise<ChangeOutcome>) => {
+    await change.run({ intent, send, landed: () => undefined });
     await reload();
   };
 
@@ -462,12 +462,25 @@ export function SplitDetailScreen() {
     const asked = ask;
     setAsk(null);
     if (!asked) return;
-    setBusy(true);
-    const outcome = await carryOut(api, asked, split.id);
-    setBusy(false);
-    setFailed(outcome === 'failed');
-    if (outcome === 'behind') void navigate({ to: '/splits' });
-    else await reload();
+    let gone = false;
+    const landed = await change.run({
+      intent: `${asked}:${split.id}`,
+      send: async (key) => {
+        const answer = await carryOut(api, asked, split.id, key);
+        gone = answer.gone;
+        return answer.outcome;
+      },
+      stands: async () => {
+        const now = await api.get(split.id);
+        gone = now === 'gone';
+        return now && ANSWERED[asked](now);
+      },
+      landed: async () => {
+        if (gone) void navigate({ to: '/splits' });
+        else await reload();
+      },
+    });
+    if (!landed) await reload();
   };
 
   const openEntry = (picked?: SplitEntry, from?: EntrySeed) => {
@@ -497,15 +510,11 @@ export function SplitDetailScreen() {
       />
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-8">
         <Header detail={detail} />
-        {failed && (
-          <p role="alert" className="mb-3 text-[12px] text-negative" data-testid="split-action-failed">
-            {t('splits.saveFailed')}
-          </p>
-        )}
-        <Notes detail={detail} busy={busy} onKeep={() => void run(() => api.keep(split.id))} />
+        <ChangeNote said={change.said} testId="split-action-failed" className="mb-3" />
+        <Notes detail={detail} busy={busy} onKeep={() => void run('keep', () => api.keep(split.id))} />
         <Ledger detail={detail} />
-        <Plan detail={detail} preview={preview} busy={busy} onRecord={setPayment} onPaid={(paid, on) => void run(() => api.paid(split.id, paid.id, on))} />
-        <Entries detail={detail} onOpen={(picked) => openEntry(picked)} onRemovePayment={(removed) => void run(() => api.deleteEntry(split.id, removed.id))} />
+        <Plan detail={detail} preview={preview} busy={busy} onRecord={setPayment} onPaid={(paid, on) => void run(`paid:${paid.id}:${on}`, () => api.paid(split.id, paid.id, on))} />
+        <Entries detail={detail} onOpen={(picked) => openEntry(picked)} onRemovePayment={(removed) => void run(`delete:${removed.id}`, () => api.deleteEntry(split.id, removed.id))} />
         {active && <SplitEventsSection detail={detail} onAddToSplit={(from) => openEntry(undefined, from)} />}
 
         <Actions split={split} waiting={waiting} onPeople={() => setPeopleOpen(true)} onEdit={() => setFormOpen(true)} onAsk={setAsk} />

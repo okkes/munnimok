@@ -16,6 +16,13 @@ export function useSplitsApi(): SplitsApi | null {
   return identity?.kind === 'demo' ? demoSplits : null;
 }
 
+/** whether an entry is in the event by now; null where the server could not say */
+export async function entryStands(api: SplitsApi, splitId: string, entryId: string): Promise<boolean | null> {
+  const now = await api.get(splitId);
+  if (now === null) return null;
+  return now !== 'gone' && now.entries.some((entry) => entry.id === entryId);
+}
+
 export type SplitPhase = 'planned' | 'running' | 'settling' | 'archived';
 
 export function splitPhase(split: Pick<SplitSummary, 'status' | 'startDate'>, today: string): SplitPhase {

@@ -1,7 +1,9 @@
 import { apiFetch } from '@/lib/api';
+import { sendChange } from '@/lib/serverChange';
+import type { ChangeOutcome } from '@/lib/serverChange';
 
 // split events live on the server only (#538): roles, link uses, the queue and "settled" are one place's rules
-// every call answers null when it could not be asked or was refused
+// a read answers null when it could not be asked or was refused; a change says what became of it
 
 export type SplitStatus = 'open' | 'settled' | 'archived';
 export type SplitRole = 'owner' | 'contributor';
@@ -188,42 +190,45 @@ const got = async <T>(call: Promise<SplitAnswer<T> | null>): Promise<T | null> =
   return answer?.ok ? answer.body : null;
 };
 
-const done = async (call: Promise<SplitAnswer<unknown> | null>): Promise<boolean> => (await call)?.ok === true;
+/** `key`: for a change that is not harmless to do twice */
+async function tell(path: string, method: string, body?: unknown, key?: string): Promise<ChangeOutcome> {
+  return (await sendChange(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, key)).outcome;
+}
 
 export interface SplitsApi {
   list(): Promise<SplitSummary[] | null>;
   /** the event; 'gone' when it does not exist for the caller (deleted, or never theirs) */
   get(splitId: string): Promise<SplitDetail | 'gone' | null>;
-  create(id: string, facts: SplitFacts, spaceId: string): Promise<boolean>;
-  update(splitId: string, facts: SplitFacts): Promise<boolean>;
-  attach(splitId: string, wiring: { spaceId?: string; eventId?: string | null }): Promise<boolean>;
-  leave(splitId: string): Promise<boolean>;
-  promote(splitId: string, userId: string): Promise<boolean>;
-  removeMember(splitId: string, userId: string): Promise<boolean>;
+  create(id: string, facts: SplitFacts, spaceId: string): Promise<ChangeOutcome>;
+  update(splitId: string, facts: SplitFacts): Promise<ChangeOutcome>;
+  attach(splitId: string, wiring: { spaceId?: string; eventId?: string | null }): Promise<ChangeOutcome>;
+  leave(splitId: string, key: string): Promise<ChangeOutcome>;
+  promote(splitId: string, userId: string): Promise<ChangeOutcome>;
+  removeMember(splitId: string, userId: string, key: string): Promise<ChangeOutcome>;
   link(splitId: string): Promise<SplitLink | null>;
-  newLink(splitId: string, options: SplitLinkOptions): Promise<SplitLink | null>;
-  endLink(splitId: string): Promise<boolean>;
+  newLink(splitId: string, options: SplitLinkOptions, key: string): Promise<{ outcome: ChangeOutcome; link: SplitLink | null }>;
+  endLink(splitId: string): Promise<ChangeOutcome>;
   /** null = could not ask; 'gone' = the link does not work (any more) */
   peek(token: string): Promise<SplitPeek | 'gone' | null>;
   /** the caller's place after using a link; 'removed' = an owner took them out before */
   accept(token: string, spaceId: string): Promise<{ splitId: string | null; state: 'joined' | 'member' | 'waiting' } | 'gone' | 'removed' | null>;
-  answerRequest(splitId: string, requestId: string, approve: boolean): Promise<boolean>;
-  inviteFriend(splitId: string, userId: string): Promise<boolean>;
-  cancelFriendInvite(splitId: string, inviteId: string): Promise<boolean>;
+  answerRequest(splitId: string, requestId: string, approve: boolean): Promise<ChangeOutcome>;
+  inviteFriend(splitId: string, userId: string, key: string): Promise<ChangeOutcome>;
+  cancelFriendInvite(splitId: string, inviteId: string): Promise<ChangeOutcome>;
   invitations(): Promise<SplitInvitation[] | null>;
-  answerInvitation(inviteId: string, accept: boolean): Promise<boolean>;
-  addEntry(splitId: string, entry: SplitEntryDraft): Promise<boolean>;
-  changeEntry(splitId: string, entry: SplitEntryDraft): Promise<boolean>;
-  deleteEntry(splitId: string, entryId: string): Promise<boolean>;
+  answerInvitation(inviteId: string, accept: boolean, key: string): Promise<ChangeOutcome>;
+  addEntry(splitId: string, entry: SplitEntryDraft): Promise<ChangeOutcome>;
+  changeEntry(splitId: string, entry: SplitEntryDraft): Promise<ChangeOutcome>;
+  deleteEntry(splitId: string, entryId: string): Promise<ChangeOutcome>;
   receipt(splitId: string, entryId: string): Promise<string | null>;
   preview(splitId: string): Promise<SplitTransfer[] | null>;
-  settle(splitId: string): Promise<boolean>;
-  reopen(splitId: string): Promise<boolean>;
-  paid(splitId: string, paymentId: string, paid: boolean): Promise<boolean>;
-  archive(splitId: string): Promise<boolean>;
-  /** true when the event went at once (nobody else in it), false when a countdown started */
-  deleteEvent(splitId: string): Promise<{ deleted: boolean; deleteAt: string | null } | null>;
-  keep(splitId: string): Promise<boolean>;
+  settle(splitId: string): Promise<ChangeOutcome>;
+  reopen(splitId: string, key: string): Promise<ChangeOutcome>;
+  paid(splitId: string, paymentId: string, paid: boolean): Promise<ChangeOutcome>;
+  archive(splitId: string): Promise<ChangeOutcome>;
+  /** `gone`: the event went at once (nobody else in it); else a countdown started */
+  deleteEvent(splitId: string, key: string): Promise<{ outcome: ChangeOutcome; gone: boolean }>;
+  keep(splitId: string): Promise<ChangeOutcome>;
 }
 
 const at = (splitId: string) => `/splits/${encodeURIComponent(splitId)}`;
@@ -235,15 +240,18 @@ export const serverSplits: SplitsApi = {
     if (answer?.status === 404) return 'gone';
     return answer?.ok ? answer.body : null;
   },
-  create: (id, facts, spaceId) => done(ask('/splits', 'POST', { id, ...facts, spaceId })),
-  update: (splitId, facts) => done(ask(at(splitId), 'PUT', facts)),
-  attach: (splitId, wiring) => done(ask(`${at(splitId)}/attach`, 'POST', wiring)),
-  leave: (splitId) => done(ask(`${at(splitId)}/leave`, 'POST')),
-  promote: (splitId, userId) => done(ask(`${at(splitId)}/members/${userId}/promote`, 'POST')),
-  removeMember: (splitId, userId) => done(ask(`${at(splitId)}/members/${userId}`, 'DELETE')),
+  create: (id, facts, spaceId) => tell('/splits', 'POST', { id, ...facts, spaceId }),
+  update: (splitId, facts) => tell(at(splitId), 'PUT', facts),
+  attach: (splitId, wiring) => tell(`${at(splitId)}/attach`, 'POST', wiring),
+  leave: (splitId, key) => tell(`${at(splitId)}/leave`, 'POST', undefined, key),
+  promote: (splitId, userId) => tell(`${at(splitId)}/members/${userId}/promote`, 'POST'),
+  removeMember: (splitId, userId, key) => tell(`${at(splitId)}/members/${userId}`, 'DELETE', undefined, key),
   link: (splitId) => got(ask<SplitLink>(`${at(splitId)}/invites`)),
-  newLink: (splitId, options) => got(ask<SplitLink>(`${at(splitId)}/invites`, 'POST', options)),
-  endLink: (splitId) => done(ask(`${at(splitId)}/invites`, 'DELETE')),
+  newLink: async (splitId, options, key) => {
+    const { outcome, response } = await sendChange(`${at(splitId)}/invites`, { method: 'POST', body: JSON.stringify(options) }, key);
+    return { outcome, link: outcome === 'done' ? ((await response?.json()) as SplitLink) : null };
+  },
+  endLink: (splitId) => tell(`${at(splitId)}/invites`, 'DELETE'),
   peek: async (token) => {
     const answer = await ask<SplitPeek>(`/splits/invites/${encodeURIComponent(token)}`);
     if (answer?.status === 404) return 'gone';
@@ -255,20 +263,23 @@ export const serverSplits: SplitsApi = {
     if (answer?.status === 403) return 'removed';
     return answer?.ok ? answer.body : null;
   },
-  answerRequest: (splitId, requestId, approve) => done(ask(`${at(splitId)}/requests/${requestId}/${approve ? 'approve' : 'refuse'}`, 'POST')),
-  inviteFriend: (splitId, userId) => done(ask(`${at(splitId)}/friend-invites`, 'POST', { toUserId: userId })),
-  cancelFriendInvite: (splitId, inviteId) => done(ask(`${at(splitId)}/friend-invites/${inviteId}`, 'DELETE')),
+  answerRequest: (splitId, requestId, approve) => tell(`${at(splitId)}/requests/${requestId}/${approve ? 'approve' : 'refuse'}`, 'POST'),
+  inviteFriend: (splitId, userId, key) => tell(`${at(splitId)}/friend-invites`, 'POST', { toUserId: userId }, key),
+  cancelFriendInvite: (splitId, inviteId) => tell(`${at(splitId)}/friend-invites/${inviteId}`, 'DELETE'),
   invitations: () => got(ask<SplitInvitation[]>('/splits/friend-invites')),
-  answerInvitation: (inviteId, accept) => done(ask(`/splits/friend-invites/${inviteId}/${accept ? 'accept' : 'decline'}`, 'POST')),
-  addEntry: (splitId, entry) => done(ask(`${at(splitId)}/entries`, 'POST', entry)),
-  changeEntry: (splitId, entry) => done(ask(`${at(splitId)}/entries/${encodeURIComponent(entry.id)}`, 'PUT', entry)),
-  deleteEntry: (splitId, entryId) => done(ask(`${at(splitId)}/entries/${encodeURIComponent(entryId)}`, 'DELETE')),
+  answerInvitation: (inviteId, accept, key) => tell(`/splits/friend-invites/${inviteId}/${accept ? 'accept' : 'decline'}`, 'POST', undefined, key),
+  addEntry: (splitId, entry) => tell(`${at(splitId)}/entries`, 'POST', entry),
+  changeEntry: (splitId, entry) => tell(`${at(splitId)}/entries/${encodeURIComponent(entry.id)}`, 'PUT', entry),
+  deleteEntry: (splitId, entryId) => tell(`${at(splitId)}/entries/${encodeURIComponent(entryId)}`, 'DELETE'),
   receipt: async (splitId, entryId) => (await got(ask<{ image: string }>(`${at(splitId)}/entries/${encodeURIComponent(entryId)}/receipt`)))?.image ?? null,
   preview: (splitId) => got(ask<SplitTransfer[]>(`${at(splitId)}/settlement`)),
-  settle: (splitId) => done(ask(`${at(splitId)}/settle`, 'POST')),
-  reopen: (splitId) => done(ask(`${at(splitId)}/reopen`, 'POST')),
-  paid: (splitId, paymentId, paid) => done(ask(`${at(splitId)}/payments/${paymentId}/paid`, 'POST', { paid })),
-  archive: (splitId) => done(ask(`${at(splitId)}/archive`, 'POST')),
-  deleteEvent: (splitId) => got(ask<{ deleted: boolean; deleteAt: string | null }>(`${at(splitId)}/delete`, 'POST')),
-  keep: (splitId) => done(ask(`${at(splitId)}/delete`, 'DELETE')),
+  settle: (splitId) => tell(`${at(splitId)}/settle`, 'POST'),
+  reopen: (splitId, key) => tell(`${at(splitId)}/reopen`, 'POST', undefined, key),
+  paid: (splitId, paymentId, paid) => tell(`${at(splitId)}/payments/${paymentId}/paid`, 'POST', { paid }),
+  archive: (splitId) => tell(`${at(splitId)}/archive`, 'POST'),
+  deleteEvent: async (splitId, key) => {
+    const { outcome, response } = await sendChange(`${at(splitId)}/delete`, { method: 'POST' }, key);
+    return { outcome, gone: outcome === 'done' && ((await response?.json()) as { deleted: boolean }).deleted };
+  },
+  keep: (splitId) => tell(`${at(splitId)}/delete`, 'DELETE'),
 };

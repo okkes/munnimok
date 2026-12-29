@@ -424,7 +424,7 @@ describe('Splits', () => {
     fireEvent.click(screen.getByTestId('split-payment-save'));
     await waitFor(() => expect(bodies.length).toBeGreaterThan(0));
     await waitFor(() => expect((screen.getByTestId('split-payment-save') as HTMLButtonElement).disabled).toBe(false));
-    expect((await screen.findByTestId('split-payment-failed')).textContent).toBe('That did not go through. Check your connection and try again.');
+    expect((await screen.findByTestId('split-payment-failed')).textContent).toBe("Couldn't confirm the change. Check your connection and try again.");
     const first = bodies.length;
     fireEvent.click(screen.getByTestId('split-payment-save'));
     await waitFor(() => expect(bodies.length).toBeGreaterThan(first));
@@ -584,6 +584,31 @@ describe('Splits', () => {
     expect(sent('leave')).toHaveLength(1);
   }, 25_000);
 
+  it('a leave whose answer got lost is found in the server\'s own word, and is not asked a second time', async () => {
+    const { api } = server({ split: { role: 'contributor' }, members: [member(ME, 'Me'), member(ANNA, 'Anna', 'owner')], requests: null, friendInvites: null });
+    let left = false;
+    let asked = 0;
+    renderAppAsUser(`/splits/${ID}`, {
+      api: {
+        ...api,
+        [`GET /splits/${ID}`]: (body) => (left ? new Response('{}', { status: 404 }) : api[`GET /splits/${ID}`](body, new URL('http://x'))),
+        [`POST /splits/${ID}/leave`]: () => {
+          asked += 1;
+          throw new DOMException('signal timed out', 'TimeoutError');
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId('split-leave'));
+    fireEvent.click(await screen.findByTestId('split-ask-confirm'));
+    expect((await screen.findByTestId('split-action-failed')).textContent).toContain("Couldn't confirm");
+    expect(screen.getByTestId('screen-split-detail')).toBeTruthy();
+
+    left = true;
+    act(() => void window.dispatchEvent(new Event('online')));
+    await screen.findByTestId('screen-splits');
+    expect(asked).toBe(1);
+  }, 25_000);
+
   it('an action that did not go through says so, and leaving stays on the split until the server has let the person go', async () => {
     const { api } = server({ split: { role: 'contributor' }, members: [member(ME, 'Me'), member(ANNA, 'Anna', 'owner')], requests: null, friendInvites: null });
     let down = true;
@@ -599,7 +624,7 @@ describe('Splits', () => {
     });
     fireEvent.click(await screen.findByTestId('split-leave'));
     fireEvent.click(await screen.findByTestId('split-ask-confirm'));
-    expect((await screen.findByTestId('split-action-failed')).textContent).toContain('did not go through');
+    expect((await screen.findByTestId('split-action-failed')).textContent).toContain("Couldn't confirm");
     expect(screen.getByTestId('screen-split-detail')).toBeTruthy();
     expect(screen.queryByTestId('screen-splits')).toBeNull();
 
@@ -1150,10 +1175,10 @@ describe('Splits: the demo’s stand-in', () => {
   it('keeps to its seed where the server would refuse: no links to follow, no friends to ask, only an owner’s doors for an owner', async () => {
     const { demoSplits } = await import('./demoSplits');
     expect(await demoSplits.peek('anything')).toBe('gone');
-    expect(await demoSplits.inviteFriend('demo-split-ski', 'x')).toBe(false);
+    expect(await demoSplits.inviteFriend('demo-split-ski', 'x', 'k')).toBe('refused');
     expect(await demoSplits.get('nope')).toBe('gone');
     expect((await demoSplits.link('demo-split-antwerp'))?.token).toBeNull();
-    expect(await demoSplits.promote('demo-split-antwerp', 'demo-sam')).toBe(false);
+    expect(await demoSplits.promote('demo-split-antwerp', 'demo-sam')).toBe('refused');
   });
 });
 

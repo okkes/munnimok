@@ -6,7 +6,9 @@ import { useSession } from '@/app/session';
 import type { SplitDetail, SplitFriendInvite, SplitLink, SplitMember, SplitsApi } from '@/application/splitsApi';
 import { Avatar } from '@/features/profile/ProfileScreen';
 import { apiFetch } from '@/lib/api';
+import type { ChangeOutcome } from '@/lib/serverChange';
 import { Button } from '@/ui/Button';
+import { ChangeNote, useServerChange } from '@/ui/serverChange';
 import { Sheet } from '@/ui/Sheet';
 import { memberName } from './splitsCore';
 
@@ -82,7 +84,8 @@ function LinkOptions({ busy, onCreate }: Readonly<{ busy: boolean; onCreate: (op
 function LinkPanel({ api, splitId, splitName }: Readonly<{ api: SplitsApi; splitId: string; splitName: string }>) {
   const { t, lang } = useLang();
   const [link, setLink] = useState<SplitLink | null | 'failed'>(null);
-  const [busy, setBusy] = useState(false);
+  const change = useServerChange();
+  const { busy } = change;
   const [remaking, setRemaking] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -106,17 +109,28 @@ function LinkPanel({ api, splitId, splitName }: Readonly<{ api: SplitsApi; split
   }
 
   const create = async (options: { maxUses: number; needsApproval: boolean; validDays: number }) => {
-    setBusy(true);
-    const made = await api.newLink(splitId, options);
-    setBusy(false);
-    setRemaking(false);
-    setCopied(false);
-    setLink(made ?? 'failed');
+    const before = link.token;
+    const now: { link: SplitLink | null } = { link: null };
+    await change.run({
+      intent: `link:${JSON.stringify(options)}`,
+      send: async (key) => {
+        const made = await api.newLink(splitId, options, key);
+        now.link = made.link;
+        return made.outcome;
+      },
+      stands: async () => {
+        now.link = await api.link(splitId);
+        return now.link && now.link.token !== null && now.link.token !== before;
+      },
+      landed: () => {
+        setRemaking(false);
+        setCopied(false);
+        setLink(now.link ?? 'failed');
+      },
+    });
   };
   const stop = async () => {
-    setBusy(true);
-    await api.endLink(splitId);
-    setBusy(false);
+    await change.run({ intent: 'stop', send: () => api.endLink(splitId), landed: () => undefined });
     await read();
   };
 
@@ -126,6 +140,7 @@ function LinkPanel({ api, splitId, splitName }: Readonly<{ api: SplitsApi; split
         <p className="text-[12px] text-ink-3" data-testid="split-invite-none">
           {t('splits.inviteNone')}
         </p>
+        <ChangeNote said={change.said} testId="split-link-said" />
         <LinkOptions busy={busy} onCreate={(options) => void create(options)} />
       </>
     );
@@ -150,6 +165,7 @@ function LinkPanel({ api, splitId, splitName }: Readonly<{ api: SplitsApi; split
       <p className="text-[12px] text-ink-3" data-testid="split-invite-facts">
         {linkFacts(link, LOCALES[lang], t)}
       </p>
+      <ChangeNote said={change.said} testId="split-link-said" />
       <Button data-testid="split-invite-share" onClick={() => void share()}>
         {copied ? t('splits.copied') : t('splits.copyLink')}
       </Button>
@@ -184,6 +200,7 @@ function FriendsPanel({
   const { t } = useLang();
   const { identity } = useSession();
   const [friends, setFriends] = useState<Friend[] | null>(null);
+  const change = useServerChange();
   const [busy, setBusy] = useState<string | null>(null);
 
   useEffect(() => {
@@ -199,11 +216,16 @@ function FriendsPanel({
 
   const inSplit = new Set(members.filter((member) => member.state === 'active').map((member) => member.userId));
   const outside = (friends ?? []).filter((friend) => !inSplit.has(friend.userId));
-  const act = async (key: string, run: () => Promise<boolean>) => {
-    setBusy(key);
-    await run();
+  const act = async (friendId: string, send: (key: string) => Promise<ChangeOutcome>, stands?: () => Promise<boolean | null>) => {
+    setBusy(friendId);
+    await change.run({ intent: `${stands ? 'ask' : 'cancel'}:${friendId}`, send, stands, landed: onChanged });
     await onChanged();
     setBusy(null);
+  };
+  const askedNow = async (friendId: string): Promise<boolean | null> => {
+    const now = await api.get(splitId);
+    if (now === null || now === 'gone') return null;
+    return now.friendInvites?.some((invite) => invite.toUserId === friendId && invite.status !== 'declined') ?? null;
   };
 
   if (friends !== null && outside.length === 0) {
@@ -215,6 +237,7 @@ function FriendsPanel({
   }
   return (
     <div className="divide-y divide-line-2" data-testid="split-friends">
+      <ChangeNote said={change.said} testId="split-friends-said" className="pb-1" />
       {outside.map((friend) => {
         const last = asked.find((invite) => invite.toUserId === friend.userId);
         const pending = last?.status === 'pending';
@@ -230,7 +253,7 @@ function FriendsPanel({
                 {t('splits.friends.cancel')}
               </button>
             ) : (
-              <button className={`${QUIET} text-accent-deep`} disabled={busy !== null} data-testid={`split-friend-invite-${friend.userId}`} onClick={() => void act(friend.userId, () => api.inviteFriend(splitId, friend.userId))}>
+              <button className={`${QUIET} text-accent-deep`} disabled={busy !== null} data-testid={`split-friend-invite-${friend.userId}`} onClick={() => void act(friend.userId, (key) => api.inviteFriend(splitId, friend.userId, key), () => askedNow(friend.userId))}>
                 {t(last ? 'splits.friends.again' : 'splits.friends.invite')}
               </button>
             )}
@@ -251,22 +274,29 @@ export function SplitPeopleSheet({
   const { t } = useLang();
   const [busy, setBusy] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const change = useServerChange();
   const { split, members } = detail;
   const owner = split.role === 'owner' && split.state === 'active';
   const openSplit = split.status === 'open';
 
-  const act = async (key: string, run: () => Promise<boolean>) => {
-    setBusy(key);
-    await run();
+  const act = async (about: string, what: string, send: (key: string) => Promise<ChangeOutcome>, stands?: () => Promise<boolean | null>) => {
+    setBusy(about);
+    await change.run({ intent: `${what}:${about}`, send, stands, landed: onChanged });
     await onChanged();
     setBusy(null);
     setRemoving(null);
+  };
+  const isOut = async (userId: string): Promise<boolean | null> => {
+    const now = await api.get(split.id);
+    if (now === null || now === 'gone') return null;
+    return now.members.every((member) => member.userId !== userId || member.state !== 'active');
   };
   const standing = (member: SplitMember): string => (member.state === 'active' ? t(`splits.role.${member.role}`) : t(`splits.state.${member.state}`));
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={t('splits.people.title')} size="full">
       <div className="flex flex-col gap-4 pt-1" data-testid="split-people">
+        <ChangeNote said={change.said} testId="split-people-said" />
         <div className="divide-y divide-line-2 rounded-card border border-line bg-surface px-3" data-testid="split-members">
           {members.map((member) => (
             <div key={member.userId} className={ROW} data-testid={`split-member-${member.userId}`} data-state={member.state}>
@@ -278,7 +308,7 @@ export function SplitPeopleSheet({
               {owner && !member.isMe && member.state === 'active' && (
                 <>
                   {member.role === 'contributor' && (
-                    <button className={`${QUIET} text-accent-deep`} disabled={busy !== null} data-testid={`split-promote-${member.userId}`} onClick={() => void act(member.userId, () => api.promote(split.id, member.userId))}>
+                    <button className={`${QUIET} text-accent-deep`} disabled={busy !== null} data-testid={`split-promote-${member.userId}`} onClick={() => void act(member.userId, 'promote', () => api.promote(split.id, member.userId))}>
                       {t('splits.people.promote')}
                     </button>
                   )}
@@ -286,7 +316,7 @@ export function SplitPeopleSheet({
                     className={`${QUIET} text-negative`}
                     disabled={busy !== null}
                     data-testid={`split-remove-${member.userId}`}
-                    onClick={() => (removing === member.userId ? void act(member.userId, () => api.removeMember(split.id, member.userId)) : setRemoving(member.userId))}
+                    onClick={() => (removing === member.userId ? void act(member.userId, 'remove', (key) => api.removeMember(split.id, member.userId, key), () => isOut(member.userId)) : setRemoving(member.userId))}
                   >
                     {t(removing === member.userId ? 'action.confirm' : 'splits.people.remove')}
                   </button>
@@ -304,10 +334,10 @@ export function SplitPeopleSheet({
                 <div key={request.id} className={ROW} data-testid={`split-request-${request.userId}`}>
                   <Avatar picture={request.picture} size={32} />
                   <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{request.displayName ?? t('splits.someone')}</span>
-                  <button className={`${QUIET} text-accent-deep`} disabled={busy !== null} data-testid={`split-approve-${request.userId}`} onClick={() => void act(request.id, () => api.answerRequest(split.id, request.id, true))}>
+                  <button className={`${QUIET} text-accent-deep`} disabled={busy !== null} data-testid={`split-approve-${request.userId}`} onClick={() => void act(request.id, 'approve', () => api.answerRequest(split.id, request.id, true))}>
                     {t('splits.people.approve')}
                   </button>
-                  <button className={`${QUIET} text-ink-3`} disabled={busy !== null} data-testid={`split-refuse-${request.userId}`} onClick={() => void act(request.id, () => api.answerRequest(split.id, request.id, false))}>
+                  <button className={`${QUIET} text-ink-3`} disabled={busy !== null} data-testid={`split-refuse-${request.userId}`} onClick={() => void act(request.id, 'refuse', () => api.answerRequest(split.id, request.id, false))}>
                     {t('splits.people.refuse')}
                   </button>
                 </div>
