@@ -34,9 +34,11 @@ public static class ApiProtocol
     // name; GET /sync/generation lists the restores
     // v21 (#841): a graph is a row of its own kind and its ticks are fields of their own, as are those of
     // "All expenses"; the server moves the old lists once
-    public const int Version = 21;
-    /// <summary>oldest client protocol this server still speaks — v21: a v20
-    /// client reads the lists the graph rows replaced as empty and, making a graph,
-    /// writes a list again that updated devices take for the newest and drop the other graphs for</summary>
-    public const int MinClient = 21;
+    // v22 (#865): six picks of a space are fields of their own per member, moved once by the server; (#858) what a
+    // space files a receipt line under is a row of its own kind
+    public const int Version = 22;
+    /// <summary>oldest client protocol this server still speaks — v22: a v21
+    /// client reads the lists the six picks replaced as never picked and, saving one,
+    /// writes a whole list again that nobody reads; it also skips a receipt line's preference for good</summary>
+    public const int MinClient = 22;
 }
