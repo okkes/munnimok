@@ -12,7 +12,7 @@ import { BAND_ACCOUNTS_SET, bandIncludes } from '@/domain/balanceBand';
 import { poolAccounts } from '@/domain/goals';
 import { planPoolAccounts } from '@/domain/planning';
 import type { FoldWrite } from '@/domain/rowFold';
-import { SET_ASIDES_SET, SET_ASIDE_KINDS } from '@/domain/safeToSpend';
+import { SET_ASIDES_SET, SET_ASIDE_KINDS, isSpendAccount } from '@/domain/safeToSpend';
 import { tickedIn } from '@/domain/tickSet';
 import type { RuledChange } from '@/domain/tickSet';
 import { OLD_LISTS, tickSetWrites } from '@/domain/tickSetsFold';
@@ -100,6 +100,17 @@ const SETTINGS: readonly Setting[] = [
       await buildOps(device.store, device.repo, SPACE).setPoolAccounts(flipped(base, member, ['acc-main', 'acc-cash']));
     },
     sample: { on: ['acc-main', 'acc-cash'], off: 'acc-card', untouched: ['acc-main', 'acc-cash'] },
+  },
+  {
+    field: 'spendAccountIds',
+    before: (row) => idsWhere((a) => listOf(row, 'spendAccountIds')?.includes(a.id) ?? ['checking', 'cash'].includes(a.type)),
+    now: (space) => idsWhere((a) => isSpendAccount(a, space)),
+    flip: async ({ store, repo }, member) => {
+      const space = await stored(store);
+      const change = flipped(idsWhere((a) => isSpendAccount(a, space)), member, ['acc-main', 'acc-cash']);
+      await buildSafeToSpendOps(store, repo, SPACE).setAccounts(change);
+    },
+    sample: { on: ['acc-main', 'acc-save'], off: 'acc-card', untouched: ['acc-main', 'acc-cash'] },
   },
 ];
 const SETTING_OF = new Map(SETTINGS.map((setting) => [setting.field, setting]));

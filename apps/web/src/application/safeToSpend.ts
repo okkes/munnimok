@@ -3,10 +3,11 @@ import { useData } from '@/app/data';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { SpendSetAside } from '@/db/types';
-import { SET_ASIDES_SET } from '@/domain/safeToSpend';
+import { SET_ASIDES_SET, SPEND_ACCOUNTS_SET } from '@/domain/safeToSpend';
+import type { RuledChange } from '@/domain/tickSet';
 import { logActivity } from './activity';
 import type { PlanningModel } from './planningModel';
-import { flipSpaceTick } from './ticks';
+import { flipSpaceTick, pickSpaceMembers } from './ticks';
 
 // space facts under field LWW, so everyone in a shared space reads the same number (#541)
 
@@ -18,16 +19,15 @@ export function planHeld(model: PlanningModel | undefined): Record<SpendSetAside
 }
 
 export interface SafeToSpendOps {
-  /** null = every checking and cash account again */
-  setAccounts: (ids: readonly string[] | null) => Promise<void>;
+  setAccounts: (change: RuledChange) => Promise<void>;
   toggleSetAside: (kind: SpendSetAside) => Promise<void>;
 }
 
 export function buildSafeToSpendOps(store: StorageBackend, repo: Repo, spaceId: string): SafeToSpendOps {
   const logged = () => void logActivity(store, repo, spaceId, 'spendEdit');
   return {
-    setAccounts: async (ids) => {
-      await repo.upsert('space', spaceId, spaceId, { spendAccountIds: ids ? [...ids] : null });
+    setAccounts: async (change) => {
+      await pickSpaceMembers(repo, spaceId, SPEND_ACCOUNTS_SET, () => change);
       logged();
     },
     toggleSetAside: async (kind) => {

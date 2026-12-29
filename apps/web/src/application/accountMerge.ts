@@ -9,6 +9,7 @@ import { ACCOUNTS_SET, ALL_EXPENSES_SET } from '@/domain/graphs';
 import { PLAN_POOL_SET } from '@/domain/planning';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import type { RowPair } from '@/domain/rowMatch';
+import { SPEND_ACCOUNTS_SET } from '@/domain/safeToSpend';
 import { movedTicks, movedWords } from '@/domain/tickSet';
 import { AttachRefused, attachAccount } from '@/features/accounts/feedGateway';
 import { cursorKey } from '@/sync/drain';
@@ -428,20 +429,13 @@ async function moveMirrors(store: StorageBackend, repo: Repo, moves: readonly Mo
 }
 
 /** the space's picks that follow a rule until a person picks */
-const RULED_PICKS: readonly string[] = [GOAL_POOL_SET, PLAN_POOL_SET];
-const LIST_KEYS = ['spendAccountIds'] as const;
-
-const swapped = (ids: readonly string[], from: string, to: string): string[] => [...new Set(ids.map((id) => (id === from ? to : id)))];
+const RULED_PICKS: readonly string[] = [GOAL_POOL_SET, PLAN_POOL_SET, SPEND_ACCOUNTS_SET];
 
 /** the space's own picks of accounts (the balance band, the pools, safe to spend, "All expenses") name the staying account */
 function settingsNaming(space: SpaceRow, from: string, to: string): Partial<SpaceRow> {
   const moves = new Map([[from, to]]);
   const fields: Record<string, unknown> = { ...movedTicks(space, ALL_EXPENSES_SET, moves), ...movedTicks(space, BAND_ACCOUNTS_SET, moves) };
   for (const set of RULED_PICKS) Object.assign(fields, movedWords(space, set, moves));
-  for (const key of LIST_KEYS) {
-    const ids = space[key];
-    if (ids?.includes(from)) fields[key] = swapped(ids, from, to);
-  }
   return fields as Partial<SpaceRow>;
 }
 

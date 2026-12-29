@@ -7,7 +7,7 @@ import type { Period } from './periods';
 import { addDays, cycleMonths, occurrencesBetween, recurringCurrency } from './recurring';
 import { inLens } from './spaceLens';
 import type { SpaceLens } from './spaceLens';
-import { tickedIn } from './tickSet';
+import { countsIn, tickedIn } from './tickSet';
 import { txSliceViews } from './txSlices';
 
 // #541: the balances of the accounts spent from, minus the hard facts (recurring costs and loan payments due before
@@ -25,18 +25,19 @@ export const SET_ASIDE_KINDS: readonly SpendSetAside[] = ['goals', 'events', 'ex
 export const SET_ASIDES_SET = 'setAsides';
 
 type SpendAccount = Pick<AccountRow, 'id' | 'type' | 'deleted' | 'archived'>;
-type SpendSpace = Pick<SpaceRow, 'spendAccountIds'> | null | undefined;
+/** on the space row: the accounts it sums */
+export const SPEND_ACCOUNTS_SET = 'spendAccounts';
+
+type SpendSpace = Partial<Pick<SpaceRow, 'spendAccounts' | `spendAccounts/${string}`>> | null | undefined;
 
 export const isSpendCandidate = (account: SpendAccount): boolean =>
   account.deleted === 0 && account.archived !== 1 && SPEND_TYPES.has(account.type);
 
 export function isSpendAccount(account: SpendAccount, space: SpendSpace): boolean {
-  if (!isSpendCandidate(account)) return false;
-  const picked = space?.spendAccountIds;
-  return picked ? picked.includes(account.id) : DEFAULT_TYPES.has(account.type);
+  return isSpendCandidate(account) && countsIn(space, SPEND_ACCOUNTS_SET, account.id, DEFAULT_TYPES.has(account.type));
 }
 
-/** a pick that equals the default stores nothing, so an account added later joins by itself */
+/** a pick that equals the default follows it again, so an account added later joins by itself */
 export function isDefaultSpendPick(ids: ReadonlySet<string>, accounts: readonly SpendAccount[]): boolean {
   const defaults = accounts.filter((a) => isSpendCandidate(a) && DEFAULT_TYPES.has(a.type));
   return ids.size === defaults.length && defaults.every((a) => ids.has(a.id));
@@ -237,7 +238,7 @@ export function safeToSpend(input: {
   accounts: readonly AccountRow[];
   /** the ledger currency every balance and payment is converted into */
   lens: SpaceLens;
-  space: Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccountIds' | `setAsides/${string}`>;
+  space: Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccounts' | `spendAccounts/${string}` | `setAsides/${string}`>;
   recurrings: readonly RecurringRow[];
   txs: readonly TxView[];
   /** what the plan holds per set-aside; null while the space plans nothing */

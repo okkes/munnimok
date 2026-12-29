@@ -14,7 +14,7 @@ export const LIQUID_TYPES: ReadonlySet<AccountRow['type']> = new Set<AccountRow[
 /** on the space row: the accounts the picked mode sums, a tick each */
 export const BAND_ACCOUNTS_SET = 'bandAccounts';
 
-type BandSpace = Pick<SpaceRow, 'balanceBandMode' | `bandAccounts/${string}` | 'spendAccountIds'>;
+type BandSpace = Pick<SpaceRow, 'balanceBandMode' | `bandAccounts/${string}` | 'spendAccounts' | `spendAccounts/${string}`>;
 type BandAccount = Pick<AccountRow, 'id' | 'type' | 'deleted' | 'archived'>;
 
 export const bandModeOf = (space: BandSpace | undefined): BalanceBandMode => space?.balanceBandMode ?? 'networth';

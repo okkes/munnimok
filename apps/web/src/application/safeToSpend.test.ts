@@ -5,7 +5,7 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import { mirroredSubjectId, planId } from '@/domain/planning';
-import { SET_ASIDES_SET } from '@/domain/safeToSpend';
+import { SET_ASIDES_SET, SPEND_ACCOUNTS_SET } from '@/domain/safeToSpend';
 import { tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
 import { buildPlanning, loadPlanningData } from './planningModel';
@@ -37,11 +37,15 @@ describe('safe to spend settings (#541)', () => {
     const { store, repo } = await fixture();
     const ops = buildSafeToSpendOps(store, repo, SPACE);
 
-    await ops.setAccounts(['main', 'card']);
-    expect((await store.get('space', SPACE))?.spendAccountIds).toEqual(['main', 'card']);
-    // back to the default: null, which travels to the server (an undefined field would not)
-    await ops.setAccounts(null);
-    expect((await store.get('space', SPACE))?.spendAccountIds).toBeNull();
+    const picked = async () => {
+      const space = (await store.get('space', SPACE))!;
+      return { follows: space.spendAccounts, ticked: tickedIn(space, SPEND_ACCOUNTS_SET) };
+    };
+    await ops.setAccounts({ base: ['main'], draft: ['main', 'card'], ruled: false });
+    expect(await picked()).toEqual({ follows: 'some', ticked: ['card', 'main'] });
+    // back to the default: a word of its own, which travels to the server
+    await ops.setAccounts({ base: ['main', 'card'], draft: ['main'], ruled: true });
+    expect(await picked()).toEqual({ follows: 'all', ticked: [] });
 
     await ops.toggleSetAside('goals');
     await ops.toggleSetAside('events');

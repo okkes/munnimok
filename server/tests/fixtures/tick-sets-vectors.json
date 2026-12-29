@@ -863,6 +863,267 @@
         "acc-card",
         "acc-main"
       ]
+    },
+    {
+      "name": "spendAccountIds: never picked",
+      "field": "spendAccountIds",
+      "row": {},
+      "fieldVersions": {},
+      "ops": [],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "spendAccountIds: an empty list",
+      "field": "spendAccountIds",
+      "row": {
+        "spendAccountIds": []
+      },
+      "fieldVersions": {
+        "spendAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendAccountIds": null,
+            "spendAccounts": "some"
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "bbb1d223-dc84-5ca6-afda-1bc000356271"
+        }
+      ],
+      "counts": []
+    },
+    {
+      "name": "spendAccountIds: two picked",
+      "field": "spendAccountIds",
+      "row": {
+        "spendAccountIds": [
+          "acc-save",
+          "acc-main"
+        ]
+      },
+      "fieldVersions": {
+        "spendAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendAccountIds": null,
+            "spendAccounts": "some",
+            "spendAccounts/acc-save": 1,
+            "spendAccounts/acc-main": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "bbb1d223-dc84-5ca6-afda-1bc000356271"
+        }
+      ],
+      "counts": [
+        "acc-main",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "spendAccountIds: a member that is gone, one named twice, and what is no id",
+      "field": "spendAccountIds",
+      "row": {
+        "spendAccountIds": [
+          "acc-main",
+          "acc-gone",
+          "acc-main",
+          7,
+          null
+        ]
+      },
+      "fieldVersions": {
+        "spendAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendAccountIds": null,
+            "spendAccounts": "some",
+            "spendAccounts/acc-main": 1,
+            "spendAccounts/acc-gone": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "bbb1d223-dc84-5ca6-afda-1bc000356271"
+        }
+      ],
+      "counts": [
+        "acc-main"
+      ]
+    },
+    {
+      "name": "spendAccountIds: back to the rule",
+      "field": "spendAccountIds",
+      "row": {
+        "spendAccountIds": null
+      },
+      "fieldVersions": {
+        "spendAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendAccountIds": null,
+            "spendAccounts": "all"
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "bbb1d223-dc84-5ca6-afda-1bc000356271"
+        }
+      ],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "spendAccountIds: an older build saved its list after the return to the rule: what that cleared stays cleared",
+      "field": "spendAccountIds",
+      "row": {
+        "spendAccountIds": [
+          "acc-main",
+          "acc-card"
+        ],
+        "spendAccounts": "all",
+        "spendAccounts/acc-main": null,
+        "spendAccounts/acc-card": null
+      },
+      "fieldVersions": {
+        "spendAccountIds": "0mj4k2c00-0000-devC",
+        "spendAccounts": "0mj4k3000-0000-devA",
+        "spendAccounts/acc-main": "0mj4k3000-0000-devA",
+        "spendAccounts/acc-card": "0mj4k3000-0000-devA"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendAccountIds": null,
+            "spendAccounts": "some",
+            "spendAccounts/acc-main": 1,
+            "spendAccounts/acc-card": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "dd2d4d19-50eb-5b94-bf03-d2cab9910c10"
+        }
+      ],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "spendAccountIds: the rule, moved already",
+      "field": "spendAccountIds",
+      "row": {
+        "spendAccountIds": null,
+        "spendAccounts": "all"
+      },
+      "fieldVersions": {
+        "spendAccountIds": "0mj4k2b00-0000-devB~",
+        "spendAccounts": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "spendAccountIds: moved already",
+      "field": "spendAccountIds",
+      "row": {
+        "spendAccountIds": null,
+        "spendAccounts": "some",
+        "spendAccounts/acc-main": 1,
+        "spendAccounts/acc-save": 1
+      },
+      "fieldVersions": {
+        "spendAccountIds": "0mj4k2b00-0000-devB~",
+        "spendAccounts": "0mj4k2b00-0000-devB~",
+        "spendAccounts/acc-main": "0mj4k2b00-0000-devB~",
+        "spendAccounts/acc-save": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [],
+      "counts": [
+        "acc-main",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "spendAccountIds: moved by another device, and changed since",
+      "field": "spendAccountIds",
+      "row": {
+        "spendAccountIds": null,
+        "spendAccounts": "some",
+        "spendAccounts/acc-main": 1,
+        "spendAccounts/acc-save": 0,
+        "spendAccounts/acc-card": 1
+      },
+      "fieldVersions": {
+        "spendAccountIds": "0mj4k2b00-0000-devB~",
+        "spendAccounts": "0mj4k2b00-0000-devB~",
+        "spendAccounts/acc-main": "0mj4k2b00-0000-devB~",
+        "spendAccounts/acc-save": "0mj4k3000-0000-devA",
+        "spendAccounts/acc-card": "0mj4k3000-0000-devA"
+      },
+      "ops": [],
+      "counts": [
+        "acc-card",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "spendAccountIds: an older build saved its list after the move: a tick made since stands",
+      "field": "spendAccountIds",
+      "row": {
+        "spendAccountIds": [
+          "acc-save",
+          "acc-main"
+        ],
+        "spendAccounts": "some",
+        "spendAccounts/acc-main": 1,
+        "spendAccounts/acc-save": 0,
+        "spendAccounts/acc-card": 1
+      },
+      "fieldVersions": {
+        "spendAccountIds": "0mj4k2c00-0000-devC",
+        "spendAccounts": "0mj4k2b00-0000-devB~",
+        "spendAccounts/acc-main": "0mj4k2b00-0000-devB~",
+        "spendAccounts/acc-save": "0mj4k3000-0000-devA",
+        "spendAccounts/acc-card": "0mj4k3000-0000-devA"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "spendAccountIds": null,
+            "spendAccounts": "some",
+            "spendAccounts/acc-save": 1,
+            "spendAccounts/acc-main": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "dd2d4d19-50eb-5b94-bf03-d2cab9910c10"
+        }
+      ],
+      "counts": [
+        "acc-card",
+        "acc-main"
+      ]
     }
   ]
 }

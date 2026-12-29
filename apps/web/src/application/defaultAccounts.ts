@@ -7,6 +7,7 @@ import type { DefaultFamily } from '@/domain/defaultAccounts';
 import { isMintedLeg } from '@/domain/feedIds';
 import { GOAL_POOL_SET } from '@/domain/goals';
 import { PLAN_POOL_SET } from '@/domain/planning';
+import { SPEND_ACCOUNTS_SET } from '@/domain/safeToSpend';
 import { tickField } from '@/domain/tickSet';
 import { getCurrentLang } from '@/i18n';
 import { en } from '@/i18n/en';
@@ -79,7 +80,7 @@ async function madeOwn(store: StorageBackend, account: AccountRow): Promise<bool
 }
 
 /** the space's own picks of accounts that a leaving account leaves */
-const PICKS: readonly string[] = [BAND_ACCOUNTS_SET, GOAL_POOL_SET, PLAN_POOL_SET];
+const PICKS: readonly string[] = [BAND_ACCOUNTS_SET, GOAL_POOL_SET, PLAN_POOL_SET, SPEND_ACCOUNTS_SET];
 
 async function dropFromPicks(store: StorageBackend, repo: Repo, spaceId: string, accountId: string): Promise<void> {
   const space = await store.get('space', spaceId);

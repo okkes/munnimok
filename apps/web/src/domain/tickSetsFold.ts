@@ -5,7 +5,7 @@ import { GOAL_POOL_SET } from './goals';
 import { PLAN_POOL_SET } from './planning';
 import { behind, hasMoved, isFolded, leftTicks, listStamp, texts } from './rowFold';
 import type { FoldWrite } from './rowFold';
-import { SET_ASIDES_SET } from './safeToSpend';
+import { SET_ASIDES_SET, SPEND_ACCOUNTS_SET } from './safeToSpend';
 import { newTicks, tickField } from './tickSet';
 
 // Builds before kept what a person picks for a space (the accounts of a pool, the main categories switched off) as one
@@ -25,6 +25,7 @@ export const OLD_LISTS: readonly OldList[] = [
   { field: 'balanceBandAccounts', set: BAND_ACCOUNTS_SET, ruled: false },
   { field: 'goalPoolAccountIds', set: GOAL_POOL_SET, ruled: true },
   { field: 'planPoolAccountIds', set: PLAN_POOL_SET, ruled: true },
+  { field: 'spendAccountIds', set: SPEND_ACCOUNTS_SET, ruled: true },
 ];
 
 const ticked = (set: string, picked: readonly string[]): Record<string, unknown> => Object.fromEntries(picked.map((member) => [tickField(set, member), 1]));
