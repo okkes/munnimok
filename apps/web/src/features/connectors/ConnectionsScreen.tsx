@@ -29,6 +29,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { BankPickerSheet } from './BankPickerSheet';
 import { ConnectionRole } from './ConnectionRole';
 import { CatalogueSheet } from './CatalogueSheet';
@@ -250,6 +251,8 @@ export function ConnectionHub({
   const [manageId, setManageId] = useState<string | null>(null);
   const [ask, setAsk] = useState<JobAsk | null>(null);
   const [reportAnswers, setReportAnswers] = useState<Record<string, 'yes' | 'no'>>({});
+  const cardWrite = useWriteFailure('connection-card');
+  const [cardFailed, setCardFailed] = useState<string | null>(null);
   const ranges = useFetchedRanges();
 
   const [, tick] = useReducer((n: number) => n + 1, 0);
@@ -531,6 +534,11 @@ export function ConnectionHub({
     );
   };
 
+  const writeOnCard = async (id: string, write: () => Promise<unknown>) => {
+    setCardFailed(null);
+    if (!(await cardWrite.run(write))) setCardFailed(id);
+  };
+
   const reportAsk = (view: ConnectionView) => {
     const jobId = pendingQuestionOf(view, bindings.get(view.meta.id));
     if (!jobId || !signedIn) return null;
@@ -560,11 +568,12 @@ export function ConnectionHub({
         <span className="block text-[11px] text-ink-3">{backfill.first ? t('conn.olderNextChosen', { date }) : t('conn.olderWaits', { date })}</span>
         <button
           data-testid={`conn-older-next-${view.meta.id}`}
-          onClick={() => void ops.setOlderFirst(view.meta.id, !backfill.first)}
+          onClick={() => void writeOnCard(view.meta.id, () => ops.setOlderFirst(view.meta.id, !backfill.first))}
           className="m-tap mt-1 border-none bg-transparent p-0 text-left text-[12px] font-medium text-accent-deep"
         >
           {backfill.first ? t('conn.olderNextUndo') : t('conn.olderNext')}
         </button>
+        <WriteFailedNote show={cardFailed === view.meta.id} testId={`conn-older-failed-${view.meta.id}`} className="px-0" />
       </div>
     );
   };

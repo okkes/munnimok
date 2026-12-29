@@ -230,6 +230,78 @@ describe('Connections hub — the failure report (#441 L1)', () => {
   }, 20_000);
 });
 
+describe('Connections hub — what the manage sheet saves by itself (#842)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    usePendingLogins.setState({ logins: {} });
+    useSyncActivity.setState({ activity: {} });
+  });
+
+  const openSheet = async () => {
+    await seedConnection('c-name');
+    renderAppAsUser('/connections', { api: { ...catalogue } });
+    fireEvent.click(await screen.findByTestId('conn-manage-c-name'));
+    const field = (await screen.findByTestId('conn-manage-name')) as HTMLInputElement;
+    const names = async () => {
+      const db = await userDb();
+      const stored = [(await db.storeConns.get('c-name'))?.displayName, (await db.storeConnLinks.get(storeConnLinkId('s-user', 'c-name')))?.displayName];
+      db.close();
+      return stored;
+    };
+    return { field, names, type: (text: string) => fireEvent.change(field, { target: { value: text } }) };
+  };
+
+  it('a name typed and left at once is stored, on the connection and on each space\'s row of it, and the sheet goes', async () => {
+    const sheet = await openSheet();
+    sheet.type('Shop at home');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('conn-manage-name')).toBeNull());
+    expect(await sheet.names()).toEqual(['Shop at home', 'Shop at home']);
+  }, 20_000);
+
+  it('a name the device cannot store brings the sheet back with it and keeps none of it; the next try stores it and closes', async () => {
+    const sheet = await openSheet();
+    const { refuseWrites } = await import('@/test/refusedWrites');
+    // the space's row is refused after the connection's own went in: the set falls as a whole
+    const mend = refuseWrites('storeConnLink');
+    sheet.type('Shop at home');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect((await screen.findByTestId('conn-manage-name-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(sheet.field.value).toBe('Shop at home');
+    expect(await sheet.names()).toEqual(['Mock thuis', 'Mock thuis']);
+    await mend();
+    fireEvent.click(screen.getByTestId('conn-manage-name-failed-retry'));
+    await waitFor(() => expect(screen.queryByTestId('conn-manage-name')).toBeNull());
+    expect(await sheet.names()).toEqual(['Shop at home', 'Shop at home']);
+  }, 20_000);
+
+  it('a name the device cannot store can be let go: the sheet closes and the stored name stands', async () => {
+    const sheet = await openSheet();
+    const { refuseWrites } = await import('@/test/refusedWrites');
+    refuseWrites('storeConn');
+    sheet.type('Shop at home');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(await screen.findByTestId('conn-manage-name-failed-discard'));
+    await waitFor(() => expect(screen.queryByTestId('conn-manage-name')).toBeNull());
+    expect(await sheet.names()).toEqual(['Mock thuis', 'Mock thuis']);
+  }, 20_000);
+
+  it('a standing answer the device cannot keep says so, and the switch shows what is stored', async () => {
+    await openSheet();
+    const { DexieBackend } = await import('@/db/backend');
+    const full = vi.spyOn(DexieBackend.prototype, 'connectorConnPut').mockRejectedValueOnce(new DOMException('the device is full', 'QuotaExceededError'));
+    fireEvent.click(screen.getByTestId('conn-report-always'));
+    expect((await screen.findByTestId('conn-manage-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(screen.getByTestId('conn-report-always').getAttribute('aria-checked')).toBe('false');
+    full.mockRestore();
+    fireEvent.click(screen.getByTestId('conn-report-always'));
+    await waitFor(() => expect(screen.getByTestId('conn-report-always').getAttribute('aria-checked')).toBe('true'));
+    expect(screen.queryByTestId('conn-manage-failed')).toBeNull();
+  }, 20_000);
+});
+
 describe('Connections hub (signed-in user)', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -995,6 +1067,21 @@ describe('Connections hub (signed-in user)', () => {
 
     fireEvent.click(screen.getByTestId('conn-older-next-c-waits'));
     await waitFor(async () => expect(await backfill()).toEqual({ until: '2026-03-10', misses: 2 }));
+  }, 15_000);
+
+  it('#842: a choice for the older history that the device cannot keep says so under the card, and the line shows what is stored', async () => {
+    await seedConnection('c-waits', { state: 'needs_reauth', bundle: undefined, lastSyncAt: new Date().toISOString(), backfill: { until: '2026-03-10', misses: 2 } });
+    renderAppAsUser('/connections', { api: catalogue });
+    await screen.findByTestId('conn-older-c-waits', {}, { timeout: 5000 });
+    const { DexieBackend } = await import('@/db/backend');
+    const full = vi.spyOn(DexieBackend.prototype, 'connectorConnPut').mockRejectedValueOnce(new DOMException('the device is full', 'QuotaExceededError'));
+    fireEvent.click(screen.getByTestId('conn-older-next-c-waits'));
+    expect((await screen.findByTestId('conn-older-failed-c-waits')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(screen.getByTestId('conn-older-c-waits').textContent).toContain('Older history before 10 Mar 2026 waits');
+    full.mockRestore();
+    fireEvent.click(screen.getByTestId('conn-older-next-c-waits'));
+    await waitFor(() => expect(screen.getByTestId('conn-older-c-waits').textContent).toContain('The next sync fetches the older history'));
+    expect(screen.queryByTestId('conn-older-failed-c-waits')).toBeNull();
   }, 15_000);
 
   it('a connection whose session died reads "reconnect"; removing it signs the party out and takes its receipts off every payment, feed and all (#648)', async () => {

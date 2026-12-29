@@ -9,6 +9,8 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
+import { useFormField, useFormFill } from '@/ui/formFill';
+import { FieldSaveNote, WriteFailedNote, useFieldSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { impactLine, useFeedSharing } from './FeedSharing';
 import { ReceiptsChoice } from './EndedConnections';
 import { kindIcon } from './logos';
@@ -32,7 +34,18 @@ export function ConnectionSheet({
 }>) {
   const { t } = useLang();
   const ops = useConnectionOps();
-  const [name, setName] = useState(view.meta.displayName);
+  const fill = useFormFill(view.meta.id);
+  const [name, setName] = useFormField(fill, view.meta.displayName);
+  const nameSave = useFieldSave('connection-name', {
+    openOn: fill.opening,
+    text: name.trim() || view.meta.displayName,
+    stored: view.meta.displayName,
+    write: name.trim() ? () => ops.rename(view.meta.id, name) : null,
+    landed: fill.saved,
+    startOver: fill.startOver,
+    sheet: { open: true, close: onClose },
+  });
+  const settings = useWriteFailure('connection-settings');
   const [iconOpen, setIconOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   // #795: a shop's receipts stay unless the person picks otherwise
@@ -69,7 +82,7 @@ export function ConnectionSheet({
 
   return (
     <>
-    <Sheet open onOpenChange={(open) => !open && onClose()} title={view.meta.displayName} size="tall">
+    <Sheet open={nameSave.open} onOpenChange={(open) => !open && nameSave.leave()} title={view.meta.displayName} size="tall" dirty={nameSave.failed}>
       <div className="flex flex-col gap-3 pt-1">
         <label className="flex items-center gap-3 text-[13px] text-ink-2">
           {t('acct.displayName')}
@@ -77,16 +90,17 @@ export function ConnectionSheet({
             data-testid="conn-manage-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onBlur={() => name.trim() && name.trim() !== view.meta.displayName && void ops.rename(view.meta.id, name)}
+            onBlur={nameSave.blur}
             className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none"
           />
         </label>
+        <FieldSaveNote save={nameSave} testId="conn-manage-name-failed" />
         {/* a changed password is a new sign-in on the SAME connection, never remove + new: that orphans receipts and accounts */}
         {onSignInAgain && (
           <button
             data-testid="conn-manage-relogin"
             onClick={() => {
-              onClose();
+              nameSave.leave();
               onSignInAgain();
             }}
             className="m-tap flex w-full items-center gap-3 rounded-input border border-line bg-surface px-3 py-2.5 text-left text-[13px] text-ink"
@@ -135,7 +149,7 @@ export function ConnectionSheet({
               aria-label={t('conn.report.always')}
               data-testid="conn-report-always"
               disabled={busy}
-              onClick={() => void ops.setReportFailures(view.meta.id, !view.device?.reportFailures)}
+              onClick={() => void settings.run(() => ops.setReportFailures(view.meta.id, !view.device?.reportFailures))}
               className={`flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border-none p-0.5 transition-colors ${
                 view.device.reportFailures ? 'justify-end bg-accent' : 'justify-start bg-ink-4'
               }`}
@@ -144,6 +158,8 @@ export function ConnectionSheet({
             </button>
           </div>
         )}
+
+        <WriteFailedNote show={settings.failed} testId="conn-manage-failed" />
 
         <Button variant="danger" data-testid="conn-remove" disabled={busy} onClick={() => void askRemove()}>
           {t('conn.remove')}
@@ -167,7 +183,7 @@ export function ConnectionSheet({
       onOpenChange={setIconOpen}
       initialQuery={view.meta.displayName}
       onPick={({ logo }) => {
-        void ops.setIcon(view.meta.id, logo);
+        void settings.run(() => ops.setIcon(view.meta.id, logo));
         setIconOpen(false);
       }}
     />

@@ -416,13 +416,16 @@ export function useConnectionOps(): ConnectionOps {
     adopt: (args) => inTurn(args.connectionId, () => adoptOne(args)),
     rename: async (connectionId, displayName) => {
       const meta = await metaOf(storage, connectionId);
-      if (!meta || !displayName.trim()) return;
-      await repo.upsert('storeConn', meta.spaceId, connectionId, { displayName: displayName.trim() });
-      // members render the snapshot on the link rows; #505: a space the person only reads keeps its snapshot
-      for (const link of await allLinksOf(connectionId)) {
-        await repo.upkeep().upsert('storeConnLink', link.spaceId, link.id, { displayName: displayName.trim() });
-      }
-      void logActivity(storage, repo, spaceId, 'storeEdit', displayName.trim());
+      const named = displayName.trim();
+      if (!meta || !named) return;
+      const links = await allLinksOf(connectionId);
+      // one set: the line under the field says of a failed rename that nothing was changed
+      await repo.together(async (tx) => {
+        await tx.upsert('storeConn', meta.spaceId, connectionId, { displayName: named });
+        // members render the snapshot on the link rows; #505: a space the person only reads keeps its snapshot
+        for (const link of links) await tx.upkeep().upsert('storeConnLink', link.spaceId, link.id, { displayName: named });
+      });
+      void logActivity(storage, repo, spaceId, 'storeEdit', named);
     },
     setIcon: async (connectionId, icon) => {
       const meta = await metaOf(storage, connectionId);
