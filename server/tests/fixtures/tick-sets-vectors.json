@@ -602,6 +602,267 @@
         "acc-pot",
         "acc-save"
       ]
+    },
+    {
+      "name": "planPoolAccountIds: never picked",
+      "field": "planPoolAccountIds",
+      "row": {},
+      "fieldVersions": {},
+      "ops": [],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "planPoolAccountIds: an empty list",
+      "field": "planPoolAccountIds",
+      "row": {
+        "planPoolAccountIds": []
+      },
+      "fieldVersions": {
+        "planPoolAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "planPoolAccountIds": null,
+            "planPool": "some"
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "a211427f-7a6d-5b86-9f9c-3cfd4909a85b"
+        }
+      ],
+      "counts": []
+    },
+    {
+      "name": "planPoolAccountIds: two picked",
+      "field": "planPoolAccountIds",
+      "row": {
+        "planPoolAccountIds": [
+          "acc-cash",
+          "acc-main"
+        ]
+      },
+      "fieldVersions": {
+        "planPoolAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "planPoolAccountIds": null,
+            "planPool": "some",
+            "planPool/acc-cash": 1,
+            "planPool/acc-main": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "a211427f-7a6d-5b86-9f9c-3cfd4909a85b"
+        }
+      ],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "planPoolAccountIds: a member that is gone, one named twice, and what is no id",
+      "field": "planPoolAccountIds",
+      "row": {
+        "planPoolAccountIds": [
+          "acc-main",
+          "acc-gone",
+          "acc-main",
+          7,
+          null
+        ]
+      },
+      "fieldVersions": {
+        "planPoolAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "planPoolAccountIds": null,
+            "planPool": "some",
+            "planPool/acc-main": 1,
+            "planPool/acc-gone": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "a211427f-7a6d-5b86-9f9c-3cfd4909a85b"
+        }
+      ],
+      "counts": [
+        "acc-main"
+      ]
+    },
+    {
+      "name": "planPoolAccountIds: back to the rule",
+      "field": "planPoolAccountIds",
+      "row": {
+        "planPoolAccountIds": null
+      },
+      "fieldVersions": {
+        "planPoolAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "planPoolAccountIds": null,
+            "planPool": "all"
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "a211427f-7a6d-5b86-9f9c-3cfd4909a85b"
+        }
+      ],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "planPoolAccountIds: an older build saved its list after the return to the rule: what that cleared stays cleared",
+      "field": "planPoolAccountIds",
+      "row": {
+        "planPoolAccountIds": [
+          "acc-main",
+          "acc-card"
+        ],
+        "planPool": "all",
+        "planPool/acc-main": null,
+        "planPool/acc-card": null
+      },
+      "fieldVersions": {
+        "planPoolAccountIds": "0mj4k2c00-0000-devC",
+        "planPool": "0mj4k3000-0000-devA",
+        "planPool/acc-main": "0mj4k3000-0000-devA",
+        "planPool/acc-card": "0mj4k3000-0000-devA"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "planPoolAccountIds": null,
+            "planPool": "some",
+            "planPool/acc-main": 1,
+            "planPool/acc-card": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "369eda48-61e7-5d0d-a242-403ed022ba61"
+        }
+      ],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "planPoolAccountIds: the rule, moved already",
+      "field": "planPoolAccountIds",
+      "row": {
+        "planPoolAccountIds": null,
+        "planPool": "all"
+      },
+      "fieldVersions": {
+        "planPoolAccountIds": "0mj4k2b00-0000-devB~",
+        "planPool": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "planPoolAccountIds: moved already",
+      "field": "planPoolAccountIds",
+      "row": {
+        "planPoolAccountIds": null,
+        "planPool": "some",
+        "planPool/acc-main": 1,
+        "planPool/acc-cash": 1
+      },
+      "fieldVersions": {
+        "planPoolAccountIds": "0mj4k2b00-0000-devB~",
+        "planPool": "0mj4k2b00-0000-devB~",
+        "planPool/acc-main": "0mj4k2b00-0000-devB~",
+        "planPool/acc-cash": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [],
+      "counts": [
+        "acc-cash",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "planPoolAccountIds: moved by another device, and changed since",
+      "field": "planPoolAccountIds",
+      "row": {
+        "planPoolAccountIds": null,
+        "planPool": "some",
+        "planPool/acc-main": 1,
+        "planPool/acc-cash": 0,
+        "planPool/acc-card": 1
+      },
+      "fieldVersions": {
+        "planPoolAccountIds": "0mj4k2b00-0000-devB~",
+        "planPool": "0mj4k2b00-0000-devB~",
+        "planPool/acc-main": "0mj4k2b00-0000-devB~",
+        "planPool/acc-cash": "0mj4k3000-0000-devA",
+        "planPool/acc-card": "0mj4k3000-0000-devA"
+      },
+      "ops": [],
+      "counts": [
+        "acc-card",
+        "acc-main"
+      ]
+    },
+    {
+      "name": "planPoolAccountIds: an older build saved its list after the move: a tick made since stands",
+      "field": "planPoolAccountIds",
+      "row": {
+        "planPoolAccountIds": [
+          "acc-cash",
+          "acc-main"
+        ],
+        "planPool": "some",
+        "planPool/acc-main": 1,
+        "planPool/acc-cash": 0,
+        "planPool/acc-card": 1
+      },
+      "fieldVersions": {
+        "planPoolAccountIds": "0mj4k2c00-0000-devC",
+        "planPool": "0mj4k2b00-0000-devB~",
+        "planPool/acc-main": "0mj4k2b00-0000-devB~",
+        "planPool/acc-cash": "0mj4k3000-0000-devA",
+        "planPool/acc-card": "0mj4k3000-0000-devA"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "planPoolAccountIds": null,
+            "planPool": "some",
+            "planPool/acc-cash": 1,
+            "planPool/acc-main": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "369eda48-61e7-5d0d-a242-403ed022ba61"
+        }
+      ],
+      "counts": [
+        "acc-card",
+        "acc-main"
+      ]
     }
   ]
 }

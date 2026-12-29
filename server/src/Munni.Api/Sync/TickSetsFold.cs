@@ -21,17 +21,20 @@ public static class TickSetsFold
     private const string SetAsides = "spendSetAsides";
     private const string BandAccounts = "balanceBandAccounts";
     private const string GoalPool = "goalPoolAccountIds";
+    private const string PlanPool = "planPoolAccountIds";
 
     private static readonly OldList[] OldLists =
     [
         new(SetAsides, "setAsides", Ruled: false),
         new(BandAccounts, "bandAccounts", Ruled: false),
         new(GoalPool, "goalPool", Ruled: true),
+        new(PlanPool, "planPool", Ruled: true),
     ];
 
     private static readonly string SetAsidesMark = $"\"{SetAsides}\"";
     private static readonly string BandAccountsMark = $"\"{BandAccounts}\"";
     private static readonly string GoalPoolMark = $"\"{GoalPool}\"";
+    private static readonly string PlanPoolMark = $"\"{PlanPool}\"";
 
     public static async Task<TickSetsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
     {
@@ -54,7 +57,7 @@ public static class TickSetsFold
         ArgumentNullException.ThrowIfNull(db);
         var (spaces, changes) = await SpaceRowFold.FoldAsync(
             db,
-            r => r.DataJson.Contains(SetAsidesMark) || r.DataJson.Contains(BandAccountsMark) || r.DataJson.Contains(GoalPoolMark),
+            r => r.DataJson.Contains(SetAsidesMark) || r.DataJson.Contains(BandAccountsMark) || r.DataJson.Contains(GoalPoolMark) || r.DataJson.Contains(PlanPoolMark),
             OpsFor,
             ct);
         return new TickSetsFoldCounts(spaces, changes);

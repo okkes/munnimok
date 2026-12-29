@@ -7,6 +7,7 @@ import { useQuery } from '@/db/useQuery';
 import { isDebtTracked } from '@/domain/debts';
 import type { Period } from '@/domain/periods';
 import {
+  PLAN_POOL_SET,
   brokenSubjects,
   byBirth,
   fillInOrder,
@@ -21,6 +22,7 @@ import {
   subjectView,
 } from '@/domain/planning';
 import type { PlanPace, SubjectShape, SubjectView } from '@/domain/planning';
+import type { RuledChange } from '@/domain/tickSet';
 import { measure } from '@/lib/perf';
 import { logActivity } from './activity';
 import type { ActivityFigures } from './activity';
@@ -28,6 +30,7 @@ import { carriedWrites, orderStamp } from './planningCarry';
 import { useRateBook } from './fxBook';
 import { availabilityByCat, buildPlanning, hasCurrentPlan, loadPlanningData, loadPlanningRows, planLens, sortSubjects, storedPlanLens } from './planningModel';
 import { localToday } from './recurring';
+import { pickSpaceMembers } from './ticks';
 import type { CategoryAvailability, PlanningData, PlanningModel } from './planningModel';
 import { useSpaceTransactions } from './transactions';
 
@@ -138,7 +141,7 @@ export interface PlanningOps {
   resetSandbox: () => Promise<void>;
   finalizeSandbox: () => Promise<void>;
   deleteSandbox: () => Promise<void>;
-  setPoolAccounts: (ids: string[] | null) => Promise<void>;
+  setPoolAccounts: (change: RuledChange) => Promise<void>;
 }
 
 type SubjectFields = Omit<PlanSubjectRow, 'id' | 'spaceId' | 'hlc' | 'deleted' | 'fieldVersions'>;
@@ -771,9 +774,8 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       act('planSandbox');
     },
 
-    setPoolAccounts: async (ids) => {
-      // null, not undefined: JSON drops an undefined field, so "back to all accounts" would never sync
-      await repo.upsert('space', spaceId, spaceId, { planPoolAccountIds: ids ?? (null as never) });
+    setPoolAccounts: async (change) => {
+      await pickSpaceMembers(repo, spaceId, PLAN_POOL_SET, () => change);
       act('planPool');
     },
   };

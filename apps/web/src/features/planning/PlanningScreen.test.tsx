@@ -6,11 +6,14 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
-import { planId } from '@/domain/planning';
+import type { SpaceRow } from '@/db/types';
+import { PLAN_POOL_SET, planId } from '@/domain/planning';
+import { tickField, tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
 import { fromAnotherDevice } from '@/test/lateData';
 import { refuseWrites } from '@/test/refusedWrites';
+import { pickedFields } from '@/test/ticks';
 import { saveEvent } from '@/application/eventStore';
 import { localToday } from '@/application/recurring';
 
@@ -818,14 +821,14 @@ describe('a change made elsewhere while a plan’s sheet is open', () => {
     await screen.findByTestId('plan-pool');
     expect(pressed('plan-pool-demo_save')).toBe('false');
     await elsewhere(async (repo) => {
-      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { planPoolAccountIds: ['demo_main', 'demo_save'] });
+      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, pickedFields(PLAN_POOL_SET, ['demo_main', 'demo_save']));
     });
     await waitFor(() => expect(pressed('plan-pool-demo_save')).toBe('true'));
 
     fireEvent.click(screen.getByTestId('plan-pool-demo_main'));
     expect(pressed('plan-pool-demo_main')).toBe('false');
     await elsewhere(async (repo) => {
-      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { planPoolAccountIds: ['demo_main', 'jar'] });
+      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { [tickField(PLAN_POOL_SET, 'demo_save')]: 0, [tickField(PLAN_POOL_SET, 'jar')]: 1 } as Partial<SpaceRow>);
       // last, so that its row on show says the change above is in as well
       await repo.upsert('account', DEMO_SPACE_ID, 'jar', { name: 'Jar', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 1_000 });
     });
@@ -836,7 +839,7 @@ describe('a change made elsewhere while a plan’s sheet is open', () => {
     expect(['demo_main', 'demo_save', 'jar'].map((id) => pressed(`plan-pool-${id}`))).toEqual(['false', 'false', 'true']);
 
     fireEvent.click(screen.getByTestId('plan-pool-save'));
-    await waitFor(async () => expect((await stored((db) => db.spaces.get(DEMO_SPACE_ID)))?.planPoolAccountIds).toEqual(['jar']));
+    await waitFor(async () => expect(tickedIn((await stored((db) => db.spaces.get(DEMO_SPACE_ID)))!, PLAN_POOL_SET)).toEqual(['jar']));
   }, 20_000);
 
   it('keeps a segment another device hid hidden when one is switched off here and saved', async () => {

@@ -14,7 +14,7 @@ import { txSliceViews } from './txSlices';
 /** on the space row: the savings accounts that feed the goals */
 export const GOAL_POOL_SET = 'goalPool';
 
-type PoolSpace = Partial<Pick<SpaceRow, 'goalPool' | `goalPool/${string}` | 'fieldVersions'>> | null | undefined;
+type PoolSpace = Partial<Pick<SpaceRow, 'goalPool' | `goalPool/${string}`>> | null | undefined;
 
 /** #368: manual, linked and imported savings accounts alike; the space's own pick narrows them, no pick = all */
 export function poolAccounts<A extends Pick<AccountRow, 'id' | 'type' | 'deleted' | 'archived'>>(accounts: readonly A[], space: PoolSpace): A[] {

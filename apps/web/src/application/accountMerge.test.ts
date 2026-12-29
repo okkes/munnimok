@@ -10,6 +10,7 @@ import { graphsOf, putGraphs } from '@/test/graphs';
 import { pickedFields, tickedFields } from '@/test/ticks';
 import { BAND_ACCOUNTS_SET } from '@/domain/balanceBand';
 import { GOAL_POOL_SET } from '@/domain/goals';
+import { PLAN_POOL_SET } from '@/domain/planning';
 import { tickedIn } from '@/domain/tickSet';
 import { historyTransactions, visibleAccounts, visibleTransactions, writeTxTransform } from '@/db/joined';
 import { accountLinkId, mintId, txMetaId } from '@/domain/feedIds';
@@ -99,7 +100,7 @@ async function sameFeed({ known = true }: { known?: boolean } = {}) {
   const { store, repo, seeder } = device('same');
   // the server has answered for the space before: what it refuses there is its last word
   if (known) await store.metaPut(cursorKey(SPACE), 1);
-  await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', ...tickedFields(BAND_ACCOUNTS_SET, ['IA', 'SAV']), ...pickedFields(GOAL_POOL_SET, ['IA', 'SAV']) } as never);
+  await seeder.upsert('space', SPACE, SPACE, { name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', ...tickedFields(BAND_ACCOUNTS_SET, ['IA', 'SAV']), ...pickedFields(GOAL_POOL_SET, ['IA', 'SAV']), ...pickedFields(PLAN_POOL_SET, ['IA', 'WAL']) } as never);
   await putGraphs(seeder, SPACE, { spending: [{ id: 'g', name: 'G', catIds: [], accountIds: ['IA', 'BA'] }], cashflow: [{ id: 'f', name: 'F', accountIds: ['IA', 'SAV'] }], allExpenses: ['IA'] });
   await seeder.upsert('account', FEED, 'BA', { name: 'Bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
   await seeder.upsert('account', FEED, 'IA', { name: 'Import', type: 'checking', source: 'camt053', currency: 'EUR', balanceCents: 0, iban: 'NL00TEST0123456789' });
@@ -196,6 +197,7 @@ describe('"Merge into…": the old account folds into the one that stays', () =>
     const space = await store.get('space', SPACE);
     expect(tickedIn(space!, BAND_ACCOUNTS_SET)).toEqual(['BA', 'SAV']);
     expect(tickedIn(space!, GOAL_POOL_SET)).toEqual(['BA', 'SAV']);
+    expect(tickedIn(space!, PLAN_POOL_SET)).toEqual(['BA', 'WAL']);
     const graphs = await graphsOf(store, SPACE);
     expect(graphs.spending[0].accountIds).toEqual(['BA']);
     expect(graphs.cashflow[0].accountIds).toEqual(['BA', 'SAV']);

@@ -10,9 +10,11 @@ import { initSqlSchema } from '@/db/sqlSchema';
 import type { AccountRow, SpaceRow, SpendSetAside } from '@/db/types';
 import { BAND_ACCOUNTS_SET, bandIncludes } from '@/domain/balanceBand';
 import { poolAccounts } from '@/domain/goals';
+import { planPoolAccounts } from '@/domain/planning';
 import type { FoldWrite } from '@/domain/rowFold';
 import { SET_ASIDES_SET, SET_ASIDE_KINDS } from '@/domain/safeToSpend';
 import { tickedIn } from '@/domain/tickSet';
+import type { RuledChange } from '@/domain/tickSet';
 import { OLD_LISTS, tickSetWrites } from '@/domain/tickSetsFold';
 import { HlcClock } from '@/sync/hlc';
 import type { Op } from '@/sync/merge';
@@ -20,6 +22,7 @@ import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 import { OpLog, newDevice } from '@/test/twoDevices';
 import type { Device } from '@/test/twoDevices';
 import { toggleGoalPoolAccount } from './goals';
+import { buildOps } from './planning';
 import { buildSafeToSpendOps } from './safeToSpend';
 import { flipSpaceTick } from './ticks';
 import { foldTickSets } from './tickSetsFold';
@@ -47,6 +50,12 @@ const idsWhere = (counts: (account: AccountRow) => boolean): string[] => ACCOUNT
 
 type OldRow = Record<string, unknown>;
 const listOf = (row: OldRow, field: string) => row[field] as string[] | null | undefined;
+
+/** what a sheet saves after one tap: the members on show, and whether they are what the rule takes */
+function flipped(base: readonly string[], member: string, rule: readonly string[]): RuledChange {
+  const draft = base.includes(member) ? base.filter((id) => id !== member) : [...base, member];
+  return { base, draft, ruled: draft.length === rule.length && rule.every((id) => draft.includes(id)) };
+}
 
 interface Setting {
   field: string;
@@ -81,6 +90,16 @@ const SETTINGS: readonly Setting[] = [
     now: (space) => poolAccounts(ACCOUNTS, space).map((a) => a.id),
     flip: ({ repo }, member) => toggleGoalPoolAccount(repo, SPACE, ACCOUNTS, member),
     sample: { on: ['acc-save', 'acc-nest'], off: 'acc-pot', untouched: ['acc-save', 'acc-nest', 'acc-pot'] },
+  },
+  {
+    field: 'planPoolAccountIds',
+    before: (row) => idsWhere((a) => listOf(row, 'planPoolAccountIds')?.includes(a.id) ?? ['checking', 'cash'].includes(a.type)),
+    now: (space) => planPoolAccounts(ACCOUNTS, space).map((a) => a.id),
+    flip: async (device, member) => {
+      const base = planPoolAccounts(ACCOUNTS, await stored(device.store)).map((a) => a.id);
+      await buildOps(device.store, device.repo, SPACE).setPoolAccounts(flipped(base, member, ['acc-main', 'acc-cash']));
+    },
+    sample: { on: ['acc-main', 'acc-cash'], off: 'acc-card', untouched: ['acc-main', 'acc-cash'] },
   },
 ];
 const SETTING_OF = new Map(SETTINGS.map((setting) => [setting.field, setting]));

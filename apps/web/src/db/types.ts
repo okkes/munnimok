@@ -49,8 +49,10 @@ export interface SpaceRow extends SyncEnvelope {
    *  picks (domain/tickSet); absent or 'all' = every savings account */
   goalPool?: TickScope;
   [account: `goalPool/${string}`]: Tick | undefined;
-  /** #128: the accounts whose balances make the planning pool; absent = every checking and cash account */
-  planPoolAccountIds?: string[];
+  /** #128: the accounts whose balances make the planning pool, a set like goalPool; absent or 'all' = every checking and
+   *  cash account */
+  planPool?: TickScope;
+  [account: `planPool/${string}`]: Tick | undefined;
   /** #541: the accounts safe to spend sums; absent or null = every checking
    *  and cash account (null, not undefined, clears it — JSON drops an
    *  undefined field on the way to the server) */

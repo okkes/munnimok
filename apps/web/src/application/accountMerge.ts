@@ -6,6 +6,7 @@ import { accountLinkId } from '@/domain/feedIds';
 import { BAND_ACCOUNTS_SET } from '@/domain/balanceBand';
 import { GOAL_POOL_SET } from '@/domain/goals';
 import { ACCOUNTS_SET, ALL_EXPENSES_SET } from '@/domain/graphs';
+import { PLAN_POOL_SET } from '@/domain/planning';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import type { RowPair } from '@/domain/rowMatch';
 import { movedTicks, movedWords } from '@/domain/tickSet';
@@ -427,8 +428,8 @@ async function moveMirrors(store: StorageBackend, repo: Repo, moves: readonly Mo
 }
 
 /** the space's picks that follow a rule until a person picks */
-const RULED_PICKS: readonly string[] = [GOAL_POOL_SET];
-const LIST_KEYS = ['planPoolAccountIds', 'spendAccountIds'] as const;
+const RULED_PICKS: readonly string[] = [GOAL_POOL_SET, PLAN_POOL_SET];
+const LIST_KEYS = ['spendAccountIds'] as const;
 
 const swapped = (ids: readonly string[], from: string, to: string): string[] => [...new Set(ids.map((id) => (id === from ? to : id)))];
 
