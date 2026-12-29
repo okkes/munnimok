@@ -1,13 +1,12 @@
 import { MunniDB, identityDbName } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
-import type { OutboxRow } from '@/db/types';
-import { HlcClock, compareHlc } from './hlc';
+import { HlcClock } from './hlc';
 import { ApiSyncBackend, GenerationMovedError, SPACE_UNBORN, SyncHttpError } from './backend';
 import type { SyncBackend } from './backend';
 import { drainPull } from './drain';
 import { heldGeneration, readAwaiting, readRecovery } from './generation';
-import { absentHeldIds } from './held';
+import { absentHeldIds, queuedToSend } from './held';
 import { evictedKey, pushChunks } from './push';
 import { scopesLast } from './scopes';
 import { readSpaceRoles } from './spaceAccess';
@@ -134,19 +133,13 @@ export async function flushOutbox(deps: SwSyncDeps = {}): Promise<number> {
   try {
     const waits = await leftToApp(store, backend);
     if (waits === null) return 0;
-    const outbox = (await store.outboxAll()).filter((op) => !waits.has(op.spaceId));
+    const queued = [...new Set(await store.outboxSpaceIds())].filter((id) => !waits.has(id));
     const roles = await readSpaceRoles(store);
-    const bySpace = new Map<string, typeof outbox>();
-    for (const op of outbox) {
-      const list = bySpace.get(op.spaceId) ?? [];
-      list.push(op);
-      bySpace.set(op.spaceId, list);
-    }
     const spaceRows = new Set((await store.allRows('space')).map((space) => space.id));
-    for (const spaceId of scopesLast([...bySpace.keys()], spaceRows)) {
+    for (const spaceId of scopesLast(queued, spaceRows)) {
       // #505: a space this identity only reads refuses the push — the app
       // undoes those ops itself and tells the person
-      if (roles[spaceId] !== 'reader') pushed += await flushSpace(store, backend, spaceId, bySpace.get(spaceId) ?? []);
+      if (roles[spaceId] !== 'reader') pushed += await flushSpace(store, backend, spaceId);
     }
   } catch (err) {
     if (!(err instanceof GenerationMovedError)) throw err;
@@ -156,16 +149,15 @@ export async function flushOutbox(deps: SwSyncDeps = {}): Promise<number> {
   return pushed;
 }
 
-async function flushSpace(store: DexieBackend, backend: SyncBackend, spaceId: string, ops: OutboxRow[]): Promise<number> {
+async function flushSpace(store: DexieBackend, backend: SyncBackend, spaceId: string): Promise<number> {
   // #306: the engine marked this space evicted — pushing would 403
   // forever; stray ops written after the purge are dropped instead
   if (await store.metaGet(evictedKey(spaceId))) {
-    await store.outboxDelete(ops.map((o) => o.opId));
+    await store.outboxDeleteBySpace(spaceId);
     return 0;
   }
-  ops.sort((a, b) => compareHlc(a.hlc, b.hlc));
   let pushed = 0;
-  for (const chunk of pushChunks(ops)) {
+  for (const chunk of pushChunks(await queuedToSend(store, spaceId))) {
     try {
       await backend.push(spaceId, 'sw-bgsync', chunk);
     } catch (err) {

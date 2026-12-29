@@ -72,6 +72,8 @@ export interface SettleOptions {
   writable: boolean;
   /** stamps of this row's changes that still wait in the queue, were kept aside or are held */
   waiting?: ReadonlySet<string>;
+  /** some of those changes are held: with no row on the server, all of it is */
+  held?: boolean;
   /** an earlier rollback took this row back and it stands here for its held changes alone */
   lacking?: boolean;
   /** the row stays even where nothing of it waits: what is held is found under it */
@@ -118,6 +120,8 @@ export function settleRow(entity: EntityName, local: Row, server: SnapshotRow | 
     return !!stamps[field] && (kept === undefined || compareHlc(stamps[field], kept) > 0);
   });
   const free = ahead.filter((field) => !options.waiting?.has(stamps[field]));
+  // a row the server never had: marked, so that a later change to it is held as well
+  if (options.mode === 'rollback' && !server && options.held) return { hold: true, ops: [] };
   if (free.length === 0) return KEEP;
 
   if (options.mode === 'rollback') {
@@ -159,6 +163,8 @@ interface Walk {
   queuedOf: Map<string, OutboxRow[]>;
   /** ids of every op that waits, was kept aside or is held: one is never queued twice */
   held: Set<string>;
+  /** rows with held changes */
+  heldRows: ReadonlySet<string>;
   /** rows an earlier rollback took back, kept for their held changes */
   lacking: ReadonlySet<string>;
   /** the set-back server does not have the space, and changes of it are held */
@@ -200,6 +206,7 @@ async function settleAgainst(walk: Walk, entity: EntityName, ids: readonly strin
       mode: walk.mode,
       writable: walk.writable,
       waiting: walk.waiting.get(rowKey(entity, local.id)),
+      held: walk.heldRows.has(rowKey(entity, local.id)),
       lacking: walk.lacking.has(rowKey(entity, local.id)),
       carries: walk.carries && CONTAINERS.has(entity),
     }),
@@ -233,6 +240,7 @@ async function walkOf(store: StorageBackend, spaceId: string, options: { mode: R
     waiting: new Map(),
     queuedOf: new Map(),
     held: new Set(),
+    heldRows: new Set((record?.ops ?? []).map((op) => rowKey(op.entity, op.entityId))),
     lacking: new Set(record?.lacking),
     carries: !options.listed && record !== null,
     done: { sent: 0, taken: 0 },

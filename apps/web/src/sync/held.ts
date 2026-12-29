@@ -1,5 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
-import type { OutboxRow } from '@/db/types';
+import { ENTITY_NAMES } from '@/db/types';
+import type { EntityName, OutboxRow } from '@/db/types';
 import { isScopeShaped } from '@/domain/eventIds';
 import { heldKey, parkedKey } from './purge';
 import { sendable } from './refused';
@@ -15,7 +16,8 @@ const PARKED_PREFIX = parkedKey('');
 
 export interface HeldRecord {
   ops: ParkedRow[];
-  /** rows ("entity:id") the set-back server no longer had: they stay for their held changes, and are sent whole or not at all */
+  /** rows ("entity:id") the set-back server does not have: they stay for their held changes, and are sent whole or not at
+   *  all, with whatever is changed in them meanwhile */
   lacking: string[];
   /** the set-back server does not have the space itself: nothing is asked about it and nothing of it erased */
   absent?: boolean;
@@ -61,7 +63,11 @@ export async function addHeld(tx: StorageBackend, spaceId: string, more: { ops?:
 
 async function setAbsent(tx: StorageBackend, spaceId: string, absent: boolean): Promise<void> {
   const record = await readHeld(tx, spaceId);
-  if (record && (record.absent ?? false) !== absent) await tx.metaPut(heldKey(spaceId), { ...record, absent } satisfies HeldRecord);
+  if (!record || (record.absent ?? false) === absent) return;
+  // a space the server has again has its own row there, and what only carried the held changes is no part of them
+  const held = new Set(record.ops.map((op) => heldRowKey(op.entity, op.entityId)));
+  const lacking = absent ? record.lacking : record.lacking.filter((key) => held.has(key) && key !== heldRowKey('space', spaceId));
+  await tx.metaPut(heldKey(spaceId), { ...record, lacking, absent } satisfies HeldRecord);
 }
 
 /** whether the space is on the server, as the last round found it */
@@ -106,6 +112,39 @@ export async function holdQueued(store: StorageBackend, spaceId: string, mine: b
     await addHeld(tx, spaceId, { ops, mine });
     await tx.outboxDeleteBySpace(spaceId);
   });
+}
+
+/** a change made since to a row the server does not have joins what is held of that row: alone it would arrive as a part
+ *  of one. A row the person has deleted meanwhile leaves nothing to send and nothing to ask. Runs inside the caller's
+ *  set; a space the server lacks keeps its whole queue as it is */
+export async function holdLater(tx: StorageBackend, spaceId: string): Promise<void> {
+  const record = await readHeld(tx, spaceId);
+  if (!record || record.absent || record.lacking.length === 0) return;
+  const lacking = new Set(record.lacking);
+  const later = (await tx.outboxBySpace(spaceId)).filter((op) => lacking.has(heldRowKey(op.entity, op.entityId)));
+  if (later.length === 0) return;
+  await tx.outboxDelete(later.map((op) => op.opId));
+  const gone = new Set<string>();
+  for (const { entity, entityId } of later.filter((op) => op.deleted)) {
+    // an edit after the delete brings the row back
+    if ((await tx.get(entity as EntityName, entityId))?.deleted === 0) continue;
+    await tx.deleteRow(entity as EntityName, entityId);
+    gone.add(heldRowKey(entity, entityId));
+  }
+  const ops = joined(record.ops, later).filter((op) => !gone.has(heldRowKey(op.entity, op.entityId)));
+  if (ops.length === 0) await tx.metaDelete(heldKey(spaceId));
+  else await tx.metaPut(heldKey(spaceId), { ...record, ops, lacking: record.lacking.filter((key) => !gone.has(key)) } satisfies HeldRecord);
+}
+
+/** what may leave for a space, in push order. Held and read in one set: a change that lands in between waits its turn */
+export async function queuedToSend(store: StorageBackend, spaceId: string): Promise<OutboxRow[]> {
+  if (!(await readHeld(store, spaceId))?.lacking.length) return store.outboxBySpace(spaceId);
+  let queued: OutboxRow[] = [];
+  await store.transact([...ENTITY_NAMES, 'outbox', 'meta'], async (tx) => {
+    await holdLater(tx, spaceId);
+    queued = await tx.outboxBySpace(spaceId);
+  });
+  return queued;
 }
 
 /** back into the queue as they were: for a space that turns out to be read-only, whose queue is undone and said */

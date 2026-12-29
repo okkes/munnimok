@@ -3,7 +3,7 @@ import { ENTITY_NAMES } from '@/db/types';
 import type { EntityName, OutboxRow } from '@/db/types';
 import { cursorKey, snapshotKey } from './drain';
 import { readAwaiting, readRecovery } from './generation';
-import { heldRowKey, heldSpaceIds, readHeld } from './held';
+import { heldRowKey, heldSpaceIds, holdLater, readHeld } from './held';
 import type { HeldRecord } from './held';
 import { decodeHlc } from './hlc';
 import { unstampWrites } from './merge';
@@ -45,9 +45,13 @@ const madeAt = (hlc: string): number => {
 
 function changesOf(record: HeldRecord): HeldChange[] {
   const byRow = new Map<string, HeldChange>();
+  const lacking = new Set(record.lacking);
   for (const op of record.ops) {
     const key = heldRowKey(op.entity, op.entityId);
-    byRow.set(key, { key, entity: op.entity, at: Math.max(byRow.get(key)?.at ?? 0, madeAt(op.hlc)) });
+    const at = madeAt(op.hlc);
+    const known = byRow.get(key)?.at ?? at;
+    // a row the server lacks may hold later changes too: listed as from before, it is told by its first
+    byRow.set(key, { key, entity: op.entity, at: lacking.has(key) ? Math.min(known, at) : Math.max(known, at) });
   }
   const changes = [...byRow.values()];
   changes.sort((a, b) => b.at - a.at);
@@ -100,7 +104,7 @@ function rowsOf(record: HeldRecord): Map<string, RowRef> {
   return rows;
 }
 
-/** the stamps of what was written after the server was set back and still waits: an ordinary change, no part of the hold */
+/** the stamps of what was written after the server was set back and still waits on its own: it is sent as it is */
 const waitingStamps = async (tx: StorageBackend, spaceId: string): Promise<Set<string>> => new Set((await tx.outboxBySpace(spaceId)).map((op) => op.hlc));
 
 /** a row the server lacks goes whole, as a recovery sends one: the changed fields alone would be no row */
@@ -116,6 +120,7 @@ async function wholeRow(tx: StorageBackend, spaceId: string, { entity, entityId 
 export async function sendHeld(store: StorageBackend, spaceId: string): Promise<boolean> {
   let queued = false;
   await store.transact([...ENTITY_NAMES, 'outbox', 'meta'], async (tx) => {
+    await holdLater(tx, spaceId);
     const record = await readHeld(tx, spaceId);
     if (!record || (record.absent && !record.mine)) return;
     const rows = rowsOf(record);
@@ -134,17 +139,21 @@ export async function sendHeld(store: StorageBackend, spaceId: string): Promise<
   return queued;
 }
 
-async function letGo(tx: StorageBackend, spaceId: string, record: HeldRecord, awaited: boolean): Promise<void> {
+async function letGo(tx: StorageBackend, spaceId: string, record: HeldRecord): Promise<void> {
   const own = new Set(record.ops.map((op) => op.hlc));
   const lacking = new Set(record.lacking);
-  const waiting = await waitingStamps(tx, spaceId);
   const rows = rowsOf(record);
   for (const [key, { entity, entityId }] of rows) {
+    // gone at once: edited before the next pull, it would go up as part of a row. Should the server have it by now,
+    // that pull brings it
+    if (lacking.has(key)) {
+      await tx.deleteRow(entity, entityId);
+      rows.delete(key);
+      continue;
+    }
     const row = (await tx.get(entity, entityId)) as unknown as Row | undefined;
     if (!row) continue;
-    // of a row the server lacked nothing is the server's: only what it has by now, or what still goes up, stands on
-    const gone = lacking.has(key) && !awaited ? new Set(Object.values(row.fieldVersions).filter((stamp) => !waiting.has(stamp))) : own;
-    await tx.put(entity, unstampWrites(row, gone));
+    await tx.put(entity, unstampWrites(row, own));
   }
   const pending = ((await tx.metaGet(undoKey(spaceId)))?.value as string[] | undefined) ?? [];
   await tx.metaPut(undoKey(spaceId), [...new Set([...pending, ...rows.keys()])]);
@@ -158,11 +167,12 @@ async function letGo(tx: StorageBackend, spaceId: string, record: HeldRecord, aw
  *  the start, the way an undone change goes (engine settleUndo). A space the server does not have leaves the device */
 export async function discardHeld(store: StorageBackend, spaceId: string): Promise<void> {
   await store.transact([...ENTITY_NAMES, 'outbox', 'meta'], async (tx) => {
+    await holdLater(tx, spaceId);
     const record = await readHeld(tx, spaceId);
     if (!record) return;
     // a space an earlier restore lost is the only copy there is: it is kept, and just the held changes go
     const awaited = (await readAwaiting(tx)).some((entry) => entry.spaceId === spaceId);
     if (record.absent && !awaited) await purgeSpaceData(tx, spaceId);
-    else await letGo(tx, spaceId, record, awaited);
+    else await letGo(tx, spaceId, record);
   });
 }

@@ -18,7 +18,7 @@ import { followReadableFrom } from './readableFrom';
 import { followFeedAttention } from './feedAttention';
 import { noteUnsavedUndone, readSpaceRoles } from './spaceAccess';
 import type { SpaceAccess, SpaceRole } from './spaceAccess';
-import { absentHeldIds, holdQueued, markHeldAbsent, readHeld, releaseHeld } from './held';
+import { absentHeldIds, holdQueued, markHeldAbsent, queuedToSend, readHeld, releaseHeld } from './held';
 import { parkedKey, purgeSpaceData, undoKey } from './purge';
 import { sendable } from './refused';
 import type { ParkedRow } from './refused';
@@ -783,7 +783,7 @@ export class SyncEngine {
     return measure(
       'sync.push',
       async (push) => {
-        const outbox = await this.store.outboxBySpace(spaceId);
+        const outbox = await queuedToSend(this.store, spaceId);
         push.setAttribute('sync.ops', outbox.length);
         for (const chunk of pushChunks(outbox)) {
           if (!(await this.pushChunk(spaceId, chunk))) break;

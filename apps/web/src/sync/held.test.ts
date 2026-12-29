@@ -156,6 +156,112 @@ describe('changes that were never sent, on a server that was set back on purpose
     expect((await b.store.get('account', 'acc1'))?.color).toBeUndefined();
   });
 
+  describe('a later change to a row the server does not have', () => {
+    /** c9 was made offline and never sent; c1 had been synced, was taken back by the server and has a held colour */
+    async function held(): Promise<{ a: Device; b: Device }> {
+      const { a, b } = await household(server);
+      const night = server.backup();
+      await a.repo.upsert('category', 's1', 'c1', { name: 'Food' });
+      await a.engine.syncAll();
+      await a.repo.upsert('category', 's1', 'c1', { color: '#f00' });
+      await a.repo.upsert('category', 's1', 'c9', { name: 'Offline' });
+      server.putBack(night, 'rollback');
+      await a.engine.syncAll();
+      await b.engine.syncAll();
+      return { a, b };
+    }
+    const rowsListed = async (d: Device) => (await readHeldSpaces(d.store)).flatMap((space) => space.changes.map((change) => change.key)).sort();
+
+    it.each(['c9', 'c1'])('is held with it (%s): no part of a row reaches the server, and the person still sees one row', async (id) => {
+      const { a, b } = await held();
+      const listed = await readHeldSpaces(a.store);
+      await a.repo.upsert('category', 's1', id, { icon: 'cart' });
+      // a row the server has goes up as ever, in the same round
+      await a.repo.upsert('account', 's1', 'acc1', { color: '#0a0' });
+      await a.engine.syncAll();
+      await b.engine.syncAll();
+
+      expect(server.row('s1', 'category', id)).toBeUndefined();
+      expect(await b.store.get('category', id)).toBeUndefined();
+      expect((await b.store.get('account', 'acc1'))?.color).toBe('#0a0');
+      expect(await a.db.outbox.count()).toBe(0);
+      // the list is of changes from before: its times stay
+      expect(await readHeldSpaces(a.store)).toEqual(listed);
+      expect(await a.store.get('category', id)).toMatchObject({ icon: 'cart' });
+
+      await sendHeld(a.store, 's1');
+      await a.engine.syncAll();
+      await b.engine.syncAll();
+      expect(server.row('s1', 'category', 'c9')?.name).toBe('Offline');
+      expect(server.row('s1', 'category', 'c1')).toMatchObject({ name: 'Food', color: '#f00' });
+      expect(server.row('s1', 'category', id)?.icon).toBe('cart');
+      expect(await b.store.get('category', id)).toEqual(await a.store.get('category', id));
+    });
+
+    it.each([['send', true], ['discard', false]] as const)('made just before the person decides goes the way of the row: %s', async (_name, sends) => {
+      const { a } = await held();
+      await a.repo.upsert('category', 's1', 'c9', { icon: 'cart' });
+      await (sends ? sendHeld : discardHeld)(a.store, 's1');
+      if (!sends) {
+        // gone at once: an edit of a row that only looked to be there would go up as part of one
+        expect(await a.store.get('category', 'c9')).toBeUndefined();
+        expect(await a.db.outbox.count()).toBe(0);
+      }
+      await a.engine.syncAll();
+      if (sends) expect(server.row('s1', 'category', 'c9')).toMatchObject({ name: 'Offline', icon: 'cart' });
+      else expect(server.opsOf('c9')).toEqual([]);
+      expect((await a.store.get('category', 'c9'))?.icon).toBe(sends ? 'cart' : undefined);
+    });
+
+    it('made before the space was settled is held as well', async () => {
+      const { a } = await household(server);
+      const night = server.backup();
+      await a.repo.upsert('category', 's1', 'c9', { name: 'Offline' });
+      server.putBack(night, 'rollback');
+      server.snapshotCalls = 0;
+      server.snapshotFailsAt = 1;
+      await a.engine.syncAll();
+      expect(await readRecovery(a.store)).not.toBeNull();
+      await a.repo.upsert('category', 's1', 'c9', { icon: 'cart' });
+      await a.engine.syncAll();
+      expect(server.opsOf('c9')).toEqual([]);
+      expect(await rowsListed(a)).toEqual(['category:c9']);
+    });
+
+    it('is sent by no second tab and by no worker either', async () => {
+      const a = device('annPhone', 'ann', server, identityDbName('user:held-later'));
+      await a.repo.upsert('space', 's1', 's1', TRIP);
+      await a.engine.syncAll();
+      const night = server.backup();
+      await a.repo.upsert('category', 's1', 'c9', { name: 'Offline' });
+      server.putBack(night, 'rollback');
+      await a.engine.syncAll();
+      const session = { apiUrl: 'https://munni.test', identityKey: 'user:held-later', testSub: 'ann' };
+      await a.repo.upsert('category', 's1', 'c9', { icon: 'cart' });
+      expect(await flushOutbox({ session, backend: server.for('ann') })).toBe(0);
+      await a.repo.upsert('category', 's1', 'c9', { color: '#0a0' });
+      const tab = new SyncEngine(a.store, a.repo, server.for('ann'), 'annPhone-tab2', { access: a.access });
+      await Promise.all([a.engine.syncAll(), tab.syncAll()]);
+      expect(server.opsOf('c9')).toEqual([]);
+      expect(await a.db.outbox.count()).toBe(0);
+      expect(await heldOps(a)).toHaveLength(3);
+    });
+
+    it('a delete of it leaves nothing to send and nothing to ask', async () => {
+      const { a } = await held();
+      await a.repo.remove('category', 's1', 'c9');
+      await a.engine.syncAll();
+      expect(await rowsListed(a)).toEqual(['category:c1']);
+      expect(await a.store.get('category', 'c9')).toBeUndefined();
+      await a.repo.remove('category', 's1', 'c1');
+      await a.engine.syncAll();
+      expect(await readHeldSpaces(a.store)).toEqual([]);
+      expect(await a.store.metaGet(heldKey('s1'))).toBeUndefined();
+      expect(await a.db.outbox.count()).toBe(0);
+      expect([...server.opsOf('c9'), ...server.opsOf('c1')]).toEqual([]);
+    });
+  });
+
   it('send: they go up with the next round under their own stamps, the whole row where the server has it no longer, and other members see them only then', async () => {
     const { a, b } = await household(server);
     const night = server.backup();
@@ -397,6 +503,10 @@ describe('changes that were never sent, on a server that was set back on purpose
       await b.engine.syncAll();
       expect(server.row('s2', 'category', 'c3')).toBeUndefined();
       expect(await readHeldSpaces(b.store)).toMatchObject([{ spaceId: 's2', sendable: true, leaves: false }]);
+      // the server has the space itself again: a change to it is an ordinary one
+      await b.repo.upsert('space', 's2', 's2', { name: 'Trip 2' });
+      await b.engine.syncAll();
+      expect(server.row('s2', 'space', 's2')?.name).toBe('Trip 2');
       expect(await sendHeld(b.store, 's2')).toBe(true);
       await b.engine.syncAll();
       expect(server.row('s2', 'category', 'c3')?.name).toBe('Ben offline');
