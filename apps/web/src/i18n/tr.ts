@@ -312,6 +312,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'tx.paidBackLetGo': 'Bu ödeme tamamen geri geldi, bu yüzden {name} artık bunu saymıyor.',
   'tx.paidBackCounted': 'Bu ödeme tamamen geri geldi ama {name} bunu hâlâ sayıyor. Oradan kaldır',
   'tx.counterNoMatch': 'Bu alanda henüz başka hesap yok.',
+  'tx.counterNobody': 'Bunu banka kendisi alır: karşı tarafta bir hesap yok.',
   'tx.counterDetach': 'Karşı hesabı kaldır',
   'mina.start': 'Tura başla',
   'mina.replay': 'Mina eğitimini yeniden oynat',

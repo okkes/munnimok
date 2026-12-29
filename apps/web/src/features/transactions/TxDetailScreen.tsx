@@ -73,7 +73,7 @@ import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application
 import { asSpaceAccount, writeTxTransform, type SpaceAccount, type TxTransformFields } from '@/db/joined';
 import { useAccountUnread, useCounterAccounts } from '@/application/accounts';
 import type { Repo } from '@/db/repo';
-import { accountStamp, counterTypesFor, movementCatFor, movementCatOn } from '@/domain/txType';
+import { accountStamp, counterTypesFor, pickedCounterCat } from '@/domain/txType';
 import {
   catBulkTargets,
   catsBulkTargets,
@@ -1174,6 +1174,7 @@ function PartDetailBody({
   const { store, repo, spaceId } = useData();
 
   const sign = tx.amountCents < 0 ? -1 : 1;
+  const ledger = accounts?.find((a) => a.id === tx.accountId)?.type;
   const partDirection: 'debit' | 'credit' = tx.amountCents < 0 ? 'debit' : 'credit';
   const partEvent = activeEvents.find((e) => e.id === part.eventId);
   const fmtDay = dayFormat(lang);
@@ -1224,7 +1225,7 @@ function PartDetailBody({
         if (landed) void logActivity(store, repo, spaceId, 'txCategory', txTitle(tx));
       });
   const applyPartCounter = (picked: { id: string; type: AccountRow['type'] }, peer?: { txId: string }): void => {
-    const derived = movementCatFor(picked.type, partSigned);
+    const derived = pickedCounterCat(part.catId, ledger, picked.type, partSigned);
     const patch: Partial<TxSplit> = {
       catId: derived,
       txType: specialCatType(derived),
@@ -1499,7 +1500,7 @@ function PartDetailBody({
         excludeAccountId={tx.accountId}
         currentLinkedId={part.linkedAccountId}
         defaultFamily={specialCatType(part.catId) ? (defaultFamilyFor(part.catId) ?? undefined) : undefined}
-        counterTypes={counterTypesFor(part.catId, accounts?.find((a) => a.id === tx.accountId)?.type)}
+        counterTypes={counterTypesFor(part.catId, ledger, partDirection)}
         anchor={{ id: tx.id, amountCents: partSigned, date: tx.date }}
         onChoose={(picked, peer) => applyPartCounter(picked, peer)}
         onDetach={part.linkedAccountId ? removePartCounter : undefined}
@@ -2285,11 +2286,11 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     );
   const applySingleEntry = (entry: CatsApplyEntry) => void categoryFailure.run(() => writeSingleEntry(entry));
 
-  // the account's KIND names the category (bijection re-pick rule: doors overwrite deliberately);
+  // a movement the account can stand for stays; else the account's KIND names the category (doors overwrite deliberately);
   // a stamped row forces its movement sub (#228)
   const applyCounterPick = (picked: { id: string; type: AccountRow['type'] }, peer?: { txId: string }) =>
     applySingleEntry({
-      catId: movementCatOn(account?.type, picked.type, tx.amountCents),
+      catId: pickedCounterCat(tx.catId, account?.type, picked.type, tx.amountCents),
       amountCents: Math.abs(tx.amountCents),
       linkedAccountId: picked.id,
       ...(peer ? { transferPeerId: peer.txId } : {}),
@@ -2719,7 +2720,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         excludeAccountId={tx.accountId}
         currentLinkedId={tx.linkedAccountId}
         defaultFamily={!ownStamp && tx.catId && specialCatType(tx.catId) ? (defaultFamilyFor(tx.catId) ?? undefined) : undefined}
-        counterTypes={counterTypesFor(tx.catId, account?.type)}
+        counterTypes={counterTypesFor(tx.catId, account?.type, tx.amountCents < 0 ? 'debit' : 'credit')}
         anchor={{ id: tx.id, amountCents: tx.amountCents, date: tx.date }}
         onChoose={(picked, peer) => applyCounterPick(picked, peer)}
         onDetach={tx.linkedAccountId ? removeCounter : undefined}

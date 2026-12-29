@@ -4,7 +4,7 @@ import type { Lang } from '@/i18n';
 import { centsToInput, decimalToInput, fieldCents, fmtCents, parsePct } from '@/lib/money';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
-import { counterTypesFor, movementCatFor, movementCatsForCounter } from '@/domain/txType';
+import { counterTypesFor, movementCatsForCounter, pickedCounterCat } from '@/domain/txType';
 import { kindOf } from '@/domain/txKind';
 import { pctLeft, resolveSplitsFor } from '@/domain/splits';
 import { centsAsPcts } from '@/domain/txSlices';
@@ -39,12 +39,18 @@ export interface CatsApplyEntry extends TxSplitCat {
 
 // the ATM pair's ask pins the cash wallet (#546); every ask lists only the account types its category can mean
 // Transfer's ask is mandatory: dismissing rolls back, a bare transfer is unrepresentable
-function counterAskFor(catId: string, ledger: AccountType | undefined): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[]; mandatory: boolean } | null {
+function counterAskFor(
+  catId: string,
+  ledger: AccountType | undefined,
+  direction: 'debit' | 'credit',
+): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[]; mandatory: boolean } | null {
   const family = specialCatType(catId);
-  if (!family) return null;
+  const counterTypes = counterTypesFor(catId, ledger, direction);
+  // a card's own interest and fees have no other side to ask for
+  if (!family || counterTypes?.length === 0) return null;
   return {
     defaultFamily: defaultFamilyFor(catId) ?? undefined,
-    counterTypes: counterTypesFor(catId, ledger),
+    counterTypes,
     mandatory: family === 'transfer',
   };
 }
@@ -82,9 +88,9 @@ const detachPatch = (catId: string | undefined): Partial<CatEntry> => ({
   ...(specialCatType(catId ?? '') ? { catId: UNCATEGORIZED_ID } : {}),
 });
 
-// the answered account's kind names the category; a Create-door kind mismatch refiles (#133, #218)
-const answeredCatFor = (current: CatEntry | undefined, accountType: AccountType, sign: 1 | -1): string | undefined =>
-  current && (current.catId === UNCATEGORIZED_ID || specialCatType(current.catId)) ? movementCatFor(accountType, sign) : undefined;
+// a movement the answered account can stand for stays; else its kind names the category (#133, #218)
+const answeredCatFor = (current: CatEntry | undefined, ledger: AccountType | undefined, accountType: AccountType, sign: 1 | -1): string | undefined =>
+  current && (current.catId === UNCATEGORIZED_ID || specialCatType(current.catId)) ? pickedCounterCat(current.catId, ledger, accountType, sign) : undefined;
 
 const remainderPill = (remainder: number) =>
   remainder > 0
@@ -271,7 +277,7 @@ export function CatsSheet({
     }
     // a NEW category starts a fresh story: the old entry's link never rides along
     patchEntry(pickerFor, { catId, linkedAccountId: undefined, transferPeerId: undefined });
-    const ask = askDisabled || entries.length > 1 ? null : counterAskFor(catId, sourceType);
+    const ask = askDisabled || entries.length > 1 ? null : counterAskFor(catId, sourceType, direction);
     if (ask) {
       // dismissing a Transfer ask rolls the pick back; families and funding may stay bare
       rollbackRef.current = ask.mandatory
@@ -622,7 +628,7 @@ function EntryCounterAsk({
   centsOf: (entry: CatEntry) => number;
 }>) {
   const counterEntry = counterFor === null ? undefined : entries[counterFor];
-  const counterAsk = counterEntry && !askDisabled ? counterAskFor(counterEntry.catId, sourceType) : null;
+  const counterAsk = counterEntry && !askDisabled ? counterAskFor(counterEntry.catId, sourceType, direction) : null;
   return (
     <CounterpartySheet
       open={counterFor !== null}
@@ -664,7 +670,7 @@ function EntryCounterAsk({
       }
       onChoose={(account, peer) => {
         if (counterFor === null) return;
-        const derived = answeredCatFor(entries[counterFor], account.type, direction === 'debit' ? -1 : 1);
+        const derived = answeredCatFor(entries[counterFor], sourceType, account.type, direction === 'debit' ? -1 : 1);
         patchEntry(counterFor, {
           ...(derived ? { catId: derived } : {}),
           linkedAccountId: account.id,

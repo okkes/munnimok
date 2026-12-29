@@ -310,6 +310,7 @@ export const en = {
   'tx.paidBackLetGo': 'This payment came back in full, so {name} no longer counts it.',
   'tx.paidBackCounted': 'This payment came back in full, but {name} still counts it. Take it off',
   'tx.counterNoMatch': 'No other accounts in this space yet.',
+  'tx.counterNobody': 'The bank charges this itself: no account stands on the other side.',
   'tx.counterDetach': 'Remove counterparty',
   'mina.start': 'Start the tour',
   'mina.replay': 'Replay the Mina tutorial',

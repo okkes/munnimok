@@ -6,7 +6,25 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
-import { letCounterGo } from './counterPair';
+import { letCounterGo, pairWithExistingRow } from './counterPair';
+
+describe('a row picked as the other side of a payment', () => {
+  it('stays a repayment on the card when the payment came from a current account; one nobody filed is filed by the account', async () => {
+    const db = new MunniDB(`counterpair_${Math.random().toString(36).slice(2)}`);
+    const store = new DexieBackend(db);
+    const repo = new Repo(store, new HlcClock('t'), { trackOutbox: false });
+    await repo.upsert('space', 's1', 's1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('account', 's1', 'main', { name: 'Main', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('account', 's1', 'card', { name: 'Card', type: 'credit', source: 'connector', currency: 'EUR', balanceCents: 0 });
+    const arrived = { accountId: 'card', currency: 'EUR', needsReview: 1 as const, merchant: 'Thank you', date: '2026-03-03', amountCents: 6_000 };
+    await repo.upsert('transaction', 's1', 'filed', { ...arrived, catId: 'loanRepayment' });
+    await repo.upsert('transaction', 's1', 'bare', arrived);
+    for (const id of ['filed', 'bare']) await pairWithExistingRow(store, repo, 's1', { id: `out-${id}`, accountId: 'main', amountCents: -6_000 }, id);
+    expect(await db.transactions.get('filed')).toMatchObject({ catId: 'loanRepayment', linkedAccountId: 'main', transferPeerId: 'out-filed', needsReview: 0 });
+    expect(await db.transactions.get('bare')).toMatchObject({ catId: 'transferIn', linkedAccountId: 'main' });
+    db.close();
+  });
+});
 
 describe('#814: a decision without an other side lets a similar row’s own go', () => {
   const setup = async () => {

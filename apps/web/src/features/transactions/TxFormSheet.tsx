@@ -12,7 +12,7 @@ import { isMintedLeg, isOwnMint } from '@/domain/feedIds';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { withManualBalance, writeTxTransform, type SpaceAccount } from '@/db/joined';
 import { useCounterAccounts } from '@/application/accounts';
-import { counterTypesFor, movementCatOn } from '@/domain/txType';
+import { counterTypesFor, pickedCounterCat } from '@/domain/txType';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { useLang } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
@@ -1257,15 +1257,16 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
         excludeAccountId={effectiveAccount ?? ''}
         currentLinkedId={linkedAccountId ?? undefined}
         defaultFamily={askDefaultFamily(catId)}
-        // a regular account's pick refiles the row by the kind picked; on a pot's or a loan's own row the ledger says who can be it
-        counterTypes={ownStamp ? counterTypesFor(catId, selectedAccount?.type) : undefined}
+        // a category that only followed the counterparty is no choice yet: any other account may still be picked
+        counterTypes={counterTypesFor(filing.fromCounter ? undefined : catId, selectedAccount?.type, isExpense ? 'debit' : 'credit')}
         onChoose={(picked) => {
           setLinkedAccountId(picked.id);
-          // #133/#228: a movement category follows the picked counter's kind; an uncategorized row fills
-          // its special category, a deliberate plain one is left alone. On a stamped account naming one makes it a movement
-          if (ownStamp || specialCatType(catId) || catId === UNCATEGORIZED_ID) {
-            setFiling((prev) => ({ ...prev, catId: movementCatOn(selectedAccount?.type, picked.type, isExpense ? -1 : 1), fromCounter: true }));
-          }
+          // #133/#228: a movement category the account can stand for stays, any other follows its kind; an uncategorized
+          // row fills its special category, a deliberate plain one is left alone. On a stamped account naming one makes it a movement
+          if (!ownStamp && !specialCatType(catId) && catId !== UNCATEGORIZED_ID) return;
+          const chosen = filing.fromCounter ? undefined : catId;
+          const next = pickedCounterCat(chosen, selectedAccount?.type, picked.type, isExpense ? -1 : 1);
+          if (next !== chosen) setFiling((prev) => ({ ...prev, catId: next, fromCounter: true }));
         }}
         onDetach={() => {
           setLinkedAccountId(null);

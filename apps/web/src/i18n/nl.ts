@@ -312,6 +312,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'tx.paidBackLetGo': 'Deze betaling is helemaal terugbetaald, dus {name} telt die niet meer mee.',
   'tx.paidBackCounted': 'Deze betaling is helemaal terugbetaald, maar {name} telt die nog mee. Haal die eraf',
   'tx.counterNoMatch': 'Nog geen andere rekeningen in deze space.',
+  'tx.counterNobody': 'De bank rekent dit zelf: er staat geen rekening aan de andere kant.',
   'tx.counterDetach': 'Tegenrekening verwijderen',
   'mina.start': 'Begin de rondleiding',
   'mina.replay': 'Speel de Mina-tutorial opnieuw',

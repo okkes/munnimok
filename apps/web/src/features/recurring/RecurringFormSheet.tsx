@@ -258,13 +258,15 @@ function debtHandoffFrom(form: FormState, currency: string, lang: Lang) {
   };
 }
 
+// a recurring cost names no ledger of its own: it is money leaving a regular account
+const costCounterTypes = (catId: string | undefined) => counterTypesFor(catId, undefined, 'debit');
+
 function counterChoicesFor<T extends { type: import('@/db/types').AccountType }>(
   catId: string | undefined,
   accounts: readonly T[] | undefined,
 ): T[] {
   if (!catId || !specialCatType(catId)) return [];
-  // a recurring cost names no ledger of its own: it is paid from a regular account
-  const allowed = counterTypesFor(catId, undefined);
+  const allowed = costCounterTypes(catId);
   return (accounts ?? []).filter((acct) => !allowed || allowed.includes(acct.type));
 }
 
@@ -691,7 +693,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
       <AddAccountChooser
         open={counterChooserOpen}
         onOpenChange={setCounterChooserOpen}
-        manualTypes={counterTypesFor(form?.catId, undefined)}
+        manualTypes={costCounterTypes(form?.catId)}
         onCreated={(account) => {
           change({ linkedAccountId: account.id });
           setCounterChooserOpen(false);

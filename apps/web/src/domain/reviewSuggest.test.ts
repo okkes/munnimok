@@ -40,7 +40,7 @@ describe('resolveTransferPrediction', () => {
     const saving = { catId: 'savingDeposit', txType: 'saving' as const };
     expect(resolveTransferPrediction(saving, tx, [paypal], catalog)).toBe(saving);
     const stamped = { catId: 'transferOut', txType: 'transfer' as const };
-    expect(resolveTransferPrediction(stamped, tx, [paypal], catalog, 'saving')).toBe(stamped);
+    expect(resolveTransferPrediction(stamped, tx, [paypal], catalog, 'savings')).toBe(stamped);
   });
 });
 
@@ -87,9 +87,12 @@ describe('#565 the loan a payment belongs to', () => {
   it('never links money coming in, a stamped ledger, or a draft that already names its counterparty', () => {
     const draft = { catId: 'groceries', txType: 'expense' as const };
     expect(suggestLoanCounter(draft, { ...payment, amountCents: 5520 }, loans, catalog)).toBe(draft);
-    expect(suggestLoanCounter(draft, payment, loans, catalog, 'saving')).toBe(draft);
+    expect(suggestLoanCounter(draft, payment, loans, catalog, 'savings')).toBe(draft);
     const linked = { ...draft, linkedAccountId: 'other' };
     expect(suggestLoanCounter(linked, payment, loans, catalog)).toBe(linked);
+    // what arrives on a card as a repayment comes from no loan
+    const repaid = { catId: 'loanRepayment', txType: 'debtPayment' as const };
+    expect(suggestLoanCounter(repaid, { ...payment, amountCents: 5520 }, loans, catalog, 'credit')).toBe(repaid);
   });
 });
 

@@ -1,17 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
-  COUNTERABLE_ACCOUNT_TYPES,
   accountStamp,
   allowedSpecialCats,
   applyTypeChange,
   categoryConflictsWithType,
   counterTypesFor,
-  counterTypesForFamily,
   familyForCounter,
   fitToMatrix,
   movementCatFor,
   movementCatOn,
   movementCatsForCounter,
+  pickedCounterCat,
   typeForLinkedAccount,
 } from './txType';
 import type { AccountType, TxType } from '@/db/types';
@@ -129,54 +128,96 @@ describe('#133 r5 — the bijection: category ⟺ counter kind ⟺ sign', () => 
     });
   });
 
-  describe('counterTypesFor — which accounts an ask may list', () => {
-    it('Set aside points only at savings accounts', () => {
-      expect(counterTypesFor('savingDeposit', 'checking')).toEqual(['savings']);
-      expect(counterTypesFor('savingWithdraw', 'checking')).toEqual(['savings']);
+  describe('which accounts may stand on the other side: account × direction × category', () => {
+    const OUT = 'debit' as const;
+    const IN = 'credit' as const;
+    const POT: AccountType[] = ['brokerage', 'cash', 'checking', 'credit', 'savings'];
+    const DEBT: AccountType[] = [...POT, 'loan', 'mortgage'];
+    const OWED: AccountType[] = ['credit', 'loan', 'mortgage'];
+    const sorted = (types: readonly AccountType[] | undefined) => types && [...types].sort((a, b) => a.localeCompare(b));
+
+    // every category a picker offers on that account and side is a row here, and nothing else is
+    const REGULAR_OUT: Record<string, AccountType[]> = {
+      savingDeposit: ['savings'], loanRepayment: OWED, investContribution: ['brokerage'], fundingOut: ['funding'], transferOut: ['checking', 'credit'], cashWithdraw: ['cash'],
+    };
+    const REGULAR_IN: Record<string, AccountType[]> = {
+      savingWithdraw: ['savings'], debtBorrowed: OWED, investWithdraw: ['brokerage'], fundingIn: ['funding'], transferIn: ['checking', 'credit'], cashDeposit: ['cash'],
+    };
+    const DEBT_OUT = { debtBorrowed: DEBT, debtInterest: DEBT, debtFees: DEBT };
+    const TABLE: [AccountType, 'debit' | 'credit', Record<string, AccountType[]>][] = [
+      ['checking', OUT, REGULAR_OUT],
+      ['checking', IN, REGULAR_IN],
+      ['cash', OUT, REGULAR_OUT],
+      ['cash', IN, REGULAR_IN],
+      ['funding', OUT, REGULAR_OUT],
+      ['funding', IN, REGULAR_IN],
+      // money taken off a card lands on an account that holds money; its interest and fees come from the bank itself
+      ['credit', OUT, { ...REGULAR_OUT, debtBorrowed: POT, debtInterest: [], debtFees: [] }],
+      ['credit', IN, { ...REGULAR_IN, loanRepayment: POT }],
+      ['savings', OUT, { savingWithdraw: POT, savingFees: POT }],
+      ['savings', IN, { savingDeposit: POT, savingInterest: POT }],
+      ['brokerage', OUT, { investWithdraw: POT, investBuy: POT, investFees: POT }],
+      ['brokerage', IN, { investContribution: POT, investSell: POT, investDividend: POT }],
+      ['loan', OUT, DEBT_OUT],
+      ['loan', IN, { loanRepayment: DEBT }],
+      ['mortgage', OUT, DEBT_OUT],
+      ['mortgage', IN, { loanRepayment: DEBT }],
+    ];
+    const rows = TABLE.flatMap(([ledger, side, cells]) => Object.entries(cells).map(([catId, types]) => [ledger, side, catId, types] as const));
+    it.each(rows)('on a %s account, %s, filed %s', (ledger, side, catId, types) => {
+      expect(sorted(counterTypesFor(catId, ledger, side))).toEqual(sorted(types));
     });
-    it('the debt movements point at loan-backing accounts — credit cards included (#218)', () => {
-      expect(counterTypesFor('loanRepayment', 'checking')).toEqual(['loan', 'mortgage', 'credit']);
+    it.each(TABLE)('on a %s account, %s: the picker offers the categories of the table', (ledger, side, cells) => {
+      expect([...allowedSpecialCats(ledger, side)].sort()).toEqual(Object.keys(cells).sort());
     });
-    it('#218: a credit counter can mean TWO things — transfer or debt payment', () => {
-      expect([...movementCatsForCounter('credit', 'debit', 'checking')].sort()).toEqual(['loanRepayment', 'transferOut']);
-      expect([...movementCatsForCounter('credit', 'credit', 'checking')].sort()).toEqual(['debtBorrowed', 'transferIn']);
-      expect([...movementCatsForCounter('savings', 'debit', 'checking')]).toEqual(['savingDeposit']);
-      // #574: a cash counter means the ATM pair alone — never "Transfer out" beside it
-      expect([...movementCatsForCounter('cash', 'debit', 'checking')]).toEqual(['cashWithdraw']);
-      expect([...movementCatsForCounter('cash', 'credit', 'checking')]).toEqual(['cashDeposit']);
+
+    it('a repayment arriving on a credit card came from a current, savings or cash account', () => {
+      const from = counterTypesFor('loanRepayment', 'credit', IN);
+      for (const type of ['checking', 'savings', 'cash'] as const) expect(from).toContain(type);
+      expect(from).not.toContain('loan');
     });
-    it('plain Transfer lists REGULAR accounts only — the special kinds ARE the family categories (user rule)', () => {
-      expect(counterTypesFor('transferOut', 'checking')).toEqual(['checking', 'credit']);
-      expect(counterTypesFor('transferIn', 'checking')).toEqual(['checking', 'credit']);
+    it('the same repayment leaving the current account goes to the card', () => {
+      expect(counterTypesFor('loanRepayment', 'checking', OUT)).toContain('credit');
+      expect(counterTypesFor('loanRepayment', 'checking', OUT)).not.toContain('savings');
     });
-    it('the ATM pair points at cash wallets; funding at funding attachments', () => {
-      expect(counterTypesFor('cashWithdraw', 'checking')).toEqual(['cash']);
-      expect(counterTypesFor('fundingOut', 'checking')).toEqual(['funding']);
+
+    it('a category stored for the other direction asks as its other side does', () => {
+      expect(counterTypesFor('savingWithdraw', 'checking', OUT)).toEqual(['savings']);
+      expect(counterTypesFor('loanRepayment', 'checking', IN)).toEqual(counterTypesFor('debtBorrowed', 'checking', IN));
     });
-    it('a plain category asks nothing', () => {
-      expect(counterTypesFor('groceries', 'checking')).toBeUndefined();
+    it('a value story read off its own account asks for the kind of account it belongs to', () => {
+      expect(counterTypesFor('savingInterest', 'checking', IN)).toEqual(['savings']);
+      expect(counterTypesFor('investBuy', 'checking', OUT)).toEqual(['brokerage']);
+      expect(sorted(counterTypesFor('debtFees', undefined, OUT))).toEqual(OWED);
     });
-    it('the family read agrees with the per-category read', () => {
-      expect(counterTypesForFamily('saving')).toEqual(counterTypesFor('savingDeposit', 'checking'));
-      expect(counterTypesForFamily('investment')).toEqual(counterTypesFor('investBuy', 'checking'));
+    it('a payment no special category was given to may name any account, on a pot’s or a loan’s own ledger what fits it', () => {
+      for (const ledger of ['checking', 'cash', 'credit', undefined] as const) {
+        for (const catId of ['groceries', 'uncategorized', undefined]) expect(counterTypesFor(catId, ledger, OUT)).toBeUndefined();
+      }
+      for (const side of [IN, OUT]) {
+        expect(sorted(counterTypesFor('uncategorized', 'savings', side))).toEqual(POT);
+        expect(sorted(counterTypesFor('transferOut', 'brokerage', side))).toEqual(POT);
+        expect(sorted(counterTypesFor(undefined, 'loan', side))).toEqual(sorted(DEBT));
+      }
     });
   });
 
-  describe('#857: on a pot’s or a loan’s own ledger the counterparty is where the money came from or went to', () => {
-    const POT: AccountType[] = ['brokerage', 'cash', 'checking', 'credit', 'savings'];
-    const sorted = (types: readonly AccountType[] | undefined) => [...(types ?? [])].sort((a, b) => a.localeCompare(b));
-    it.each<[AccountType, string[], AccountType[]]>([
-      ['savings', ['savingDeposit', 'savingWithdraw', 'savingInterest', 'savingFees', 'uncategorized'], POT],
-      ['brokerage', ['investContribution', 'investWithdraw', 'investBuy', 'investSell', 'investDividend'], POT],
-      ['loan', ['loanRepayment', 'debtBorrowed', 'debtInterest'], sorted([...POT, 'loan', 'mortgage'])],
-      ['mortgage', ['loanRepayment', 'debtBorrowed', 'debtInterest'], sorted([...POT, 'loan', 'mortgage'])],
-    ])('%s: the same list whatever the row is filed as', (ledger, catIds, types) => {
-      for (const catId of catIds) expect(sorted(counterTypesFor(catId, ledger))).toEqual(types);
-      expect(sorted(counterTypesFor(undefined, ledger))).toEqual(types);
+  describe('movementCatsForCounter — what a standing counterparty can mean', () => {
+    const KINDS: AccountType[] = ['savings', 'loan', 'mortgage', 'credit', 'brokerage', 'funding', 'checking', 'cash'];
+    const meant = (counter: AccountType, side: 'debit' | 'credit', ledger: AccountType) => [...movementCatsForCounter(counter, side, ledger)].sort();
+    it('#218: a credit counter can mean TWO things — transfer or debt payment', () => {
+      expect(meant('credit', 'debit', 'checking')).toEqual(['loanRepayment', 'transferOut']);
+      expect(meant('credit', 'credit', 'checking')).toEqual(['debtBorrowed', 'transferIn']);
+      expect(meant('savings', 'debit', 'checking')).toEqual(['savingDeposit']);
+      // #574: a cash counter means the ATM pair alone — never "Transfer out" beside it
+      expect(meant('cash', 'debit', 'checking')).toEqual(['cashWithdraw']);
+      expect(meant('cash', 'credit', 'checking')).toEqual(['cashDeposit']);
     });
-    it.each<AccountType>(['checking', 'cash', 'credit'])('%s: the category still names the kind', (ledger) => {
-      expect(counterTypesFor('savingDeposit', ledger)).toEqual(['savings']);
-      expect(counterTypesFor('uncategorized', ledger)).toBeUndefined();
+    it('money arriving on a card from an account that holds money can be a repayment too', () => {
+      expect(meant('checking', 'credit', 'credit')).toEqual(['loanRepayment', 'transferIn']);
+      expect(meant('savings', 'credit', 'credit')).toEqual(['loanRepayment', 'savingWithdraw']);
+      expect(meant('loan', 'credit', 'credit')).toEqual(['debtBorrowed']);
+      expect(meant('checking', 'debit', 'credit')).toEqual(['debtBorrowed', 'transferOut']);
     });
     it.each<[AccountType, string, string]>([
       ['savings', 'savingDeposit', 'savingWithdraw'],
@@ -184,7 +225,7 @@ describe('#133 r5 — the bijection: category ⟺ counter kind ⟺ sign', () => 
       ['loan', 'loanRepayment', 'debtBorrowed'],
       ['mortgage', 'loanRepayment', 'debtBorrowed'],
     ])('%s: any standing counterparty means the ledger’s own movement, and a pick files it', (ledger, moneyIn, moneyOut) => {
-      for (const counter of COUNTERABLE_ACCOUNT_TYPES) {
+      for (const counter of KINDS) {
         expect([...movementCatsForCounter(counter, 'credit', ledger)]).toEqual([moneyIn]);
         expect([...movementCatsForCounter(counter, 'debit', ledger)]).toEqual([moneyOut]);
         expect(movementCatOn(ledger, counter, 1200)).toBe(moneyIn);
@@ -192,7 +233,21 @@ describe('#133 r5 — the bijection: category ⟺ counter kind ⟺ sign', () => 
       }
     });
     it('on a regular account the pick files what the counter’s kind means', () => {
-      for (const counter of COUNTERABLE_ACCOUNT_TYPES) expect(movementCatOn('checking', counter, -1200)).toBe(movementCatFor(counter, -1200));
+      for (const counter of KINDS) expect(movementCatOn('checking', counter, -1200)).toBe(movementCatFor(counter, -1200));
+    });
+  });
+
+  describe('pickedCounterCat — what a payment is filed as once its counterparty is picked', () => {
+    it('a movement the account can stand for stays as the person filed it', () => {
+      expect(pickedCounterCat('loanRepayment', 'credit', 'checking', 1200)).toBe('loanRepayment');
+      expect(pickedCounterCat('loanRepayment', 'checking', 'credit', -1200)).toBe('loanRepayment');
+      expect(pickedCounterCat('transferOut', 'checking', 'credit', -1200)).toBe('transferOut');
+    });
+    it('any other is filed by the kind of the account', () => {
+      expect(pickedCounterCat('loanRepayment', 'checking', 'savings', -1200)).toBe('savingDeposit');
+      expect(pickedCounterCat('uncategorized', 'checking', 'credit', -1200)).toBe('transferOut');
+      expect(pickedCounterCat(undefined, 'credit', 'checking', 1200)).toBe('transferIn');
+      expect(pickedCounterCat('savingInterest', 'savings', 'checking', 1200)).toBe('savingDeposit');
     });
   });
 

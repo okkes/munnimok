@@ -86,6 +86,23 @@ describe('linkAllCounterparties', () => {
     db.close();
   });
 
+  it('#861: a movement the person filed stays when the numbered account can stand for it; one that cannot is refiled only while it waits', async () => {
+    const { db, repo } = await setup();
+    await repo.upsert('account', 's1', 'acct-cc', { name: 'Card', type: 'credit', source: 'connector', currency: 'EUR', iban: 'NL02CARD0000000002' });
+    const paid = { currency: 'EUR', merchant: 'Card paid', date: '2026-09-24' };
+    await repo.upsert('transaction', 's1', 'tx-out', { ...paid, accountId: 'acct-main', amountCents: -5000, catId: 'loanRepayment', needsReview: 0, counterIban: 'NL02CARD0000000002' });
+    await repo.upsert('transaction', 's1', 'tx-in', { ...paid, accountId: 'acct-cc', amountCents: 5000, catId: 'loanRepayment', needsReview: 0, counterIban: 'NL01MAIN0000000001' });
+    await repo.upsert('transaction', 's1', 'tx-wrong', { ...paid, accountId: 'acct-main', amountCents: -700, catId: 'savingDeposit', needsReview: 0, counterIban: 'NL02CARD0000000002' });
+    await repo.upsert('transaction', 's1', 'tx-guess', { ...paid, accountId: 'acct-main', amountCents: -800, catId: 'savingDeposit', needsReview: 1, counterIban: 'NL02CARD0000000002' });
+    expect(await linkAllCounterparties(new DexieBackend(db), repo, 's1')).toBe(3);
+    expect(await db.transactions.get('tx-out')).toMatchObject({ linkedAccountId: 'acct-cc', catId: 'loanRepayment' });
+    expect(await db.transactions.get('tx-in')).toMatchObject({ linkedAccountId: 'acct-main', catId: 'loanRepayment' });
+    const wrong = await db.transactions.get('tx-wrong');
+    expect([wrong?.catId, wrong?.linkedAccountId ?? undefined]).toEqual(['savingDeposit', undefined]);
+    expect(await db.transactions.get('tx-guess')).toMatchObject({ linkedAccountId: 'acct-cc', catId: 'transferOut' });
+    db.close();
+  });
+
   it('#814: money from an own account that the person filed as a reimbursement stays as filed', async () => {
     const { db, repo } = await setup();
     await repo.upsert('account', 's1', 'acct-other', { name: 'Other Bank', type: 'checking', source: 'manual', currency: 'EUR', iban: 'NL02TEST0000000002' });

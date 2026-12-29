@@ -3802,7 +3802,8 @@ describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     await fromAnotherDevice('munni_demo', async (repo) => {
       await seedEveryKind(repo, DEMO_SPACE_ID);
-      await repo.upsert('transaction', DEMO_SPACE_ID, 'own', { accountId, date: DAY, amountCents, currency: 'EUR', merchant: 'Made up move', catId, needsReview: 0 });
+      // a title no account's name is found in: munni would name the other side itself
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'own', { accountId, date: DAY, amountCents, currency: 'EUR', merchant: 'Testbetaling', catId, needsReview: 0 });
     });
     cleanup();
     renderApp('/transactions/own');
@@ -3817,6 +3818,9 @@ describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#
     ['interest filed on a savings account', 'demo_save', 5_000, 'savingInterest', [...POTS, 'k-savings']],
     ['a savings account’s row nobody filed', 'demo_save', 5_000, 'uncategorized', [...POTS, 'k-savings']],
     ['money invested, on the brokerage account', 'k-brokerage', 5_000, 'investContribution', ['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-cash', 'k-credit', 'k-savings', 'out-checking']],
+    ['a repayment arriving on a credit card', 'k-credit', 5_000, 'loanRepayment', ['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-brokerage', 'k-cash', 'k-savings', 'out-checking']],
+    ['money taken off a credit card', 'k-credit', -5_000, 'debtBorrowed', ['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-brokerage', 'k-cash', 'k-savings', 'out-checking']],
+    ['the same repayment leaving the current account', 'demo_main', -5_000, 'loanRepayment', ['k-credit', 'k-loan', 'k-mortgage', 'out-loan']],
     ['a repayment on the loan itself', 'k-loan', 5_000, 'loanRepayment', [...POTS, 'demo_save', 'k-mortgage', 'k-savings', 'out-loan']],
   ])('%s: the accounts offered', async (_name, accountId, cents, catId, offered) => {
     await openOn(accountId, cents, catId);
@@ -3829,6 +3833,8 @@ describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#
     ['set aside from another savings account', 'demo_save', 5_000, 'savingDeposit', 'k-savings', 'savingDeposit', 'savingWithdraw'],
     ['taken out to be invested', 'demo_save', -5_000, 'savingWithdraw', 'k-brokerage', 'savingWithdraw', 'investContribution'],
     ['a loan repaid from a regular account', 'k-loan', 5_000, 'loanRepayment', 'demo_main', 'loanRepayment', 'loanRepayment'],
+    ['a card repaid from a regular account', 'k-credit', 5_000, 'loanRepayment', 'demo_main', 'loanRepayment', 'transferOut'],
+    ['a repayment to a card from a regular account', 'demo_main', -5_000, 'loanRepayment', 'k-credit', 'loanRepayment', 'transferIn'],
     ['money borrowed onto a savings account', 'k-loan', -5_000, 'debtBorrowed', 'demo_save', 'debtBorrowed', 'savingDeposit'],
   ])('%s: the pick keeps the row’s category and makes the other side with its own', async (_name, accountId, cents, catId, counterId, ownCat, legCat) => {
     await openOn(accountId, cents, catId);
@@ -3842,6 +3848,13 @@ describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#
     expect(await db.transactions.get(legId)).toMatchObject({ accountId: counterId, amountCents: -cents, catId: legCat, linkedAccountId: accountId, transferPeerId: 'own' });
     expect([await shownBalance(db, accountId), await shownBalance(db, counterId)]).toEqual([before[0], before[1]! - cents]);
     db.close();
+  }, 20_000);
+
+  it('a card’s own interest has no account on the other side, and the ask says so', async () => {
+    await openOn('k-credit', -5_000, 'debtInterest');
+    expect((await screen.findByTestId('counter-empty')).textContent).toContain('no account stands on the other side');
+    expect(offeredIn(document)).toEqual([]);
+    expect(screen.queryByTestId('counter-full-setup')).toBeNull();
   }, 20_000);
 
   it('an account outside the space is named on a savings account’s row and gets no row of its own', async () => {

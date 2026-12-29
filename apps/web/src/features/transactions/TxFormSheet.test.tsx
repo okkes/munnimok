@@ -2135,7 +2135,7 @@ describe('the create screen in a space this member only reads (#505)', () => {
   }, 20_000);
 });
 
-describe('the editor on a savings account’s own payment (#857)', () => {
+describe('the editor and the account a payment is on (#857, #861)', () => {
   let db: MunniDB;
   beforeEach(() => {
     localStorage.clear();
@@ -2173,5 +2173,41 @@ describe('the editor on a savings account’s own payment (#857)', () => {
     expect(await db.transactions.get('own')).toMatchObject({ catId: 'savingDeposit', transferPeerId: mintId('own', 'demo_main') });
     expect(await db.transactions.get(mintId('own', 'demo_main'))).toMatchObject({ accountId: 'demo_main', amountCents: -5_000, catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: 'own' });
     expect([await shownBalance(db, 'demo_main'), await shownBalance(db, 'demo_save')]).toEqual([before.main - 5_000, before.save]);
+  }, 30_000);
+
+  const openCardRow = async (more: Partial<TransactionRow>) => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    db = new MunniDB('munni_demo');
+    await fromAnotherDevice('munni_demo', async (repo) => {
+      await seedEveryKind(repo, 'demo_space');
+      await repo.upsert('transaction', 'demo_space', 'own', { accountId: 'k-credit', date: localToday(), amountCents: 5_000, currency: 'EUR', merchant: 'Testbetaling', catId: 'loanRepayment', needsReview: 0, ...more });
+    });
+    cleanup();
+    renderApp('/transactions/own');
+    fireEvent.click(await screen.findByTestId('tx-detail-edit'));
+    await waitFor(() => expect(screen.getByTestId('txform-account').textContent).toContain('k-credit'));
+  };
+
+  it('a repayment on a credit card is offered the accounts it can come from, and stays a repayment once one is picked', async () => {
+    await openCardRow({});
+    const filed = screen.getByTestId('txform-category').textContent;
+    fireEvent.click(screen.getByTestId('txform-counter'));
+    await waitFor(() => expect(offeredIn(document)).toEqual(['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-brokerage', 'k-cash', 'k-savings', 'out-checking']));
+    fireEvent.click(screen.getByTestId('counter-pick-demo_main'));
+    await waitFor(() => expect(screen.getByTestId('txform-counter').textContent).toContain('Demo Checking'));
+    expect(screen.getByTestId('txform-category').textContent).toBe(filed);
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => expect(await db.transactions.get('own')).toMatchObject({ linkedAccountId: 'demo_main', catId: 'loanRepayment' }), { timeout: 5000 });
+  }, 30_000);
+
+  it('a stored pair the ask would no longer offer opens and saves as it is', async () => {
+    await openCardRow({ linkedAccountId: 'k-loan' });
+    await waitFor(() => expect(screen.getByTestId('txform-counter').textContent).toContain('k-loan'));
+    fireEvent.change(screen.getByTestId('txform-merchant'), { target: { value: 'Another name' } });
+    fireEvent.click(screen.getByTestId('txform-save'));
+    await waitFor(async () => expect((await db.transactions.get('own'))?.merchant).toBe('Another name'), { timeout: 5000 });
+    expect(await db.transactions.get('own')).toMatchObject({ linkedAccountId: 'k-loan', catId: 'loanRepayment', amountCents: 5_000 });
   }, 30_000);
 });

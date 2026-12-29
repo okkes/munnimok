@@ -45,7 +45,7 @@ import type { FormState as RecurringFormState } from '@/features/recurring/Recur
 import { merchantKey } from '@/domain/merchantKey';
 import { draftReady, initDraft, withCategory, withCats, withKind, withLinkedAccount, withSplits, withType } from '@/domain/reviewDraft';
 import { EXPECTED_REIMBURSE_ID, RECEIVED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, isMovementCat, specialCatType } from '@/domain/categories';
-import { COUNTERABLE_ACCOUNT_TYPES, accountStamp, counterTypesFor, movementCatFor } from '@/domain/txType';
+import { accountStamp, counterTypesFor, pickedCounterCat } from '@/domain/txType';
 import { partNetCents } from '@/domain/reimbursement';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import type { DefaultFamily } from '@/application/defaultAccounts';
@@ -647,9 +647,13 @@ function partCounterTxFaceOf(
   return counterTxFaceFor(peer, (counterAcct.source ?? 'manual') !== 'manual', currency, lang, t);
 }
 
-function partCounterAsk(part: TxSplit | undefined, ledger: AccountType | undefined): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[] } {
+function partCounterAsk(
+  part: TxSplit | undefined,
+  ledger: AccountType | undefined,
+  direction: 'debit' | 'credit',
+): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[] } {
   if (!part || !specialCatType(part.catId)) return {};
-  return { defaultFamily: defaultFamilyFor(part.catId) ?? undefined, counterTypes: counterTypesFor(part.catId, ledger) };
+  return { defaultFamily: defaultFamilyFor(part.catId) ?? undefined, counterTypes: counterTypesFor(part.catId, ledger, direction) };
 }
 
 function playDeckFlip(
@@ -993,7 +997,9 @@ export function ReviewPartDeck({
     onSplits(slices.map((s) => (s === target ? { ...s, ...patch } : s)));
   };
   const counterPart = counterForIdx === null ? undefined : parts[counterForIdx];
-  const counterAsk = partCounterAsk(counterPart, accounts?.find((a) => a.id === tx.accountId)?.type);
+  const deckLedger = accounts?.find((a) => a.id === tx.accountId)?.type;
+  const deckDirection: 'debit' | 'credit' = tx.amountCents < 0 ? 'debit' : 'credit';
+  const counterAsk = partCounterAsk(counterPart, deckLedger, deckDirection);
   const partLabel = (slice: TxSplit, i: number) =>
     orDefaultLabel(slice.label, `${txTitle(tx)} – ${t('split.partN', { n: i + 1 })}`);
   const swapTo = (i: number) => {
@@ -1020,7 +1026,6 @@ export function ReviewPartDeck({
   const partGates = partRowGates(active, rowType, partCounterAcct, lockedKind, !canBeRecurringCost(tx.amountCents));
   const partCounterTxFace = partCounterTxFaceOf(active, partCounterAcct, allTxs, tx.currency, lang, t);
   const peeking = parts.map((slice, i) => ({ slice, i })).filter(({ i }) => i !== openIdx);
-  const deckDirection: 'debit' | 'credit' = tx.amountCents < 0 ? 'debit' : 'credit';
   const needsAttention = (slice: TxSplit) => attention && slice.catId === UNCATEGORIZED_ID;
   const faceOf = (slice: TxSplit): { cents: number; struck?: number } => {
     const net = netOf?.(slice);
@@ -1238,7 +1243,7 @@ export function ReviewPartDeck({
           if (counterForIdx === null) return;
           const index = counterForIdx;
           const part = parts[index];
-          const derived = movementCatFor(account.type, (tx.amountCents < 0 ? -1 : 1) * Math.abs(part.amountCents));
+          const derived = pickedCounterCat(part.catId, deckLedger, account.type, (tx.amountCents < 0 ? -1 : 1) * Math.abs(part.amountCents));
           patchPart(index, {
             catId: derived,
             txType: specialCatType(derived),
@@ -2072,8 +2077,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   // a row nobody prepared shows its own facts; a remembered counterparty still files the category its kind means
   const spreadDraft = useMemo(() => {
     const own = initDraft(tx, undefined, cats);
-    return suggestion?.draft ?? fileRememberedCounter(own, spaceAccounts, cats, tx.amountCents, ownStamp) ?? own;
-  }, [tx, suggestion, cats, spaceAccounts, ownStamp]);
+    return suggestion?.draft ?? fileRememberedCounter(own, spaceAccounts, cats, tx.amountCents, cardAccount?.type) ?? own;
+  }, [tx, suggestion, cats, spaceAccounts, cardAccount?.type]);
   const receiptEntries = useTxReceiptEntries(tx.id);
   // one attached elsewhere says so under its row and stays pickable: several payments can share one receipt
   const receiptElsewhere = useMemo(() => attachedElsewhere(attachableReceipts?.attachedTo, tx.id), [attachableReceipts, tx.id]);
@@ -2389,7 +2394,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     setStagedDraft(family || ownStamp ? next : { ...next, linkedAccountId: undefined });
     // a family pick asks the counterparty right away (bare is legal; Confirm links the default, #221); Funding asks
     // WHICH funding account, its shared pot pinned (#152)
-    if (family && family !== 'transfer' && !next.linkedAccountId && !ownStamp) {
+    const asks = !next.linkedAccountId && !ownStamp && counterTypesFor(catId, cardAccount?.type, tx.amountCents < 0 ? 'debit' : 'credit')?.length !== 0;
+    if (family && family !== 'transfer' && asks) {
       setCounterAskCat(catId);
       counterFallback.current = null;
       setCounterOpen(true);
@@ -2808,7 +2814,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         onCreateCustomNav={() => setReviewReturn({ skippedIds: [...skipped], txId: tx.id, reopenCats: true })}
         // pick-by-counter: counter-able accounts as filter chips (#339)
         counterPickAccounts={(spaceAccounts ?? [])
-          .filter((a) => a.id !== tx.accountId && !a.archived && COUNTERABLE_ACCOUNT_TYPES.has(a.type))
+          .filter((a) => a.id !== tx.accountId && !a.archived)
           .map((a) => ({ id: a.id, name: a.name, type: a.type }))}
         onApply={(entries) => {
           if (entries.length === 1) {
@@ -2876,11 +2882,11 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         currentLinkedId={draft.linkedAccountId}
         amountCents={tx.amountCents}
         defaultFamily={askDefaultFamily(counterAskCat)}
-        counterTypes={counterTypesFor(counterAskCat ?? undefined, cardAccount?.type)}
+        counterTypes={counterTypesFor(counterAskCat ?? undefined, cardAccount?.type, tx.amountCents < 0 ? 'debit' : 'credit')}
         // ONE tap, no fork sheet after the pick: the Counter-transaction row owns the leg question (#237)
         onChoose={(account) => {
           counterChosen.current = true;
-          setStagedDraft(withLinkedAccount(draft, account, cats, tx.amountCents, ownStamp));
+          setStagedDraft(withLinkedAccount(draft, account, cats, tx.amountCents, cardAccount?.type));
         }}
         // removal resets the pick: the counterparty and the category are one fact (#228)
         onDetach={counterRowDoors.onDetach}

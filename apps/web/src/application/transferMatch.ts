@@ -5,7 +5,7 @@ import type { Repo } from '@/db/repo';
 import type { AccountType } from '@/db/types';
 import { kindOf } from '@/domain/txKind';
 import { autoSubFor, stampMovementSub } from '@/domain/categories';
-import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType';
+import { accountStamp, familyForCounter, movementCatFor, pickedCounterCat } from '@/domain/txType';
 import { matchTransferPairs } from '@/domain/transferMatch';
 import type { TransferLeg } from '@/domain/transferMatch';
 
@@ -96,7 +96,7 @@ async function writePair(typeOf: TypeOf, repo: Repo, out: SpaceTx | undefined, i
     const family = counterType ? familyForCounter(counterType) : 'transfer';
     return {
       ...(leg.linkedAccountId ? {} : { linkedAccountId: other.accountId }),
-      ...(family !== 'transfer' && counterType ? { catId: movementCatFor(counterType, leg.amountCents) } : {}),
+      ...(family !== 'transfer' && counterType ? { catId: pickedCounterCat(leg.catId, typeOf(leg.accountId), counterType, leg.amountCents) } : {}),
     };
   };
   // both legs or neither: a leg left naming its peer alone is never offered to the matcher again
