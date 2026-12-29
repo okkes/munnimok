@@ -60,7 +60,7 @@ An unconfigured one is simply absent — never a stand-in.
   `{ error: { code, retriable, userAction, messageKey, detailId, retryAfterSeconds } }`,
   with `Retry-After` when there is a wait. The relay's own refusals speak the
   same envelope: `rate_limited` (429) for the budget, `unsupported_resource`
-  (404) for a session that is not yours, `provider_unavailable` (503) when the
+  (404) for a session that is not yours, `munni_unavailable` (503) when the
   control plane cannot be reached.
 - **The live view has buckets of its own** (`ApiRateLimits`): the frame
   poll and the input batches ride `RateLimits:Live:Tokens` /

@@ -848,6 +848,26 @@ describe('Splits', () => {
     await screen.findByTestId('screen-split-detail');
   }, 25_000);
 
+  it('joining whose answer got lost is read back from the link: somebody who is in by now is let through, not joined twice', async () => {
+    let joined = false;
+    let asked = 0;
+    renderAppAsUser('/splits/join/tok-lost', {
+      api: {
+        'GET /splits/invites/tok-lost': () => ({ splitName: 'Weekend', currency: 'EUR', picture: null, inviterName: 'Anna', mine: false, member: joined, splitId: joined ? ID : null, needsApproval: false, waiting: false, removed: false }),
+        'POST /splits/invites/tok-lost/accept': () => {
+          asked += 1;
+          joined = true;
+          throw new DOMException('signal timed out', 'TimeoutError');
+        },
+      },
+    });
+    fireEvent.click(await screen.findByTestId('split-join-confirm'));
+    expect((await screen.findByTestId('split-join-unconfirmed')).textContent).toContain("Couldn't confirm the change.");
+    fireEvent.click(screen.getByTestId('split-join-retry'));
+    expect(await screen.findByTestId('split-join-already')).toBeTruthy();
+    expect(asked).toBe(1);
+  }, 25_000);
+
   it('a link the server cannot be asked about says that and can be tried again; a dead one says so; no account, no joining', async () => {
     let up = false;
     renderAppAsUser('/splits/join/tok-abc', {

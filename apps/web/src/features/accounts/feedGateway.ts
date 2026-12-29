@@ -72,7 +72,7 @@ const isLater = (status: number): boolean => status >= 500 || status === 408 || 
 /** false when the server refused it: the space keeps the account. Throws when the server could not say */
 export async function detachAccount(spaceId: string, serverLinkId: string): Promise<boolean> {
   const res = await apiFetch(`/spaces/${spaceId}/accounts/${serverLinkId}`, { method: 'DELETE' });
-  if (isLater(res.status)) throw new Error(`detach failed (${res.status})`);
+  if (isLater(res.status)) throw new ServerSaidNo('detach', res.status);
   return res.status !== 403;
 }
 

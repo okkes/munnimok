@@ -16,6 +16,8 @@ type Lookup =
   | { state: 'loading' }
   | { state: 'invalid' }
   | { state: 'unreachable' }
+  /** the yes went out and its answer got lost: looking again says whether the person is in */
+  | { state: 'unconfirmed' }
   | { state: 'waiting' }
   | { state: 'removed' }
   | { state: 'found'; peek: SplitPeek };
@@ -64,7 +66,7 @@ export function SplitJoinScreen() {
     setBusy(false);
     if (answer === 'gone') setLookup({ state: 'invalid' });
     else if (answer === 'removed') setLookup({ state: 'removed' });
-    else if (!answer) setLookup({ state: 'unreachable' });
+    else if (!answer) setLookup({ state: 'unconfirmed' });
     else if (answer.state === 'waiting' || !answer.splitId) setLookup({ state: 'waiting' });
     else await open(answer.splitId);
   };
@@ -76,9 +78,14 @@ export function SplitJoinScreen() {
     if (lookup.state === 'invalid') return <Notice icon="link-variant-off" text={t('splits.inviteInvalid')} testId="split-join-invalid" />;
     if (lookup.state === 'waiting') return <Notice icon="account-clock-outline" text={t('splits.joinWaiting')} testId="split-join-waiting" />;
     if (lookup.state === 'removed') return <Notice icon="account-cancel-outline" text={t('splits.joinRemoved')} testId="split-join-removed" />;
-    if (lookup.state === 'unreachable') {
+    if (lookup.state === 'unreachable' || lookup.state === 'unconfirmed') {
+      const lost = lookup.state === 'unconfirmed';
       return (
-        <Notice icon="cloud-off-outline" text={t('splits.joinUnreachable')} testId="split-join-unreachable">
+        <Notice
+          icon="cloud-off-outline"
+          text={t(lost ? 'change.unconfirmed' : 'splits.joinUnreachable')}
+          testId={lost ? 'split-join-unconfirmed' : 'split-join-unreachable'}
+        >
           <Button data-testid="split-join-retry" onClick={() => void load()}>
             {t('splits.joinRetry')}
           </Button>

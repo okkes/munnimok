@@ -46,6 +46,7 @@ import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { FieldSaveNote, useFieldSave } from '@/ui/WriteFailedNote';
+import { outcomeOfError } from '@/lib/serverChange';
 
 interface AttachedAccountEntry {
   key: string;
@@ -154,9 +155,9 @@ export function SpaceAccountsScreen() {
   const [attachType, setAttachType] = useState<AccountType>('checking');
   const [busy, setBusy] = useState(false);
   // an attach that waits or was refused says so: a sheet that only stays open reads as a dead button
-  const [attachNote, setAttachNote] = useState<'waiting' | 'failed' | null>(null);
+  const [attachNote, setAttachNote] = useState<'waiting' | 'failed' | 'unknown' | null>(null);
   const [detachTarget, setDetachTarget] = useState<AttachedAccountEntry | null>(null);
-  const [detachFailed, setDetachFailed] = useState(false);
+  const [detachFailed, setDetachFailed] = useState<ReturnType<typeof outcomeOfError> | null>(null);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   // #179: a pending add intent opens the chooser on arrival (read once at mount)
   const [addOpen, setAddOpen] = useState(() => takeSpaceAddAccountIntent());
@@ -271,8 +272,8 @@ export function SpaceAccountsScreen() {
       setAttachFocus(false);
       setAttachOpen(false);
       setAttachNote(null);
-    } catch {
-      setAttachNote('failed');
+    } catch (err) {
+      setAttachNote(outcomeOfError(err) === 'unknown' ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -282,13 +283,13 @@ export function SpaceAccountsScreen() {
     const target = detachTarget?.detach;
     if (!target) return;
     setBusy(true);
-    setDetachFailed(false);
+    setDetachFailed(null);
     try {
       await detachFeedFromSpace(store, repo, spaceId, target.feedSpaceId, target.accountId);
       setDetachTarget(null);
-    } catch {
+    } catch (err) {
       // offline or forbidden: the sheet stays and says so, a silent stay reads as a dead button
-      setDetachFailed(true);
+      setDetachFailed(outcomeOfError(err));
     } finally {
       setBusy(false);
     }
@@ -644,9 +645,9 @@ export function SpaceAccountsScreen() {
               {t('acct.attachWaiting')}
             </output>
           )}
-          {attachNote === 'failed' && (
+          {(attachNote === 'failed' || attachNote === 'unknown') && (
             <p className="px-1 text-[13px] leading-snug text-negative" data-testid="space-attach-failed" role="alert">
-              {t('acct.attachFailed')}
+              {t(attachNote === 'unknown' ? 'change.unconfirmed' : 'acct.attachFailed')}
             </p>
           )}
           <Button data-testid="space-attach-save" disabled={!picked || busy} onClick={() => void attach()}>
@@ -670,12 +671,12 @@ export function SpaceAccountsScreen() {
         onOpenChange={(open) => {
           if (open) return;
           setDetachTarget(null);
-          setDetachFailed(false);
+          setDetachFailed(null);
         }}
         title={t('acct.detachConfirmTitle')}
         body={t('acct.detachConfirmBody', { name: detachTarget?.name ?? '' })}
         busy={busy}
-        error={detachFailed ? t('acct.detachFailed') : null}
+        error={detachFailed && t(detachFailed === 'unknown' ? 'change.unconfirmed' : 'acct.detachFailed')}
         onConfirm={() => void detach()}
         testId="space-account-detach"
       />

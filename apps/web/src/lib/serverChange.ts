@@ -41,7 +41,9 @@ export class ServerSaidNo extends Error {
 /** what an error of such a call says about it */
 export function outcomeOfError(err: unknown): Exclude<ChangeOutcome, 'done'> {
   if (err instanceof UnreachableError) return err.sent ? 'unknown' : 'notSent';
-  if (err instanceof ServerSaidNo) return err.status >= 500 ? 'unknown' : 'refused';
+  // every caller's own refusal carries the answer's status
+  const status = (err as { status?: unknown } | null)?.status;
+  if (typeof status === 'number') return status >= 500 ? 'unknown' : 'refused';
   // anything else ended before a request was made
   return 'notSent';
 }

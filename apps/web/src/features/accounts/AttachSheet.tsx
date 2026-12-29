@@ -174,7 +174,7 @@ export function AttachSheet({
   const navigate = useNavigate();
   const [busy, setBusy] = useState<string | null>(null);
   const [detachSpaceId, setDetachSpaceId] = useState<string | null>(null);
-  const [detachFailed, setDetachFailed] = useState(false);
+  const [detachFailed, setDetachFailed] = useState<ReturnType<typeof outcomeOfError> | null>(null);
   const [logoOpen, setLogoOpen] = useState(false);
   const [renameAsk, setRenameAsk] = useState<string | null>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -298,12 +298,12 @@ export function AttachSheet({
   const detach = async () => {
     if (busy || !detachSpaceId) return;
     setBusy(detachSpaceId);
-    setDetachFailed(false);
+    setDetachFailed(null);
     try {
       await detachFeedFromSpace(store, repo, detachSpaceId, feedSpaceId, account.id);
       setDetachSpaceId(null);
-    } catch {
-      setDetachFailed(true);
+    } catch (err) {
+      setDetachFailed(outcomeOfError(err));
     } finally {
       setBusy(null);
     }
@@ -532,7 +532,7 @@ export function AttachSheet({
       onOpenChange={(o) => {
         if (o) return;
         setDetachSpaceId(null);
-        setDetachFailed(false);
+        setDetachFailed(null);
       }}
       title={t('acct.detachConfirmTitle')}
       body={t('acct.detachConfirmBodySpace', {
@@ -540,7 +540,7 @@ export function AttachSheet({
         space: (spaces ?? []).find((s) => s.id === detachSpaceId)?.name ?? '',
       })}
       busy={busy !== null}
-      error={detachFailed ? t('acct.detachFailed') : null}
+      error={detachFailed && t(detachFailed === 'unknown' ? 'change.unconfirmed' : 'acct.detachFailed')}
       onConfirm={() => void detach()}
       testId="attach-detach"
     />
