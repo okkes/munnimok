@@ -47,7 +47,7 @@ interface SyncFacts {
 function syncSubLine(t: TFunc, { lastSyncLabel, offlineReason, pending, refused }: SyncFacts): { text: string; id: string } {
   // a refused change needs the person; what merely waits goes out by itself
   if (refused > 0) return { text: t('sync.refusedShort', { n: refused }), id: 'settings-sync-refused' };
-  if (pending > 0) return { text: t(offlineReason ? 'sync.pendingOffline' : 'sync.pendingOnline', { n: pending }), id: 'settings-sync-pending' };
+  if (pending > 0) return { text: t('sync.savedWaiting'), id: 'settings-sync-pending' };
   if (offlineReason) return { text: t(OFFLINE_REASON_KEYS[offlineReason]), id: 'settings-sync-reason' };
   return { text: `${t('sync.lastSync')}: ${lastSyncLabel}`, id: 'settings-sync-last' };
 }

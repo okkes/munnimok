@@ -93,7 +93,7 @@ describe('offline banner + home indicator', () => {
     expect(sessionStorage.getItem('munni_offline_banner_dismissed')).toBe('1');
   });
 
-  it('the pill counts the changes still waiting on this device, and Settings says when they go out (user 2026-10-06)', async () => {
+  it('the pill counts the changes still waiting on this device, and Settings says they are saved and wait', async () => {
     renderAppAsUser('/home');
     await screen.findByTestId('screen-home');
     await screen.findByTestId('home-offline-indicator');
@@ -109,7 +109,7 @@ describe('offline banner + home indicator', () => {
     expect(screen.getByTestId('home-offline-indicator').textContent).toContain('Offline');
     fireEvent.click(screen.getByTestId('home-offline-indicator'));
     await screen.findByTestId('settings-sync-row');
-    await waitFor(() => expect(screen.getByTestId('settings-sync-pending').textContent).toContain(`not synced yet: ${waiting}`));
+    await waitFor(() => expect(screen.getByTestId('settings-sync-pending').textContent).toContain('Saved locally, waiting to sync.'));
   }, 15_000);
 
   it('online with nothing waiting the pill is gone; with a write waiting it counts it', async () => {
