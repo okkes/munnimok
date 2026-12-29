@@ -180,6 +180,15 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
 
     public RecordingPushSender Pushes { get; } = new();
 
+    /// <summary>What stands between the relay and the control plane: an answer of its own, a throw, or null to let a request through.</summary>
+    public Func<HttpRequestMessage, HttpResponseMessage?>? Between { get; set; }
+
+    private sealed class BetweenHandler(ConnectorApiFactory factory, HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            factory.Between?.Invoke(request) is { } answer ? Task.FromResult(answer) : base.SendAsync(request, cancellationToken);
+    }
+
     /// <summary>How long the control plane waits for a fetch before it answers 202; a suite overrides it to force the job path.</summary>
     protected virtual int FetchWaitSeconds => 1;
 
@@ -237,7 +246,7 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
             services.AddSingleton<Munni.Api.Push.IPushSender>(Pushes);
 
             services.AddHttpClient<ConnectorClient>()
-                .ConfigurePrimaryHttpMessageHandler(() => ControlPlane.Server.CreateHandler());
+                .ConfigurePrimaryHttpMessageHandler(() => new BetweenHandler(this, ControlPlane.Server.CreateHandler()));
         });
     }
 

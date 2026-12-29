@@ -164,7 +164,7 @@ public sealed class ConnectorClient(HttpClient http, ConnectorAuthSource auth)
             // a recording's digest (#441 L3): text the relay hands on as it is, never parsed
             || contentType.Equals("text/markdown", StringComparison.OrdinalIgnoreCase));
 
-    // a synthetic `internal` envelope when the control plane sent none (a proxy answered, or it crashed),
+    // a synthetic envelope when the control plane sent none (a proxy answered, or it crashed),
     // so every failure reaches the app in one shape
     private static ConnectorError ParseError(JsonNode? json, HttpStatusCode status)
     {
@@ -179,14 +179,10 @@ public sealed class ConnectorClient(HttpClient http, ConnectorAuthSource auth)
                 error["retry_after_seconds"]?.GetValue<int>());
         }
 
-        var unavailable = (int)status >= 500;
-        return new ConnectorError(
-            unavailable ? "provider_unavailable" : "invalid_request",
-            unavailable,
-            unavailable ? "retry" : "none",
-            unavailable ? "connect.error.provider_unavailable" : "connect.error.invalid_request",
-            null,
-            null);
+        // the control plane names a party's failure in an envelope: a 5xx without one is a gateway's or its own
+        return (int)status >= 500
+            ? MunniSide.Error
+            : new ConnectorError("invalid_request", false, "none", "connect.error.invalid_request", null, null);
     }
 
     private static JsonSerializerOptions BuildWireJson()
