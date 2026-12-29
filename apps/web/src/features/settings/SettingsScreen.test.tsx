@@ -465,6 +465,26 @@ describe('Settings screens (user identity, scripted server)', () => {
     await waitFor(() => expect(registrations[0]).toMatchObject({ endpoint: 'https://push.example/settings' }), { timeout: 5000 });
   }, 15_000);
 
+  it('a space’s notifications the device cannot keep the answer for stand as they were, and the row says so', async () => {
+    installPushEnv(true);
+    renderAppAsUser('/settings', {
+      api: {
+        'GET /health': pushHealth,
+        'GET /me/space-notifications': () => ({ off: [] }),
+        'PUT /me/space-notifications/s-user': (body) => body,
+        'POST /me/push-subscriptions': () => ({}),
+      },
+    });
+    await waitFor(() => expect(screen.getByTestId('settings-push-state').textContent).toBe('ON'), { timeout: 5000 });
+    const mend = refuseMeta('notifyOffSpaces');
+    fireEvent.click(screen.getByTestId('settings-push-toggle'));
+    await waitFor(() => expect(screen.getByTestId('settings-push-toggle').textContent).toContain('Could not save'));
+    expect(screen.getByTestId('settings-push-state').textContent).toBe('ON');
+    mend();
+    fireEvent.click(screen.getByTestId('settings-push-toggle'));
+    await waitFor(() => expect(screen.getByTestId('settings-push-state').textContent).toBe('OFF'));
+  }, 15_000);
+
   it('#549: switching a space off keeps the device registered and tells the server — and back on files the device again', async () => {
     const pushManager = installPushEnv(true);
     const switches: unknown[] = [];
