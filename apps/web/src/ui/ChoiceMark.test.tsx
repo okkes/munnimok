@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChoiceMark, TickInput } from './ChoiceMark';
+import { ChoiceMark, MARK_TARGET, TickInput } from './ChoiceMark';
 
 const markOf = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-mark]')!;
 
@@ -73,6 +73,48 @@ const drawsSmallBox = (classes: string): boolean =>
   /(?:^|\s)[hw]-[456](?=\s|$)/.test(classes) &&
   /(?:^|\s)rounded(?:-\S+)?(?=\s|$)/.test(classes) &&
   /(?:^|\s)border(?:-2)?(?=\s|$)/.test(classes);
+
+/** the button or label a mark stands in, with what is written between the two; null: it stands in none */
+function controlAround(text: string, at: number): string | null {
+  const open: number[] = [];
+  for (const tag of text.slice(0, at).matchAll(/<(\/?)(?:button|label)\b/g)) {
+    if (tag[1]) open.pop();
+    else open.push(tag.index);
+  }
+  const from = open.at(-1);
+  return from === undefined ? null : text.slice(from, at);
+}
+
+describe('a row that is picked is comfortable to press', () => {
+  it('whatever carries a mark is at least 44 px high, by one rule for every row there is and every row to come', () => {
+    const css = readFileSync(path.join(SRC, 'ui/styles.css'), 'utf8').replaceAll(/\s+/g, ' ');
+    expect(css).toContain('button:has([data-mark]), label:has([data-mark]) { min-height: 44px; }');
+    expect(MARK_TARGET.split(' ')).toEqual(expect.arrayContaining(['w-11', 'self-stretch']));
+    render(<TickInput data-testid="tick" checked={false} onChange={() => undefined} />);
+    expect(screen.getByTestId('tick').className.split(' ')).toEqual(expect.arrayContaining(['h-11', 'w-11']));
+  });
+
+  it('the row is what is pressed, never a control as small as the mark', () => {
+    // a screen's own wrapper of the mark stands in the rows that use it; the built-in graph's tick can not be changed
+    const inNone = new Set(['features/trends/GraphEditorSheet.tsx: return <ChoiceMark', 'features/trends/GraphEditorSheet.tsx: <TickBox tick="checked"']);
+    let seen = 0;
+    const wrong = screens(SRC).flatMap((full) => {
+      const file = path.relative(SRC, full).replaceAll('\\', '/');
+      if (file === 'ui/ChoiceMark.tsx') return [];
+      const text = readFileSync(full, 'utf8').replaceAll('\r\n', '\n');
+      return [...text.matchAll(/<(ChoiceMark|TickBox|TickInput)\b/g)].flatMap((mark) => {
+        seen += 1;
+        const line = text.slice(0, mark.index).split('\n').length;
+        const control = controlAround(text, mark.index);
+        // a checkbox brings its own 44 px where its row does something else
+        if (control === null) return mark[1] === 'TickInput' || [...inNone].some((one) => `${file}: ${text.slice(mark.index - 7, mark.index + 24)}`.replace(/: \s+/, ': ').startsWith(one)) ? [] : [`${file}:${line} stands in no control`];
+        return /(?:^|[\s"'`])[hw]-(?:[1-9]|10)(?=[\s"'`])/.test(control.slice(0, control.indexOf('>\n') + 1 || undefined)) ? [`${file}:${line} is pressed on a small box`] : [];
+      });
+    });
+    expect(wrong).toEqual([]);
+    expect(seen).toBeGreaterThan(40);
+  }, 30_000);
+});
 
 describe('every choice wears the shared mark', () => {
   it('no screen draws a mark by hand or with an icon of its own', () => {

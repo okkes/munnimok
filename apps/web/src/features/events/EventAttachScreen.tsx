@@ -1,4 +1,4 @@
-import { ChoiceMark } from '@/ui/ChoiceMark';
+import { ChoiceMark, MARK_TARGET } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
@@ -239,14 +239,14 @@ function PickList({ rows, eventId, mode, picked, held, events, money, spaceNameO
           const elsewhere = otherEventOf(tx, part, eventId, events);
           const heldBy = held.get(key);
           return (
-            <div key={key} className="flex items-center gap-2">
+            <div key={key} className="-ml-2 flex items-center">
               <button
                 data-testid={part ? `eventpick-${tx.id}-part-${key.slice(tx.id.length + 1)}` : `eventpick-${tx.id}`}
                 aria-label={tx.merchant}
                 aria-pressed={checked}
                 disabled={!!heldBy}
                 onClick={() => onToggle(tx, key)}
-                className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0 ${heldBy ? 'opacity-40' : ''}`}
+                className={`${MARK_TARGET} ${heldBy ? 'opacity-40' : ''}`}
               >
                 <ChoiceMark of="several" on={checked} />
               </button>

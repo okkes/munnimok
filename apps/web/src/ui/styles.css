@@ -234,6 +234,11 @@
     user-select: none;
     -webkit-user-select: none;
   }
+  /* a row that is picked is pressed as a whole, and comfortably: the mark is 20px, what a finger meets never under 44 */
+  button:has([data-mark]),
+  label:has([data-mark]) {
+    min-height: 44px;
+  }
   .m-tap:active,
   .m-tap[data-pressed] {
     opacity: 0.7;

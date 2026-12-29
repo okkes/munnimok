@@ -1,5 +1,5 @@
 import { localDate } from '@/domain/periods';
-import { ChoiceMark } from '@/ui/ChoiceMark';
+import { ChoiceMark, MARK_TARGET } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
@@ -1493,20 +1493,20 @@ function BulkConfirmSection({
   return (
     <div className="mt-3 overflow-hidden rounded-card border border-line bg-surface" data-testid="review-bulk">
       {/* the whole bar opens the sheet; the checkbox is the one carve-out: two sibling buttons, no nesting */}
-      <div className="flex items-center gap-3 px-4 py-3">
+      <div className="flex items-stretch pr-4 pl-1">
         <button
           data-testid="review-bulk-toggle"
           aria-label={t('review.alsoApply', { n: similar.length })}
           aria-pressed={all}
           onClick={() => onChange(all ? new Set() : new Set(similar.map((s) => s.id)))}
-          className="m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
+          className={MARK_TARGET}
         >
           <ChoiceMark of="several" on={all} />
         </button>
         <button
           data-testid="review-bulk-expand"
           onClick={() => setOpen(true)}
-          className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
+          className="m-tap flex min-h-11 min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
         >
           <span className="min-w-0 flex-1 truncate text-[13px] text-ink-2">{countLine}</span>
           <span className="flex items-center gap-1 text-[12px] text-ink-3">
@@ -1529,13 +1529,13 @@ function BulkConfirmSection({
           {similar.map((item) => {
             const checked = selected.has(item.id);
             return (
-              <div key={item.id} className="flex items-center gap-2 border-b border-line-2 last:border-0">
+              <div key={item.id} className="flex items-center border-b border-line-2 last:border-0">
                 <button
                   data-testid={`review-bulk-${item.id}`}
                   aria-label={cleanBankText(item.merchant)}
                   aria-pressed={checked}
                   onClick={() => toggleOne(item.id)}
-                  className="m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
+                  className={MARK_TARGET}
                 >
                   <ChoiceMark of="several" on={checked} />
                 </button>

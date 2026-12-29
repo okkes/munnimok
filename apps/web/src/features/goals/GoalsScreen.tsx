@@ -298,7 +298,7 @@ function GoalPoolCard({
             </p>
           )}
           {candidates.map((a) => (
-            <label key={a.id} className="flex items-center gap-2 py-1.5 text-[13px]">
+            <label key={a.id} className="m-tap flex min-h-11 items-center gap-2 text-[13px]">
               <TickInput
                 data-testid={`goalpool-acct-${a.id}`}
                 checked={pool.has(a.id)}

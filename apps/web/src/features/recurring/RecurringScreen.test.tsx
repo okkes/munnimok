@@ -703,6 +703,12 @@ describe('RecurringScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('recform-save'));
     await screen.findByTestId('recmatch-list', {}, { timeout: 5000 });
     await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(4));
+    // the whole row picks, not the box alone
+    const row = within(screen.getByTestId('recmatch-list')).getByTestId('tx-row-nfx_1');
+    fireEvent.click(row);
+    await waitFor(() => expect((screen.getByTestId('recmatch-pick-nfx_1') as HTMLInputElement).checked).toBe(false));
+    fireEvent.click(row);
+    await waitFor(() => expect((screen.getByTestId('recmatch-pick-nfx_1') as HTMLInputElement).checked).toBe(true));
     for (const id of ['nfx_1', 'nfx_2', 'nfx_3']) fireEvent.click(screen.getByTestId(`recmatch-pick-${id}`));
     await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('recmatch-apply'));

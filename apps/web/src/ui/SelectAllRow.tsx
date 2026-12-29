@@ -38,7 +38,7 @@ export function SelectAllRow({
       aria-pressed={all}
       disabled={total === 0}
       onClick={() => onChange(!all)}
-      className={`m-tap flex w-full items-center gap-3 bg-transparent px-1 py-2 text-left disabled:opacity-40 ${divider ? 'border-b border-line-2' : 'border-none'} ${className}`.trim()}
+      className={`m-tap flex min-h-11 w-full items-center gap-3 bg-transparent px-1 py-2 text-left disabled:opacity-40 ${divider ? 'border-b border-line-2' : 'border-none'} ${className}`.trim()}
     >
       <ChoiceMark of="several" on={state === 'some' ? 'half' : all} />
       <span className="min-w-0 flex-1 text-[13px] font-medium text-ink">{all ? t('select.none') : t('select.all')}</span>
