@@ -53,7 +53,7 @@ public class BackgroundLoopTests
         var scopes = new TimingOutScopes();
         var options = Options.Create(new ConnectorOptions());
         options.Value.Timeouts.ExpirySweepSeconds = 1;
-        using var sweeps = new ExpiryService(scopes, null!, null!, null!, options, TimeProvider.System, NullLogger<ExpiryService>.Instance);
+        using var sweeps = new ExpiryService(scopes, null!, null!, null!, options, TimeProvider.System, TestOutage.Quiet(), NullLogger<ExpiryService>.Instance);
 
         await sweeps.StartAsync(CancellationToken.None);
         await scopes.AskedTwice.WaitAsync(Patience);
@@ -67,7 +67,7 @@ public class BackgroundLoopTests
     {
         var scopes = new TimingOutScopes();
         using var pump = new InlineJobPump(
-            new OneProviderRunner(), scopes, new ConnectorSignals(), Options.Create(new ConnectorOptions()), NullLogger<InlineJobPump>.Instance);
+            new OneProviderRunner(), scopes, new ConnectorSignals(), Options.Create(new ConnectorOptions()), TestOutage.Quiet(), NullLogger<InlineJobPump>.Instance);
 
         await pump.StartAsync(CancellationToken.None);
         await scopes.AskedTwice.WaitAsync(Patience);

@@ -1,9 +1,13 @@
 import type { SpaceAccount } from '@/db/joined';
-import type { AccountRow, TransactionRow, TxType } from '@/db/types';
-import { isMovementCat, specialCatType } from '@/domain/categories';
+import type { AccountRow, TransactionRow, TxSplitCat, TxType } from '@/db/types';
+import type { Catalog } from '@/domain/catalog';
+import { UNCATEGORIZED_ID, isMovementCat, specialCatType } from '@/domain/categories';
 import { canCountInBalance } from '@/domain/entryMatch';
-import { accountStamp, familyForCounter, movementCatFor } from '@/domain/txType';
+import { turnedFiling } from '@/domain/turnedFiling';
+import type { TurnedFiling } from '@/domain/turnedFiling';
+import { accountStamp, familyForCounter, movementCatOn } from '@/domain/txType';
 import { localToday } from '@/application/recurring';
+import { amountProblem } from '@/lib/amountProblem';
 import { fieldCents } from '@/lib/money';
 import type { Lang } from '@/i18n';
 
@@ -17,6 +21,8 @@ export interface TxFormEntry {
   catId: string;
   /** #684: the category follows the counterparty and the sign until the person picks one */
   catFromCounter: boolean;
+  /** the spread the category is the largest of; null = one category */
+  cats: TxSplitCat[] | null;
   adjustment: boolean;
   linkedAccountId: string | null;
 }
@@ -28,6 +34,7 @@ export interface TxFormFacts {
   /** the accounts a hand entry may be put on */
   writable: readonly SpaceAccount[];
   counterAccounts: readonly SpaceAccount[] | undefined;
+  cats: Pick<Catalog, 'byId'>;
   historyStartDate: string | undefined;
   /** #269: the typed number is the balance to land on, not the transaction's value */
   adjustTarget: boolean;
@@ -53,10 +60,41 @@ function counterSides(all: readonly SpaceAccount[] | undefined, linkedAccountId:
   return { linkedAccount: linked, bookedCounter: linked?.outside ? undefined : linked };
 }
 
-/** #684: the category a counterparty and the sign mean; null while the counterparty's row is not there yet */
-function counterCat(linked: Pick<AccountRow, 'type'> | undefined, isExpense: boolean): string | null {
+/** #684: the category a counterparty and the sign mean on this account; null while the counterparty's row is not there yet */
+function counterCat(ledger: AccountRow['type'] | undefined, linked: Pick<AccountRow, 'type'> | undefined, isExpense: boolean): string | null {
   if (!linked) return null;
-  return movementCatFor(linked.type, isExpense ? -1 : 1);
+  return movementCatOn(ledger, linked.type, isExpense ? -1 : 1);
+}
+
+/** the money runs another way than it is stored, it stands on another account, or it is filed anew */
+const filingMoved = (row: TransactionRow | undefined, entry: TxFormEntry, accountId: string | null): boolean =>
+  !row || entry.isExpense !== (row.amountCents < 0) || accountId !== row.accountId || entry.catId !== (row.catId ?? UNCATEGORIZED_ID);
+
+/** What the entry is filed as on the side and the account it has now. Worked out and never kept: turned back, it is what
+ *  the person picked. A payment left as stored is not judged, and a split's parts carry the categories themselves */
+function filingNow(
+  entry: TxFormEntry,
+  facts: TxFormFacts,
+  on: { accountId: string | null; account: SpaceAccount | undefined; linked: SpaceAccount | undefined },
+): TurnedFiling<TxSplitCat[] | null> {
+  const { account, linked } = on;
+  const catId = (entry.catFromCounter ? counterCat(account?.type, linked, entry.isExpense) : null) ?? entry.catId;
+  const asIs = { catId, cats: entry.cats };
+  // an account whose row is still to load says nothing yet about its ledger
+  const unread = !!on.accountId && !account;
+  if (entry.adjustment || unread || facts.row?.splits?.length || !filingMoved(facts.row, entry, on.accountId)) return asIs;
+  return turnedFiling(
+    { ...asIs, counterId: entry.linkedAccountId },
+    {
+      ledger: account?.type,
+      direction: entry.isExpense ? 'debit' : 'credit',
+      typeOf: (id) => (id === linked?.id ? linked.type : undefined),
+      catOf: (id) => {
+        const cat = facts.cats.byId(id);
+        return cat.id === id ? cat : undefined;
+      },
+    },
+  );
 }
 
 // #309: adjustments carry no counterparty, and the debt family keeps its bare story:
@@ -85,8 +123,6 @@ const blockingStartDate = (historyStartDate: string | undefined, date: string): 
 const balanceWithout = (account: { id: string; balanceCents?: number | null } | undefined, row: TransactionRow | undefined): number =>
   (account?.balanceCents ?? 0) - (row && row.accountId === account?.id ? row.amountCents : 0);
 
-const amountMissing = (cents: number | null, zeroCounts: boolean): boolean => cents === null || (cents === 0 && !zeroCounts);
-
 /** #619: a correction that names the balance to land on is the one amount that may be 0 */
 const landsOnBalance = (adjustment: boolean, adjustTarget: boolean): boolean => adjustment && adjustTarget;
 
@@ -109,20 +145,20 @@ export function readForm(entry: TxFormEntry, facts: TxFormFacts) {
   const cents = fieldCents(entry.amount, currency, facts.lang);
   const { linkedAccount, bookedCounter } = counterSides(facts.counterAccounts, linkedAccountId);
   // the counterparty's row may load after the form opened: the category is derived, never stored ahead of it
-  const followed = entry.catFromCounter ? counterCat(linkedAccount, isExpense) : null;
-  const catId = followed ?? entry.catId;
+  const { catId, cats, lost } = filingNow(entry, facts, { accountId, account, linked: linkedAccount });
   // R1: a stamped account types its rows; R3: a special category pulls its type onto a standard row;
   // R2: a tracked counterparty = plain transfer
   const ownStamp = accountStamp(account?.type);
   const zeroCounts = landsOnBalance(adjustment, adjustTarget);
-  const noAmount = amountMissing(cents, zeroCounts);
+  const amountWrong = amountProblem(entry.amount, { currency, lang: facts.lang, allows: (typed) => zeroCounts || typed !== 0 });
   const adjustBase = balanceWithout(account, row);
   const signed = signedManualCents(zeroCounts, cents ?? 0, adjustBase, isExpense);
-  const adjustDelta = adjustment && !noAmount ? signed : null;
+  const adjustDelta = adjustment && !amountWrong ? signed : null;
   const adjustNoop = adjustTarget && adjustDelta === 0;
-  const counterMissing = movementCounterMissing(adjustment, catId, linkedAccountId);
+  // a split's parts name their own counterparties
+  const counterMissing = !row?.splits?.length && movementCounterMissing(adjustment, catId, linkedAccountId);
   const startGateBlocking = blockingStartDate(facts.historyStartDate, date);
-  const whole = !!entry.merchant.trim() && !noAmount && !!accountId && !!date;
+  const whole = !!entry.merchant.trim() && !amountWrong && !!accountId && !!date;
   return {
     ...bank,
     accountId,
@@ -133,15 +169,17 @@ export function readForm(entry: TxFormEntry, facts: TxFormFacts) {
     linkedAccount,
     bookedCounter,
     catId,
+    cats,
+    lostCatId: lost,
     ownStamp,
     effectiveType: formEffectiveType(adjustment, ownStamp, catId, linkedAccount, isExpense),
-    noAmount,
+    amountWrong,
     adjustBase,
     adjustDelta,
     adjustNoop,
     counterMissing,
     startGateBlocking,
-    valid: whole && !counterMissing && !startGateBlocking && !bank.futureOnBank && !adjustNoop,
+    valid: whole && lost === undefined && !counterMissing && !startGateBlocking && !bank.futureOnBank && !adjustNoop,
   };
 }
 

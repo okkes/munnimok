@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import type { LinesReply } from '@/application/receiptCategorise';
+import type { LinesAnswer, LinesReply } from '@/application/receiptCategorise';
+import type { Allowance } from '@/application/receiptRun';
 import type { FigureSure, LineCat, ReceiptItem } from '@/db/types';
 import { NO_CATALOG, answeredLineCat } from '@/domain/receiptLineCats';
 import type { LineSaid } from '@/domain/receiptLineCats';
@@ -96,12 +97,21 @@ export function itemsFromRead(receipt: ReadReceipt, at: string): { items: Receip
   return { items, lineCats };
 }
 
+const NOT_THERE: ReadonlySet<number> = new Set([400, 403, 404]);
+
 /** the lines of a receipt munni's server holds, answered with the whole receipt as context; `ai` lets the reader be
- *  asked (one of the day's reads), else only what is known of its products answers. null: no answer at all */
-export async function askLines(spaceId: string, receiptId: string, lines: readonly number[], ai: boolean): Promise<LinesReply | null> {
-  const res = await apiFetch('/receipts/lines', { method: 'POST', body: JSON.stringify({ spaceId, receiptId, lines, ai }) }).catch(() => null);
+ *  asked (one of the day's reads, named by `readId`), else only what is known of its products answers */
+export async function askLines(spaceId: string, receiptId: string, lines: readonly number[], ai: boolean, readId: string | null): Promise<LinesAnswer> {
+  const res = await apiFetch('/receipts/lines', { method: 'POST', body: JSON.stringify({ spaceId, receiptId, lines, ai, ...(readId ? { readId } : {}) }) }).catch(() => null);
+  if (res && NOT_THERE.has(res.status)) return 'missing';
   if (!res?.ok) return null;
   return (await res.json()) as LinesReply;
+}
+
+/** what this person may still have read, as the server counts it; null: it could not be asked */
+export async function askAllowance(): Promise<Allowance | null> {
+  const res = await apiFetch('/receipts/allowance').catch(() => null);
+  return res?.ok ? ((await res.json()) as Allowance) : null;
 }
 
 // #700: the consent and the three standing orders below follow the account (application/accountSettings) and are kept

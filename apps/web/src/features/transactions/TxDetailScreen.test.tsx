@@ -12,6 +12,8 @@ import { MunniDB } from '@/db/schema';
 import { normalizeReimbursements } from '@/application/catalogMaintenance';
 import { shownBalance } from '@/test/balances';
 import { fromAnotherDevice } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
+import { offeredIn, seedEveryKind } from '@/test/ledgers';
 import { settingsArrived } from '@/lib/settingsBus';
 
 /** #348: the add screen asks the category first; Set aside names its pot (the demo savings) */
@@ -134,7 +136,7 @@ describe('TxDetailScreen (demo identity)', () => {
     fireEvent.click(confirm);
     const list = await screen.findByTestId('tx-list');
     await waitFor(() => expect(list.querySelector('[data-testid="tx-row-dm6"]')).toBeNull(), { timeout: 5000 });
-  });
+  }, 15_000);
 
   it('#617: deleting an expense frees the money that paid it back — at once, not at the next start', async () => {
     renderApp('/home');
@@ -1589,7 +1591,12 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
       timeout: 5000,
     });
     expect(picker.querySelector('[data-testid="reimb-pick-rsplit"]')).toBeNull();
-    fireEvent.click(screen.getAllByTestId('reimb-pick-rsplit-part-1').at(-1)!.querySelector('button')!);
+    const partMark = screen.getAllByTestId('reimb-pick-rsplit-part-1').at(-1)!.querySelector('button')!;
+    // a mark alone says nothing to a screen reader, and two parts of one payment would read the same without their category
+    const otherMark = screen.getAllByTestId('reimb-pick-rsplit-part-0').at(-1)!.querySelector('button')!;
+    expect(partMark.getAttribute('aria-label')).toMatch(/^Split Lunch · \S/);
+    expect(otherMark.getAttribute('aria-label')).not.toBe(partMark.getAttribute('aria-label'));
+    fireEvent.click(partMark);
     const amountInput = (await screen.findByTestId(/^reimb-amount-/)) as HTMLInputElement;
     expect(amountInput.value).toBe('15.00');
     fireEvent.click(screen.getByTestId('reimb-save'));
@@ -2029,7 +2036,13 @@ describe('#814: a received reimbursement, in bulk and one by one', () => {
     const first = await screen.findByTestId('reimb-walk', {}, { timeout: 5000 });
     expect(first.textContent).toContain('1 of 2');
     expect(screen.getByTestId('reimb-link-anchor').textContent).toContain('€30.00');
-    fireEvent.click(await screen.findByTestId('reimb-pick-paid-taxi-check'));
+    const taxi = await screen.findByTestId('reimb-pick-paid-taxi-check');
+    // several rows can be linked at once, so each wears a square
+    expect(taxi.querySelector<HTMLElement>('[data-mark]')?.dataset).toMatchObject({ mark: 'several', tick: 'off' });
+    // a mark alone says nothing to a screen reader: the button is named after its payment
+    expect(taxi.getAttribute('aria-label')).toBe('Taxi Example');
+    fireEvent.click(taxi);
+    await waitFor(() => expect(screen.getByTestId('reimb-pick-paid-taxi-check').querySelector<HTMLElement>('[data-mark]')?.dataset.tick).toBe('checked'));
     fireEvent.click(screen.getByTestId('reimb-save'));
 
     await waitFor(() => expect(screen.getByTestId('reimb-walk').textContent).toContain('2 of 2'), { timeout: 5000 });
@@ -2220,7 +2233,11 @@ it('the sheet lists the person’s accounts outside the space under their own he
     cleanup();
     renderApp('/transactions/fx-pay');
     expect((await screen.findByTestId('tx-detail-leg-needed', {}, { timeout: 5000 })).textContent).toContain('Dollar loan');
-    expect(screen.getByTestId('tx-detail-leg-cents-norate')).toBeTruthy();
+    // asked for once: the field does not ask again, and a zero gets a note of its own instead
+    expect(screen.queryByTestId('tx-detail-leg-cents-norate')).toBeNull();
+    fireEvent.change(screen.getByTestId('tx-detail-leg-cents'), { target: { value: '0' } });
+    expect((await screen.findByTestId('tx-detail-leg-cents-blocker')).textContent).toBe('Enter an amount above zero');
+    expect(screen.queryByTestId('tx-detail-leg-needed')).toBeNull();
     fireEvent.change(screen.getByTestId('tx-detail-leg-cents'), { target: { value: '54,10' } });
     await waitFor(() => expect(screen.queryByTestId('tx-detail-leg-needed')).toBeNull());
     fireEvent.click(screen.getByTestId('tx-detail-create-counter'));
@@ -2230,6 +2247,47 @@ it('the sheet lists the person’s accounts outside the space under their own he
     }, { timeout: 5000 });
     db.close();
   }, 15_000);
+
+  it('the other side on a bank account is made by hand from the awaiting row, once, and the payment names it', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-bank-leg'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    await repo.upsert('account', DEMO_SPACE_ID, 'own-bank', { name: 'Own bank', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0, balanceAsOf: isoDaysAgo(2) });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'bank-pay', {
+      accountId: 'demo_main', date: isoDaysAgo(2), amountCents: -5_123, currency: 'EUR', merchant: 'To my bank', catId: 'transferOut', linkedAccountId: 'own-bank', needsReview: 0,
+    });
+    cleanup();
+    renderApp('/transactions/bank-pay');
+    await screen.findByTestId('tx-detail-awaiting', {}, { timeout: 5000 });
+    const create = screen.getByTestId('tx-detail-create-counter');
+    fireEvent.click(create);
+    fireEvent.click(create);
+    await screen.findByTestId('tx-detail-peer', {}, { timeout: 5000 });
+    const entry = mintId('bank-pay', 'own-bank');
+    expect((await db.transactions.toArray()).filter((row) => row.accountId === 'own-bank').map((row) => row.id)).toEqual([entry]);
+    expect(await db.transactions.get(entry)).toMatchObject({ amountCents: 5_123, inBalance: 1, enteredAt: expect.any(String), transferPeerId: 'bank-pay' });
+    expect(await db.transactions.get('bank-pay')).toMatchObject({ transferPeerId: entry });
+    db.close();
+  }, 20_000);
+
+  it('an entry deleted while its payment goes on naming it is offered again', async () => {
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('seed-gone-leg'), { trackOutbox: false });
+    renderApp('/transactions/dm6');
+    await screen.findByTestId('tx-detail-cats-edit');
+    const entry = mintId('gone-pay', 'demo_save');
+    await repo.upsert('transaction', DEMO_SPACE_ID, entry, { accountId: 'demo_save', date: isoDaysAgo(2), amountCents: 5_123, currency: 'EUR', merchant: 'Aside', needsReview: 0, transferPeerId: 'gone-pay' });
+    await repo.remove('transaction', DEMO_SPACE_ID, entry);
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'gone-pay', {
+      accountId: 'demo_main', date: isoDaysAgo(2), amountCents: -5_123, currency: 'EUR', merchant: 'Aside', catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: entry, needsReview: 0,
+    });
+    cleanup();
+    renderApp('/transactions/gone-pay');
+    fireEvent.click(await screen.findByTestId('tx-detail-create-counter', {}, { timeout: 5000 }));
+    await waitFor(async () => expect(await db.transactions.get(entry)).toMatchObject({ deleted: 0, amountCents: 5_123, transferPeerId: 'gone-pay' }), { timeout: 5000 });
+    db.close();
+  }, 20_000);
 
   it('an amount a rate worked out says so: on the row\'s own page with the rate, and where the payment shows it as its other side', async () => {
     const db = new MunniDB('munni_demo');
@@ -2578,11 +2636,11 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     expect(shown()).toEqual(['33,34', '33,33', '33,33']);
   }, 20_000);
 
-  it('a new split part starts and fills in the currency of the payment: yen, euro and dinar', async () => {
+  it('a new split part starts and fills in the currency of the payment, which the sheet names once: yen, euro and dinar', async () => {
     const cases = [
-      { currency: 'JPY', whole: '1234', zero: '0', typed: '5' },
-      { currency: 'EUR', whole: '12.34', zero: '0.00', typed: '0.05' },
-      { currency: 'KWD', whole: '1.234', zero: '0.000', typed: '0.005' },
+      { currency: 'JPY', whole: '1234', zero: '0', left: '5' },
+      { currency: 'EUR', whole: '12.34', zero: '0.00', left: '5.00' },
+      { currency: 'KWD', whole: '1.234', zero: '0.000', left: '5.000' },
     ];
     renderApp('/transactions');
     await screen.findByTestId('tx-list');
@@ -2595,20 +2653,26 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
       });
     }
     seed.close();
-    for (const { currency, whole, zero, typed } of cases) {
+    for (const { currency, whole, zero, left } of cases) {
       cleanup();
       renderApp(`/transactions/sp-${currency}`);
       fireEvent.click(await screen.findByTestId('tx-detail-split-row'));
       fireEvent.click(await screen.findByTestId('split-reset-continue'));
       const first = (await screen.findByTestId('split-amount-0')) as HTMLInputElement;
       expect(first.value, currency).toBe(whole);
+      // the choice of amounts names the currency; a part's field keeps its whole width and still says it to a screen reader
+      expect(screen.getByTestId('split-mode-amount').textContent).toBe(`Amounts (${currency})`);
+      expect(screen.queryByTestId('currency-of-split-amount-0')).toBeNull();
+      expect(first.getAttribute('aria-label')).toContain(`(${currency})`);
       fireEvent.click(screen.getByTestId('split-add-row'));
       const second = (await screen.findByTestId('split-amount-1')) as HTMLInputElement;
       expect(second.value, currency).toBe(zero);
       fireEvent.focus(second);
       await waitFor(() => expect(second.value).toBe(''));
       fireEvent.change(second, { target: { value: '5' } });
-      expect(second.value, currency).toBe(typed);
+      expect(second.value, currency).toBe('5');
+      fireEvent.blur(second);
+      expect(second.value, currency).toBe(left);
 
       cleanup();
       renderApp(`/transactions/sp-${currency}`);
@@ -2618,10 +2682,15 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
       fireEvent.click(screen.getByTestId('part-cat-1'));
       fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
       const part = (await screen.findByTestId('part-cat-amount-1')) as HTMLInputElement;
+      expect(screen.getByTestId('part-cat-mode-amount').textContent).toBe(`Amounts (${currency})`);
+      expect(screen.queryByTestId('currency-of-part-cat-amount-1')).toBeNull();
+      expect(part.getAttribute('aria-label')).toContain(`(${currency})`);
       fireEvent.focus(part);
       await waitFor(() => expect(part.value).toBe(''));
       fireEvent.change(part, { target: { value: '5' } });
-      expect(part.value, currency).toBe(typed);
+      expect(part.value, currency).toBe('5');
+      fireEvent.blur(part);
+      expect(part.value, currency).toBe(left);
     }
   }, 40_000);
 
@@ -3206,7 +3275,43 @@ describe('detail sections customize (user request)', () => {
     db.close();
   }, 25_000);
 
-  it('a category that could not be saved is said under the categories, and a second try files it', async () => {
+  it('a title and a note the device could not store stay as typed and say so; the next try stores them', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    await new Repo(new DexieBackend(db), new HlcClock('title-failed'), { trackOutbox: false }).upsert('transaction', DEMO_SPACE_ID, 'title-fail', {
+      accountId: 'demo_main', date: isoDaysAgo(1), amountCents: -1_250, currency: 'EUR', merchant: 'Lantern Books', catId: 'groceries', needsReview: 0, importRef: 'bank-title-fail',
+    });
+    cleanup();
+    renderApp('/transactions/title-fail');
+    const notes = (await screen.findByTestId('tx-detail-notes')) as HTMLTextAreaElement;
+    const stored = async () => db.transactions.get('title-fail');
+
+    const mendTitle = refuseWrites('transaction');
+    fireEvent.click(screen.getByTestId('tx-detail-rename'));
+    const title = (await screen.findByTestId('tx-rename-input')) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: 'Books' } });
+    fireEvent.click(screen.getByTestId('tx-rename-save'));
+    expect((await screen.findByTestId('tx-rename-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(title.value).toBe('Books');
+    await mendTitle();
+    fireEvent.click(screen.getByTestId('tx-rename-save'));
+    await waitFor(async () => expect((await stored())?.titleOverride).toBe('Books'));
+
+    const mendNote = refuseWrites('transaction');
+    fireEvent.change(notes, { target: { value: 'A gift' } });
+    fireEvent.blur(notes);
+    expect(await screen.findByTestId('tx-detail-notes-failed')).toBeTruthy();
+    expect(notes.value).toBe('A gift');
+    await mendNote();
+    fireEvent.blur(notes);
+    await waitFor(async () => expect((await stored())?.notes).toBe('A gift'));
+    await waitFor(() => expect(screen.queryByTestId('tx-detail-notes-failed')).toBeNull());
+    db.close();
+  }, 30_000);
+
+  it('a category that could not be saved leaves its sheet open, which says so, and a second try files it', async () => {
     renderApp('/home');
     await screen.findByTestId('screen-home');
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
@@ -3220,33 +3325,19 @@ describe('detail sections customize (user request)', () => {
     cleanup();
     renderApp('/transactions/cat-fail');
     await screen.findByTestId('screen-tx-detail');
-    const pick = async () => {
-      fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
-      fireEvent.click(await screen.findByTestId('part-cat-0'));
-      fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
-      fireEvent.click(await screen.findByTestId('part-cat-save'));
-    };
-
     const db = new MunniDB('munni_demo');
-    const upsert = Repo.prototype.upsert;
-    let refused = 0;
-    const failing = vi.spyOn(Repo.prototype, 'upsert').mockImplementation(function (this: Repo, ...args: Parameters<typeof upsert>) {
-      if (args[2] !== 'cat-fail') return upsert.apply(this, args);
-      refused += 1;
-      return Promise.reject(new Error('the device is full'));
-    } as typeof upsert);
-    try {
-      await pick();
-      await waitFor(() => expect(refused).toBe(1), { timeout: 8000 });
-      await db.transaction('rw', db.transactions, async () => undefined);
-    } finally {
-      failing.mockRestore();
-    }
+    const mend = refuseWrites('transaction');
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-restaurants'));
+    fireEvent.click(await screen.findByTestId('part-cat-save'));
+    expect((await screen.findByTestId('part-cat-save-failed', {}, { timeout: 8000 })).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(screen.getByTestId('part-cat-0').textContent).toContain('Dining out');
+    await mend();
     expect((await db.transactions.get('cat-fail'))?.catId).toBe('groceries');
-    expect((await screen.findByTestId('tx-detail-category-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
-    await pick();
+    fireEvent.click(screen.getByTestId('part-cat-save'));
     await waitFor(async () => expect((await db.transactions.get('cat-fail'))?.catId).toBe('restaurants'), { timeout: 8000 });
-    await waitFor(() => expect(screen.queryByTestId('tx-detail-category-failed')).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId('part-cat-save-failed')).toBeNull());
     db.close();
   }, 30_000);
 
@@ -3697,3 +3788,85 @@ describe('a split of a linked payment: the pot holds what the parts say', () => 
     expect((await db.transactions.get('dm6'))?.notes).toBe('from the train again');
     db.close();
   }, 20_000);
+
+describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#857)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+  const DAY = '2026-02-03';
+  const openOn = async (accountId: string, amountCents: number, catId: string) => {
+    renderApp('/transactions');
+    await screen.findByTestId('tx-list');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    await fromAnotherDevice('munni_demo', async (repo) => {
+      await seedEveryKind(repo, DEMO_SPACE_ID);
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'own', { accountId, date: DAY, amountCents, currency: 'EUR', merchant: 'Made up move', catId, needsReview: 0 });
+    });
+    cleanup();
+    renderApp('/transactions/own');
+    fireEvent.click(await screen.findByTestId('tx-detail-counter-row'));
+    await screen.findByTestId('counter-accounts');
+  };
+  const POTS = ['defaultacct_cash_demo_space', 'demo_main', 'k-brokerage', 'k-cash', 'k-credit', 'out-checking'];
+
+  it.each([
+    ['money set aside on a savings account', 'demo_save', 5_000, 'savingDeposit', [...POTS, 'k-savings']],
+    ['money taken out of a savings account', 'demo_save', -5_000, 'savingWithdraw', [...POTS, 'k-savings']],
+    ['interest filed on a savings account', 'demo_save', 5_000, 'savingInterest', [...POTS, 'k-savings']],
+    ['a savings account’s row nobody filed', 'demo_save', 5_000, 'uncategorized', [...POTS, 'k-savings']],
+    ['money invested, on the brokerage account', 'k-brokerage', 5_000, 'investContribution', ['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-cash', 'k-credit', 'k-savings', 'out-checking']],
+    ['a repayment on the loan itself', 'k-loan', 5_000, 'loanRepayment', [...POTS, 'demo_save', 'k-mortgage', 'k-savings', 'out-loan']],
+  ])('%s: the accounts offered', async (_name, accountId, cents, catId, offered) => {
+    await openOn(accountId, cents, catId);
+    await waitFor(() => expect(offeredIn(document)).toEqual([...offered].sort((a, b) => a.localeCompare(b))));
+  }, 20_000);
+
+  it.each([
+    ['set aside from a regular account', 'demo_save', 5_000, 'savingDeposit', 'demo_main', 'savingDeposit', 'savingDeposit'],
+    ['taken out to a regular account', 'demo_save', -5_000, 'savingWithdraw', 'demo_main', 'savingWithdraw', 'savingWithdraw'],
+    ['set aside from another savings account', 'demo_save', 5_000, 'savingDeposit', 'k-savings', 'savingDeposit', 'savingWithdraw'],
+    ['taken out to be invested', 'demo_save', -5_000, 'savingWithdraw', 'k-brokerage', 'savingWithdraw', 'investContribution'],
+    ['a loan repaid from a regular account', 'k-loan', 5_000, 'loanRepayment', 'demo_main', 'loanRepayment', 'loanRepayment'],
+    ['money borrowed onto a savings account', 'k-loan', -5_000, 'debtBorrowed', 'demo_save', 'debtBorrowed', 'savingDeposit'],
+  ])('%s: the pick keeps the row’s category and makes the other side with its own', async (_name, accountId, cents, catId, counterId, ownCat, legCat) => {
+    await openOn(accountId, cents, catId);
+    const db = new MunniDB('munni_demo');
+    const before = [await shownBalance(db, accountId), await shownBalance(db, counterId)];
+    fireEvent.click(await screen.findByTestId(`counter-pick-${counterId}`));
+    fireEvent.click(await screen.findByTestId('counter-fork-create'));
+    const legId = mintId('own', counterId);
+    await waitFor(async () => expect((await db.transactions.get('own'))?.transferPeerId).toBe(legId), { timeout: 5000 });
+    expect(await db.transactions.get('own')).toMatchObject({ catId: ownCat, linkedAccountId: counterId });
+    expect(await db.transactions.get(legId)).toMatchObject({ accountId: counterId, amountCents: -cents, catId: legCat, linkedAccountId: accountId, transferPeerId: 'own' });
+    expect([await shownBalance(db, accountId), await shownBalance(db, counterId)]).toEqual([before[0], before[1]! - cents]);
+    db.close();
+  }, 20_000);
+
+  it('an account outside the space is named on a savings account’s row and gets no row of its own', async () => {
+    await openOn('demo_save', 5_000, 'savingDeposit');
+    const db = new MunniDB('munni_demo');
+    fireEvent.click(await screen.findByTestId('counter-pick-out-checking'));
+    await waitFor(async () => expect((await db.transactions.get('own'))?.linkedAccountId).toBe('out-checking'), { timeout: 5000 });
+    expect((await db.transactions.get('own'))?.catId).toBe('savingDeposit');
+    expect(await db.transactions.filter((row) => row.accountId === 'out-checking').count()).toBe(0);
+    db.close();
+  }, 20_000);
+
+  it('with a counterparty standing, a savings account’s row is offered its own movement in the category picker', async () => {
+    await openOn('demo_save', 5_000, 'savingDeposit');
+    fireEvent.click(await screen.findByTestId('counter-pick-out-checking'));
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-account').textContent).toContain('out-checking'));
+    fireEvent.click(screen.getByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    await screen.findByTestId('catpicker-clear-counter');
+    expect(await screen.findByTestId('catpicker-savingDeposit')).toBeTruthy();
+    expect(screen.queryByTestId('catpicker-savingInterest')).toBeNull();
+  }, 20_000);
+
+  it('money set aside on a regular account still names a savings account and nothing else', async () => {
+    await openOn('demo_main', -5_000, 'savingDeposit');
+    await waitFor(() => expect(offeredIn(document)).toEqual(['demo_save', 'k-savings']));
+  }, 20_000);
+});

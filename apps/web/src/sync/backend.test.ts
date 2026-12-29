@@ -96,11 +96,25 @@ describe('ApiSyncBackend', () => {
   });
 
   it('non-2xx responses raise SyncHttpError with the status', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}, 403));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({}, 403));
     await expect(backend({ testSub: 'x' }).pull('s1', 0)).rejects.toMatchObject(
       new SyncHttpError(403),
     );
     await expect(backend({ testSub: 'x' }).listSpaces()).rejects.toBeInstanceOf(SyncHttpError);
+  });
+
+  it('a request without an answer ends as "could not reach the server", whatever cut it off', async () => {
+    for (const [cause, why] of [[new DOMException('signal timed out', 'TimeoutError'), 'limit'], [new TypeError('Load failed'), 'network']] as const) {
+      vi.spyOn(globalThis, 'fetch').mockRejectedValue(cause);
+      await expect(backend({ testSub: 'x' }).heads()).rejects.toMatchObject({ name: 'UnreachableError', why, work: 'sync heads' });
+    }
+  });
+
+  it('a database out of reach is "later" with the time the server named', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'database-unreachable' }), { status: 503, headers: { 'Retry-After': '5' } }),
+    );
+    await expect(backend({ testSub: 'x' }).push('s1', 'dev1', [])).rejects.toMatchObject({ status: 503, retryAfterMs: 5000 });
   });
 
   it('a push into a scope whose link names a space the server has not seen says so', async () => {

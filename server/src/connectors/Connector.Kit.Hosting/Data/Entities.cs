@@ -128,6 +128,9 @@ public sealed class JobRow
     /// <summary>The relay's scheduler fetching older history after a partial pass (#460): paced like a schedule, on its own clock.</summary>
     public const string BackfillTrigger = "backfill";
 
+    /// <summary>A step of a history run: a new connection's older records, read in steps that follow each other by themselves.</summary>
+    public const string HistoryTrigger = "history";
+
     /// <summary>The operator's lab (#441): a run from the test bench, held like a person's and read like the operator's own.</summary>
     public const string LabTrigger = "lab";
 
@@ -167,6 +170,18 @@ public sealed class JobRow
 
     /// <summary>Non-secret provider settings, copied from the session at enqueue.</summary>
     public string ConfigJson { get; set; } = "{}";
+
+    /// <summary>The oldest day a history run was asked for; null on every other job.</summary>
+    public DateOnly? HistoryFloor { get; set; }
+
+    /// <summary>Which step of its run this is, from zero.</summary>
+    public int HistoryStep { get; set; }
+
+    /// <summary>Set once the step succeeded: everything from this day on is read.</summary>
+    public DateOnly? HistoryReached { get; set; }
+
+    /// <summary>The step that follows this one; null when the run ended with it.</summary>
+    public string? NextJobId { get; set; }
 
     /// <summary>T4 affinity, denormalised from the session for the same reason as the provider.</summary>
     public string? ProfileId { get; set; }

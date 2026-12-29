@@ -32,9 +32,11 @@ public static class ApiProtocol
     // (#804) an account names one currency for good, and a payment its bank states none for is kept in its account's
     // v20 (#829): every sync answer names the database it comes from, and a database put back from a backup has a new
     // name; GET /sync/generation lists the restores
-    public const int Version = 20;
-    /// <summary>oldest client protocol this server still speaks — v20: a v19
-    /// client keeps its place in a database that was put back from a backup,
-    /// passes over what arrives below it, and erases a space that database no longer holds</summary>
-    public const int MinClient = 20;
+    // v21 (#841): a graph is a row of its own kind and its ticks are fields of their own, as are those of
+    // "All expenses"; the server moves the old lists once
+    public const int Version = 21;
+    /// <summary>oldest client protocol this server still speaks — v21: a v20
+    /// client reads the lists the graph rows replaced as empty and, making a graph,
+    /// writes a list again that updated devices take for the newest and drop the other graphs for</summary>
+    public const int MinClient = 21;
 }

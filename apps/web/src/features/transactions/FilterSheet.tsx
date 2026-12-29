@@ -9,7 +9,8 @@ import { typeDef } from '@/features/accounts/accountTypes';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
-import { centsToInput, parseCents } from '@/lib/money';
+import { centsToInput, fieldCents } from '@/lib/money';
+import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
@@ -102,36 +103,40 @@ function AmountRange({ value, currency, onChange }: Readonly<{ value: SheetFilte
   const [minText, setMinText] = useState(() => centsText(value.minCents, currency, lang));
   const [maxText, setMaxText] = useState(() => centsText(value.maxCents, currency, lang));
   useEffect(() => {
-    if (value.minCents === undefined && parseCents(minText, currency, lang) !== null) setMinText('');
-    if (value.maxCents === undefined && parseCents(maxText, currency, lang) !== null) setMaxText('');
+    if (value.minCents === undefined && fieldCents(minText, currency, lang) !== null) setMinText('');
+    if (value.maxCents === undefined && fieldCents(maxText, currency, lang) !== null) setMaxText('');
   }, [value.minCents, value.maxCents, minText, maxText, currency]);
   const edit = (field: 'minCents' | 'maxCents', text: string) => {
     (field === 'minCents' ? setMinText : setMaxText)(text);
-    const cents = parseCents(text, currency, lang);
+    const cents = fieldCents(text, currency, lang);
     onChange({ ...value, [field]: cents === null ? undefined : Math.abs(cents), boundsCurrency: currency });
   };
-  const box = 'h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none';
+  const box = 'h-10 w-full rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none';
   return (
     <>
       <div className="m-cap px-1">{t('tx.amountRange')}</div>
-      <div className="flex items-center gap-2">
-        <input
-          data-testid="filter-amount-min"
-          type="text"
-          inputMode="decimal"
+      <div className="flex items-start gap-2">
+        <AmountInput
+          testId="filter-amount-min"
+          entry="decimal"
+          currency={currency}
+          label={`${t('tx.amountRange')}, ${t('tx.amountMin')}`}
           placeholder={t('tx.amountMin')}
           value={minText}
-          onChange={(e) => edit('minCents', e.target.value)}
+          onValue={(text) => edit('minCents', text)}
+          wrapClassName="min-w-0 flex-1"
           className={box}
         />
-        <span className="text-ink-3">–</span>
-        <input
-          data-testid="filter-amount-max"
-          type="text"
-          inputMode="decimal"
+        <span className="leading-10 text-ink-3">–</span>
+        <AmountInput
+          testId="filter-amount-max"
+          entry="decimal"
+          currency={currency}
+          label={`${t('tx.amountRange')}, ${t('tx.amountMax')}`}
           placeholder={t('tx.amountMax')}
           value={maxText}
-          onChange={(e) => edit('maxCents', e.target.value)}
+          onValue={(text) => edit('maxCents', text)}
+          wrapClassName="min-w-0 flex-1"
           className={box}
         />
       </div>

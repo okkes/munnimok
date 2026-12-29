@@ -13,6 +13,7 @@ import { accountLinkId, txMetaId } from '@/domain/feedIds';
 import { eventListUnits, unitsByDay } from './EventDetailScreen';
 import { saveEvent, shareEvent } from '@/application/eventStore';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 
 // happy-dom has no canvas: the downscaler is covered by lib/image.test.ts (#446)
 const FAKE_PHOTO = 'data:image/jpeg;base64,ZmFrZQ==';
@@ -112,6 +113,56 @@ describe('Events (demo identity)', () => {
     await waitFor(() => expect(screen.queryByTestId('sheet-discard')).toBeNull());
     fireEvent.click(await screen.findByTestId('events-add'));
     expect((await screen.findByTestId('eventform-name') as HTMLInputElement).value).toBe('');
+  }, 15_000);
+
+  it('an event the device cannot store stays in its form with what was typed, which says so; the next press stores it once', async () => {
+    renderApp('/events');
+    fireEvent.click(await screen.findByTestId('events-add'));
+    fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Ski trip' } });
+    const mend = refuseWrites('eventInfo');
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    expect((await screen.findByTestId('eventform-save-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(formValue('name')).toBe('Ski trip');
+    const db = new MunniDB('munni_demo');
+    expect(await db.tableFor('eventSpace').count()).toBe(0);
+    await mend();
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="event-card-"]')).toHaveLength(1));
+    expect(await db.tableFor('eventSpace').count()).toBe(1);
+    db.close();
+  }, 15_000);
+
+  it('an estimate that reads as no amount is refused with the reason, never dropped; an empty one is no estimate', async () => {
+    renderApp('/events');
+    fireEvent.click(await screen.findByTestId('events-add'));
+    fireEvent.change(await screen.findByTestId('eventform-name'), { target: { value: 'Ski trip' } });
+    typeInForm('budget', '1.2.3');
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    expect(await screen.findByTestId('unreadable-eventform-budget')).toBeTruthy();
+    const db = new MunniDB('munni_demo');
+    expect(await db.tableFor('eventInfo').count()).toBe(0);
+    typeInForm('budget', '');
+    fireEvent.click(screen.getByTestId('eventform-save'));
+    await waitFor(async () => expect(await db.tableFor('eventInfo').count()).toBe(1));
+    db.close();
+  }, 15_000);
+
+  it('an event the device cannot take away stays, and its history does not say otherwise', async () => {
+    renderApp('/events');
+    await createEvent('Ski trip');
+    fireEvent.click(document.querySelector('[data-testid^="event-card-"]')!);
+    fireEvent.click(await screen.findByTestId('eventdetail-edit'));
+    fireEvent.click(await screen.findByTestId('eventform-delete'));
+    const mend = refuseWrites('eventSpace');
+    fireEvent.click(screen.getByTestId('eventform-delete'));
+    expect(await screen.findByTestId('eventform-save-failed')).toBeTruthy();
+    const db = new MunniDB('munni_demo');
+    expect((await db.tableFor('eventInfo').toArray()).map((row) => row.deleted)).toEqual([0]);
+    expect(await db.activities.filter((line) => line.kind === 'eventRemove').count()).toBe(0);
+    await mend();
+    fireEvent.click(screen.getByTestId('eventform-delete'));
+    await waitFor(async () => expect(await db.activities.filter((line) => line.kind === 'eventRemove').count()).toBe(1));
+    db.close();
   }, 15_000);
 
   it('creates an event; the card shows range and a zero total', async () => {

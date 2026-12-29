@@ -1,3 +1,4 @@
+import { TickInput } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useState } from 'react';
 import { useLang } from '@/i18n';
@@ -159,12 +160,10 @@ export function ReconcileSheet({
                         data-testid={`reconcile-match-${match.imported.id}`}
                         className="flex cursor-pointer items-start gap-3 border-b border-line-2 px-4 py-2.5 last:border-0"
                       >
-                        <input
-                          type="checkbox"
+                        <TickInput
                           data-testid={`reconcile-migrate-${match.imported.id}`}
                           checked={!ignored.has(match.imported.id)}
                           onChange={() => toggleIgnore(match.imported.id)}
-                          className="mt-1 h-4 w-4 accent-(--m-accent)"
                         />
                         <span className="grid min-w-0 flex-1 gap-x-4 gap-y-1.5 lg:grid-cols-2">
                           <span className="min-w-0">

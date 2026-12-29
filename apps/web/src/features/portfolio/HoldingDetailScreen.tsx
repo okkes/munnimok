@@ -10,9 +10,10 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useQuery } from '@/db/useQuery';
 import type { LotRow } from '@/db/types';
 import { fieldCents, fmtCents, parseDecimal } from '@/lib/money';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
+import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
-import { useSingleFlight } from '@/lib/useSingleFlight';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
@@ -22,6 +23,7 @@ import { HoldingFormSheet, holdingValueText } from './PortfolioScreen';
 import { usePortfolioOpen } from './portfolioGate';
 import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 
 const LOT_KINDS = ['buy', 'sell', 'dividend', 'fee'] as const;
 const LOT_ICON: Record<string, string> = { buy: 'tray-arrow-down', sell: 'tray-arrow-up', dividend: 'cash-plus', fee: 'cash-minus' };
@@ -57,7 +59,9 @@ export function HoldingDetailScreen() {
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
   const [qty, setQty] = useState('');
   const [unitPrice, setUnitPrice] = useState('');
-  const once = useSingleFlight();
+  const [lotAttempted, setLotAttempted] = useState(false);
+  const lotSave = useFormSave('lot-save', lotOpen);
+  const lotRemoval = useWriteFailure('lot-remove');
   // #530: the position — its worth, size, gain, realized and dividends — hides with the sensitive figures; lots and prices stay
   const { fmtSensitive, hideSensitive } = useDisplayMoney();
 
@@ -77,29 +81,35 @@ export function HoldingDetailScreen() {
   const own = (cents: number, inCurrency: string) => fmtSensitive(cents, inCurrency, { asRecorded: true });
   const fmtDate =(iso: string) => localDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
-  const saveLot = () => once(async () => {
+  const writeLot = async () => {
+    setLotAttempted(true);
     const quantity = parseDecimal(qty) ?? Number.NaN;
     const priceCents = fieldCents(unitPrice, view.holding.currency, lang);
-    if (priceCents === null || priceCents <= 0) return;
-    const isTrade = kind === 'buy' || kind === 'sell';
-    if (isTrade && (!Number.isFinite(quantity) || quantity <= 0)) return;
+    if (priceCents === null || priceCents <= 0) return false;
+    if (isTrade && (!Number.isFinite(quantity) || quantity <= 0)) return false;
     let totalCents = priceCents;
     if (isTrade) {
       const traded = tradeCents(priceCents, qty, view.holding.currency);
-      if (traded === null) return;
+      if (traded === null) return false;
       totalCents = kind === 'buy' ? -traded : traded;
     }
-    await ops.addLot(view.holding.id, {
+    return ops.addLot(view.holding.id, {
       kind,
       date,
       quantity: isTrade ? quantity : undefined,
       priceCents: isTrade ? priceCents : undefined,
       totalCents,
     });
+  };
+  const closeLot = () => {
     setLotOpen(false);
+    setLotAttempted(false);
     setQty('');
     setUnitPrice('');
-  });
+  };
+  const isTrade = kind === 'buy' || kind === 'sell';
+  const qtyBad = lotAttempted && isTrade && (parseDecimal(qty) ?? 0) <= 0;
+  const priceWrong = amountProblem(unitPrice, { currency: view.holding.currency, lang });
 
   const renderLot = (lot: LotRow) => (
     <div key={lot.id} className="flex items-center gap-3 border-b border-line-2 py-2.5 last:border-0" data-testid={`pf-lot-${lot.id}`}>
@@ -116,7 +126,7 @@ export function HoldingDetailScreen() {
         <button
           aria-label={t('action.delete')}
           data-testid={`pf-lot-del-${lot.id}`}
-          onClick={() => void ops.removeLot(lot.id)}
+          onClick={() => void lotRemoval.run(() => ops.removeLot(lot.id))}
           className="m-tap flex h-8 w-8 items-center justify-center rounded-full border-none bg-transparent"
         >
           <Icon name="close" size={14} color="var(--m-ink-3)" />
@@ -177,6 +187,7 @@ export function HoldingDetailScreen() {
         <div className="m-cap mt-5 mb-1 px-1">
           {t('pf.lots')} · {lots?.length ?? 0}
         </div>
+        <WriteFailedNote show={lotRemoval.failed} testId="pf-lot-remove-failed" className="pb-1" />
         {(lots?.length ?? 0) > 0 ? (
           <div className="rounded-card border border-line bg-surface px-4 py-1" data-testid="pfdetail-lots">
             {lots!.map(renderLot)}
@@ -209,15 +220,17 @@ export function HoldingDetailScreen() {
             onChange={(e) => setDate(e.target.value)}
             className="h-11 w-full appearance-none rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none"
           />
-          {(kind === 'buy' || kind === 'sell') && (
+          {isTrade && (
             <DecimalInput
               data-testid="pf-lot-qty"
               value={qty}
               onValue={setQty}
               placeholder={t('pf.qtyPlaceholder')}
-              className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
+              aria-invalid={qtyBad}
+              className={`h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(qtyBad)}`}
             />
           )}
+          <FormBlockerNote show={qtyBad} text={t('form.needFields')} testId="pf-lot-qty-blocker" />
           <AmountInput
             testId="pf-lot-price"
             entry="decimal"
@@ -225,10 +238,13 @@ export function HoldingDetailScreen() {
             label={kind === 'buy' || kind === 'sell' ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder')}
             value={unitPrice}
             onValue={setUnitPrice}
+            invalid={lotAttempted && !!priceWrong}
             placeholder={kind === 'buy' || kind === 'sell' ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder')}
-            className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
+            className={`h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(lotAttempted && !!priceWrong)}`}
           />
-          <Button data-testid="pf-lot-save" onClick={() => void saveLot()}>
+          <FormBlockerNote show={lotAttempted} text={amountSays(t, priceWrong)} testId="pf-lot-price-blocker" />
+          <WriteFailedNote show={lotSave.failed} testId="pf-lot-save-failed" />
+          <Button data-testid="pf-lot-save" onClick={() => void lotSave.save(writeLot, closeLot)}>
             {t('action.save')}
           </Button>
         </div>

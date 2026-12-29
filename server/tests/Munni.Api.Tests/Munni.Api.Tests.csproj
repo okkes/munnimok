@@ -24,6 +24,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- the control plane's own stand-in with a long history behind a sign-in that is good for one fetch -->
+    <Compile Include="..\connectors\Connector.Api.Tests\Infrastructure\HistoryStoreAdapter.cs" Link="Connectors\HistoryStoreAdapter.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\Munni.Api\Munni.Api.csproj" />
     <!-- the relay tests boot the real connector control plane in-process; Munni.Api itself never references it -->
     <ProjectReference Include="..\..\src\connectors\Connector.Kit.Hosting\Connector.Kit.Hosting.csproj" />

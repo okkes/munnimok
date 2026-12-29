@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Reflection;
 using Connector.Kit.Errors;
+using Connector.Kit.Hosting.Data;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
@@ -46,6 +48,14 @@ public static class ConnectorResults
     {
         ArgumentNullException.ThrowIfNull(exception);
         return Envelope(exception.Error, exception.Status, detailId, null);
+    }
+
+    // "later" in the envelope's own words; the header too, for a caller that reads no envelope
+    public static IResult DatabaseAway(HttpContext http)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        http.Response.Headers.RetryAfter = DatabaseOutage.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        return Error(new ConnectorException(ErrorCode.ProviderUnavailable, DatabaseOutage.ErrorCode), retryAfterSeconds: DatabaseOutage.RetryAfterSeconds);
     }
 
     // an unexpected exception becomes Internal with a correlation id only, never a stack trace or a message we did not choose

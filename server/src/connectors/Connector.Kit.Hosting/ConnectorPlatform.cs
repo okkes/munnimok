@@ -48,6 +48,12 @@ public static class ConnectorPlatform
         services.AddSingleton(Options.Create(options));
 
         services.TryAddDefaults();
+        services.AddDatabaseOutage("connector-api", sp =>
+        {
+            var readiness = sp.GetRequiredService<FleetReadiness>();
+            var time = sp.GetRequiredService<TimeProvider>();
+            return () => readiness.DatabaseAnswers(time.GetUtcNow());
+        });
 
         // the OpenAPI document only outside production; the transformer publishes the normalised records, since a fetch
         // declares JsonArray and the reference would otherwise say nothing about the rows
@@ -87,6 +93,7 @@ public static class ConnectorPlatform
         services.AddScoped<CanaryService>();
         services.AddScoped<JobArtifactService>();
         services.AddScoped<JobTraceService>();
+        services.AddScoped<HistoryRunService>();
         services.AddScoped<JobOutcomeService>();
         services.AddScoped<ViewBuilder>();
         services.AddScoped<FetchRunner>();

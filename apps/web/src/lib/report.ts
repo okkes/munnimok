@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/react';
+import { UnreachableError } from './unreachable';
 
 /** the SDK's transport, as its fetch transport factory types it (the interface itself is not exported) */
 export type Transport = ReturnType<typeof Sentry.makeFetchTransport>;
@@ -19,6 +20,11 @@ export function reportErrorWith(scope: string, err: Error, extra: Record<string,
 export function reportWarning(scope: string, message: string, extra: Record<string, unknown>): void {
   Sentry.captureMessage(message, { level: 'warning', tags: { scope }, extra });
 }
+
+// whoever catches it, one request without an answer is no fault to file; trouble that lasts files one report of its own
+// (watchTrouble in lib/unreachable), under this same scope
+export const TROUBLE_SCOPE = 'unreachable';
+export const isCutOff = (hint: { originalException?: unknown } | undefined): boolean => hint?.originalException instanceof UnreachableError;
 
 // the zero-network gate at the transport, under beforeSend/beforeSendTransaction: with tracing on the SDK also sends
 // envelopes no hook can drop (INP standalone spans); resolving without a request queues nothing for later,

@@ -315,6 +315,18 @@ namespace Munni.Api.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateOnly?>("FetchedTo")
+                        .HasColumnType("date");
+
+                    b.Property<DateTimeOffset?>("HistoryDoneAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("HistoryJobId")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("HistoryTriedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("KeptBundle")
                         .HasColumnType("text");
 
@@ -1253,6 +1265,34 @@ namespace Munni.Api.Migrations
                     b.HasKey("SpaceId", "ReceiptId");
 
                     b.ToTable("ReceiptProvenance", (string)null);
+                });
+
+            modelBuilder.Entity("Munni.Api.Shopping.ReceiptReadOutcome", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ReadId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Asked")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ReplyJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("UserId", "ReadId");
+
+                    b.HasIndex("At");
+
+                    b.ToTable("ReceiptReadOutcomes");
                 });
 
             modelBuilder.Entity("Munni.Api.Social.AccountErasure", b =>

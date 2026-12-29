@@ -59,6 +59,9 @@ public sealed class ShopApiFactory : WebApplicationFactory<Program>
             // no registered mock rotates material, so rotates_on_use has nothing in the shipped fleet to exercise
             services.AddSingleton<IProviderAdapter>(new RotatingStoreAdapter());
 
+            // a long history behind a sign-in that is good for one fetch: no mock spends its token or caps its page
+            services.AddSingleton<IProviderAdapter>(new HistoryStoreAdapter());
+
             // Jumbo's shape: the only shape a credential store is offerable on; no offline provider has it
             services.AddSingleton<IProviderAdapter>(new DailyLoginAdapter());
 

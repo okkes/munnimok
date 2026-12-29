@@ -28,7 +28,7 @@ public class ConnectorScheduleNoiseTests
         var services = new ServiceCollection();
         register?.Invoke(services);
         var scopes = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
-        return (new ConnectorScheduleService(scopes, TimeProvider.System, log), log);
+        return (new ConnectorScheduleService(scopes, TimeProvider.System, TestOutage.Quiet(), log), log);
     }
 
     private static (ConnectorScheduleService Service, CapturingLogger Log) BuildTimingOut() =>
@@ -68,6 +68,14 @@ public class ConnectorScheduleNoiseTests
         Assert.True(ConnectorScheduleService.IsTransport(new ConnectorReplyException(new ConnectorReply(HttpStatusCode.BadGateway, null, null, null, null, null, null))));
         Assert.False(ConnectorScheduleService.IsTransport(new ConnectorReplyException(new ConnectorReply(HttpStatusCode.BadRequest, null, null, null, null, null, null))));
         Assert.False(ConnectorScheduleService.IsTransport(new InvalidOperationException("feed missing")));
+    }
+
+    [Fact]
+    public void A_database_out_of_reach_is_told_by_its_own_line_and_counts_as_no_silence_of_the_control_plane()
+    {
+        var (service, log) = Build();
+        for (var i = 0; i < ConnectorScheduleService.UnreachableCyclesBeforeError; i++) service.NoteCycleFailure(TestOutage.Refused);
+        Assert.Empty(log.Lines);
     }
 
     [Fact]

@@ -50,7 +50,8 @@ internal static class AgentApiEndpoints
             IOptions<ConnectorOptions> options,
             TimeProvider time,
             ILoggerFactory loggers,
-            CancellationToken ct) => HeartbeatAsync(http, request, db, registry, options, time, loggers, ct));
+            DatabaseOutage outage,
+            CancellationToken ct) => HeartbeatAsync(http, request, db, registry, options, time, loggers, outage, ct));
 
         agents.MapPost("/jobs/lease", (
             HttpContext http,
@@ -178,6 +179,7 @@ internal static class AgentApiEndpoints
         IOptions<ConnectorOptions> options,
         TimeProvider time,
         ILoggerFactory loggers,
+        DatabaseOutage outage,
         CancellationToken ct)
     {
         var agent = http.RequireAgent();
@@ -206,7 +208,8 @@ internal static class AgentApiEndpoints
             await ReconcileProfilesAsync(db, agent.Id, request.Profiles, ct);
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException ex)
+        // a database out of reach is no fault of the profiles: answered as such, and the next beat brings them again
+        catch (DbUpdateException ex) when (!outage.IsAway(ex))
         {
             // loud, not fatal: the committed heartbeat is what this endpoint owes; only which profiles the agent holds is stale
             loggers.CreateLogger("Connector.Kit.Hosting.Agents").LogError(

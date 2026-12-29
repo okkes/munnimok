@@ -8,8 +8,10 @@ import { shareTargets } from '@/application/eventStore';
 import { useQuery } from '@/db/useQuery';
 import type { EventRow } from '@/db/types';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { SpacePicture } from '@/features/spaces/SpacePicture';
 import { SpaceNameText } from '@/features/spaces/SpaceNameText';
 import { nameState } from '@/application/spaceNames';
@@ -76,7 +78,7 @@ export function EventShareSheet({ event }: Readonly<{ event: EventRow }>) {
   const { open } = useShareDoor();
   const targets = useQuery(store, async () => (open ? shareTargets(repo, event.id) : []), [event.id, open, roles]);
   const [picked, setPicked] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { failed, save } = useFormSave('event-share', open);
 
   useEffect(() => {
     if (!open) setPicked(null);
@@ -84,15 +86,8 @@ export function EventShareSheet({ event }: Readonly<{ event: EventRow }>) {
 
   const close = () => router.history.back();
   const pickedSpace = targets?.find((space) => space.id === picked);
-  const confirm = async () => {
-    if (!pickedSpace) return;
-    setBusy(true);
-    try {
-      await ops.share(event.id, pickedSpace.id);
-      close();
-    } finally {
-      setBusy(false);
-    }
+  const confirm = () => {
+    if (pickedSpace) void save(() => ops.share(event.id, pickedSpace.id), close);
   };
 
   return (
@@ -135,7 +130,7 @@ export function EventShareSheet({ event }: Readonly<{ event: EventRow }>) {
                     </span>
                   )}
                   <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{space.name}</span>
-                  <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
+                  <ChoiceMark of="one" on={selected} />
                 </button>
               );
             })}
@@ -147,8 +142,9 @@ export function EventShareSheet({ event }: Readonly<{ event: EventRow }>) {
             <span className="min-w-0">{t('events.share.confirmLine', { space: pickedSpace.name })}</span>
           </p>
         )}
+        <WriteFailedNote show={failed} testId="eventshare-failed" />
         {!!targets?.length && (
-          <Button data-testid="eventshare-confirm" disabled={!pickedSpace || busy} onClick={() => void confirm()}>
+          <Button data-testid="eventshare-confirm" disabled={!pickedSpace} onClick={confirm}>
             {pickedSpace ? t('events.share.confirm', { space: pickedSpace.name }) : t('events.share.title')}
           </Button>
         )}

@@ -17,10 +17,12 @@ import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNot
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { MoreRows, PAGE_ROWS } from '@/ui/MoreRows';
 import { SearchField } from '@/ui/SearchField';
 import { TxRow } from '@/ui/TxRow';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 /** the spending list opens short: what a goal bought is recent and the search finds the rest */
 const FIRST_PURCHASE_ROWS = 20;
@@ -40,11 +42,9 @@ function PickRow({ tx, checked, testId, onToggle }: Readonly<{ tx: SpaceTx; chec
         aria-label={tx.merchant}
         aria-pressed={checked}
         onClick={onToggle}
-        className={`m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-          checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
-        }`}
+        className="m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
       >
-        {checked && <Icon name="check" size={12} />}
+        <ChoiceMark of="several" on={checked} />
       </button>
       <div className="min-w-0 flex-1">
         <TxRow tx={tx} showDate hideCategory={false} onClick={onToggle} />
@@ -74,7 +74,7 @@ export function GoalCashOutScreen() {
   const [shownRows, setShownRows] = useState(FIRST_PURCHASE_ROWS);
   const showMore = useCallback(() => setShownRows((n) => n + PAGE_ROWS), []);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [busy, setBusy] = useState(false);
+  const { failed, save } = useFormSave('goal-cashout', goalId);
   const { fmt, fmtSensitive } = useDisplayMoney();
   const book = useRateBook();
 
@@ -121,18 +121,14 @@ export function GoalCashOutScreen() {
   const shown = listed.slice(0, shownRows);
   const remaining = listed.length - shown.length;
 
-  const confirm = async () => {
+  const confirm = () => {
     if (!naming && selected.length === 0) return;
-    setBusy(true);
-    try {
-      const purchaseIds = boughtTxs.map((tx) => tx.id);
-      if (naming) await ops.namePurchases(goal, purchaseIds);
-      else await ops.cashOut(goal, selected.map((tx) => tx.id), purchaseIds);
+    const purchaseIds = boughtTxs.map((tx) => tx.id);
+    void save(
+      () => (naming ? ops.namePurchases(goal, purchaseIds) : ops.cashOut(goal, selected.map((tx) => tx.id), purchaseIds)),
       // replace: back from the goal leaves it, not into a finished pick
-      void navigate({ to: '/goals/$goalId', params: { goalId: goal.id }, replace: true });
-    } finally {
-      setBusy(false);
-    }
+      () => navigate({ to: '/goals/$goalId', params: { goalId: goal.id }, replace: true }),
+    );
   };
 
   const figures: [string, string, string][] = [
@@ -232,11 +228,12 @@ export function GoalCashOutScreen() {
       </div>
       <div className="shrink-0 border-t border-line-2 bg-bg px-5 pt-3 pb-[max(16px,env(safe-area-inset-bottom))]">
         <ReadOnlyNote className="mb-2" testId="goalcashout-readonly-note" />
+        <WriteFailedNote show={failed} testId="goalcashout-failed" className="mb-2" />
         <Button
           className="w-full"
           data-testid="goalcashout-confirm"
-          disabled={busy || !canEdit || (!naming && selected.length === 0)}
-          onClick={() => void confirm()}
+          disabled={!canEdit || (!naming && selected.length === 0)}
+          onClick={confirm}
         >
           {naming ? t('action.save') : t('goals.cashOutConfirm', { amount: money(selectedCents) })}
         </Button>

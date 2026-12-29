@@ -8,6 +8,7 @@ import { useData } from '@/app/data';
 import { LOCALES, useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { amountPlaceholder, centsToInput, fieldCents, fmtCents } from '@/lib/money';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
 import { cleanBankText } from '@/lib/text';
 import { filterTxs } from '@/domain/txFilter';
 import { suggestCounter } from '@/domain/counterAmount';
@@ -29,6 +30,7 @@ import { linkWalkStep, offerLinkWalk } from './linkWalk';
 import { useReimburseLinks } from './useReimburseLinks';
 import type { LinkEntry } from './useReimburseLinks';
 import { AmountInput } from '@/ui/AmountInput';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { CounterAmountField } from '@/ui/CounterAmountField';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -292,8 +294,8 @@ export function ReimburseLinkPicker({
   const [error, setError] = useState<{ key?: string; text: string } | null>(null);
   const cats = useCategories();
 
-  // the search bar rides the shared gliding collapse so the list flows into the freed space (#273)
-  const { offset: searchOffset, onListScroll } = useSearchCollapse(56);
+  // the search rides along with the list and comes back on a scroll up (#273)
+  const search = useSearchCollapse();
 
   const anchorIsExpense = (tx?.amountCents ?? 0) < 0;
   const currency = tx?.currency ?? 'EUR';
@@ -467,14 +469,16 @@ export function ReimburseLinkPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tx, picks, anchorIsExpense, partId, allTxs, cats]);
 
+  const errorUnder = (key: string) => <FormBlockerNote show={error?.key === key} text={error?.text ?? ''} testId="reimb-amount-error" className="pb-2 pl-9" />;
+
   /** what stops one pick from being saved; an over-the-ceiling amount says the max: silently shrinking taught nothing (#233) */
   const pickProblem = (pick: Pick): { key: string; text: string } | null => {
     const cents = centsOf(pick, currency, lang);
-    if (cents <= 0) return { key: pick.key, text: t('form.needAmount') };
+    if (cents <= 0) return { key: pick.key, text: amountSays(t, amountProblem(pick.text, { currency, lang })) };
     if (cents > pick.maxCents) return { key: pick.key, text: t('reimb.maxError', { max: fmtCents(pick.maxCents, currency, lang) }) };
     if (!pick.counter) return null;
     const own = rowCentsOf(pick);
-    if (own <= 0) return { key: counterKey(pick.key), text: t('form.needAmount') };
+    if (own <= 0) return { key: counterKey(pick.key), text: amountSays(t, amountProblem(pick.counter.text, { currency: pick.row.currency, lang })) };
     if (own > pick.counter.maxCents) return { key: counterKey(pick.key), text: t('reimb.maxError', { max: fmtCents(pick.counter.maxCents, pick.row.currency, lang) }) };
     return null;
   };
@@ -509,17 +513,19 @@ export function ReimburseLinkPicker({
     const key = keyOf(row.id, part && !anchorIsExpense ? part.id : undefined, part && anchorIsExpense ? part.id : undefined);
     const pick = picks.find((p) => p.key === key);
     const picked = !!pick;
+    const name = cleanBankText(row.merchant);
     return (
       <div key={testId} data-testid={testId} data-picked={picked ? '' : undefined} className={picked ? 'bg-accent/5' : ''}>
         <div className="flex items-stretch">
           <button
             type="button"
             aria-pressed={picked}
+            aria-label={part ? `${name} · ${catName(cats.byId(part.catId), t)}` : name}
             data-testid={`${testId}-check`}
             onClick={() => toggle(row, part)}
             className="m-tap flex w-9 shrink-0 items-center justify-center border-none bg-transparent"
           >
-            <Icon name={picked ? 'check-circle' : 'checkbox-blank-circle-outline'} size={20} color={picked ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
+            <ChoiceMark of="several" on={picked} />
           </button>
           <div className="min-w-0 flex-1">{face}</div>
         </div>
@@ -540,6 +546,7 @@ export function ReimburseLinkPicker({
             <span className="text-[11px] text-ink-3">{t('reimb.ofMax', { max: money(pick.maxCents) })}</span>
           </div>
         )}
+        {withInput && errorUnder(key)}
         {pick?.counter && withInput && (
           <CounterAmountField
             className="pb-2 pl-9"
@@ -550,9 +557,11 @@ export function ReimburseLinkPicker({
             estimate={pick.counter.fx}
             noRate={pick.counter.noRate}
             invalid={error?.key === counterKey(key)}
+            blocker=""
             hint={t('reimb.ofMax', { max: fmtCents(pick.counter.maxCents, row.currency, lang) })}
           />
         )}
+        {withInput && errorUnder(counterKey(key))}
       </div>
     );
   };
@@ -636,9 +645,8 @@ export function ReimburseLinkPicker({
           {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
         </div>
       )}
-      {/* the field sits above the scroller: the sticky+translate version left its slot as a void (#273) */}
-      <CollapsingSearch offset={searchOffset}>
-        <div className="px-5 pt-1 pb-2">
+      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-4" onScroll={search.onListScroll}>
+        <CollapsingSearch collapse={search} className="-mx-5 px-5 pt-1 pb-2" testId="reimb-link-search-slot">
           <SearchField
             testId="reimb-link-search"
             value={query}
@@ -648,9 +656,7 @@ export function ReimburseLinkPicker({
             }}
             placeholder={t('tx.searchPlaceholder')}
           />
-        </div>
-      </CollapsingSearch>
-      <div ref={scrollerRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-4" onScroll={onListScroll}>
+        </CollapsingSearch>
         {!query && suggested.length > 0 && (
           <>
             <div className="m-cap mt-2 mb-1 flex items-center gap-1.5 px-1 text-accent-deep">
@@ -688,7 +694,7 @@ export function ReimburseLinkPicker({
             {picks.length > 0 && <span className="font-medium text-accent-deep">{t('reimb.pickedCount', { n: picks.length, amount: money(pickedCents) })}</span>}
             <span>{t(anchorIsExpense ? 'reimb.stillOpen' : 'reimb.stillToGive', { amount: money(left) })}</span>
           </div>
-          <FormBlockerNote show={!!error} text={error?.text ?? ''} testId="reimb-amount-error" />
+          <FormBlockerNote show={!!error && !error.key} text={error?.text ?? ''} testId="reimb-amount-error" />
           <WriteFailedNote show={writeFailed} testId="reimb-write-failed" className="pt-1" />
           {impact && (
             <button

@@ -27,6 +27,7 @@ import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { minaSuggestedSpaceName } from '@/features/mina/steps';
 
 /** the palette (#178) opens the space's settings screen; only creation stays a sheet (one decision) */
@@ -65,19 +66,14 @@ export function SpacesScreen() {
   const privateNameTaken = (candidate: string) =>
     (spaces ?? []).some((s) => s.kind !== 'shared' && s.name.trim().toLowerCase() === candidate.trim().toLowerCase());
 
-  const createSpace = async () => {
-    if (!name.trim()) {
-      setAttempted(true);
-      return;
-    }
-    if (privateNameTaken(name)) {
-      setNameError(true);
-      return;
-    }
+  const { failed, save: saveForm } = useFormSave('space-create', createOpen);
+  const writeSpace = async (): Promise<string> => {
     const id = repo.newId();
     const profile = (await store.metaGet('profile'))?.value as { name?: string } | undefined;
-    void repo
-      .upsert('space', id, id, {
+    // asked for before the set: a file fetched inside it would end the storage transaction
+    const { ensureCashWallet } = await import('@/application/defaultAccounts');
+    await repo.atomic(async (set) => {
+      await set.upsert('space', id, id, {
         name: name.trim(),
         kind: 'personal',
         icon,
@@ -91,15 +87,26 @@ export function SpacesScreen() {
         inviteLock: inviteLock ? 1 : 0,
         ...(picture ? { picture, pictureFocus: picture.startsWith('data:') ? (focus ?? null) : null } : {}),
         ...(profile?.name ? { createdByName: profile.name } : {}),
-      })
-      .then(async () => {
-        // #546: the cash wallet is the one account a space is born with
-        const { ensureCashWallet } = await import('@/application/defaultAccounts');
-        await ensureCashWallet(store, repo, id);
-        setActiveSpace(id);
       });
-    setCreateOpen(false);
-    setName('');
+      // #546: the cash wallet is the one account a space is born with
+      await ensureCashWallet(set.store, set, id);
+    });
+    return id;
+  };
+  const createSpace = async () => {
+    if (!name.trim()) {
+      setAttempted(true);
+      return;
+    }
+    if (privateNameTaken(name)) {
+      setNameError(true);
+      return;
+    }
+    await saveForm(writeSpace, (id) => {
+      setCreateOpen(false);
+      setName('');
+      void setActiveSpace(id);
+    });
   };
 
   const openCreate = () => {
@@ -328,6 +335,7 @@ export function SpacesScreen() {
             </label>
             <p className="mt-1 pl-7 text-[12px] leading-snug text-ink-3">{t('space.inviteLockSub')}</p>
           </div>
+          <WriteFailedNote show={failed} testId="space-create-failed" />
           <Button data-testid="space-create-save" onClick={() => void createSpace()}>
             {t('space.create')}
           </Button>

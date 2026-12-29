@@ -31,6 +31,8 @@ builder.WebHost.UseSentry((SentryAspNetCoreOptions options) => SentryNoise.Confi
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("Db")));
 
+builder.Services.AddDatabaseOutage("munni-api", sp => sp.GetRequiredService<DatabaseReadiness>().Answers);
+
 builder.Services.AddMemoryCache();
 builder.Services.AddValidatorsFromAssemblyContaining<Program>(ServiceLifetime.Singleton);
 builder.Services.AddSingleton<SpaceEventBroadcaster>();
@@ -248,6 +250,9 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     await Munni.Api.Events.EventScopeFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // the reader's answers leave a receipt's lines and its line names for one answer per line, once per database
     await ReceiptLineCatsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #841: the graphs of Trends leave the space row for rows of their own, once per database; after the category moves
+    // above, which read them on the space row
+    await GraphRowsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #734: invoices that came after their receipt were filed, but the receipt never named them, once per database
     await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // a reader model chosen by name moves to its successor, once per database
@@ -268,6 +273,7 @@ app.UseExceptionHandler(errorApp => errorApp.Run(async http =>
 }));
 
 app.UseCors();
+app.UseDatabaseOutageAnswer();
 app.UseAuthentication();
 // after authentication so the partition key is the OIDC sub, not the IP
 app.UseRateLimiter();
@@ -285,35 +291,43 @@ if (app.Environment.IsDevelopment())
     app.MapScalarApiReference(options => options.WithTitle("munni API")).AllowAnonymous();
 }
 
-app.MapGet("/health", async (AppDbContext db, ReaderCatalogSource readerCatalogs, CancellationToken ct) => Results.Ok(new
+app.MapGet("/health", async (DatabaseReadiness database, ReaderCatalogSource readerCatalogs, CancellationToken ct) =>
 {
-    status = "ok",
-    build = Environment.GetEnvironmentVariable("BUILD_NUMBER") ?? "dev",
-    // version handshake (apps/web/src/lib/protocol.ts owns the bump discipline): native apps deploy on their own cadence,
-    // so clients compare both directions before syncing and refuse a mismatch
-    protocol = ApiProtocol.Version,
-    minClientProtocol = ApiProtocol.MinClient,
-    // the newest day the rates table holds: a fill that stopped shows from outside
-    ratesDay = await RatesEndpoints.NewestDayTextAsync(db, ct),
-    capabilities = new
+    // asked side by side and left behind after a moment: the app's start gives this answer three seconds, and a database
+    // that says nothing would hold it for as long as a statement may run
+    var day = database.SaidAsync(db => RatesEndpoints.NewestDayTextAsync(db, CancellationToken.None), null, DatabaseReadiness.HealthPatience, ct);
+    var catalog = database.SaidAsync(
+        db => readerCatalogs.VersionAsync(receiptAiEnabled, db, CancellationToken.None), null, DatabaseReadiness.HealthPatience, ct);
+    return Results.Ok(new
     {
-        testAuth = app.Configuration.GetValue<bool>("Auth:TestMode"),
-        push = pushCaps.WebPush,
-        fcm = pushCaps.Fcm,
-        vapidPublicKey = app.Configuration["Push:VapidPublicKey"] ?? "",
-        logos = logosEnabled,
-        imageSearch = imageSearchEnabled,
-        receiptAi = receiptAiEnabled,
-        // the reader's list the answers are given against: an answer said under another version may be asked again
-        receiptAiCatalog = await readerCatalogs.VersionAsync(receiptAiEnabled, db, ct),
-        ocr = ocrEnabled,
-        quotes = true,
-        // the Connections hub's "connect a party" door (#367)
-        connectors = connectorsEnabled,
-        // invitation-only sign-up: the web app closes its own sign-up door and points at the invitation
-        inviteOnly = app.Configuration.GetValue<bool>(AdminInvitationEndpoints.InviteOnlyKey),
-    },
-})).AllowAnonymous();
+        status = "ok",
+        build = Environment.GetEnvironmentVariable("BUILD_NUMBER") ?? "dev",
+        // version handshake (apps/web/src/lib/protocol.ts owns the bump discipline): native apps deploy on their own cadence,
+        // so clients compare both directions before syncing and refuse a mismatch
+        protocol = ApiProtocol.Version,
+        minClientProtocol = ApiProtocol.MinClient,
+        // the newest day the rates table holds: a fill that stopped shows from outside
+        ratesDay = await day,
+        capabilities = new
+        {
+            testAuth = app.Configuration.GetValue<bool>("Auth:TestMode"),
+            push = pushCaps.WebPush,
+            fcm = pushCaps.Fcm,
+            vapidPublicKey = app.Configuration["Push:VapidPublicKey"] ?? "",
+            logos = logosEnabled,
+            imageSearch = imageSearchEnabled,
+            receiptAi = receiptAiEnabled,
+            // the reader's list the answers are given against: an answer said under another version may be asked again
+            receiptAiCatalog = await catalog,
+            ocr = ocrEnabled,
+            quotes = true,
+            // the Connections hub's "connect a party" door (#367)
+            connectors = connectorsEnabled,
+            // invitation-only sign-up: the web app closes its own sign-up door and points at the invitation
+            inviteOnly = app.Configuration.GetValue<bool>(AdminInvitationEndpoints.InviteOnlyKey),
+        },
+    });
+}).AllowAnonymous();
 app.MapReadiness();
 app.MapSync();
 app.MapDevices();

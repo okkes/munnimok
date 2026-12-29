@@ -7,9 +7,10 @@ import { scratchPlatforms, fakeGh, PLATFORMS } from './fixture.mjs';
 const fx = scratchPlatforms();
 const {
   APPLIED_VARIABLE, VARIABLE_LIMIT_BYTES, platformVariable, platformOfVariable, platformDocument, stackConfig, documentStackConfig,
-  materializePlatform, materializeFromEnv, publishPlatform, fetchPlatformVariable, pullPlatform, writeApplied, readApplied,
+  materializePlatform, materializeFromEnv, publishPlatform, fetchPlatformVariable, pullPlatform, writeApplied, readApplied, documentAsRead,
 } = await import('../modules/config.mjs');
-const { loadStack, loadPlatform, platformEnvs, branchFor, normalizePlatform, savePlatform } = await import('../modules/stack.mjs');
+const { loadStack, loadPlatform, platformEnvs, branchFor, normalizePlatform, savePlatform, BACKUP_DEFAULTS } = await import('../modules/stack.mjs');
+const { configChanges } = await import('../modules/pending.mjs');
 test.after(() => fx.cleanup());
 
 test('variable names: one per platform, upper-cased; only MUNNI_PLATFORM_<ID> names stand for a platform', () => {
@@ -41,6 +42,30 @@ test('the document: the platform as every reader sees it (no file path) and its 
   assert.equal(documentStackConfig(doc, 'munni-nas-acc'), null, 'an environment the document does not know');
   assert.equal(documentStackConfig(null, 'munni-nas-prod'), null);
   assert.throws(() => stackConfig('nonsense'), /not a stack name/);
+});
+
+test('#860: GitHub\'s copy is read the way a run reads it — a value the code gained since the publish is no change somebody saved; a saved one still shows; a copy today\'s rules refuse is compared as it stands', () => {
+  const local = platformDocument('nas');
+  // the copy a build from before the nightly backups and the tracing share published
+  const { backup: _backup, ...platformThen } = local.platform;
+  const { tracing: _tracing, ...prodThen } = local.envs.prod;
+  const then = { platform: platformThen, envs: { ...local.envs, prod: prodThen }, publishedAt: '2026-10-01T10:00:00.000Z' };
+  const against = (doc, stack) => configChanges(documentStackConfig(doc, stack), stackConfig(stack)).map((c) => c.path);
+  assert.deepEqual(against(then, 'munni-nas-shared'), ['platform.backup.folder', 'platform.backup.hour', 'platform.backup.keep'], 'taken as it was stored, the code\'s own values read as changes');
+
+  const read = documentAsRead('nas', then);
+  assert.deepEqual(read.platform.backup, BACKUP_DEFAULTS);
+  assert.equal(read.publishedAt, '2026-10-01T10:00:00.000Z');
+  assert.deepEqual(Object.keys(read.envs).sort(), ['prod', 'staging']);
+  for (const stack of ['munni-nas-shared', 'munni-nas-prod', 'munni-nas-staging']) assert.deepEqual(against(read, stack), [], stack);
+
+  const moved = documentAsRead('nas', { ...then, platform: { ...platformThen, backup: { hour: 4 } } });
+  assert.deepEqual(against(moved, 'munni-nas-shared'), ['platform.backup.hour']);
+
+  assert.equal(documentAsRead('nas', null), null, 'nothing published stays nothing');
+  // publishing over it is what mends it, so the comparison must still be there to show
+  const refused = { ...then, platform: { ...platformThen, backup: { hour: 99 } } };
+  assert.equal(documentAsRead('nas', refused), refused);
 });
 
 test('materialize: a document becomes the files the modules read — an environment the document dropped is removed, a document for another platform is refused', () => {

@@ -6,7 +6,9 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
 import { storeConnLinkId } from '@/domain/feedIds';
+import { autoFillSpace } from '@/application/autoFill';
 import { readInbox } from '@/application/notifications';
+import { prepareReviewSuggestions } from '@/application/reviewSuggestions';
 import { demoReceiptFeedId } from '@/application/storeFeed';
 import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
 import { ConnectorError, connectorApi } from './api';
@@ -103,6 +105,31 @@ describe('syncConnection — one pass through the relay', () => {
       });
       expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', proposed: 1 });
       expect((await backend.bySpace('receiptLink', SPACE)).map((l) => l.feedSpaceId)).toEqual([ownFeed]);
+    } finally {
+      localStorage.removeItem('munni_session');
+    }
+  });
+
+  it('a shop’s first fetch matches its receipts while the server still brings the older ones in, and the device asks for none of those', async () => {
+    localStorage.setItem('munni_session', JSON.stringify({ kind: 'demo' }));
+    try {
+      const feed = demoReceiptFeedId(CONN);
+      await repo.upsert('storeConnLink', SPACE, storeConnLinkId(SPACE, CONN), { feedSpaceId: feed });
+      await repo.upsert('receipt', feed, 'rcp2:mock:conn-1:1', { date: '2026-07-05', totalCents: 2350, merchant: 'Mock', source: PROVIDER, instanceId: CONN });
+      await repo.upsert('transaction', SPACE, 'tx-1', { accountId: 'a1', date: '2026-07-05', amountCents: -2350, currency: 'EUR', merchant: 'Mock', needsReview: 1 });
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue({
+        accepted: false,
+        outcome: { sessionId: 'ses_1', state: 'active', ingested: { ...NO_INGEST, records: 1, receipts: 1 }, complete: true, history: { state: 'filling', until: '2026-06-28' } },
+      });
+
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', added: 1, proposed: 1, olderPending: false });
+
+      expect(sync).toHaveBeenCalledTimes(1);
+      expect((await backend.connectorConnGet(CONN))?.backfill).toBeUndefined();
+      // the pass that fills waiting payments takes it from there, long before the older receipts are in
+      await prepareReviewSuggestions(backend, [SPACE]);
+      expect(await autoFillSpace(backend, repo.upkeep(), SPACE)).toBeGreaterThan(0);
+      expect((await backend.bySpace('receiptLink', SPACE)).map((l) => l.txId)).toEqual(['tx-1']);
     } finally {
       localStorage.removeItem('munni_session');
     }
@@ -253,6 +280,21 @@ describe('syncConnection — one pass through the relay', () => {
     expect(sync).toHaveBeenCalledTimes(1);
     expect((await backend.connectorConnGet(CONN))?.pendingJob).toBeUndefined();
   }, 15_000);
+
+  it('a look at a run that a stalled server answers "later" is a miss, not the end of the run', async () => {
+    const pace = { ...syncTuning };
+    Object.assign(syncTuning, { pollMs: 1, pollMisses: 3 });
+    try {
+      vi.spyOn(connectorApi, 'sync').mockResolvedValue({ accepted: true, job: job({ state: 'running' }) });
+      vi.spyOn(connectorApi, 'job')
+        .mockRejectedValueOnce(new ConnectorError(503, envelope('provider_unavailable')))
+        .mockResolvedValue(job({ state: 'succeeded', complete: true }));
+      vi.spyOn(connectorApi, 'collect').mockResolvedValue({ running: false, job: job({ state: 'succeeded', complete: true, ingested: { ...NO_INGEST, receipts: 2 } }) });
+      expect(await syncConnection(backend, repo, CONN)).toMatchObject({ status: 'ok', added: 2 });
+    } finally {
+      Object.assign(syncTuning, pace);
+    }
+  });
 
   it('one sync per connection at a time: a second ask joins the one running', async () => {
     let release: (answer: Awaited<ReturnType<typeof connectorApi.sync>>) => void = () => {};

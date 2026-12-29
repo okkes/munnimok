@@ -104,7 +104,11 @@ export interface PlanningOps {
   removeSubject: (subjectId: string) => Promise<void>;
   clearPlan: (plan: PlanRow) => Promise<void>;
   addMirrored: (planId: string, segment: PlanSegmentKind, source: MirroredSource) => Promise<string>;
+  /** every ticked source, or none of them */
+  addAllMirrored: (planId: string, segment: PlanSegmentKind, sources: readonly MirroredSource[]) => Promise<void>;
   fund: (subjectId: string, cents: number) => Promise<void>;
+  /** what one save of a subject's page changes: its funding, how it is set aside, or both together */
+  saveFunding: (subjectId: string, changes: { cents?: number; pace?: PlanPace }) => Promise<void>;
   fundOneOff: (plan: PlanRow, key: string, cents: number, name?: string) => Promise<void>;
   fillSubject: (plan: PlanRow, subjectId: string) => Promise<void>;
   fillSegment: (plan: PlanRow, segment: PlanSegmentKind) => Promise<void>;
@@ -216,8 +220,8 @@ type Act = (kind: string, detail?: string, figures?: ActivityFigures) => void;
 
 export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, today?: string): PlanningOps {
   const act: Act = (kind, detail, figures) => void logActivity(store, repo, spaceId, kind, detail, figures);
-  // a command that lays out, swaps or drops a plan's subjects is one set: cut short, the plan and its sandbox stay as they were.
-  // Its history line follows once the set landed
+  // a command that writes more than one row is one set: cut short, the plan and its sandbox stay as they were, and the
+  // screen's "nothing was changed" is true. Its history line follows once the set landed
   const inOneSet =
     <A extends unknown[], R>(pick: (inner: PlanningOps) => (...args: A) => Promise<R>) =>
     async (...args: A): Promise<R> => {
@@ -236,6 +240,24 @@ export function buildOps(store: StorageBackend, repo: Repo, spaceId: string, tod
     finalizeSandbox: inOneSet((inner) => inner.finalizeSandbox),
     deleteSandbox: inOneSet((inner) => inner.deleteSandbox),
     deleteBlueprint: inOneSet((inner) => inner.deleteBlueprint),
+    addExpense: inOneSet((inner) => inner.addExpense),
+    addMirrored: inOneSet((inner) => inner.addMirrored),
+    addAllMirrored: inOneSet((inner) => inner.addAllMirrored),
+    saveFunding: inOneSet((inner) => inner.saveFunding),
+    fillSubject: inOneSet((inner) => inner.fillSubject),
+    fillSegment: inOneSet((inner) => inner.fillSegment),
+    fundSegment: inOneSet((inner) => inner.fundSegment),
+    fillAll: inOneSet((inner) => inner.fillAll),
+    withdrawAll: inOneSet((inner) => inner.withdrawAll),
+    cover: inOneSet((inner) => inner.cover),
+    reorderSubjects: inOneSet((inner) => inner.reorderSubjects),
+    setSegments: inOneSet((inner) => inner.setSegments),
+    fundAhead: inOneSet((inner) => inner.fundAhead),
+    withdrawAhead: inOneSet((inner) => inner.withdrawAhead),
+    applyToAhead: inOneSet((inner) => inner.applyToAhead),
+    saveBlueprint: inOneSet((inner) => inner.saveBlueprint),
+    applyBlueprint: inOneSet((inner) => inner.applyBlueprint),
+    repairBlueprint: inOneSet((inner) => inner.repairBlueprint),
   };
 }
 
@@ -405,7 +427,7 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
     return target ? model.subjectsOf(target).filter((s) => s.segment === segment).length : 0;
   };
 
-  return {
+  const ops: PlanningOps = {
     startPlan: async (period, from) => {
       const model = await fresh();
       const id = planId(spaceId, 'actual', period.start);
@@ -494,11 +516,20 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       return id;
     },
 
+    addAllMirrored: async (plan, segment, sources) => {
+      for (const source of sources) await ops.addMirrored(plan, segment, source);
+    },
+
     fund: async (subjectId, cents) => {
       const view = viewOf(await fresh(), subjectId);
       const amount = Math.max(0, Math.round(cents));
       await write(subjectId, { fundedCents: amount - (view?.carriedCents ?? 0) });
       actSet(view?.subject.name, amount, view?.fundedCents ?? 0);
+    },
+
+    saveFunding: async (subjectId, { cents, pace }) => {
+      if (pace !== undefined) await ops.setPace(subjectId, pace);
+      if (cents !== undefined) await ops.fund(subjectId, cents);
     },
 
     fundOneOff: async (plan, key, cents, name) => {
@@ -746,4 +777,5 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       act('planPool');
     },
   };
+  return ops;
 }

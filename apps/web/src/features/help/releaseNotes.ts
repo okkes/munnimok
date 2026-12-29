@@ -12,6 +12,67 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.47.0',
+    date: '2026-12-29',
+    items: [
+      {
+        en: 'Under All your receipts, “Categorise the receipts you have” now takes all of them in one go instead of five a tap. Before anything is read, a sheet says how many receipts that is, how many reads you have left and what it is estimated to cost. After “Go ahead” the reading goes on in the background, on whatever screen you are; a row under the bell says when it is done.',
+        nl: 'Onder Al je bonnetjes neemt “De bonnetjes die je hebt categoriseren” ze nu allemaal in één keer, in plaats van vijf per tik. Voordat er iets wordt gelezen, zegt een venster om hoeveel bonnetjes het gaat, hoeveel leesbeurten je nog hebt en wat het naar schatting kost. Na “Doorgaan” gaat het lezen op de achtergrond verder, op welk scherm je ook bent; een regel onder de bel zegt wanneer het klaar is.',
+        tr: 'Tüm fişlerin altında “Elindeki fişleri kategorile” artık beşer beşer değil, hepsini tek seferde alıyor. Hiçbir şey okunmadan önce bir pencere kaç fiş olduğunu, kaç okuma hakkın kaldığını ve tahmini maliyeti söyler. “Devam et” dedikten sonra okuma, hangi ekranda olursan ol arka planda sürer; bittiğinde zilin altındaki bir satır bunu bildirir.',
+      },
+      {
+        en: 'Connecting a shop now fetches the last 30 days first, so you can use it at once. The older receipts follow by themselves, newest first, also with munni closed, and the shop’s card says how far back they are in.',
+        nl: 'Een winkel koppelen haalt nu eerst de laatste 30 dagen op, zodat je hem meteen kunt gebruiken. De oudere bonnen volgen vanzelf, de nieuwste eerst, ook als munni dicht is, en de kaart van de winkel zegt tot hoe ver terug ze binnen zijn.',
+        tr: 'Bir mağazayı bağlamak artık önce son 30 günü getiriyor; böylece onu hemen kullanabilirsin. Eski fişler, en yenisinden başlayarak kendiliğinden gelir, munni kapalıyken de; mağazanın kartı ne kadar geriye gidildiğini söyler.',
+      },
+      {
+        en: 'A save that your device could not store no longer looks as if it went through: the form stays open with what you typed and says so. This holds for every form and switch in munni. A change that is on the device and only waits to be synced is still simply saved.',
+        nl: 'Een opslag die je apparaat niet kon bewaren, ziet er niet meer uit alsof hij gelukt is: het formulier blijft open met wat je hebt getypt en zegt het. Dat geldt voor elk formulier en elke schakelaar in munni. Een wijziging die op het apparaat staat en alleen nog moet synchroniseren, is gewoon opgeslagen.',
+        tr: 'Cihazının saklayamadığı bir kayıt artık olmuş gibi görünmüyor: form, yazdıklarınla açık kalır ve bunu söyler. Bu, munni’deki her form ve her anahtar için geçerli. Cihazda duran ve yalnızca senkronize edilmeyi bekleyen bir değişiklik ise yine kaydedilmiş sayılır.',
+      },
+      {
+        en: 'An amount is typed as it is written, in every amount field: digits are whole units and the decimal mark starts the cents, so “125” is 125. An empty field no longer fills the cents from the right. A field shows one note for one problem, and asks for an amount only where none is typed.',
+        nl: 'Een bedrag typ je zoals je het schrijft, in elk bedragveld: cijfers zijn hele eenheden en het decimaalteken begint de centen, dus “125” is 125. Een leeg veld vult de centen niet meer van rechts. Een veld toont één melding per probleem en vraagt alleen om een bedrag waar er geen is getypt.',
+        tr: 'Tutar, her tutar alanında yazıldığı gibi girilir: rakamlar tam birimlerdir ve ondalık işareti kuruşları başlatır; yani “125”, 125’tir. Boş bir alan artık kuruşları sağdan doldurmaz. Bir alan tek bir sorun için tek bir not gösterir ve yalnızca hiçbir tutar yazılmamışsa tutar ister.',
+      },
+      {
+        en: 'A payment you turn around, from money out to money in or back, keeps its category only when that still fits. A category with a clear opposite, such as money set aside and money taken out of savings, becomes that opposite; otherwise the form asks you to pick another one.',
+        nl: 'Een betaling die je omdraait, van geld eruit naar geld erin of terug, houdt haar categorie alleen als die nog past. Een categorie met een duidelijke tegenhanger, zoals geld opzijzetten en geld opnemen uit spaargeld, wordt die tegenhanger; anders vraagt het formulier je een andere te kiezen.',
+        tr: 'Yönünü çevirdiğin bir ödeme, giden paradan gelen paraya ya da tersine, kategorisini yalnızca hâlâ uyuyorsa korur. Açık bir karşılığı olan kategori, örneğin birikime ayrılan ve birikimden çekilen para, o karşılığa dönüşür; aksi halde form senden başka bir kategori seçmeni ister.',
+      },
+      {
+        en: 'A payment on a savings or brokerage account can name nearly any account as its other side: a bank account, cash, a credit card, another savings account or a brokerage account, also one outside the space. Loans and mortgages are not offered there.',
+        nl: 'Een betaling op een spaar- of beleggingsrekening kan bijna elke rekening als tegenrekening noemen: een betaalrekening, contant geld, een creditcard, een andere spaarrekening of een beleggingsrekening, ook een van buiten de space. Leningen en hypotheken worden daar niet aangeboden.',
+        tr: 'Tasarruf ya da aracı kurum hesabındaki bir ödeme, karşı taraf olarak neredeyse her hesabı gösterebilir: banka hesabı, nakit, kredi kartı, başka bir tasarruf hesabı ya da aracı kurum hesabı; alanın dışındaki bir hesap da olabilir. Krediler ve ipotekler orada sunulmaz.',
+      },
+      {
+        en: 'The ticks in a graph are kept one by one. Categories and accounts you tick or clear on two devices, also offline, all stand afterwards, and two devices that each add a graph both keep theirs.',
+        nl: 'De vinkjes in een grafiek worden één voor één bewaard. Categorieën en rekeningen die je op twee apparaten aan- of uitvinkt, ook offline, blijven daarna allemaal staan, en twee apparaten die elk een grafiek toevoegen, houden allebei de hunne.',
+        tr: 'Bir grafikteki işaretler tek tek saklanır. İki cihazda, çevrimdışıyken de, işaretlediğin ya da kaldırdığın kategoriler ve hesaplar sonradan hepsi yerinde durur; ayrı ayrı grafik ekleyen iki cihazın ikisi de kendi grafiğini korur.',
+      },
+      {
+        en: 'A payment you open from another space is saved where it is kept: nothing is copied and it does not change owner. If you may write there, you can edit and delete it from any space; what a space adds of its own, like the category and notes, stays that space’s own.',
+        nl: 'Een betaling die je vanuit een andere space opent, wordt opgeslagen waar ze wordt bewaard: er wordt niets gekopieerd en ze wisselt niet van eigenaar. Mag je daar schrijven, dan kun je haar vanuit elke space bewerken en verwijderen; wat een space er zelf aan toevoegt, zoals de categorie en notities, blijft van die space.',
+        tr: 'Başka bir alandan açtığın bir ödeme, saklandığı yere kaydedilir: hiçbir şey kopyalanmaz ve sahibi değişmez. Orada yazma hakkın varsa onu her alandan düzenleyebilir ve silebilirsin; bir alanın kendi eklediği şeyler, örneğin kategori ve notlar, o alanın kendisinde kalır.',
+      },
+      {
+        en: 'Where several can be picked the mark is a square, where exactly one can it is round, the same everywhere in munni. The breakdown in Trends lists every category instead of wrapping the smaller ones up as “Other”, and the list in “Link an expense” no longer jumps while you scroll.',
+        nl: 'Waar je er meerdere kunt kiezen is het teken een vierkant, waar je er precies één kunt kiezen is het rond, overal in munni hetzelfde. De verdeling in Trends toont elke categorie in plaats van de kleinere samen te nemen als “Overig”, en de lijst in “Uitgave koppelen” verspringt niet meer tijdens het scrollen.',
+        tr: 'Birden fazla seçilebilen yerde işaret kare, yalnızca bir tane seçilebilen yerde yuvarlaktır; munni’nin her yerinde aynı. Eğilimler’deki dağılım, küçük kategorileri “Diğer” altında toplamak yerine her kategoriyi listeler ve “Gider bağla” listesi kaydırırken artık zıplamaz.',
+      },
+      {
+        en: 'A request that gets no answer, or a server that is busy for a moment, is no longer an error. Background work tries again by itself and your change stays on the device; what you pressed yourself says, where you pressed it, that it did not go through.',
+        nl: 'Een verzoek dat geen antwoord krijgt, of een server die even bezet is, is geen fout meer. Werk op de achtergrond probeert het vanzelf opnieuw en je wijziging blijft op het apparaat; wat je zelf hebt ingedrukt, zegt op die plek dat het niet is gelukt.',
+        tr: 'Yanıt alamayan bir istek ya da bir an için meşgul olan bir sunucu artık hata sayılmıyor. Arka plandaki işler kendiliğinden yeniden dener ve değişikliğin cihazda kalır; kendi bastığın bir şey ise bastığın yerde gerçekleşmediğini söyler.',
+      },
+      {
+        en: 'This update is needed on every device: an app from before asks you to update once before it syncs again. On a phone, install the new version from the store.',
+        nl: 'Deze update is op elk apparaat nodig: een app van daarvoor vraagt je één keer bij te werken voordat hij weer synchroniseert. Installeer op een telefoon de nieuwe versie uit de winkel.',
+        tr: 'Bu güncelleme her cihazda gerekli: önceki bir uygulama yeniden senkronize olmadan önce senden bir kez güncelleme ister. Telefonda yeni sürümü mağazadan yükle.',
+      },
+    ],
+  },
+  {
     version: '5.46.0',
     date: '2026-12-27',
     items: [

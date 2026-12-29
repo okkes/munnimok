@@ -50,7 +50,7 @@ public class ConnectorOpenBankingTests(ConnectorApiFactory factory) : IClassFixt
         var manifest = await relay.Catalogue.ProviderAsync(relay.Client, Consent, CancellationToken.None);
         Assert.NotNull(manifest);
         var clock = new ConnectorUnitTests.TestClock(new DateTimeOffset(2026, 9, 30, 1, 0, 0, TimeSpan.Zero));   // 03:00 in Amsterdam
-        var timed = new ConnectorScheduleService(factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, NullLogger<ConnectorScheduleService>.Instance);
+        var timed = new ConnectorScheduleService(factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, TestOutage.Quiet(), NullLogger<ConnectorScheduleService>.Instance);
         var probe = new ConnectorSession { Id = "ses_probe", Provider = Consent, ConnectionId = "c", State = "active", LastScheduledSyncAt = clock.GetUtcNow().AddHours(-21) };
         var amsterdam = BankZones.ZoneFor(MockBankLedger.CurrentIban);
         Assert.True(timed.IsDue(probe, manifest, amsterdam));

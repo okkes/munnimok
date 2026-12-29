@@ -6,6 +6,8 @@ import { useSpaceAccounts } from '@/application/transactions';
 import type { SpaceAccount, SpaceTx } from '@/application/transactions';
 import type { SpaceRow } from '@/db/types';
 import type { Period } from '@/domain/periods';
+import { allExpensesAccounts, spendingGraphs } from '@/domain/graphs';
+import type { TrendGraph } from '@/domain/graphs';
 import { chosenAccountIds } from '@/domain/trends';
 import type { InSpaceAt } from '@/domain/trends';
 import { useCategories } from '@/features/categories/useCategories';
@@ -16,8 +18,7 @@ import { GraphEditorSheet } from './GraphEditorSheet';
 import type { EditableGraph } from './GraphEditorSheet';
 import { SpendingCard } from './SpendingCard';
 import type { GraphDef } from './SpendingCard';
-import { useAllExpensesOps, useTrendGraphOps } from './useTrendGraphs';
-import type { TrendGraph } from './useTrendGraphs';
+import { useAllExpensesOps, useGraphRows, useTrendGraphOps } from './useTrendGraphs';
 
 const ACCENT = 'var(--m-accent)';
 const NO_ACCOUNTS: SpaceAccount[] = [];
@@ -28,7 +29,10 @@ function colorOf(cats: Catalog, catId: string): string {
 }
 
 function graphDef(cats: Catalog, graph: TrendGraph): GraphDef {
-  const face = graph.catIds.length === 1 ? { icon: cats.byId(graph.catIds[0]).icon, color: colorOf(cats, graph.catIds[0]) } : { icon: 'chart-bar', color: ACCENT };
+  // a sub ticked on one device while another ticked its main: the main holds it already
+  const heldByMain = (parentId: string | undefined) => parentId !== undefined && graph.catIds.includes(parentId);
+  const own = graph.catIds.filter((id) => !heldByMain(cats.byId(id).parentId));
+  const face = own.length === 1 ? { icon: cats.byId(own[0]).icon, color: colorOf(cats, own[0]) } : { icon: 'chart-bar', color: ACCENT };
   return { id: graph.id, name: graph.name, catIds: graph.catIds, accountIds: graph.accountIds ?? null, skipGoalSpending: graph.skipGoalSpending === true, ...face };
 }
 
@@ -83,8 +87,9 @@ export function SpendingTab({
   const allOps = useAllExpensesOps();
 
   // #531: the built-in card may be narrowed to some accounts — a gone one drops out, every view and the door follow
-  const chosen = space?.allExpensesAccountIds;
-  const builtInAccounts = useMemo(() => chosenAccountIds(chosen, loadedAccounts), [chosen, loadedAccounts]);
+  const builtInAccounts = useMemo(() => chosenAccountIds(allExpensesAccounts(space), loadedAccounts), [space, loadedAccounts]);
+  const graphRows = useGraphRows();
+  const graphs = useMemo(() => spendingGraphs(graphRows), [graphRows]);
   const builtIn: GraphDef = { id: 'all', name: t('trends.allExpenses'), catIds: null, accountIds: builtInAccounts, icon: 'shape-outline', color: ACCENT };
   const shared = { periods, labels, txs, today, currency, spaceId, fmt, inSpace };
 
@@ -115,7 +120,7 @@ export function SpendingTab({
           </div>
         }
       />
-      {(space?.trendGraphs ?? []).map((graph) => {
+      {graphs.map((graph) => {
         const def = graphDef(cats, graph);
         return (
           <SpendingCard
@@ -161,20 +166,8 @@ export function SpendingTab({
         onOpenChange={(open) => setEditor((prev) => ({ ...prev, open }))}
         initial={editor.graph}
         builtIn={editor.builtIn}
-        onSave={(draft) => {
-          if (editor.builtIn) {
-            // the sheet keeps its built-in face while it slides away
-            setEditor((prev) => ({ ...prev, open: false }));
-            void allOps.setAccounts(draft.accountIds, builtIn.name);
-            return;
-          }
-          setEditor({ open: false, graph: null, builtIn: false });
-          void ops.save(draft);
-        }}
-        onDelete={(id) => {
-          setEditor({ open: false, graph: null, builtIn: false });
-          void ops.remove(id);
-        }}
+        onSave={(edit) => (editor.builtIn ? allOps.setAccounts(edit, builtIn.name) : ops.save(edit))}
+        onDelete={ops.remove}
       />
     </>
   );

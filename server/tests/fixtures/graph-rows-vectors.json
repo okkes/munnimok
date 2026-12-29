@@ -1,0 +1,722 @@
+{
+  "about": "Made-up space rows with their graphs as whole lists, and the changes the server's GraphRowsFold and every device's graphFold write for each. Read by server/tests/Munni.Api.Tests/GraphRowsFoldTests.cs and apps/web/src/application/graphRowsFold.test.ts.",
+  "spaceId": "space-1",
+  "cases": [
+    {
+      "name": "spending graphs: a list of accounts, every account, goal purchases left out",
+      "row": {
+        "name": "Home",
+        "trendGraphs": [
+          {
+            "id": "0193f0a0-1111-7000-8000-000000000001",
+            "name": "Food",
+            "catIds": [
+              "transport",
+              "coffee"
+            ],
+            "accountIds": [
+              "acc-main",
+              "acc-save"
+            ],
+            "skipGoalSpending": true
+          },
+          {
+            "id": "0193f0a0-1111-7000-8000-000000000002",
+            "name": "Everything",
+            "catIds": [
+              "consumption"
+            ]
+          }
+        ]
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0001-devA",
+        "trendGraphs": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "graph",
+          "entityId": "0193f0a0-1111-7000-8000-000000000001",
+          "fields": {
+            "chart": "spending",
+            "name": "Food",
+            "place": 0,
+            "skipGoalSpending": 1,
+            "cats": "some",
+            "cats/transport": 1,
+            "cats/coffee": 1,
+            "accounts": "some",
+            "accounts/acc-main": 1,
+            "accounts/acc-save": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "7a167e06-6c5c-5051-a67b-2d378ea52081"
+        },
+        {
+          "entity": "graph",
+          "entityId": "0193f0a0-1111-7000-8000-000000000002",
+          "fields": {
+            "chart": "spending",
+            "name": "Everything",
+            "place": 1,
+            "skipGoalSpending": 0,
+            "cats": "some",
+            "cats/consumption": 1,
+            "accounts": "all"
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "f3420a5b-e2ba-578e-9e0f-85e9c913b89f"
+        },
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "trendGraphs": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "2b6d748e-2df8-5321-bf62-030836a1c4a4"
+        }
+      ]
+    },
+    {
+      "name": "a balance line",
+      "row": {
+        "cashflowGraphs": [
+          {
+            "id": "0193f0a0-2222-7000-8000-000000000001",
+            "name": "Pocket",
+            "accountIds": [
+              "acc-cash"
+            ]
+          }
+        ]
+      },
+      "fieldVersions": {
+        "cashflowGraphs": "0mj4k2c00-0000-devC"
+      },
+      "ops": [
+        {
+          "entity": "graph",
+          "entityId": "0193f0a0-2222-7000-8000-000000000001",
+          "fields": {
+            "chart": "cashflow",
+            "name": "Pocket",
+            "place": 0,
+            "accounts": "some",
+            "accounts/acc-cash": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "2675123b-bbfa-5c34-a01c-e24aea7ac180"
+        },
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "cashflowGraphs": null
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "b1798747-6dce-5e03-8d84-f1ddcb3d9e37"
+        }
+      ]
+    },
+    {
+      "name": "recurring graphs: every part left out, and every part set, a cost without a category included",
+      "row": {
+        "recurringGraphs": [
+          {
+            "id": "0193f0a0-3333-7000-8000-000000000001",
+            "name": "All"
+          },
+          {
+            "id": "0193f0a0-3333-7000-8000-000000000002",
+            "name": "Subs",
+            "kinds": [
+              "subscription"
+            ],
+            "luxury": "without",
+            "catIds": [
+              "",
+              "subs"
+            ]
+          }
+        ]
+      },
+      "fieldVersions": {
+        "recurringGraphs": "0mj4k2a00-0001-devA"
+      },
+      "ops": [
+        {
+          "entity": "graph",
+          "entityId": "0193f0a0-3333-7000-8000-000000000001",
+          "fields": {
+            "chart": "recurring",
+            "name": "All",
+            "place": 0,
+            "luxury": null,
+            "kinds": "all",
+            "cats": "all"
+          },
+          "hlc": "0mj4k2a00-0001-devA~",
+          "opId": "f4e7c7e7-1bb5-54a1-8b07-834a46344a0c"
+        },
+        {
+          "entity": "graph",
+          "entityId": "0193f0a0-3333-7000-8000-000000000002",
+          "fields": {
+            "chart": "recurring",
+            "name": "Subs",
+            "place": 1,
+            "luxury": "without",
+            "kinds": "some",
+            "kinds/subscription": 1,
+            "cats": "some",
+            "cats/": 1,
+            "cats/subs": 1
+          },
+          "hlc": "0mj4k2a00-0001-devA~",
+          "opId": "59f2aee1-290d-5667-8e72-10de8019702d"
+        },
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "recurringGraphs": null
+          },
+          "hlc": "0mj4k2a00-0001-devA~",
+          "opId": "63d750cd-8bdd-5b03-bb98-f237d52ceb6d"
+        }
+      ]
+    },
+    {
+      "name": "all expenses over some accounts",
+      "row": {
+        "allExpensesAccountIds": [
+          "acc-main",
+          "acc-gone"
+        ]
+      },
+      "fieldVersions": {
+        "allExpensesAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "allExpensesAccountIds": null,
+            "allExpenses": "some",
+            "allExpenses/acc-main": 1,
+            "allExpenses/acc-gone": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "2b7f5fdc-2665-5a69-9a24-4ad933ed4b9f"
+        }
+      ]
+    },
+    {
+      "name": "all expenses put back to every account",
+      "row": {
+        "allExpensesAccountIds": null
+      },
+      "fieldVersions": {
+        "allExpensesAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "allExpensesAccountIds": null,
+            "allExpenses": "all"
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "2b7f5fdc-2665-5a69-9a24-4ad933ed4b9f"
+        }
+      ]
+    },
+    {
+      "name": "a list with its last graph deleted, and one a repair had stamped",
+      "row": {
+        "trendGraphs": [],
+        "cashflowGraphs": [
+          {
+            "id": "0193f0a0-2222-7000-8000-000000000001",
+            "name": "Pocket",
+            "accountIds": [
+              "acc-cash"
+            ]
+          }
+        ]
+      },
+      "fieldVersions": {
+        "trendGraphs": "0mj4k2a00-0001-devA",
+        "cashflowGraphs": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "trendGraphs": null
+          },
+          "hlc": "0mj4k2a00-0001-devA~",
+          "opId": "1d75abcb-3b18-5aae-8fcf-0b856150ef7c"
+        },
+        {
+          "entity": "graph",
+          "entityId": "0193f0a0-2222-7000-8000-000000000001",
+          "fields": {
+            "chart": "cashflow",
+            "name": "Pocket",
+            "place": 0,
+            "accounts": "some",
+            "accounts/acc-cash": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~~",
+          "opId": "99fb77f9-e4af-5019-93d9-9ec69c2410f3"
+        },
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "cashflowGraphs": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~~",
+          "opId": "5bb8bc2c-1787-5816-9b2f-61ddba09630c"
+        }
+      ]
+    },
+    {
+      "name": "an id and a tick named twice count once",
+      "row": {
+        "trendGraphs": [
+          {
+            "id": "0193f0a0-1111-7000-8000-000000000001",
+            "name": "Food",
+            "catIds": [
+              "coffee",
+              "coffee"
+            ]
+          },
+          {
+            "id": "0193f0a0-1111-7000-8000-000000000001",
+            "name": "Again",
+            "catIds": [
+              "subs"
+            ]
+          }
+        ]
+      },
+      "fieldVersions": {
+        "trendGraphs": "0mj4k2a00-0001-devA"
+      },
+      "ops": [
+        {
+          "entity": "graph",
+          "entityId": "0193f0a0-1111-7000-8000-000000000001",
+          "fields": {
+            "chart": "spending",
+            "name": "Food",
+            "place": 0,
+            "skipGoalSpending": 0,
+            "cats": "some",
+            "cats/coffee": 1,
+            "accounts": "all"
+          },
+          "hlc": "0mj4k2a00-0001-devA~",
+          "opId": "7c174902-4c11-5139-97f3-4bef4e1091aa"
+        },
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "trendGraphs": null
+          },
+          "hlc": "0mj4k2a00-0001-devA~",
+          "opId": "1d75abcb-3b18-5aae-8fcf-0b856150ef7c"
+        }
+      ]
+    },
+    {
+      "name": "a graph of more ticks than one change carries",
+      "row": {
+        "trendGraphs": [
+          {
+            "id": "0193f0a0-1111-7000-8000-000000000001",
+            "name": "Wide",
+            "catIds": [
+              "cat-0",
+              "cat-1",
+              "cat-2",
+              "cat-3",
+              "cat-4",
+              "cat-5",
+              "cat-6",
+              "cat-7",
+              "cat-8",
+              "cat-9",
+              "cat-10",
+              "cat-11",
+              "cat-12",
+              "cat-13",
+              "cat-14",
+              "cat-15",
+              "cat-16",
+              "cat-17",
+              "cat-18",
+              "cat-19",
+              "cat-20",
+              "cat-21",
+              "cat-22",
+              "cat-23",
+              "cat-24",
+              "cat-25",
+              "cat-26",
+              "cat-27",
+              "cat-28",
+              "cat-29",
+              "cat-30",
+              "cat-31",
+              "cat-32",
+              "cat-33",
+              "cat-34",
+              "cat-35",
+              "cat-36",
+              "cat-37",
+              "cat-38",
+              "cat-39",
+              "cat-40",
+              "cat-41",
+              "cat-42",
+              "cat-43",
+              "cat-44",
+              "cat-45",
+              "cat-46",
+              "cat-47",
+              "cat-48",
+              "cat-49",
+              "cat-50",
+              "cat-51",
+              "cat-52",
+              "cat-53",
+              "cat-54",
+              "cat-55",
+              "cat-56",
+              "cat-57",
+              "cat-58",
+              "cat-59",
+              "cat-60",
+              "cat-61",
+              "cat-62",
+              "cat-63",
+              "cat-64",
+              "cat-65",
+              "cat-66",
+              "cat-67",
+              "cat-68",
+              "cat-69",
+              "cat-70",
+              "cat-71",
+              "cat-72",
+              "cat-73",
+              "cat-74",
+              "cat-75",
+              "cat-76",
+              "cat-77",
+              "cat-78",
+              "cat-79",
+              "cat-80",
+              "cat-81",
+              "cat-82",
+              "cat-83",
+              "cat-84",
+              "cat-85",
+              "cat-86",
+              "cat-87",
+              "cat-88",
+              "cat-89",
+              "cat-90",
+              "cat-91",
+              "cat-92",
+              "cat-93",
+              "cat-94",
+              "cat-95",
+              "cat-96",
+              "cat-97",
+              "cat-98",
+              "cat-99",
+              "cat-100",
+              "cat-101",
+              "cat-102",
+              "cat-103",
+              "cat-104",
+              "cat-105",
+              "cat-106",
+              "cat-107",
+              "cat-108",
+              "cat-109",
+              "cat-110",
+              "cat-111",
+              "cat-112",
+              "cat-113",
+              "cat-114",
+              "cat-115",
+              "cat-116",
+              "cat-117",
+              "cat-118",
+              "cat-119",
+              "cat-120",
+              "cat-121",
+              "cat-122",
+              "cat-123",
+              "cat-124",
+              "cat-125",
+              "cat-126",
+              "cat-127",
+              "cat-128",
+              "cat-129",
+              "cat-130",
+              "cat-131",
+              "cat-132",
+              "cat-133",
+              "cat-134",
+              "cat-135",
+              "cat-136",
+              "cat-137",
+              "cat-138",
+              "cat-139",
+              "cat-140",
+              "cat-141",
+              "cat-142",
+              "cat-143",
+              "cat-144",
+              "cat-145",
+              "cat-146",
+              "cat-147",
+              "cat-148",
+              "cat-149",
+              "cat-150",
+              "cat-151",
+              "cat-152",
+              "cat-153",
+              "cat-154",
+              "cat-155",
+              "cat-156",
+              "cat-157",
+              "cat-158",
+              "cat-159"
+            ]
+          }
+        ]
+      },
+      "fieldVersions": {
+        "trendGraphs": "0mj4k2a00-0001-devA"
+      },
+      "ops": [
+        {
+          "entity": "graph",
+          "entityId": "0193f0a0-1111-7000-8000-000000000001",
+          "fields": {
+            "chart": "spending",
+            "name": "Wide",
+            "place": 0,
+            "skipGoalSpending": 0,
+            "cats": "some",
+            "cats/cat-0": 1,
+            "cats/cat-1": 1,
+            "cats/cat-2": 1,
+            "cats/cat-3": 1,
+            "cats/cat-4": 1,
+            "cats/cat-5": 1,
+            "cats/cat-6": 1,
+            "cats/cat-7": 1,
+            "cats/cat-8": 1,
+            "cats/cat-9": 1,
+            "cats/cat-10": 1,
+            "cats/cat-11": 1,
+            "cats/cat-12": 1,
+            "cats/cat-13": 1,
+            "cats/cat-14": 1,
+            "cats/cat-15": 1,
+            "cats/cat-16": 1,
+            "cats/cat-17": 1,
+            "cats/cat-18": 1,
+            "cats/cat-19": 1,
+            "cats/cat-20": 1,
+            "cats/cat-21": 1,
+            "cats/cat-22": 1,
+            "cats/cat-23": 1,
+            "cats/cat-24": 1,
+            "cats/cat-25": 1,
+            "cats/cat-26": 1,
+            "cats/cat-27": 1,
+            "cats/cat-28": 1,
+            "cats/cat-29": 1,
+            "cats/cat-30": 1,
+            "cats/cat-31": 1,
+            "cats/cat-32": 1,
+            "cats/cat-33": 1,
+            "cats/cat-34": 1,
+            "cats/cat-35": 1,
+            "cats/cat-36": 1,
+            "cats/cat-37": 1,
+            "cats/cat-38": 1,
+            "cats/cat-39": 1,
+            "cats/cat-40": 1,
+            "cats/cat-41": 1,
+            "cats/cat-42": 1,
+            "cats/cat-43": 1,
+            "cats/cat-44": 1,
+            "cats/cat-45": 1,
+            "cats/cat-46": 1,
+            "cats/cat-47": 1,
+            "cats/cat-48": 1,
+            "cats/cat-49": 1,
+            "cats/cat-50": 1,
+            "cats/cat-51": 1,
+            "cats/cat-52": 1,
+            "cats/cat-53": 1,
+            "cats/cat-54": 1,
+            "cats/cat-55": 1,
+            "cats/cat-56": 1,
+            "cats/cat-57": 1,
+            "cats/cat-58": 1,
+            "cats/cat-59": 1,
+            "cats/cat-60": 1,
+            "cats/cat-61": 1,
+            "cats/cat-62": 1,
+            "cats/cat-63": 1,
+            "cats/cat-64": 1,
+            "cats/cat-65": 1,
+            "cats/cat-66": 1,
+            "cats/cat-67": 1,
+            "cats/cat-68": 1,
+            "cats/cat-69": 1,
+            "cats/cat-70": 1,
+            "cats/cat-71": 1,
+            "cats/cat-72": 1,
+            "cats/cat-73": 1,
+            "cats/cat-74": 1,
+            "cats/cat-75": 1,
+            "cats/cat-76": 1,
+            "cats/cat-77": 1,
+            "cats/cat-78": 1,
+            "cats/cat-79": 1,
+            "cats/cat-80": 1,
+            "cats/cat-81": 1,
+            "cats/cat-82": 1,
+            "cats/cat-83": 1,
+            "cats/cat-84": 1,
+            "cats/cat-85": 1,
+            "cats/cat-86": 1,
+            "cats/cat-87": 1,
+            "cats/cat-88": 1,
+            "cats/cat-89": 1,
+            "cats/cat-90": 1,
+            "cats/cat-91": 1,
+            "cats/cat-92": 1,
+            "cats/cat-93": 1,
+            "cats/cat-94": 1,
+            "cats/cat-95": 1,
+            "cats/cat-96": 1,
+            "cats/cat-97": 1,
+            "cats/cat-98": 1,
+            "cats/cat-99": 1,
+            "cats/cat-100": 1,
+            "cats/cat-101": 1,
+            "cats/cat-102": 1,
+            "cats/cat-103": 1,
+            "cats/cat-104": 1,
+            "cats/cat-105": 1,
+            "cats/cat-106": 1,
+            "cats/cat-107": 1,
+            "cats/cat-108": 1,
+            "cats/cat-109": 1,
+            "cats/cat-110": 1,
+            "cats/cat-111": 1,
+            "cats/cat-112": 1,
+            "cats/cat-113": 1,
+            "cats/cat-114": 1,
+            "cats/cat-115": 1,
+            "cats/cat-116": 1,
+            "cats/cat-117": 1,
+            "cats/cat-118": 1,
+            "cats/cat-119": 1,
+            "cats/cat-120": 1,
+            "cats/cat-121": 1,
+            "cats/cat-122": 1,
+            "cats/cat-123": 1,
+            "cats/cat-124": 1,
+            "cats/cat-125": 1,
+            "cats/cat-126": 1,
+            "cats/cat-127": 1,
+            "cats/cat-128": 1,
+            "cats/cat-129": 1,
+            "cats/cat-130": 1,
+            "cats/cat-131": 1,
+            "cats/cat-132": 1,
+            "cats/cat-133": 1,
+            "cats/cat-134": 1,
+            "cats/cat-135": 1,
+            "cats/cat-136": 1,
+            "cats/cat-137": 1,
+            "cats/cat-138": 1,
+            "cats/cat-139": 1,
+            "cats/cat-140": 1,
+            "cats/cat-141": 1,
+            "cats/cat-142": 1,
+            "cats/cat-143": 1,
+            "cats/cat-144": 1
+          },
+          "hlc": "0mj4k2a00-0001-devA~",
+          "opId": "7c174902-4c11-5139-97f3-4bef4e1091aa"
+        },
+        {
+          "entity": "graph",
+          "entityId": "0193f0a0-1111-7000-8000-000000000001",
+          "fields": {
+            "cats/cat-145": 1,
+            "cats/cat-146": 1,
+            "cats/cat-147": 1,
+            "cats/cat-148": 1,
+            "cats/cat-149": 1,
+            "cats/cat-150": 1,
+            "cats/cat-151": 1,
+            "cats/cat-152": 1,
+            "cats/cat-153": 1,
+            "cats/cat-154": 1,
+            "cats/cat-155": 1,
+            "cats/cat-156": 1,
+            "cats/cat-157": 1,
+            "cats/cat-158": 1,
+            "cats/cat-159": 1,
+            "accounts": "all"
+          },
+          "hlc": "0mj4k2a00-0001-devA~",
+          "opId": "38872601-787d-5ac9-b6ac-79bfee2fe2aa"
+        },
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "trendGraphs": null
+          },
+          "hlc": "0mj4k2a00-0001-devA~",
+          "opId": "1d75abcb-3b18-5aae-8fcf-0b856150ef7c"
+        }
+      ]
+    },
+    {
+      "name": "nothing of the kind",
+      "row": {
+        "name": "Home",
+        "hiddenMains": []
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0001-devA",
+        "hiddenMains": "0mj4k2a00-0001-devA"
+      },
+      "ops": []
+    }
+  ]
+}

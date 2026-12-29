@@ -293,7 +293,7 @@ public sealed class GrantRevoker(ILogtoManagement logto, TimeProvider time, ILog
     }
 }
 
-public sealed class GrantRevocationService(IServiceScopeFactory scopes, GrantRevocationSignal signal, ILogger<GrantRevocationService> logger) : BackgroundService
+public sealed class GrantRevocationService(IServiceScopeFactory scopes, GrantRevocationSignal signal, DatabaseOutage outage, ILogger<GrantRevocationService> logger) : BackgroundService
 {
     internal static readonly TimeSpan Poll = TimeSpan.FromMinutes(1);
 
@@ -313,11 +313,12 @@ public sealed class GrantRevocationService(IServiceScopeFactory scopes, GrantRev
             using var scope = scopes.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             await scope.ServiceProvider.GetRequiredService<GrantRevoker>().EndPendingAsync(db, stoppingToken);
+            outage.Answered();
         }
         // only the host's own stop may leave the loop: anything else is tried again next cycle
         catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
         {
-            logger.LogError(ex, "device grants: revocation cycle failed");
+            if (!outage.Note(ex, "device-grants")) logger.LogError(ex, "device grants: revocation cycle failed");
         }
     }
 }

@@ -15,7 +15,8 @@ import { logActivity } from '@/application/activity';
 import { isPristineLoan } from '@/application/loanBalance';
 import { openingDateOf } from '@/domain/manualBalance';
 import { CURRENCIES } from '@/domain/countries';
-import { amountPlaceholder, centsToInput, decimalPlaceholder, evalAmountCents, fieldCents, finerThanCurrency, parseDecimal } from '@/lib/money';
+import { amountPlaceholder, centsToInput, decimalPlaceholder, fieldCents, parseDecimal } from '@/lib/money';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
 import type { AccountRow, AccountType, RecurringEvery } from '@/db/types';
 import { ACCOUNT_TYPES, isLiability, manualBalanceDate, statedBalance, typeDef } from './accountTypes';
 import { Button } from '@/ui/Button';
@@ -28,6 +29,7 @@ import { Sheet } from '@/ui/Sheet';
 import type { SheetSize } from '@/ui/Sheet';
 import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 // the ONE "Add an account" entry, routing by intent; the manual form is embedded and liability types add the debt story
 const anyManualFieldFilled = (fields: readonly string[]): boolean => fields.some((field) => field !== '');
@@ -131,7 +133,7 @@ export function AddAccountChooser({
   const [noPlan, setNoPlan] = useState(false);
   const [note, setNote] = useState('');
   const [attempted, setAttempted] = useState(false);
-  const [saveFailed, setSaveFailed] = useState(false);
+  const { failed, save } = useFormSave('account-add', open);
   const effectiveCurrency = currency ?? space?.currency ?? 'EUR';
   const offeredCurrencies = currenciesOffered(effectiveCurrency);
 
@@ -154,7 +156,6 @@ export function AddAccountChooser({
       setNoPlan(false);
       setNote('');
       setAttempted(false);
-      setSaveFailed(false);
     }
   };
 
@@ -166,23 +167,15 @@ export function AddAccountChooser({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, newType]);
 
-  // amount fields evaluate small arithmetic ("3*250+100") on blur
-  const evalField = (raw: string, set: (next: string) => void) => {
-    if (!/[+*/]|.-/.test(raw)) return; // plain numbers pass through
-    // a number finer than the currency stays as typed and shows as invalid: a sum would round it away
-    if (finerThanCurrency(raw, effectiveCurrency, lang)) return;
-    const cents = evalAmountCents(raw, effectiveCurrency, lang);
-    if (cents !== null) set(centsToInput(cents, effectiveCurrency, lang));
-  };
-
   // a loan/mortgage tracks what is owed: its current value is required, no zero default
   const balanceRequired = newType === 'loan' || newType === 'mortgage';
   const nameMissing = !name.trim();
-  const balanceMissing = (balanceRequired || balance.trim() !== '') && fieldCents(balance, effectiveCurrency, lang) === null;
-  // the loan's story fields show their own invalid line: a fraction the currency cannot hold is never saved as rounded
-  const storyTooFine = !!newType && isLiability(newType) && (finerThanCurrency(original, effectiveCurrency, lang) || finerThanCurrency(payment, effectiveCurrency, lang));
-  const saveDisabled = nameMissing || balanceMissing || storyTooFine;
-  const { nameBad, balanceBad } = chooserRings(attempted, nameMissing, balanceMissing);
+  const wrongIn = (text: string) => amountProblem(text, { currency: effectiveCurrency, lang, entry: 'sum', allows: () => true });
+  const balanceWrong = balanceRequired || balance.trim() !== '' ? wrongIn(balance) : null;
+  // an amount of the loan's story may stay empty; one that reads as none is never left out in silence
+  const storyWrong = (text: string) => !!newType && isLiability(newType) && text.trim() !== '' && wrongIn(text) !== null;
+  const saveDisabled = nameMissing || !!balanceWrong || storyWrong(original) || storyWrong(payment);
+  const { nameBad, balanceBad } = chooserRings(attempted, nameMissing, !!balanceWrong);
 
   const noPlanOffered = offersNoPlan(newType);
   const paymentPlanFields = (): Partial<AccountRow> => {
@@ -213,7 +206,7 @@ export function AddAccountChooser({
     };
   };
 
-  const createManual = async () => {
+  const createManual = () => {
     // #342: funding pots always start at zero — the field is not shown
     const cents = newType === 'funding' ? 0 : fieldCents(balance || '0', effectiveCurrency, lang);
     if (!newType || saveDisabled || cents === null) return;
@@ -223,27 +216,27 @@ export function AddAccountChooser({
     // #509: a loan typed at its original amount holds no payment yet: no date, every linked payment counts
     const asOf = isPristineLoan({ originalCents: story.originalCents, balanceCents }) ? undefined : manualBalanceDate();
     const openingDate = asOf ? openingDateOf({ balanceAsOf: asOf }, isLiability(newType)) : undefined;
-    setSaveFailed(false);
-    try {
-      // the typed balance is the opening its rows add to from that day on
-      await repo.upsert('account', spaceId, id, {
-        name: name.trim(),
-        type: newType,
-        source: 'manual',
-        currency: effectiveCurrency,
-        balanceCents,
-        openingCents: balanceCents,
-        ...(asOf ? { balanceAsOf: asOf } : {}),
-        ...(openingDate ? { openingDate } : {}),
-        ...story,
-      });
-    } catch {
-      setSaveFailed(true);
-      return;
-    }
-    void logActivity(store, repo, spaceId, 'accountAdd', name.trim());
-    onCreated?.({ id, type: newType });
-    close(false);
+    void save(
+      async () => {
+        // the typed balance is the opening its rows add to from that day on
+        await repo.upsert('account', spaceId, id, {
+          name: name.trim(),
+          type: newType,
+          source: 'manual',
+          currency: effectiveCurrency,
+          balanceCents,
+          openingCents: balanceCents,
+          ...(asOf ? { balanceAsOf: asOf } : {}),
+          ...(openingDate ? { openingDate } : {}),
+          ...story,
+        });
+        void logActivity(store, repo, spaceId, 'accountAdd', name.trim());
+      },
+      () => {
+        onCreated?.({ id, type: newType });
+        close(false);
+      },
+    );
   };
 
   // a filled manual form asks "discard?" before a stray backdrop tap drops it; the intent step never asks
@@ -369,7 +362,6 @@ export function AddAccountChooser({
                   currency={effectiveCurrency}
                   value={balance}
                   onValue={setBalance}
-                  onBlur={() => evalField(balance, setBalance)}
                   // a liability's balance is what is owed right now: "Initial balance" beside "Original amount" read as the same thing twice
                   label={t(isLiability(newType) ? 'debts.current' : 'acct.initialBalance')}
                   placeholder={t(isLiability(newType) ? 'debts.current' : 'acct.initialBalance')}
@@ -379,7 +371,7 @@ export function AddAccountChooser({
                 />
               </div>
               )}
-              <FormBlockerNote show={!nameBad && balanceBad} text={t('form.needAmount')} testId="chooser-acctform-save-blocker" />
+              <FormBlockerNote show={!nameBad && balanceBad} text={amountSays(t, balanceWrong)} testId="chooser-acctform-save-blocker" />
               <div className="m-cap px-1">{t('space.currency')}</div>
               <ScrollRow>
                 {offeredCurrencies.map((c) => (
@@ -406,9 +398,9 @@ export function AddAccountChooser({
                         entry="sum"
                         currency={effectiveCurrency}
                         label={t('debts.original')}
+                        invalid={attempted && storyWrong(original)}
                         value={original}
                         onValue={setOriginal}
-                        onBlur={() => evalField(original, setOriginal)}
                         placeholder={amountPlaceholder(effectiveCurrency, lang)}
                         wrapClassName="mt-1"
                         className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
@@ -445,9 +437,9 @@ export function AddAccountChooser({
                           entry="sum"
                           currency={effectiveCurrency}
                           label={t('debts.payment')}
+                          invalid={attempted && storyWrong(payment)}
                           value={payment}
                           onValue={setPayment}
-                          onBlur={() => evalField(payment, setPayment)}
                           placeholder={amountPlaceholder(effectiveCurrency, lang)}
                           wrapClassName="mt-1"
                           className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
@@ -468,11 +460,7 @@ export function AddAccountChooser({
                   />
                 </>
               )}
-              {saveFailed && (
-                <p className="px-1 text-[12px] leading-snug text-negative" role="alert" data-testid="chooser-acctform-save-failed">
-                  {t('acct.saveFailed')}
-                </p>
-              )}
+              <WriteFailedNote show={failed} testId="chooser-acctform-save-failed" />
               <Button
                 data-testid="chooser-acctform-save"
                 onClick={() => {
@@ -480,7 +468,7 @@ export function AddAccountChooser({
                     setAttempted(true);
                     return;
                   }
-                  void createManual();
+                  createManual();
                 }}
               >
                 {t('action.add')}

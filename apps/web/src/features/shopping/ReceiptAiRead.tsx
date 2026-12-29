@@ -24,28 +24,31 @@ export interface ReceiptReadOutcome {
   number?: string;
 }
 
-/** #567: the one-time notice naming where a photo goes; "no" is remembered */
+/** #567: the one-time notice naming what goes to the reader; "no" is remembered. One answer covers photos and lines,
+ *  so the notice names what the place it is asked from would send: `lines` where no photo is involved */
 export function ReceiptAiConsentSheet({
   open,
   onOpenChange,
   onAnswer,
-}: Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; onAnswer: (agreed: boolean) => void }>) {
+  what = 'photo',
+}: Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; onAnswer: (agreed: boolean) => void; what?: 'photo' | 'lines' }>) {
   const { t } = useLang();
   const answer = (agreed: boolean) => {
     setReceiptAiChoice(agreed ? 'yes' : 'no');
     onOpenChange(false);
     onAnswer(agreed);
   };
+  const lines = what === 'lines';
   return (
     <Sheet open={open} onOpenChange={onOpenChange} title={t('receipt.ai.askTitle')} size="form">
       <div className="flex flex-col gap-3 pt-1" data-testid="receipt-ai-ask">
-        <p className="text-[13px] leading-snug text-ink-2">{t('receipt.ai.askBody')}</p>
-        <p className="text-[12px] leading-snug text-ink-3">{t('receipt.ai.askKeep')}</p>
+        <p className="text-[13px] leading-snug text-ink-2">{t(lines ? 'receipt.ai.askBodyLines' : 'receipt.ai.askBody')}</p>
+        <p className="text-[12px] leading-snug text-ink-3">{t(lines ? 'receipt.ai.askKeepLines' : 'receipt.ai.askKeep')}</p>
         <Button data-testid="receipt-ai-yes" onClick={() => answer(true)}>
           {t('receipt.ai.askYes')}
         </Button>
         <Button variant="outline" data-testid="receipt-ai-no" onClick={() => answer(false)}>
-          {t('receipt.ai.askNo')}
+          {t(lines ? 'receipt.ai.askNoLines' : 'receipt.ai.askNo')}
         </Button>
       </div>
     </Sheet>

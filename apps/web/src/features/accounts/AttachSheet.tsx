@@ -24,6 +24,7 @@ import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
 import { useFormField, useFormFill } from '@/ui/formFill';
+import { WriteFailedNote, useFieldSave, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { deleteFeedAccount, othersHoldFeed } from './feedGateway';
 import { AccountConnections } from './AccountConnections';
 import { rollbackImportBatch } from './importCamt';
@@ -118,6 +119,26 @@ function MergeRows({
   );
 }
 
+/** the open account's name field, saved when it is left; `onRenamed` hears a name that was stored and differs */
+function useAccountName(sheet: { open: boolean; close: () => void }, named: AccountRow | undefined, onRenamed: (name: string) => void) {
+  const { store, repo, spaceId } = useData();
+  const form = useFormFill(sheet.open && named ? named.id : null);
+  const [name, setName, nameTyped] = useFormField(form, named?.name ?? '');
+  // name and icon live on the feed's account row: the owner's edit reaches every space it is shared with
+  const typedName = nameTyped ? name.trim() : '';
+  const writeName = async (row: AccountRow) => {
+    if (typedName === row.name) return;
+    await repo.upsert('account', row.spaceId, row.id, { name: typedName });
+    void logActivity(store, repo, spaceId, 'accountEdit', typedName);
+  };
+  const save = useFieldSave('account-name', { openOn: form.opening, ...sheet }, typedName && named ? () => writeName(named) : null, () => {
+    // the sheet stays open: from here on the field follows the stored name again
+    form.saved();
+    if (typedName !== named?.name) onRenamed(typedName);
+  });
+  return { name, setName, save };
+}
+
 /** global view of one of YOUR feed accounts: detach-only, attaching happens on each space's own accounts screen */
 export function AttachSheet({
   open,
@@ -171,8 +192,12 @@ export function AttachSheet({
   // holds the account opened before this one for a moment
   const lastRead = useQuery(store, async () => (accountId ? await store.get('account', accountId) : undefined), [accountId]);
   const liveAccount = lastRead?.id === accountId ? lastRead : undefined;
-  const form = useFormFill(open && accountId ? accountId : null);
-  const [name, setName, nameTyped] = useFormField(form, (liveAccount ?? entry?.account)?.name ?? '');
+  const { name, setName, save: nameSave } = useAccountName({ open, close: () => onOpenChange(false) }, liveAccount ?? entry?.account, (renamed) => {
+    // #239: spaces may hold their own name for the account: a global rename asks whether those follow or stay
+    if ((liveLinks ?? []).some((l) => l.displayName)) setRenameAsk(renamed);
+  });
+  const logoFailure = useWriteFailure('account-logo');
+  const spaceNames = useFormSave('account-space-names', renameAsk);
   const newestTx = useQuery(store, async () => (accountId ? newestTxDate(store, accountId) : undefined), [accountId]);
 
   const batches =
@@ -201,11 +226,10 @@ export function AttachSheet({
       [accountId],
     ) ?? [];
   const [rollbackBatch, setRollbackBatch] = useState<ImportBatchView | null>(null);
-  const rollback = async () => {
-    if (!rollbackBatch) return;
-    await rollbackImportBatch(repo, spaceId, rollbackBatch.id);
-    void logActivity(store, repo, spaceId, 'importRollback', `${rollbackBatch.count}`);
-    setRollbackBatch(null);
+  const rollbackSave = useFormSave('import-rollback', rollbackBatch);
+  const rollback = async (batch: ImportBatchView) => {
+    await rollbackImportBatch(repo, spaceId, batch.id);
+    void logActivity(store, repo, spaceId, 'importRollback', `${batch.count}`);
   };
 
   if (!entry?.feedSpaceId) return null;
@@ -213,28 +237,18 @@ export function AttachSheet({
   const account = liveAccount ?? entry.account;
   const viaBySpace = new Map((liveLinks ?? []).map((l) => [l.spaceId, l]));
 
-  // name and icon live on the feed's account row: the owner's edit reaches every space it is shared with
-  const saveName = () => {
-    const trimmed = name.trim();
-    if (!nameTyped || !trimmed) return;
-    // the sheet stays open: from here on the field follows the stored name again
-    form.saved();
-    if (trimmed !== account.name) {
-      void repo.upsert('account', account.spaceId, account.id, { name: trimmed });
-      void logActivity(store, repo, spaceId, 'accountEdit', trimmed);
-      // #239: spaces may hold their own name for the account: a global rename asks whether those follow or stay
-      if ((liveLinks ?? []).some((l) => l.displayName)) setRenameAsk(trimmed);
-    }
-  };
-
   // #239: replace every space's own name with the fresh global one
   // (#505: a space this identity only reads keeps its name for the account)
-  const renameEverywhere = () => {
-    for (const link of liveLinks ?? []) {
-      if (link.displayName) void repo.upkeep().upsert('accountLink', link.spaceId, link.id, { displayName: null as never });
-    }
-    setRenameAsk(null);
-  };
+  const renameEverywhere = () =>
+    spaceNames.save(
+      () =>
+        repo.upkeep().atomic(async (set) => {
+          for (const link of liveLinks ?? []) {
+            if (link.displayName) await set.upsert('accountLink', link.spaceId, link.id, { displayName: null as never });
+          }
+        }),
+      () => setRenameAsk(null),
+    );
 
   const deleteAccount = async () => {
     if (deleteBusy) return;
@@ -294,7 +308,14 @@ export function AttachSheet({
 
   return (
     <>
-    <Sheet open={open} onOpenChange={onOpenChange} title={account.name} size="tall" dragHandle>
+    <Sheet
+      open={nameSave.open}
+      onOpenChange={(next) => (next ? onOpenChange(true) : nameSave.leave())}
+      title={account.name}
+      size="tall"
+      dragHandle
+      dirty={nameSave.failed}
+    >
       {canEdit && (
         <div className="mb-3 flex flex-col gap-2">
           <label className="flex items-center gap-3 text-[13px] text-ink-2">
@@ -303,10 +324,11 @@ export function AttachSheet({
               data-testid="attach-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              onBlur={saveName}
+              onBlur={nameSave.blur}
               className="h-10 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[13px] text-ink outline-none"
             />
           </label>
+          <WriteFailedNote show={nameSave.failed} testId="attach-name-failed" />
           <button
             data-testid="attach-change-icon"
             onClick={() => setLogoOpen(true)}
@@ -320,6 +342,7 @@ export function AttachSheet({
             <span className="flex-1">{t('acct.changeIcon')}</span>
             <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
           </button>
+          <WriteFailedNote show={logoFailure.failed} testId="attach-icon-failed" />
         </div>
       )}
       {/* #212: no type here: a global account is just an account, each space decides at attach time */}
@@ -455,8 +478,10 @@ export function AttachSheet({
       onOpenChange={setLogoOpen}
       initialQuery={account.name}
       onPick={({ logo }) => {
-        void repo.upsert('account', account.spaceId, account.id, { logo: logo ?? (null as never) });
-        void logActivity(store, repo, spaceId, 'accountEdit', account.name);
+        void logoFailure.run(async () => {
+          await repo.upsert('account', account.spaceId, account.id, { logo: logo ?? (null as never) });
+          void logActivity(store, repo, spaceId, 'accountEdit', account.name);
+        });
         setLogoOpen(false);
       }}
     />
@@ -472,7 +497,8 @@ export function AttachSheet({
         {t('acct.renameSpacesBody', { name: renameAsk ?? '' })}
       </p>
       <div className="flex flex-col gap-2">
-        <Button data-testid="attach-rename-everywhere" onClick={renameEverywhere}>
+        <WriteFailedNote show={spaceNames.failed} testId="attach-rename-failed" />
+        <Button data-testid="attach-rename-everywhere" onClick={() => void renameEverywhere()}>
           {t('acct.renameSpacesGo')}
         </Button>
         <Button variant="outline" data-testid="attach-rename-keep" onClick={() => setRenameAsk(null)}>
@@ -486,7 +512,8 @@ export function AttachSheet({
       onOpenChange={(o) => !o && setRollbackBatch(null)}
       title={t('imports.rollback')}
       body={t('imports.rollbackBody', { n: rollbackBatch?.count ?? 0, from: rollbackBatch?.from ?? '', to: rollbackBatch?.to ?? '' })}
-      onConfirm={() => void rollback()}
+      error={rollbackSave.failed ? t('common.notSaved') : null}
+      onConfirm={() => rollbackBatch && void rollbackSave.save(() => rollback(rollbackBatch), () => setRollbackBatch(null))}
       testId="attach-rollback"
     />
     <DangerConfirmSheet

@@ -1,7 +1,10 @@
 import type { KeyboardEvent } from 'react';
-import { Icon } from './Icon';
 
+/** 'half': a parent of which only some are picked (#374) */
 export type TickState = 'checked' | 'half' | 'off';
+
+/** the same for a row that is a button */
+export const pressedOf = (tick: TickState): boolean | 'mixed' => (tick === 'half' ? 'mixed' : tick === 'checked');
 
 /** a pick row's native checkbox takes its dash only as a property — the ref sets it on every render */
 export const halfRef = (half: boolean) => (box: HTMLInputElement | null) => {
@@ -14,19 +17,3 @@ export const enterToggles = (e: KeyboardEvent<HTMLInputElement>) => {
   e.preventDefault();
   e.currentTarget.click();
 };
-
-/** #374: a parent only partly picked wears a dash, never a full check */
-export function TickBox({ state }: Readonly<{ state: TickState }>) {
-  return (
-    <span
-      aria-hidden
-      data-tick={state}
-      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-        state === 'off' ? 'border-line bg-surface' : 'border-accent bg-accent text-on-brand'
-      }`}
-    >
-      {state === 'checked' && <Icon name="check" size={12} />}
-      {state === 'half' && <Icon name="minus" size={12} />}
-    </span>
-  );
-}

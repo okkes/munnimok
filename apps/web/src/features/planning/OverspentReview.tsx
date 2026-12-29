@@ -9,6 +9,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Pill, Row } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import type { MoneyFmt } from './SegmentSection';
 import { PlanBar } from './PlanBar';
 import { statusLine } from './SegmentSection';
@@ -102,6 +103,7 @@ export function OverspentReview({
   const overdraws = left <= 0;
   const fromPool = overdraws ? need : Math.min(left, need);
   const overBudget = useOverBudgetGuard(plan.spaceId);
+  const failure = useWriteFailure('plan-review');
   const candidates = current ? coverCandidates(views, current.subject.id).all : [];
   const stillRed = queue.filter((id) => views.find((v) => v.subject.id === id)?.status === 'overspent').length;
 
@@ -148,6 +150,7 @@ export function OverspentReview({
                 <PlanBar view={current} testId="plan-review-bar" />
               </div>
             </div>
+            <WriteFailedNote show={failure.failed} testId="plan-review-failed" />
             <div className="m-cap px-1">{t('plan.review.from')}</div>
             <div className="overflow-hidden rounded-card border border-line bg-surface">
               {fromPool > 0 && (
@@ -155,7 +158,7 @@ export function OverspentReview({
                   give={balance(fromPool, currency)}
                   after={balance(left - fromPool, currency)}
                   overdraws={overdraws}
-                  onPick={() => overBudget.guard(left, fromPool, () => void ops.fund(current.subject.id, current.fundedCents + fromPool))}
+                  onPick={() => overBudget.guard(left, fromPool, () => void failure.run(() => ops.fund(current.subject.id, current.fundedCents + fromPool)))}
                 />
               )}
               {candidates.map((view) => (
@@ -166,7 +169,7 @@ export function OverspentReview({
                   needCents={need}
                   fmt={fmt}
                   currency={currency}
-                  onMove={(cents) => void ops.cover(view.subject.id, current.subject.id, cents)}
+                  onMove={(cents) => void failure.run(() => ops.cover(view.subject.id, current.subject.id, cents))}
                 />
               ))}
               {overdraws && candidates.length === 0 && (

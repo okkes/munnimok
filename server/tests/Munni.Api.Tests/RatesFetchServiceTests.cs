@@ -82,6 +82,7 @@ public sealed class RatesFetchServiceTests : IDisposable
         _services.GetRequiredService<IServiceScopeFactory>(),
         _services.GetRequiredService<IHttpClientFactory>(),
         new StoppedClock(Friday),
+        TestOutage.Quiet(),
         logger ?? new LineLogger<RatesFetchService>());
 
     private async Task<List<ExchangeRate>> StoredAsync()

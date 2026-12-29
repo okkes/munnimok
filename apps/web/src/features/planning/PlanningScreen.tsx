@@ -25,6 +25,7 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Pill, Row, Tile } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { AddSourceSheet } from './AddSourceSheet';
 import { AheadSheet, aheadDiffers, periodLabel } from './AheadSheet';
 import { BlueprintsSheet } from './BlueprintsSheet';
@@ -221,6 +222,8 @@ function SandboxStrip({
 }: Readonly<{ model: PlanningModel; sandboxMode: boolean; onMode: (sandbox: boolean) => void; ops: PlanningOps }>) {
   const { t } = useLang();
   const [discarding, setDiscarding] = useState(false);
+  const failure = useWriteFailure('plan-sandbox');
+  const removal = useFormSave('plan-sandbox-remove', discarding);
   if (!model.sandbox) return null;
   const seg = (id: 'actual' | 'sandbox', label: string) => {
     const on = (id === 'sandbox') === sandboxMode;
@@ -243,10 +246,10 @@ function SandboxStrip({
       </div>
       {sandboxMode && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" data-testid="plan-sandbox-finalize" onClick={() => void ops.finalizeSandbox().then(() => onMode(false))}>
+          <Button size="sm" data-testid="plan-sandbox-finalize" onClick={() => void failure.run(ops.finalizeSandbox).then((landed) => landed && onMode(false))}>
             {t('plan.sandbox.finalize')}
           </Button>
-          <Button size="sm" variant="outline" data-testid="plan-sandbox-reset" onClick={() => void ops.resetSandbox()}>
+          <Button size="sm" variant="outline" data-testid="plan-sandbox-reset" onClick={() => void failure.run(ops.resetSandbox)}>
             {t('plan.sandbox.reset')}
           </Button>
           <Button size="sm" variant="ghost" data-testid="plan-sandbox-discard" onClick={() => setDiscarding(true)}>
@@ -254,6 +257,7 @@ function SandboxStrip({
           </Button>
         </div>
       )}
+      <WriteFailedNote show={failure.failed} testId="plan-sandbox-failed" className="mt-1" />
       <DangerConfirmSheet
         open={discarding}
         onOpenChange={setDiscarding}
@@ -262,12 +266,13 @@ function SandboxStrip({
         confirmLabel={t('plan.sandbox.delete')}
         cooldown={0}
         testId="plan-sandbox-discard-confirm"
-        onConfirm={() => {
-          void ops.deleteSandbox().then(() => {
+        error={removal.failed ? t('common.notSaved') : null}
+        onConfirm={() =>
+          void removal.save(ops.deleteSandbox, () => {
             setDiscarding(false);
             onMode(false);
-          });
-        }}
+          })
+        }
       />
     </div>
   );
@@ -321,6 +326,9 @@ export function PlanningScreen() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const cats = useCategories();
   const overBudget = useOverBudgetGuard(spaceId);
+  // what the page itself writes on a tap; a sheet over it says its own
+  const failure = useWriteFailure('plan-action');
+  const startOver = useFormSave('plan-start-over', startOverOpen);
 
   // #557: a new period carries the last plan over by itself, once per period; the start screen stays away meanwhile
   const unreachable = useOfflineReason() !== null;
@@ -350,7 +358,7 @@ export function PlanningScreen() {
 
   const startSandbox = (from: 'plan' | 'rollover') => {
     setSandboxFromOpen(false);
-    void ops.createSandbox(from).then(() => setSandboxMode(true));
+    void failure.run(() => ops.createSandbox(from)).then((landed) => landed && setSandboxMode(true));
   };
 
   const pick = (item: MenuItem) => {
@@ -373,12 +381,12 @@ export function PlanningScreen() {
     views.filter((v) => v.subject.segment === kind && v.subject.snoozed !== 1).reduce((sum, v) => sum + shortfallCents(v), 0);
   const fundSegment = (kind: PlanSegmentKind) => {
     if (!model || !plan) return;
-    overBudget.guard(model.toAllocateOf(plan), needOf(kind), () => void ops.fundSegment(plan, kind));
+    overBudget.guard(model.toAllocateOf(plan), needOf(kind), () => void failure.run(() => ops.fundSegment(plan, kind)));
   };
   const fundToTarget = (view: SubjectView) => {
     if (!model || !plan) return;
     const need = shortfallCents(view);
-    overBudget.guard(model.toAllocateOf(plan), need, () => void ops.fund(view.subject.id, view.fundedCents + need));
+    overBudget.guard(model.toAllocateOf(plan), need, () => void failure.run(() => ops.fund(view.subject.id, view.fundedCents + need)));
   };
 
   const segmentBlocks = () => {
@@ -442,7 +450,7 @@ export function PlanningScreen() {
         <div className="rounded-card border border-line bg-surface p-4 text-center" data-testid="plan-ahead-empty">
           <p className="text-[13px] text-ink-3">{t('plan.aheadEmpty')}</p>
           {model.plan && canEdit ? (
-            <Button size="sm" className="mt-3" data-testid="plan-ahead-start" onClick={() => void ops.fundAhead(viewedPeriod(model, viewBack))}>
+            <Button size="sm" className="mt-3" data-testid="plan-ahead-start" onClick={() => void failure.run(() => ops.fundAhead(viewedPeriod(model, viewBack)))}>
               {t('plan.aheadStart')}
             </Button>
           ) : (
@@ -459,8 +467,8 @@ export function PlanningScreen() {
           editable={canFill}
           fmt={fmt}
           currency={currency}
-          onFillAll={() => void ops.fillAll(plan)}
-          onWithdrawAll={() => void ops.withdrawAll(plan)}
+          onFillAll={() => void failure.run(() => ops.fillAll(plan))}
+          onWithdrawAll={() => void failure.run(() => ops.withdrawAll(plan))}
           onAhead={() => canEdit && setSheet('ahead')}
         />
         {editability === 'moveOnly' && (
@@ -548,6 +556,7 @@ export function PlanningScreen() {
         <IntroCard tourId="planning" />
         <ReadOnlyNote className="mb-2" testId="plan-readonly-note" />
         {model && <PeriodPager model={model} viewBack={viewBack} onViewBack={setViewBack} />}
+        <WriteFailedNote show={failure.failed} testId="plan-action-failed" className="pb-2 text-center" />
         {body()}
       </div>
 
@@ -619,7 +628,7 @@ export function PlanningScreen() {
             onMirror={(row) => {
               // a source needs no editor: its subject mirrors the row, born unfunded
               const source = { id: row.sourceId, name: row.name, icon: row.kind === 'debt' ? undefined : row.icon, color: row.kind === 'recurring' ? undefined : row.color };
-              void ops.addMirrored(plan.id, UNPLANNED_SEGMENT[row.kind], source).then(() => setUnplannedOpen(null));
+              return ops.addMirrored(plan.id, UNPLANNED_SEGMENT[row.kind], source);
             }}
             onClose={() => setUnplannedOpen(null)}
           />
@@ -636,9 +645,8 @@ export function PlanningScreen() {
             confirmLabel={t('plan.startOver.confirm')}
             cooldown={0}
             testId="plan-startover-confirm"
-            onConfirm={() => {
-              void ops.clearPlan(plan).then(() => setStartOverOpen(false));
-            }}
+            error={startOver.failed ? t('common.notSaved') : null}
+            onConfirm={() => void startOver.save(() => ops.clearPlan(plan), () => setStartOverOpen(false))}
           />
           {editing !== null && (
             <SubjectEditor

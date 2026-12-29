@@ -92,6 +92,19 @@ test('leafDiff: added, removed and changed leaves with their values; a secret-na
   assert.deepEqual(leafDiff({ label: 'x' }, { label: 'y' }).changed, [], 'the wizard-only display names never count');
 });
 
+test('#860: a key whose name alone misleads says what it means wherever a change is listed — the backup hour is an hour of the night, never an interval', () => {
+  const d = leafDiff({ platform: {} }, { platform: { backup: { folder: '/backups/munni', hour: 3, keep: 7 } } });
+  assert.deepEqual(d.added.map((a) => [a.key, a.to]), [['platform.backup.folder', '/backups/munni'], ['platform.backup.hour', 3], ['platform.backup.keep', 7]]);
+  assert.match(d.added[0].says, /folder on the NAS/);
+  assert.match(d.added[1].says, /once a night/);
+  assert.match(d.added[1].says, /3 = 03:00/);
+  assert.match(d.added[2].says, /how many days/);
+  const moved = leafDiff({ platform: { backup: { hour: 3 } } }, { platform: { backup: { hour: 4 } } });
+  assert.match(moved.changed[0].says, /once a night/);
+  assert.match(leafDiff({ platform: { backup: { keep: 7 } } }, { platform: {} }).removed[0].says, /how many days/);
+  assert.equal(Object.hasOwn(leafDiff({ channel: 'latest' }, { channel: 'dev' }).changed[0], 'says'), false, 'a key that reads by itself carries no note');
+});
+
 test('documentDiff: nothing published = every environment and the platform are new; a published twin is same; an edit is changed per environment, a platform edit sits under shared; a dropped environment is removed', () => {
   const platform = { platform: 'nas', label: 'Synology NAS', delivery: 'synology', domain: '${PLATFORM_DOMAIN}', sharedChannel: 'latest', branch: null };
   const prod = { env: 'prod', slot: 0, channel: 'latest', features: { connectors: true, banking: ['gocardless'] }, store: { androidPackage: 'app.munni.nas.prod' } };

@@ -12,6 +12,7 @@ import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
 import { fromAnotherDevice } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 import { safeToSpendColor } from './useSafeToSpend';
 
 /**
@@ -103,6 +104,19 @@ describe('safe to spend (#541)', () => {
     expect(screen.getByTestId('home-total-balance').textContent).toContain('11,570.55');
     expect(screen.getByTestId('band-row-demo_save').dataset.included).toBe('1');
     expect(screen.getByTestId('band-row-demo_main').dataset.included).toBe('1');
+  }, 20_000);
+
+  it('a pick the device cannot store stays ticked in the open sheet, which says so; the next press stores it', async () => {
+    await openBreakdown();
+    fireEvent.click(screen.getByTestId('cashflow-accounts-change'));
+    fireEvent.click(await screen.findByTestId('cashflow-pick-demo_save'));
+    const mend = refuseWrites('space');
+    fireEvent.click(screen.getByTestId('cashflow-pick-save'));
+    expect(await screen.findByTestId('cashflow-pick-failed')).toBeTruthy();
+    expect((screen.getByTestId('cashflow-pick-demo_save') as HTMLInputElement).checked).toBe(true);
+    await mend();
+    fireEvent.click(screen.getByTestId('cashflow-pick-save'));
+    await waitFor(() => expect(screen.getByTestId('cashflow-headline').textContent).toContain('11,570.55'));
   }, 20_000);
 
   it('a pick without any account is refused at the list', async () => {

@@ -73,4 +73,7 @@ public sealed record NewJob
     // who asked: UserTrigger, ScheduleTrigger (relay's scheduler), null = platform work; a provider's sync interval counts
     // SCHEDULED jobs only (prod 2026-10-04: a person's syncs kept refusing the nightly one as rate_limited)
     public string? Trigger { get; init; }
+
+    /// <summary>The oldest day a history run goes down to; the request is then its first step.</summary>
+    public DateOnly? HistoryFloor { get; init; }
 }

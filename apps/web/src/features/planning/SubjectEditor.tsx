@@ -7,24 +7,22 @@ import { reservationConflicts, subjectFamily } from '@/domain/planning';
 import type { Reservation } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Cat } from '@/features/categories/useCategories';
-import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
-import { useSingleFlight } from '@/lib/useSingleFlight';
+import { amountProblem } from '@/lib/amountProblem';
+import { amountPlaceholder, centsToInput, fieldCents } from '@/lib/money';
+import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { ColorPicker } from '@/ui/ColorPicker';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { IconPicker } from '@/ui/IconPicker';
 import { Sheet } from '@/ui/Sheet';
+import { pressedOf } from '@/ui/TickBox';
+import type { TickState } from '@/ui/TickBox';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { SUBJECT_COLORS, SUBJECT_ICONS } from './planningUi';
 import type { MoneyFmt } from './SegmentSection';
 import { AmountSuggestions } from './AmountSuggestions';
-
-type TickState = 'checked' | 'half' | 'off';
-const TICK_BOX: Record<TickState, string> = {
-  checked: 'border-accent bg-accent',
-  half: 'border-accent bg-accent-soft',
-  off: 'border-line bg-transparent',
-};
 
 interface Draft {
   name: string;
@@ -136,13 +134,11 @@ function CategoryTree({
             <div className="flex items-center gap-3 px-3 py-2">
               <button
                 data-testid={`plan-editor-cat-${main.id}`}
+                aria-pressed={pressedOf(tick)}
                 onClick={() => onToggleMain(main, subs)}
                 className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
               >
-                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${TICK_BOX[tick]}`}>
-                  {tick === 'checked' && <Icon name="check" size={14} color="white" />}
-                  {tick === 'half' && <span className="h-0.5 w-2.5 rounded bg-accent" />}
-                </span>
+                <ChoiceMark of="several" on={tick} />
                 <Icon name={main.icon} size={18} color={main.color} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] text-ink">{catName(main, t)}</span>
@@ -172,12 +168,11 @@ function CategoryTree({
                   <button
                     key={sub.id}
                     data-testid={`plan-editor-sub-${sub.id}`}
+                    aria-pressed={pressedOf(state)}
                     onClick={() => onToggleSub(main, sub)}
                     className="m-tap flex w-full items-center gap-3 border-none bg-transparent py-2 pr-3 pl-11 text-left"
                   >
-                    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${TICK_BOX[state]}`}>
-                      {state === 'checked' && <Icon name="check" size={14} color="white" />}
-                    </span>
+                    <ChoiceMark of="several" on={state} />
                     <Icon name={sub.icon} size={16} color={sub.color ?? main.color} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] text-ink">{catName(sub, t)}</span>
@@ -234,7 +229,8 @@ export function SubjectEditor({
   const family = useMemo(() => subjectFamily({ catIds: [...draft.catIds], excludeCatIds: [...draft.excludeIds] }, model.data.catalog), [draft.catIds, draft.excludeIds, model]);
   const conflicts = useMemo(() => reservationConflicts(family, model.reservationsOf(plan), subject?.id), [family, model, plan, subject?.id]);
   const estimate = useMemo(() => model.estimate(family), [family, model]);
-  const target = parseCents(draft.target, currency, lang);
+  const target = fieldCents(draft.target, currency, lang);
+  const targetWrong = amountProblem(draft.target, { currency, lang, allows: (cents) => cents >= 0 });
   const blocker = blockerOf(draft, target);
   // first come keeps its place (#535): a category another subject — an expense or a budget — holds blocks the save
   const anyConflict = conflicts.size > 0;
@@ -265,9 +261,10 @@ export function SubjectEditor({
     patch({ catIds, excludeIds });
   };
 
-  // the sheet stays up until the write is through: a second tap would add the subject twice
-  const once = useSingleFlight();
-  const save = async () => {
+  const { failed, save: saveForm } = useFormSave('plan-subject', open);
+  // a category another subject holds is freed from right here
+  const freeing = useWriteFailure('plan-free-category');
+  const save = () => {
     setAttempted(true);
     if (blocker || target === null || anyConflict) return;
     const fields = {
@@ -278,11 +275,10 @@ export function SubjectEditor({
       excludeCatIds: [...draft.excludeIds],
       targetCents: target,
     };
-    await once(async () => {
-      if (subject) await ops.updateSubject(subject.id, fields);
-      else await ops.addExpense(plan.id, fields);
-      onOpenChange(false);
-    });
+    void saveForm<unknown>(
+      () => (subject ? ops.updateSubject(subject.id, fields) : ops.addExpense(plan.id, fields)),
+      () => onOpenChange(false),
+    );
   };
 
   return (
@@ -293,9 +289,12 @@ export function SubjectEditor({
       size="tall"
       dirty={draft.name !== (subject?.name ?? '')}
       footer={
-        <Button className="w-full" data-testid="plan-editor-save" onClick={() => void save()}>
-          {t('plan.subject.save')}
-        </Button>
+        <>
+          <WriteFailedNote show={failed} testId="plan-editor-failed" className="pb-2" />
+          <Button className="w-full" data-testid="plan-editor-save" onClick={save}>
+            {t('plan.subject.save')}
+          </Button>
+        </>
       }
     >
       <div className="flex flex-col gap-3" data-testid="plan-editor">
@@ -317,24 +316,28 @@ export function SubjectEditor({
           conflicts={conflicts}
           onToggleMain={toggleMain}
           onToggleSub={toggleSub}
-          onTakeOver={(reservation, catId) => void ops.freeCategories(reservation.subjectId, [catId])}
-          onRemoveHolder={(reservation) => void ops.removeSubject(reservation.subjectId)}
+          onTakeOver={(reservation, catId) => void freeing.run(() => ops.freeCategories(reservation.subjectId, [catId]))}
+          onRemoveHolder={(reservation) => void freeing.run(() => ops.removeSubject(reservation.subjectId))}
         />
+        <WriteFailedNote show={freeing.failed} testId="plan-editor-free-failed" />
         <FormBlockerNote show={attempted && blocker === 'cats'} text={t(BLOCKER_KEY.cats)} testId="plan-editor-blocker" />
         <FormBlockerNote show={attempted && !blocker && anyConflict} text={t('plan.subject.blockerConflict')} testId="plan-editor-blocker" />
 
         <div className="m-cap px-1">{t('plan.target')}</div>
-        <input
-          data-testid="plan-editor-target"
-          inputMode="decimal"
+        <AmountInput
+          testId="plan-editor-target"
+          entry="decimal"
+          currency={currency}
+          label={t('plan.target')}
+          invalid={attempted && blocker === 'target'}
           value={draft.target}
-          onChange={(e) => patch({ target: e.target.value })}
+          onValue={(typed) => patch({ target: typed })}
           placeholder={amountPlaceholder(currency, lang)}
           className={`h-12 w-full rounded-input border border-line bg-surface px-4 font-mono text-[15px] text-ink outline-none placeholder:text-ink-3${blockerRing(attempted && blocker === 'target')}`}
         />
         {/* the note keeps its room: when it went away the field jumped under the caret */}
         <div className="min-h-[18px]">
-          <FormBlockerNote show={attempted && blocker === 'target'} text={t(BLOCKER_KEY.target)} testId="plan-editor-blocker" />
+          <FormBlockerNote show={attempted && blocker === 'target' && targetWrong === 'missing'} text={t(BLOCKER_KEY.target)} testId="plan-editor-blocker" />
         </div>
         <AmountSuggestions
           items={[

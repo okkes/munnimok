@@ -2,7 +2,7 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { LineCat, ReceiptRow } from '@/db/types';
 import { localIsoDay } from '@/domain/periods';
-import { answeredLineCat, dueLines } from '@/domain/receiptLineCats';
+import { answeredLineCat, dueLines, lineMark } from '@/domain/receiptLineCats';
 import { decodeHlc } from '@/sync/hlc';
 import { myReceiptFeeds } from './storeFeed';
 
@@ -39,10 +39,17 @@ export interface LinesReply {
   /** lines were left for a next call */
   more: boolean;
   until: string | null;
+  /** this answer cost one of the person's reads */
+  spent: boolean;
 }
 
-/** null: no answer at all (offline, or the receipt is not on munni's server yet) — nothing is kept of it */
-export type AskLines = (spaceId: string, receiptId: string, lines: readonly number[], ai: boolean) => Promise<LinesReply | null>;
+/** null: no answer at all (offline, a server that is away). missing: the server holds no such receipt this identity may
+ *  ask about, or not yet. Nothing is kept of either */
+export type LinesAnswer = LinesReply | 'missing' | null;
+
+/** `readId` names a read the reader may be asked for (null: it may not): sent again under it, a read whose answer was
+ *  lost on the way costs nothing and brings the first answer */
+export type AskLines = (spaceId: string, receiptId: string, lines: readonly number[], ai: boolean, readId: string | null) => Promise<LinesAnswer>;
 
 /** none: nothing was due */
 export type CategoriseState = 'ok' | 'none' | Exclude<LinesState, 'ok'>;
@@ -85,7 +92,47 @@ async function knownAsked(store: StorageBackend, now: number): Promise<Record<st
   return Object.fromEntries(Object.entries(kept ?? {}).filter(([, at]) => now - at < KNOWN_WAIT_MS));
 }
 
-interface Due {
+// device-local: the reads that were asked and have no answer yet, by receipt
+const READS_META = 'receiptCats.reads';
+/** as long as the server keeps what a read came to: an id older than that names nothing any more */
+export const READ_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+
+interface OpenRead {
+  id: string;
+  /** the question: which lines, each as it read */
+  of: string;
+  at: number;
+}
+
+async function openReads(store: StorageBackend, now: number): Promise<Record<string, OpenRead>> {
+  const kept = (await store.metaGet(READS_META))?.value as Record<string, OpenRead> | undefined;
+  return Object.fromEntries(Object.entries(kept ?? {}).filter(([, read]) => now - read.at < READ_KEPT_MS));
+}
+
+/** the id of this read, the same as long as the same question has no answer: over a restart, and in a second tab */
+async function readIdFor(store: StorageBackend, receipt: ReceiptRow, lines: readonly number[]): Promise<string> {
+  const of = lines.map((line) => `${line}:${receipt.items?.[line] ? lineMark(receipt.items[line]) : ''}`).join();
+  const now = Date.now();
+  let id = '';
+  await store.transact(['meta'], async (tx) => {
+    const reads = await openReads(tx, now);
+    if (reads[receipt.id]?.of !== of) reads[receipt.id] = { id: crypto.randomUUID(), of, at: now };
+    id = reads[receipt.id].id;
+    await tx.metaPut(READS_META, reads);
+  });
+  return id;
+}
+
+async function readAnswered(store: StorageBackend, receiptId: string, id: string): Promise<void> {
+  await store.transact(['meta'], async (tx) => {
+    const reads = await openReads(tx, Date.now());
+    if (reads[receiptId]?.id !== id) return;
+    delete reads[receiptId];
+    await tx.metaPut(READS_META, reads);
+  });
+}
+
+export interface Due {
   receipt: ReceiptRow;
   lines: number[];
   ai: boolean;
@@ -125,18 +172,23 @@ async function keepAnswers(store: StorageBackend, repo: Repo, asked: ReceiptRow,
 
 // whatever the reply's state, its lines are kept as each says: a stopped or unavailable reader can still hand back
 // answers known for a product, and only a line the reply names as failed counts a try
-async function askOne(store: StorageBackend, repo: Repo, ask: AskLines, { receipt, lines, ai }: Due, version: string): Promise<{ reply: LinesReply | null; answered: boolean }> {
+export async function askOne(store: StorageBackend, repo: Repo, ask: AskLines, { receipt, lines, ai }: Due, version: string): Promise<{ reply: LinesAnswer; answered: boolean }> {
   const asked = lines.slice(0, CALL_LINES);
-  const reply = await ask(receipt.spaceId, receipt.id, asked, ai);
-  if (!reply) return { reply, answered: false };
+  const readId = ai ? await readIdFor(store, receipt, asked) : null;
+  const reply = await ask(receipt.spaceId, receipt.id, asked, ai, readId);
+  if (!reply || reply === 'missing') return { reply, answered: false };
   const answered = await keepAnswers(store, repo, receipt, reply.lines, reply.catalog || version);
+  // only once its answers are on the receipt: an app that stops in between asks for the same answer again
+  if (readId) await readAnswered(store, receipt.id, readId);
   return { reply: { ...reply, more: reply.more || lines.length > asked.length }, answered };
 }
 
 /** a limit the reader states is kept, so every automatic pass waits for it */
+export const pauseUntil = (store: StorageBackend, until: string): Promise<void> => store.metaPut(PAUSED_META, until);
+
 async function stoppedBy(store: StorageBackend, outcome: CategoriseOutcome, reply: LinesReply): Promise<CategoriseOutcome> {
   if (reply.state === 'unavailable') return { ...outcome, state: 'unavailable', more: true };
-  if (reply.until) await store.metaPut(PAUSED_META, reply.until);
+  if (reply.until) await pauseUntil(store, reply.until);
   return { ...outcome, state: reply.state, more: true, until: reply.until };
 }
 
@@ -153,7 +205,7 @@ export async function categoriseReceipts(store: StorageBackend, repo: Repo, rece
   const outcome: CategoriseOutcome = { state: 'unavailable', receipts: 0, more: due.length > PASS_RECEIPTS };
   for (const entry of due.slice(0, PASS_RECEIPTS)) {
     const { reply, answered } = await askOne(store, repo, ask, entry, options.version);
-    if (!reply) continue;
+    if (!reply || reply === 'missing') continue;
     outcome.receipts += Number(answered);
     if (reply.state !== 'ok') return stoppedBy(store, outcome, reply);
     outcome.state = 'ok';
@@ -165,6 +217,9 @@ export async function categoriseReceipts(store: StorageBackend, repo: Repo, rece
   }
   return outcome;
 }
+
+/** the receipts a person's own word would have asked now, in the order they are asked */
+export const dueNow = (repo: Repo, receipts: readonly ReceiptRow[], options: PassOptions): Due[] => dueOf(repo, receipts, options, Date.now(), {});
 
 /** a receipt the shop handed over on or after a day (yyyy-mm-dd): told by when the row was first written, since a
  *  purchase from before that day can still arrive after it. The day is one of the person's own calendar, so the

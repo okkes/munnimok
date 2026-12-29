@@ -50,7 +50,7 @@ public class ConnectorBankTests(ConnectorApiFactory factory) : IClassFixture<Con
         Assert.True(login.StatusCode == HttpStatusCode.OK, view!.ToJsonString());
         var bundle = view["bundle"]!.GetValue<string>();
 
-        var body = await SyncToTheEndAsync(client, bundle);
+        var body = await client.SyncToTheEndAsync(MockBank, "conn-bank-fork", bundle);
         Assert.True(body["ingested"]!["accounts"]!.GetValue<int>() > 0, body.ToJsonString());
 
         var user = factory.Read(db => db.Users.Single(u => u.Sub == sub));
@@ -72,34 +72,5 @@ public class ConnectorBankTests(ConnectorApiFactory factory) : IClassFixture<Con
         Assert.NotEmpty(transactions);
         Assert.All(transactions, tx =>
             Assert.Equal(ImportIds.BankAccountId(CurrentIban), JsonDocument.Parse(tx.DataJson).RootElement.GetProperty("accountId").GetString()));
-    }
-
-    private static async Task<JsonObject> SyncToTheEndAsync(HttpClient client, string bundle)
-    {
-        using var sync = await client.PostAsJsonAsync($"/connectors/{MockBank}/sync", new { connectionId = "conn-bank-fork", bundle });
-        var first = await sync.Content.ReadFromJsonAsync<JsonObject>();
-        Assert.True(sync.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted, first!.ToJsonString());
-        if (sync.StatusCode == HttpStatusCode.OK) return first;
-
-        var jobId = first["jobId"]!.GetValue<string>();
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (clock.Elapsed < TimeSpan.FromSeconds(30))
-        {
-            var job = await client.GetFromJsonAsync<JsonObject>($"/connectors/{MockBank}/jobs/{jobId}");
-            var state = job!["state"]!.GetValue<string>();
-            if (state == "succeeded") break;
-            Assert.False(state is "failed" or "expired", job.ToJsonString());
-            await Task.Delay(150);
-        }
-
-        using var collect = await client.PostAsJsonAsync($"/connectors/{MockBank}/jobs/{jobId}/collect", new { bundle });
-        var collected = await collect.Content.ReadFromJsonAsync<JsonObject>();
-        Assert.True(collect.StatusCode == HttpStatusCode.OK, collected!.ToJsonString());
-        var ingested = new JsonObject();
-        foreach (var key in new[] { "records", "receipts", "accounts", "transactions", "positions", "dropped" })
-        {
-            ingested[key] = (first["ingested"]?[key]?.GetValue<int>() ?? 0) + (collected["ingested"]?[key]?.GetValue<int>() ?? 0);
-        }
-        return new JsonObject { ["ingested"] = ingested };
     }
 }

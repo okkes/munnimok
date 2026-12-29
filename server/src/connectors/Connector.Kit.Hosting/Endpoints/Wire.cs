@@ -316,6 +316,24 @@ public sealed record JobResponse
 
     /// <summary>Where the job ran, as on <see cref="SessionResponse.RanOn"/>.</summary>
     public string? RanOn { get; init; }
+
+    /// <summary>What a succeeded step of a history run leaves; null on every other job.</summary>
+    public HistoryView? History { get; init; }
+}
+
+public sealed record HistoryView
+{
+    /// <summary>Everything from this day on is read.</summary>
+    public required DateOnly Reached { get; init; }
+
+    /// <summary>The step that follows, already queued; null when the run ended with this one.</summary>
+    public string? NextJobId { get; init; }
+
+    /// <summary>True when the run went down to the day it was asked for.</summary>
+    public required bool Done { get; init; }
+
+    /// <summary>True when nobody read the step in time and its records are gone: its window has to be asked again.</summary>
+    public required bool Lapsed { get; init; }
 }
 
 /// The sessions to place, at most <see cref="Max"/> per call.

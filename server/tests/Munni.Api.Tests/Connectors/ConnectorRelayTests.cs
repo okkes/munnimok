@@ -144,7 +144,7 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         var (_, view) = await LoginAsync(client, MockStore, "conn-receipts");
         var bundle = view["bundle"]!.GetValue<string>();
 
-        var body = await SyncToTheEndAsync(client, MockStore, "conn-receipts", bundle, "2026-06-01");
+        var body = await client.SyncToTheEndAsync(MockStore, "conn-receipts", bundle, "2026-06-01");
         var ingested = body["ingested"]!;
         Assert.True(ingested["receipts"]!.GetValue<int>() > 0, body.ToJsonString());
         Assert.Equal(ingested["receipts"]!.GetValue<int>(), ingested["records"]!.GetValue<int>());
@@ -179,7 +179,7 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         AssertNothingStoredResembles(bundle);
 
         // the same sync again is a no-op: every op id is deterministic
-        var repeat = await SyncToTheEndAsync(client, MockStore, "conn-receipts", bundle, "2026-06-01");
+        var repeat = await client.SyncToTheEndAsync(MockStore, "conn-receipts", bundle, "2026-06-01");
         Assert.Equal(0, repeat["ingested"]!["receipts"]!.GetValue<int>());
         Assert.Equal(receipts.Count, factory.Read(db => db.EntityRows.Count(r => r.SpaceId == feedId && r.Entity == "receipt")));
     }
@@ -299,7 +299,7 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         Assert.Equal(HttpStatusCode.OK, status);
         var bundle = view["bundle"]!.GetValue<string>();
 
-        var body = await SyncToTheEndAsync(client, MockBank, "conn-bank", bundle);
+        var body = await client.SyncToTheEndAsync(MockBank, "conn-bank", bundle);
         var ingested = body["ingested"]!;
         Assert.True(ingested["accounts"]!.GetValue<int>() > 0, body.ToJsonString());
         Assert.True(ingested["transactions"]!.GetValue<int>() > 0, body.ToJsonString());
@@ -342,7 +342,7 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         Assert.Equal(HttpStatusCode.OK, status);
         var bundle = view["bundle"]!.GetValue<string>();
 
-        var body = await SyncToTheEndAsync(client, MockRegistry, "conn-registry", bundle);
+        var body = await client.SyncToTheEndAsync(MockRegistry, "conn-registry", bundle);
         Assert.True(body["ingested"]!["positions"]!.GetValue<int>() > 0, body.ToJsonString());
 
         var feedId = ImportIds.PersonalFeedSpaceId(ConnectorIngest.RegistryFeedRef, sub);
@@ -523,7 +523,8 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         Assert.Equal(
             // PendingArtifactsJobId (#441 L1) is a job id: the open question a scheduled failure left, never the picture itself.
             // BackfillSince/Until (#460) are the days older history still spans. ReplacesSessionId names the session a renewal ends
-            ["BackfillSince", "BackfillUntil", "ConnectionId", "CreatedAt", "Id", "KeptBundle", "Label", "LastScheduledSyncAt", "LastScheduleError", "LastSeenAt", "PendingArtifactsJobId", "Provider", "ReplacesSessionId", "ScheduleNotBefore", "State", "UserId"],
+            // FetchedTo and History* (#838) are days and a job's id: where a shop's older receipts stand
+            ["BackfillSince", "BackfillUntil", "ConnectionId", "CreatedAt", "FetchedTo", "HistoryDoneAt", "HistoryJobId", "HistoryTriedAt", "Id", "KeptBundle", "Label", "LastScheduledSyncAt", "LastScheduleError", "LastSeenAt", "PendingArtifactsJobId", "Provider", "ReplacesSessionId", "ScheduleNotBefore", "State", "UserId"],
             typeof(ConnectorSession).GetProperties().Select(p => p.Name).Order().ToArray());
         Assert.Equal(
             // Identity (#491) is the party's opaque hash naming an account across consents — a reference like the rest
@@ -581,47 +582,6 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         Assert.Equal("reauth", error["userAction"]!.GetValue<string>());
         Assert.False(factory.Read(db => db.ConnectorSessions.Any(s => s.ConnectionId == "conn-stolen" && s.UserId != db.Users.Single(u => u.Sub == "bundle-owner").Id)));
     }
-
-    /// 200 inline or 202 with a job are both correct, and which arrives depends on load (the test host's one-second
-    /// window makes 202 routine on CI); the answer is the sum of both.
-    private static async Task<JsonObject> SyncToTheEndAsync(HttpClient client, string provider, string connectionId, string bundle, string? since = null)
-    {
-        using var sync = await client.PostAsJsonAsync($"/connectors/{provider}/sync", new { connectionId, bundle, since });
-        var first = await sync.Content.ReadFromJsonAsync<JsonObject>();
-        Assert.True(sync.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted, first!.ToJsonString());
-        if (sync.StatusCode == HttpStatusCode.OK) return first;
-
-        var jobId = first["jobId"]!.GetValue<string>();
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        while (clock.Elapsed < TimeSpan.FromSeconds(30))
-        {
-            var job = await client.GetFromJsonAsync<JsonObject>($"/connectors/{provider}/jobs/{jobId}");
-            var state = job!["state"]!.GetValue<string>();
-            if (state == "succeeded") break;
-            Assert.False(state is "failed" or "expired", job.ToJsonString());
-            await Task.Delay(150);
-        }
-
-        using var collect = await client.PostAsJsonAsync($"/connectors/{provider}/jobs/{jobId}/collect", new { bundle });
-        var collected = await collect.Content.ReadFromJsonAsync<JsonObject>();
-        Assert.True(collect.StatusCode == HttpStatusCode.OK, collected!.ToJsonString());
-
-        var ingested = new JsonObject();
-        foreach (var key in new[] { "records", "receipts", "accounts", "transactions", "positions", "dropped" })
-        {
-            ingested[key] = (first["ingested"]?[key]?.GetValue<int>() ?? 0) + (collected["ingested"]?[key]?.GetValue<int>() ?? 0);
-        }
-        var body = new JsonObject
-        {
-            ["sessionId"] = first["sessionId"]?.GetValue<string>(),
-            ["state"] = "active",
-            ["ingested"] = ingested,
-        };
-        var session = collected["session"] ?? first["session"];
-        if (session is not null) body["session"] = session.DeepClone();
-        return body;
-    }
-
     /// <summary>A bank connection whose one account carries one reserved row the connection tracks.</summary>
     private async Task<(string SessionId, string Bundle, Guid UserId)> BankWithReservedRowAsync(
         HttpClient client, string sub, string connectionId, string iban, string reference)

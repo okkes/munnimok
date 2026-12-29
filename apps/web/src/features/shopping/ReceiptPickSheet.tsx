@@ -10,6 +10,7 @@ import type { SpaceTx } from '@/db/joined';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { JumpToDateButton } from '@/ui/JumpToDate';
 import { Chip } from '@/ui/primitives';
@@ -194,11 +195,6 @@ export function ReceiptProposalCard({
   );
 }
 
-function markIcon(selected: boolean, several: boolean): string {
-  if (several) return selected ? 'checkbox-marked' : 'checkbox-blank-outline';
-  return selected ? 'radiobox-marked' : 'radiobox-blank';
-}
-
 /** what is marked against the payment, said where it is applied */
 function MarkedLine({ rows, currency, paymentCents, testId }: Readonly<{ rows: readonly ReceiptRow[]; currency: string; paymentCents: number; testId: string }>) {
   const { t, lang } = useLang();
@@ -288,7 +284,7 @@ function ReceiptPickRow({
           )}
           <ReceiptState state={receipt.orderState} testId={`${pickTestId}-state`} />
         </span>
-        <Icon name={markIcon(selected, several)} size={20} color={selected ? 'var(--m-accent)' : 'var(--m-ink-3)'} />
+        <ChoiceMark of={several ? 'several' : 'one'} on={selected} />
       </button>
       {/* the look is offered on the chosen row only: one target a row, and the receipt is a tap away before it is attached */}
       {selected && (
@@ -496,7 +492,7 @@ export function ReceiptPickSheet({
             onClick={() => onPick([])}
             className="m-tap flex min-w-0 items-center gap-1.5 border-none bg-transparent p-0 text-left text-[13px] font-semibold text-ink-3"
           >
-            {noneSelected && <Icon name="check-circle" size={15} color="var(--m-accent)" />}
+            {noneSelected && <ChoiceMark of="one" on />}
             <span className="min-w-0">{noneLabel ?? t('receipt.without')}</span>
           </button>
         )}

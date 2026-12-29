@@ -632,7 +632,9 @@ public sealed class JobRunner
 
     private async Task<bool> SendAsync(Func<CancellationToken, Task> post, string what)
     {
-        const int Attempts = 3;
+        // fifteen seconds of pauses in all: a control plane whose database stalls refuses at once, and a result that
+        // is given up on has the whole run done again at the party. A second arrival finds the job ended and changes nothing
+        const int Attempts = 5;
 
         for (var attempt = 1; attempt <= Attempts; attempt++)
         {
@@ -651,7 +653,7 @@ public sealed class JobRunner
                     return false;
                 }
 
-                await Task.Delay(TimeSpan.FromSeconds(attempt), _time).ConfigureAwait(false);
+                await Task.Delay(TimeSpan.FromSeconds(1 << (attempt - 1)), _time).ConfigureAwait(false);
             }
         }
 

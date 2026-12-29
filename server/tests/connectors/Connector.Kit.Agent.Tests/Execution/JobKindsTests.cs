@@ -153,14 +153,22 @@ public sealed class JobKindsTests
     }
 
     [Fact]
-    public async Task A_failure_report_the_control_plane_cannot_take_is_retried_and_then_given_up()
+    public async Task A_failure_report_the_control_plane_cannot_take_is_offered_for_a_quarter_of_a_minute_and_then_given_up()
     {
-        using var rig = new TestRig(new DecidedAdapter { Refuses = ErrorCode.ProviderUnavailable });
+        var clock = new TestClock();
+        using var rig = new TestRig(new DecidedAdapter { Refuses = ErrorCode.ProviderUnavailable }, time: clock);
         rig.Control.FailStatus = HttpStatusCode.InternalServerError;
+        var began = clock.GetUtcNow();
 
-        await rig.RunAsync(Job(JobKind.Login)).WaitAsync(Patience);
+        var run = rig.RunAsync(Job(JobKind.Login, budgetSeconds: 600), leaseTtlSeconds: 600);
+        var gaveUp = await clock.RunUntilAsync(() => run.IsCompleted, budget: TimeSpan.FromMinutes(5));
 
-        Assert.Equal(3, rig.Control.FailureCount);
+        Assert.True(gaveUp, "the report was never given up");
+        await run;
+        Assert.Equal(5, rig.Control.FailureCount);
+
+        // the pauses between the tries are what outlasts a stall: one, two, four and eight seconds
+        Assert.True(clock.GetUtcNow() - began >= TimeSpan.FromSeconds(15), $"given up after {clock.GetUtcNow() - began}");
         Assert.Null(rig.Control.Result);
     }
 

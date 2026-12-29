@@ -1,5 +1,6 @@
 import { isSessionExpired } from '@/app/sessionExpiry';
 import { deviceHeaders, noticeClientOutdated, noticeDeviceRevoked } from '@/lib/api';
+import { reach } from '@/lib/unreachable';
 import type { Op, SnapshotRow } from './merge';
 
 /** #606: one page of a space's rows as the server holds them */
@@ -84,10 +85,6 @@ export type SyncEventFrame = { spaceId: string; kind?: undefined } | ({ kind: 'c
 export const SYNC_REQUEST_LIMIT_MS = 30_000;
 const withinLimit = (): AbortSignal => AbortSignal.timeout(SYNC_REQUEST_LIMIT_MS);
 
-/** a request that ran into its limit, or was cut off: the network's business, like a refused connection */
-export const isLostConnection = (err: unknown): boolean =>
-  err instanceof TypeError || (err instanceof DOMException && (err.name === 'TimeoutError' || err.name === 'AbortError'));
-
 interface ApiBackendOptions {
   baseUrl: string;
   getAuth: () => Promise<{ bearer?: string; testSub?: string }>;
@@ -119,11 +116,26 @@ export class ApiSyncBackend implements SyncBackend {
 
   async restores(): Promise<ServerRestore[]> {
     // asked by a device that knows it is out of step: it names no database, so the server answers
-    const { [GENERATION_HEADER]: _held, ...headers } = await this.headers();
-    const res = await fetch(`${this.options.baseUrl}/sync/generation`, { headers, signal: withinLimit() });
+    const res = await reach('sync generation', async () => {
+      const { [GENERATION_HEADER]: _held, ...headers } = await this.headers();
+      return fetch(`${this.options.baseUrl}/sync/generation`, { headers, signal: withinLimit() });
+    });
     if (!res.ok) throw await this.failed(res);
     const body = (await res.json()) as { restores?: ServerRestore[] };
     return Array.isArray(body.restores) ? body.restores : [];
+  }
+
+  // sent again by the next round after any miss: a pull and the heads only read, a push's changes carry ids the server
+  // takes once
+  private async send(work: string, path: string, body?: string): Promise<Response> {
+    const res = await reach(work, async () =>
+      fetch(`${this.options.baseUrl}${path}`, {
+        ...(body === undefined ? {} : { method: 'POST', body }),
+        headers: await this.headers(),
+        signal: withinLimit(),
+      }),
+    );
+    return this.answered(res);
   }
 
   /** what apiFetch sends too: the server refuses calls naming no device (401 device-required) or no current protocol (426) */
@@ -146,50 +158,33 @@ export class ApiSyncBackend implements SyncBackend {
   }
 
   async push(spaceId: string, clientId: string, ops: Op[]): Promise<PushResult> {
-    const res = this.answered(
-      await fetch(`${this.options.baseUrl}/sync/${spaceId}/push`, {
-        method: 'POST',
-        headers: await this.headers(),
-        body: JSON.stringify({ clientId, ops }),
-        signal: withinLimit(),
-      }),
-    );
+    const res = await this.send('sync push', `/sync/${spaceId}/push`, JSON.stringify({ clientId, ops }));
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as PushResult;
   }
 
   async pull(spaceId: string, since: number): Promise<PullResult> {
-    const res = this.answered(
-      await fetch(`${this.options.baseUrl}/sync/${spaceId}/pull?since=${since}`, {
-        headers: await this.headers(),
-        signal: withinLimit(),
-      }),
-    );
+    const res = await this.send('sync pull', `/sync/${spaceId}/pull?since=${since}`);
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as PullResult;
   }
 
   async snapshot(spaceId: string, after?: string): Promise<SnapshotPage | null> {
     const query = after ? `?after=${encodeURIComponent(after)}` : '';
-    const res = this.answered(
-      await fetch(`${this.options.baseUrl}/sync/${spaceId}/bootstrap${query}`, {
-        headers: await this.headers(),
-        signal: withinLimit(),
-      }),
-    );
+    const res = await this.send('sync snapshot', `/sync/${spaceId}/bootstrap${query}`);
     if (res.status === 204) return null;
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as SnapshotPage;
   }
 
   async listSpaces(): Promise<string[]> {
-    const res = this.answered(await fetch(`${this.options.baseUrl}/me/spaces`, { headers: await this.headers(), signal: withinLimit() }));
+    const res = await this.send('sync spaces', '/me/spaces');
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as string[];
   }
 
   async heads(): Promise<SpaceHead[]> {
-    const res = this.answered(await fetch(`${this.options.baseUrl}/sync/heads`, { headers: await this.headers(), signal: withinLimit() }));
+    const res = await this.send('sync heads', '/sync/heads');
     if (!res.ok) throw await this.failed(res);
     return (await res.json()) as SpaceHead[];
   }

@@ -15,9 +15,13 @@ public sealed class FleetReadiness(IServiceScopeFactory scopes, IOptions<Connect
     /// with a context of its own, never the request's
     public async Task<bool?> AskAsync(DateTimeOffset now, CancellationToken ct)
     {
+        var asked = OnItsOwnAsync(now);
+        // left behind it still ends, on an error nobody would look at: seen here, or it is filed as one that got away
+        _ = asked.ContinueWith(
+            static left => _ = left.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         try
         {
-            return await OnItsOwnAsync(now).WaitAsync(Patience, ct);
+            return await asked.WaitAsync(Patience, ct);
         }
         // the execution strategy wraps the driver's own error in an InvalidOperationException
         catch (Exception ex) when (ex is TimeoutException or DbException or InvalidOperationException { InnerException: DbException })
@@ -25,6 +29,9 @@ public sealed class FleetReadiness(IServiceScopeFactory scopes, IOptions<Connect
             return null;
         }
     }
+
+    // a catch filter decides with this and cannot wait any other way (DatabaseOutage)
+    public bool DatabaseAnswers(DateTimeOffset now) => AskAsync(now, CancellationToken.None).GetAwaiter().GetResult() is not null;
 
     private async Task<bool> OnItsOwnAsync(DateTimeOffset now)
     {

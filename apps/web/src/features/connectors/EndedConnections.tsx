@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useLang } from '@/i18n';
 import { useConnectionOps } from '@/application/connections';
 import type { StoreConnRow } from '@/db/types';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
@@ -30,7 +31,7 @@ export function ReceiptsChoice({ keep, onChange }: Readonly<{ keep: boolean; onC
             onClick={() => onChange(option.keep)}
             className={`m-tap flex w-full items-center gap-3 rounded-card border bg-surface px-4 py-3 text-left ${picked ? 'border-accent' : 'border-line'}`}
           >
-            <Icon name={picked ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={picked ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
+            <ChoiceMark of="one" on={picked} />
             <span className="text-[13px] font-medium text-ink">{t(option.label)}</span>
           </button>
         );

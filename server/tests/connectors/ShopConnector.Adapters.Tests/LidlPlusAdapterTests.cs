@@ -127,6 +127,13 @@ public sealed class LidlPlusAdapterTests
     }
 
     [Fact]
+    public Task A_window_of_the_history_holds_what_the_whole_read_holds_of_those_days() => WindowedReads.HoldWhatTheWholeReadHoldsAsync(async (since, until) =>
+    {
+        using var ctx = Context(new StubHttpHandler(Route));
+        return await Adapter().FetchAsync(ctx, Requests.Receipts(since, until, items: false), CancellationToken.None);
+    });
+
+    [Fact]
     public async Task Every_ticket_call_carries_the_app_headers_the_api_routes_on()
     {
         var handler = new StubHttpHandler(Route);

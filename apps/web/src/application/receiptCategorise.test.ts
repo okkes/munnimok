@@ -9,7 +9,7 @@ import type { LineCat, ReceiptItem, ReceiptRow } from '@/db/types';
 import { receiptLinkId } from '@/domain/feedIds';
 import { HAND_TRIES, lineMark } from '@/domain/receiptLineCats';
 import { DEMO_SCANS_FEED_ID, DEMO_STORE_FEED_ID, demoReceiptFeedId } from './storeFeed';
-import { CALL_LINES, KNOWN_WAIT_MS, PASS_RECEIPTS, categoriseReceipts, handedOverOnOrAfter, myOwnReceipts, passReceipts } from './receiptCategorise';
+import { CALL_LINES, KNOWN_WAIT_MS, PASS_RECEIPTS, READ_KEPT_MS, categoriseReceipts, handedOverOnOrAfter, myOwnReceipts, passReceipts } from './receiptCategorise';
 import type { AskLines, LineResult, LinesReply, PassOptions } from './receiptCategorise';
 
 const AH = demoReceiptFeedId('conn-ah');
@@ -48,7 +48,7 @@ async function receipt(feed: string, id: string, items: ReceiptItem[], extra: Pa
 
 const stored = async (id: string): Promise<ReceiptRow> => (await store.get('receipt', id))!;
 const result = (line: number, over: Partial<LineResult> = {}): LineResult => ({ line, result: 'cat', key: null, offLines: null, offReceipt: false, cached: false, ...over });
-const reply = (lines: LineResult[], over: Partial<LinesReply> = {}): LinesReply => ({ state: 'ok', catalog: 'c1', lines, more: false, until: null, ...over });
+const reply = (lines: LineResult[], over: Partial<LinesReply> = {}): LinesReply => ({ state: 'ok', catalog: 'c1', lines, more: false, until: null, spent: false, ...over });
 /** a reader that answers every asked line with `answer(line)` */
 const answering = (answer: (line: number) => Partial<LineResult>) => vi.fn<AskLines>(async (_space, _id, lines) => reply(lines.map((line) => result(line, answer(line)))));
 const byHand: PassOptions = { version: 'c1', auto: false, ai: () => true };
@@ -78,7 +78,7 @@ describe('categories for the lines of a receipt', () => {
     const outcome = await categoriseReceipts(store, repo, [row], ask, byHand);
 
     expect(ask).toHaveBeenCalledTimes(1);
-    expect(ask).toHaveBeenCalledWith(AH, 'r1', [0, 1, 2, 3], true);
+    expect(ask).toHaveBeenCalledWith(AH, 'r1', [0, 1, 2, 3], true, expect.any(String));
     expect(outcome).toEqual({ state: 'ok', receipts: 1, more: false });
     expect((await stored('r1')).lineCats).toEqual({
       '0': said(items[0], { s: 'cat', k: 'grocerySnacks', v: 'c1' }),
@@ -133,7 +133,7 @@ describe('categories for the lines of a receipt', () => {
     expect(ask).not.toHaveBeenCalled();
 
     await categoriseReceipts(store, repo, [row], ask, { ...byHand, version: 'c2', offered: (key) => key !== 'groceryDairy' });
-    expect(ask).toHaveBeenCalledWith(AH, 'r1', [0, 1], true);
+    expect(ask).toHaveBeenCalledWith(AH, 'r1', [0, 1], true, expect.any(String));
   });
 
   it('an answer that arrives after a person filed the lines leaves their picks and the payment’s categories alone', async () => {
@@ -196,6 +196,52 @@ describe('a line the reader gave no valid answer for', () => {
 
     expect(await categoriseReceipts(store, repo, [row], ask, byHand)).toMatchObject({ state: 'none' });
     expect(await categoriseReceipts(store, repo, [row], ask, { ...byHand, version: 'c2' })).toMatchObject({ state: 'ok', receipts: 1 });
+  });
+});
+
+describe('a read whose answer got lost', () => {
+  const items: ReceiptItem[] = [
+    { name: 'Melk', totalCents: 129 },
+    { name: 'Brood', totalCents: 199 },
+  ];
+  const idOf = (ask: { mock: { calls: Parameters<AskLines>[] } }, call: number) => ask.mock.calls[call][4];
+
+  it('is asked again under its own id, also by the automatic pass and after a restart; an answer closes it', async () => {
+    const row = await receipt(AH, 'r1', items);
+    const ask = vi.fn<AskLines>(async () => null);
+    await categoriseReceipts(store, repo, [row], ask, byHand);
+    // the device's database is all a restart keeps
+    await categoriseReceipts(new DexieBackend(store.db), repo, [row], ask, auto);
+    expect(idOf(ask, 0)).toMatch(/^[\da-f-]{36}$/);
+    expect(idOf(ask, 1)).toBe(idOf(ask, 0));
+
+    ask.mockImplementation(async (_space, _id, lines) => reply(lines.map((line) => result(line, { result: 'failed' })), { spent: true }));
+    await categoriseReceipts(store, repo, [row], ask, byHand);
+    expect(idOf(ask, 2)).toBe(idOf(ask, 0));
+    // the lines failed and are asked once more: a read of its own
+    await categoriseReceipts(store, repo, [await stored('r1')], ask, byHand);
+    expect(idOf(ask, 3)).not.toBe(idOf(ask, 0));
+  });
+
+  it('another question is another read: other lines, or a line the shop rewrote; a lookup without the reader is none', async () => {
+    const row = await receipt(AH, 'r1', items);
+    const ask = vi.fn<AskLines>(async () => null);
+    await categoriseReceipts(store, repo, [row], ask, byHand);
+    const rewritten = await receipt(AH, 'r1', [items[0], { name: 'Brood', totalCents: 249 }]);
+    await categoriseReceipts(store, repo, [rewritten], ask, byHand);
+    await categoriseReceipts(store, repo, [{ ...rewritten, lineCats: { '0': said(items[0], { s: 'none', v: 'c1' }) } }], ask, byHand);
+    expect(new Set([0, 1, 2].map((call) => idOf(ask, call))).size).toBe(3);
+    await categoriseReceipts(store, repo, [rewritten], ask, { ...byHand, ai: () => false });
+    expect(idOf(ask, 3)).toBeNull();
+  });
+
+  it('an id older than the server keeps the outcome is not sent any more', async () => {
+    const row = await receipt(AH, 'r1', items);
+    const ask = vi.fn<AskLines>(async () => null);
+    await categoriseReceipts(store, repo, [row], ask, byHand);
+    vi.setSystemTime(Date.parse(NOW) + READ_KEPT_MS);
+    await categoriseReceipts(store, repo, [row], ask, byHand);
+    expect(idOf(ask, 1)).not.toBe(idOf(ask, 0));
   });
 });
 
@@ -281,7 +327,7 @@ describe('a pass', () => {
     const ask = vi.fn<AskLines>(async () => reply([result(0, { key: 'groceryDairy', cached: true }), result(1, { result: 'none', cached: true })]));
 
     expect(await categoriseReceipts(store, repo, [row], ask, { ...auto, ai: () => false })).toEqual({ state: 'ok', receipts: 1, more: false });
-    expect(ask).toHaveBeenCalledWith(AH, 'r1', [0, 1, 2], false);
+    expect(ask).toHaveBeenCalledWith(AH, 'r1', [0, 1, 2], false, null);
     expect((await stored('r1')).lineCats).toEqual({
       '0': said(items[0], { s: 'cat', k: 'groceryDairy', v: 'c1', c: 1 }),
       '1': said(items[1], { s: 'none', v: 'c1', c: 1 }),
@@ -294,7 +340,7 @@ describe('a pass', () => {
     const lookup: PassOptions = { ...auto, ai: () => false };
 
     expect(await categoriseReceipts(store, repo, [row], ask, lookup)).toEqual({ state: 'ok', receipts: 0, more: false });
-    expect(ask).toHaveBeenCalledWith(AH, 'r1', [0], false);
+    expect(ask).toHaveBeenCalledWith(AH, 'r1', [0], false, null);
     expect(await categoriseReceipts(store, repo, [row], ask, lookup)).toMatchObject({ state: 'none' });
     expect(ask).toHaveBeenCalledTimes(1);
 
@@ -314,9 +360,9 @@ describe('a pass', () => {
 
     expect(await categoriseReceipts(store, repo, [photo], ask, { ...auto, ai: () => false })).toMatchObject({ state: 'none' });
     await categoriseReceipts(store, repo, [photo], ask, auto);
-    expect(ask).toHaveBeenLastCalledWith(DEMO_SCANS_FEED_ID, 'scan-1', [0], true);
+    expect(ask).toHaveBeenLastCalledWith(DEMO_SCANS_FEED_ID, 'scan-1', [0], true, expect.any(String));
     await categoriseReceipts(store, repo, [await stored('scan-1')], ask, byHand);
-    expect(ask).toHaveBeenLastCalledWith(DEMO_SCANS_FEED_ID, 'scan-1', [1], true);
+    expect(ask).toHaveBeenLastCalledWith(DEMO_SCANS_FEED_ID, 'scan-1', [1], true, expect.any(String));
   });
 
   it('a receipt in a feed this identity only reads, and one that is gone, are left alone', async () => {

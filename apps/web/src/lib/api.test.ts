@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { API_REQUEST_LIMIT_MS, apiFetch, getApiCapabilities, refreshApiCapabilities, resetApiCapabilitiesCache } from './api';
+import { API_REQUEST_LIMIT_MS, apiCapabilitiesKnown, apiFetch, getApiCapabilities, refreshApiCapabilities, resetApiCapabilitiesCache } from './api';
 import { reportWarning } from './report';
 
 vi.mock('./report', () => ({ reportError: vi.fn(), reportWarning: vi.fn() }));
@@ -50,7 +50,7 @@ describe('apiFetch', () => {
     expect(reportWarning).not.toHaveBeenCalled();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}, 500));
     await apiFetch('/x');
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}, 409));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => jsonResponse({}, 409));
     await apiFetch('/y');
     expect(reportWarning).toHaveBeenCalledTimes(2);
     await apiFetch('/feeds', {}, { expectStatuses: [409] });
@@ -89,8 +89,31 @@ describe('apiFetch', () => {
   it('a request runs into a time limit', async () => {
     const limit = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new DOMException('limit', 'TimeoutError')));
     answersUntilAborted();
-    await expect(apiFetch('/friends')).rejects.toMatchObject({ name: 'TimeoutError' });
+    await expect(apiFetch('/friends')).rejects.toMatchObject({ name: 'UnreachableError', why: 'limit', work: 'GET /friends' });
     expect(limit).toHaveBeenCalledWith(API_REQUEST_LIMIT_MS);
+  });
+
+  it('a limit that runs out while the answer is still arriving rejects the request itself, not a later read of it', async () => {
+    const limit = new AbortController();
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(limit.signal);
+    let arriving!: () => void;
+    const headersIn = new Promise<void>((resolve) => (arriving = resolve));
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      const body = new ReadableStream({
+        start: (stream) => limit.signal.addEventListener('abort', () => stream.error(limit.signal.reason)),
+        pull: () => arriving(),
+      });
+      return new Response(body, { status: 200 });
+    });
+    const asked = apiFetch('/friends').catch((err: unknown) => err);
+    await headersIn;
+    limit.abort(new DOMException('signal timed out', 'TimeoutError'));
+    expect(await asked).toMatchObject({ name: 'UnreachableError', why: 'limit' });
+  });
+
+  it('no network is the same outcome as a time limit', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+    await expect(apiFetch('/friends', { method: 'POST' })).rejects.toMatchObject({ name: 'UnreachableError', why: 'network', work: 'POST /friends' });
   });
 
   it('the caller can still cut its own request short, and a stream asks for no limit', async () => {
@@ -128,6 +151,22 @@ describe('getApiCapabilities', () => {
     expect(first.logos).toBe(true);
     expect(second).toBe(first);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a server that says "later"', () => {
+  beforeEach(resetApiCapabilitiesCache);
+  afterEach(() => {
+    vi.restoreAllMocks();
+    resetApiCapabilitiesCache();
+  });
+
+  it('a refused health question is no answer: no feature is switched off on it, and the next one asks again', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResponse({ error: 'database-unreachable' }, 503));
+    expect(await getApiCapabilities()).toEqual({});
+    expect(apiCapabilitiesKnown()).toBe(false);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ capabilities: { push: true }, protocol: 1, minClientProtocol: 0 }));
+    expect(await getApiCapabilities()).toEqual({ push: true });
   });
 });
 

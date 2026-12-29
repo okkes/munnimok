@@ -424,6 +424,7 @@ describe('Splits', () => {
     fireEvent.click(screen.getByTestId('split-payment-save'));
     await waitFor(() => expect(bodies.length).toBeGreaterThan(0));
     await waitFor(() => expect((screen.getByTestId('split-payment-save') as HTMLButtonElement).disabled).toBe(false));
+    expect((await screen.findByTestId('split-payment-failed')).textContent).toBe('That did not go through. Check your connection and try again.');
     const first = bodies.length;
     fireEvent.click(screen.getByTestId('split-payment-save'));
     await waitFor(() => expect(bodies.length).toBeGreaterThan(first));

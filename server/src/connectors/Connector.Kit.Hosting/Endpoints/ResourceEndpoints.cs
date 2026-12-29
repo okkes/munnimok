@@ -201,7 +201,9 @@ public sealed class FetchRunner(
 
         // an in-flight fetch of this resource for this connection IS the caller's fetch, if it asks the same (prod 2026-10-06:
         // a reopening phone queued four Amazon fetches in 12 min; three died as agent_unavailable behind the session lease)
-        if (await InFlightAsync(session.Id, request, ct) is { } inFlight)
+        var trigger = RequestContext.TriggerOf(http);
+        var floor = trigger == FetchTrigger.History ? HistoryFloorOf(request) : null;
+        if (await InFlightAsync(session.Id, request, floor is not null, ct) is { } inFlight)
         {
             return ConnectorResults.Json(await views.AcceptedAsync(inFlight, ct), StatusCodes.Status202Accepted);
         }
@@ -212,7 +214,8 @@ public sealed class FetchRunner(
             ProviderId = manifest.Id,
             Kind = JobKind.Fetch,
             ResourceId = resource.Id,
-            Request = request,
+            Request = floor is null ? request : HistoryWalk.FirstStep(request),
+            HistoryFloor = floor,
             Config = MergeConfig(session, grant),
             Material = grant.Material,
             ProfileId = session.ProfileId,
@@ -224,6 +227,9 @@ public sealed class FetchRunner(
         }, ct);
 
         if (inline.CanRun(manifest)) inline.Dispatch();
+
+        // nobody waits for a history run: the caller follows its steps in its own time
+        if (floor is not null) return ConnectorResults.Json(await views.AcceptedAsync(job, ct), StatusCodes.Status202Accepted);
 
         var window = TimeSpan.FromSeconds(Math.Min(
             options.Value.Timeouts.FetchWaitSeconds,
@@ -261,7 +267,13 @@ public sealed class FetchRunner(
         }
     }
 
-    private async Task<JobRow?> InFlightAsync(string sessionId, ResourceRequest request, CancellationToken ct)
+    private static DateOnly? HistoryFloorOf(ResourceRequest request) =>
+        request is { Since: { } floor, Until: not null }
+            ? floor
+            : throw ConnectorException.InvalidRequest("a history run needs a first and a last day");
+
+    /// a history run is one per connection whatever window it is asked for: its running step is the answer
+    private async Task<JobRow?> InFlightAsync(string sessionId, ResourceRequest request, bool history, CancellationToken ct)
     {
         var running = await db.Jobs.AsNoTracking()
             .Where(j => j.SessionId == sessionId
@@ -274,7 +286,7 @@ public sealed class FetchRunner(
             .OrderByDescending(j => j.CreatedAt)
             .ThenByDescending(j => j.Id)
             .ToListAsync(ct);
-        return running.Find(j => SameAsk(j.ParamsJson, request));
+        return running.Find(j => history ? j.HistoryFloor is not null : j.HistoryFloor is null && SameAsk(j.ParamsJson, request));
     }
 
     internal static bool SameAsk(string paramsJson, ResourceRequest request)

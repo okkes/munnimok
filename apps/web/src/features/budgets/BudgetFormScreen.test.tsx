@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 import type { PushState } from '@/application/pushState';
 import { MunniDB, identityDbName } from '@/db/schema';
 import { settingsArrived } from '@/lib/settingsBus';
@@ -48,6 +49,21 @@ describe('the budget form (#534)', () => {
     fireEvent.click(await screen.findByTestId('budgetdetail-edit'));
     await waitFor(() => expect((screen.getByTestId('budgetform-name') as HTMLInputElement).value).toBe('Fun'));
     expect(chip(90).getAttribute('aria-pressed')).toBe('true');
+  }, 15_000);
+
+  it('a budget the device cannot store stays in its form with what was typed, which says so; the next press stores it', async () => {
+    renderApp('/budgets/new');
+    fireEvent.change(await screen.findByTestId('budgetform-name'), { target: { value: 'Fun' } });
+    fireEvent.change(screen.getByTestId('budgetform-amount'), { target: { value: '50' } });
+    fireEvent.click(await screen.findByTestId('budget-cat-entertainment'));
+    const mend = refuseWrites('budget');
+    fireEvent.click(screen.getByTestId('budgetform-save'));
+    expect((await screen.findByTestId('budgetform-save-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('budgetform-amount') as HTMLInputElement).value).toBe('50');
+    await mend();
+    fireEvent.click(screen.getByTestId('budgetform-save'));
+    await screen.findByTestId('screen-budgets');
+    await waitFor(() => expect(document.querySelectorAll('[data-testid^="budget-card-"]')).toHaveLength(1));
   }, 15_000);
 
   it('in Dutch, the amount hint and a saved amount opened again have a decimal comma', async () => {
@@ -119,9 +135,11 @@ describe('the budget form, signed in', () => {
     fireEvent.click(screen.getByTestId('budgetform-carry'));
     fireEvent.click(await screen.findByTestId('budgetform-carrymode-cap'));
     // #534: the field is the most a period may hold — a maximum that leaves nothing above the amount is refused by name
-    fireEvent.change(screen.getByTestId('budgetform-carrycap'), { target: { value: '50' } });
     fireEvent.click(chip(90));
     fireEvent.click(screen.getByTestId('budgetform-save'));
+    expect((await screen.findByTestId('budgetform-carrycap-blocker')).textContent).toBe('Enter an amount first');
+    fireEvent.change(screen.getByTestId('budgetform-carrycap'), { target: { value: '50' } });
+    expect(screen.getByTestId('budgetform-carrycap-blocker').textContent).toContain('more than the budget itself');
     expect(await screen.findByTestId('budgetform-carrycap-blocker')).toBeTruthy();
     expect(screen.queryByTestId('screen-budgets')).toBeNull();
     fireEvent.change(screen.getByTestId('budgetform-carrycap'), { target: { value: '150' } });

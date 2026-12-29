@@ -17,6 +17,7 @@ import { Icon } from '@/ui/Icon';
 import { useUserInk } from '@/ui/userInk';
 import { IconPicker } from '@/ui/IconPicker';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import {
   copyCount,
   copyGroups,
@@ -408,16 +409,22 @@ export function ManageCategoriesScreen() {
     setMode(row.isParent === 1 ? { kind: 'editMain', row } : { kind: 'editSub', row });
   };
 
-  const runGuarded = async (commit: PendingCommit, kind: 'edit' | 'delete', detail?: string) => {
-    if (commit.affected.length === 0) {
-      await commit.commit();
-      void logActivity(store, repo, spaceId, kind === 'delete' ? 'catRemove' : 'catEdit', detail);
-      setMode(null);
-    } else {
+  const { failed, save: saveForm } = useFormSave('category-save', mode);
+  const impactSave = useFormSave('category-impact', pending);
+  const moveSave = useFormSave('category-move', moveConfirm);
+  const visibility = useWriteFailure('category-visibility');
+  const closeForm = () => setMode(null);
+
+  /** false: payments are touched, so the impact sheet asks first and nothing is written yet */
+  const runGuarded = async (commit: PendingCommit, kind: 'edit' | 'delete', detail?: string): Promise<void | false> => {
+    if (commit.affected.length > 0) {
       setPendingKind(kind);
       setPendingDetail(detail);
       setPending(commit);
+      return false;
     }
+    await commit.commit();
+    void logActivity(store, repo, spaceId, kind === 'delete' ? 'catRemove' : 'catEdit', detail);
   };
 
   const namedCategories = (): NamedCategory[] =>
@@ -437,7 +444,26 @@ export function ManageCategoriesScreen() {
   })();
   const iconBlocked = iconClashes(mode, icon, moveTo, wornIcons);
 
-  const save = async () => {
+  const write = async (open: NonNullable<typeof mode>): Promise<void | false> => {
+    if (open.kind === 'newMain') {
+      // #244: every new parent IS an expense group
+      await createMainCategory(repo, spaceId, { name: name.trim(), icon, color, txType: 'expense', otherName: t('cats.other') });
+      void logActivity(store, repo, spaceId, 'catAdd', name.trim());
+      return;
+    }
+    if (open.kind === 'newSub') {
+      await createSubCategory(store, repo, spaceId, { parentId: open.parentId, name: name.trim(), icon });
+      void logActivity(store, repo, spaceId, 'catAdd', name.trim());
+      return;
+    }
+    const changes: CategoryChanges =
+      open.kind === 'editMain'
+        ? { name: name.trim(), icon, color, txType }
+        : { name: name.trim(), icon, ...(moveTo ? { parentId: moveTo } : {}) };
+    return runGuarded(await prepareCategoryEdit(store, repo, open.row, changes), 'edit', name.trim());
+  };
+
+  const save = () => {
     if (!mode || !name.trim() || iconBlocked) return;
     const candidateParentId = parentIdOf(mode, moveTo);
     const conflict = categoryNameConflict({ name, parentId: candidateParentId, selfId: selfIdOf(mode) }, namedCategories());
@@ -445,35 +471,27 @@ export function ManageCategoriesScreen() {
       setNameError(conflict);
       return;
     }
-    if (mode.kind === 'newMain') {
-      // #244: every new parent IS an expense group
-      await createMainCategory(repo, spaceId, { name: name.trim(), icon, color, txType: 'expense', otherName: t('cats.other') });
-      void logActivity(store, repo, spaceId, 'catAdd', name.trim());
-      setMode(null);
-    } else if (mode.kind === 'newSub') {
-      await createSubCategory(store, repo, spaceId, { parentId: mode.parentId, name: name.trim(), icon });
-      void logActivity(store, repo, spaceId, 'catAdd', name.trim());
-      setMode(null);
-    } else {
-      const changes: CategoryChanges =
-        mode.kind === 'editMain'
-          ? { name: name.trim(), icon, color, txType }
-          : { name: name.trim(), icon, ...(moveTo ? { parentId: moveTo } : {}) };
-      await runGuarded(await prepareCategoryEdit(store, repo, mode.row, changes), 'edit', name.trim());
-    }
+    void saveForm(() => write(mode), closeForm);
   };
 
-  const remove = async () => {
+  const remove = () => {
     if (!mode || (mode.kind !== 'editMain' && mode.kind !== 'editSub')) return;
-    await runGuarded(await prepareCategoryDelete(store, repo, mode.row), 'delete', mode.row.name);
+    const { row } = mode;
+    void saveForm(async () => runGuarded(await prepareCategoryDelete(store, repo, row), 'delete', row.name), closeForm);
   };
 
-  const confirmPending = async () => {
+  const confirmPending = () => {
     if (!pending) return;
-    await pending.commit();
-    void logActivity(store, repo, spaceId, pendingKind === 'delete' ? 'catRemove' : 'catEdit', pendingDetail);
-    setPending(null);
-    setMode(null);
+    void impactSave.save(
+      async () => {
+        await pending.commit();
+        void logActivity(store, repo, spaceId, pendingKind === 'delete' ? 'catRemove' : 'catEdit', pendingDetail);
+      },
+      () => {
+        setPending(null);
+        setMode(null);
+      },
+    );
   };
 
   /** per-space main visibility: hidden mains leave every picker but data never blocks */
@@ -782,6 +800,7 @@ export function ManageCategoriesScreen() {
                 {t(warningKey('impact', moveConfirm.commit.affected.length), { n: moveConfirm.commit.affected.length })}
               </p>
             )}
+            <WriteFailedNote show={moveSave.failed} testId="cats-move-failed" className="pt-2 text-center" />
             <div className="mt-4 flex gap-3">
               <Button variant="outline" className="flex-1" data-testid="cats-move-cancel" onClick={() => setMoveConfirm(null)}>
                 {t('action.cancel')}
@@ -789,12 +808,15 @@ export function ManageCategoriesScreen() {
               <Button
                 className="flex-1"
                 data-testid="cats-move-confirm"
-                onClick={() => {
-                  void moveConfirm.commit.commit().then(() => {
-                    void logActivity(store, repo, spaceId, 'catEdit', moveConfirm.sub.name);
-                    setMoveConfirm(null);
-                  });
-                }}
+                onClick={() =>
+                  void moveSave.save(
+                    async () => {
+                      await moveConfirm.commit.commit();
+                      void logActivity(store, repo, spaceId, 'catEdit', moveConfirm.sub.name);
+                    },
+                    () => setMoveConfirm(null),
+                  )
+                }
               >
                 {t('action.confirm')}
               </Button>
@@ -818,6 +840,7 @@ export function ManageCategoriesScreen() {
         // pinned footer: a sticky one floated over the icon grid once the keyboard/safe-area shifted the scrollport
         footer={
           <div className="flex flex-col gap-2">
+            <WriteFailedNote show={failed} testId="catform-save-failed" />
             <Button
               data-testid="catform-save"
               disabled={iconBlocked}
@@ -826,13 +849,13 @@ export function ManageCategoriesScreen() {
                   setAttempted(true);
                   return;
                 }
-                void save();
+                save();
               }}
             >
               {editing ? t('action.save') : t('action.add')}
             </Button>
             {editing && (
-              <Button variant="danger" data-testid="catform-delete" onClick={() => void remove()}>
+              <Button variant="danger" data-testid="catform-delete" onClick={remove}>
                 {t('action.delete')}
               </Button>
             )}
@@ -978,11 +1001,12 @@ export function ManageCategoriesScreen() {
             n: pending?.affected.length ?? 0,
           })}
         </p>
+        <WriteFailedNote show={impactSave.failed} testId="cats-impact-failed" className="pt-2" />
         <div className="mt-4 flex gap-3">
           <Button variant="outline" className="flex-1" data-testid="cats-impact-cancel" onClick={() => setPending(null)}>
             {t('action.cancel')}
           </Button>
-          <Button variant="danger" className="flex-1" data-testid="cats-impact-confirm" onClick={() => void confirmPending()}>
+          <Button variant="danger" className="flex-1" data-testid="cats-impact-confirm" onClick={confirmPending}>
             {t('action.confirm')}
           </Button>
         </div>
@@ -1003,7 +1027,7 @@ export function ManageCategoriesScreen() {
               <button
                 data-testid={`cats-togglemain-${groupMenu.id}`}
                 onClick={() => {
-                  void toggleMainVisibility(groupMenu.id);
+                  void visibility.run(() => toggleMainVisibility(groupMenu.id));
                   setGroupMenu(null);
                 }}
                 className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-2 py-3.5 text-left text-[15px] text-ink"

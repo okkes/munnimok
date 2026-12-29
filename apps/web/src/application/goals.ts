@@ -57,22 +57,26 @@ export function useGoalOps(): GoalOps {
       return rowId;
     },
     remove: async (id) => {
-      await logRowActivity(store, repo, spaceId, 'goal', id, 'goalRemove');
       await repo.remove('goal', spaceId, id);
+      // a removed row keeps its name; the history never says "removed" of one that stayed
+      await logRowActivity(store, repo, spaceId, 'goal', id, 'goalRemove');
     },
     contribute: async (goalId, amountCents, note) => {
-      await repo.upsert('goalContribution', spaceId, repo.newId(), {
-        goalId,
-        amountCents,
-        date: localToday(),
-        note,
+      // one set: a contribution left behind by a save that failed would count twice after the next try
+      await repo.atomic(async (set) => {
+        await set.upsert('goalContribution', spaceId, set.newId(), {
+          goalId,
+          amountCents,
+          date: localToday(),
+          note,
+        });
+        // display snapshot only — the derived sum is the truth
+        const contributions = (await set.store.bySpace('goalContribution', spaceId)).filter(
+          (c) => c.deleted === 0 && c.goalId === goalId,
+        );
+        const total = contributions.reduce((sum, c) => sum + c.amountCents, 0);
+        await set.upsert('goal', spaceId, goalId, { allocatedCents: total });
       });
-      // display snapshot only — the derived sum is the truth
-      const contributions = (await store.bySpace('goalContribution', spaceId)).filter(
-        (c) => c.deleted === 0 && c.goalId === goalId,
-      );
-      const total = contributions.reduce((sum, c) => sum + c.amountCents, 0);
-      await repo.upsert('goal', spaceId, goalId, { allocatedCents: total });
       void logRowActivity(store, repo, spaceId, 'goal', goalId, 'goalEdit');
     },
     cashOut: async (goal, txIds, purchaseTxIds = []) => {

@@ -1,3 +1,4 @@
+using Connector.Kit.Hosting.Data;
 using Sentry;
 
 namespace Connector.Api;
@@ -9,7 +10,7 @@ public static class ConnectorNoise
     public static SentryEvent? Quiet(SentryEvent sentryEvent)
     {
         ArgumentNullException.ThrowIfNull(sentryEvent);
-        if (IsConnectionLogLine(sentryEvent)) return null;
+        if (IsConnectionLogLine(sentryEvent) || IsOutageEcho(sentryEvent)) return null;
         sentryEvent.SetTag("role", "control-plane");
         if (IsDatabaseUnreachable(sentryEvent)) sentryEvent.SetFingerprint(UnreachableFingerprint);
         else if (IsSlowStatement(sentryEvent)) sentryEvent.SetFingerprint(SlowFingerprint);
@@ -55,6 +56,15 @@ public static class ConnectorNoise
 
     /// <summary>Npgsql's words for a statement that was sent and did not come back within its command timeout.</summary>
     private const string SlowStatement = "Timeout during reading attempt";
+
+    // EF writes an error line of its own for every query and save an outage cut short; the outage itself is told once, when
+    // it lasts (DatabaseOutage)
+    public static bool IsOutageEcho(SentryEvent sentryEvent)
+    {
+        ArgumentNullException.ThrowIfNull(sentryEvent);
+        return sentryEvent.Logger?.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal) == true
+            && DatabaseOutage.KindOf(sentryEvent.Exception) is not null;
+    }
 
     /// <summary>EF's own "An error occurred using the connection" line: the exception it announces reports by itself.</summary>
     public static bool IsConnectionLogLine(SentryEvent sentryEvent)

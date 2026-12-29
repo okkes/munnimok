@@ -681,24 +681,48 @@ export async function readLiveFile(creds, { publishedPath, file, fetchImpl = fet
   const parts = publishedPathParts(publishedPath);
   const s = await dsmSession(creds, fetchImpl, { session: 'FileStation', sleepImpl });
   try {
-    const path = `${parts.liveSharePath}/${file}`;
-    const query = new URLSearchParams({ api: 'SYNO.FileStation.Download', version: '2', method: 'download', path: JSON.stringify([path]), mode: 'open', _sid: s.sid, ...(s.token ? { SynoToken: s.token } : {}) });
-    let res;
-    try {
-      res = await fetchImpl(`${s.base}/webapi/entry.cgi?${query}`, { method: 'GET', headers: s.token ? { 'X-SYNO-TOKEN': s.token } : {}, signal: AbortSignal.timeout(30000) });
-    } catch (e) {
-      throw new DsmTransportError(`DSM SYNO.FileStation.Download.download: no answer (${e.cause?.code ?? e.name ?? e.message})`, { cause: e });
-    }
-    const text = await res.text();
-    let parsed = null;
-    try { parsed = JSON.parse(text); } catch { /* the raw file — what we want */ }
-    if (parsed && typeof parsed === 'object' && parsed.success === false) throw new Error(`DSM SYNO.FileStation.Download.download failed: ${JSON.stringify(parsed.error)}`);
-    // a missing file comes back as DSM's HTML error page, not as JSON (found live 2026-09-16)
-    if ((typeof res.status === 'number' && res.status >= 400) || /^\s*<(!doctype|html)/i.test(text)) throw new Error(`DSM SYNO.FileStation.Download.download failed: no such file ${path}${typeof res.status === 'number' ? ` (HTTP ${res.status})` : ''}`);
-    return { path, text };
+    return await downloadRaw(s, `${parts.liveSharePath}/${file}`, fetchImpl);
   } finally {
     await s.logout();
   }
+}
+
+/** several files of the live dir in ONE session (a run that follows the NAS asks every half minute): name → text, null for a file that is not there */
+export async function readLiveFiles(creds, { publishedPath, files, fetchImpl = fetch, sleepImpl = sleep } = {}) {
+  const parts = publishedPathParts(publishedPath);
+  const s = await dsmSession(creds, fetchImpl, { session: 'FileStation', sleepImpl });
+  try {
+    const out = {};
+    for (const file of files) {
+      try {
+        out[file] = (await downloadRaw(s, `${parts.liveSharePath}/${file}`, fetchImpl)).text;
+      } catch (e) {
+        // only "the NAS has no such file" is an answer; a NAS that does not answer stays an error
+        if (isTransport(e)) throw e;
+        out[file] = null;
+      }
+    }
+    return out;
+  } finally {
+    await s.logout();
+  }
+}
+
+async function downloadRaw(s, path, fetchImpl) {
+  const query = new URLSearchParams({ api: 'SYNO.FileStation.Download', version: '2', method: 'download', path: JSON.stringify([path]), mode: 'open', _sid: s.sid, ...(s.token ? { SynoToken: s.token } : {}) });
+  let res;
+  try {
+    res = await fetchImpl(`${s.base}/webapi/entry.cgi?${query}`, { method: 'GET', headers: s.token ? { 'X-SYNO-TOKEN': s.token } : {}, signal: AbortSignal.timeout(30000) });
+  } catch (e) {
+    throw new DsmTransportError(`DSM SYNO.FileStation.Download.download: no answer (${e.cause?.code ?? e.name ?? e.message})`, { cause: e });
+  }
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch { /* the raw file — what we want */ }
+  if (parsed && typeof parsed === 'object' && parsed.success === false) throw new Error(`DSM SYNO.FileStation.Download.download failed: ${JSON.stringify(parsed.error)}`);
+  // a missing file comes back as DSM's HTML error page, not as JSON (found live 2026-09-16)
+  if ((typeof res.status === 'number' && res.status >= 400) || /^\s*<(!doctype|html)/i.test(text)) throw new Error(`DSM SYNO.FileStation.Download.download failed: no such file ${path}${typeof res.status === 'number' ? ` (HTTP ${res.status})` : ''}`);
+  return { path, text };
 }
 
 export async function removeReverseProxy(stack, creds, fetchImpl = fetch, opts = {}) {

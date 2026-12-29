@@ -101,7 +101,7 @@ public sealed class ControlPlaneHost : IAsyncDisposable
 
     /// <param name="mockRecordCap">The mock banks' per-fetch ceiling, so a pass comes back partial (#460); null keeps the manifest's.</param>
     /// <param name="mockBankClock">The mock banks' clock - the day their ledger and window end on; null is the system's.</param>
-    public static async Task<ControlPlaneHost> StartAsync(int fetchWaitSeconds = 1, int? mockRecordCap = null, TimeProvider? mockBankClock = null)
+    public static async Task<ControlPlaneHost> StartAsync(int fetchWaitSeconds = 1, int? mockRecordCap = null, TimeProvider? mockBankClock = null, IReadOnlyList<Connector.Kit.Adapters.IProviderAdapter>? extra = null)
     {
         var root = Path.Combine(Path.GetTempPath(), "munni-relay-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
@@ -127,6 +127,7 @@ public sealed class ControlPlaneHost : IAsyncDisposable
             foreach (var adapter in BankAdapters.All(new BankAdapterOptions { MockRecordCap = mockRecordCap }, mockBankClock)) platform.AddAdapter(adapter);
             foreach (var adapter in ShopAdapters.All(new ShopAdapterOptions())) platform.AddAdapter(adapter);
             foreach (var adapter in RegistryAdapters.All(new RegistryAdapterOptions())) platform.AddAdapter(adapter);
+            foreach (var adapter in extra ?? []) platform.AddAdapter(adapter);
         });
 
         var app = builder.Build();
@@ -188,10 +189,13 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
     /// <summary>The mock banks' clock; a suite pins it where its expected rows hang on the day. Null is the system's.</summary>
     protected virtual TimeProvider? MockBankClock => null;
 
+    /// <summary>Parties of a suite's own beside the shipped ones.</summary>
+    protected virtual IReadOnlyList<Connector.Kit.Adapters.IProviderAdapter> ExtraAdapters => [];
+
     /// <summary>Runs a bank allows per account and day.</summary>
     protected virtual int BankRunsPerDay => 1000;
 
-    public async ValueTask InitializeAsync() => ControlPlane = await ControlPlaneHost.StartAsync(FetchWaitSeconds, MockRecordCap, MockBankClock);
+    public async ValueTask InitializeAsync() => ControlPlane = await ControlPlaneHost.StartAsync(FetchWaitSeconds, MockRecordCap, MockBankClock, ExtraAdapters);
 
     async ValueTask IAsyncDisposable.DisposeAsync()
     {

@@ -101,6 +101,13 @@ public sealed class MockStoreAdapterTests
 
     // a dev stack shows every step an order can take without a real shop: one completed, one under way, one called off
     [Fact]
+    public Task A_window_of_the_history_holds_what_the_whole_read_holds_of_those_days() => WindowedReads.HoldWhatTheWholeReadHoldsAsync(async (since, until) =>
+    {
+        using var ctx = new FakeJobContext { Inputs = GoodCredentials };
+        return await Adapter(MockStoreAdapters.Simple).FetchAsync(ctx, Requests.Receipts(since, until), CancellationToken.None);
+    });
+
+    [Fact]
     public async Task The_simple_mock_holds_a_pending_and_a_cancelled_order_beside_a_completed_one()
     {
         using var ctx = new FakeJobContext { Inputs = GoodCredentials };

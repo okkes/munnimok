@@ -1,14 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { scratchPlatforms, fakeGh, PLATFORMS } from './fixture.mjs';
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { scratchPlatforms, fakeGh, nasStub, PLATFORMS } from './fixture.mjs';
 
 const fx = scratchPlatforms();
 const gh = fakeGh();
 const { MANIFEST, BACKUP_PAIR, backupPair, backupKeyItem, generateValue, ensureSecrets, entriesFor, verifySecrets } = await import('../modules/secrets.mjs');
 const { renderStack, templatePlaceholders } = await import('../modules/render.mjs');
-const { loadStack, BACKUP_DEFAULTS } = await import('../modules/stack.mjs');
-const { stampKey, parseBackupStatus, parseRestoreStatus, backupProblems, pairVerdict, restoreRequest, requestId } = await import('../modules/backup.mjs');
+const { loadStack, BACKUP_DEFAULTS, backupWords } = await import('../modules/stack.mjs');
+const { stampKey, parseBackupStatus, parseRestoreStatus, backupProblems, pairVerdict, restoreRequest, requestId, restoreId, SWAP_RESTORE_MINUTES } = await import('../modules/backup.mjs');
 test.after(() => { gh.cleanup(); fx.cleanup(); });
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n');
@@ -89,6 +92,11 @@ test('the env template of a nas stack names the certificate, the folder, the hou
   fx.writePlatform(nas);
 });
 
+test('#860: the plan in words a person reads — once a night from an hour on the NAS\'s clock, so many days kept, and where', () => {
+  assert.equal(backupWords(BACKUP_DEFAULTS), 'Backups: every stack once a night, from 03:00 on the NAS\'s clock; the last 7 days are kept, under /backups/munni on the NAS.');
+  assert.equal(backupWords({ folder: '/vault/nights', hour: 23, keep: 1 }), 'Backups: every stack once a night, from 23:00 on the NAS\'s clock; only the last day is kept, under /vault/nights on the NAS.');
+});
+
 test('the status a backup leaves: its lines, its verdict and the file CI opens; what is wrong with it is said in sentences', () => {
   const raw = [
     '2026-12-26 03:00:01 backup of munni-nas-prod started',
@@ -142,6 +150,24 @@ test('a restore request holds a few plain values and nothing else: what a root s
   assert.equal(stampKey('munni-nas-prod'), 'NAS_PROD');
   assert.equal(stampKey('munni-nas-shared'), 'NAS_SHARED');
   assert.equal(requestId(new Date('2026-12-26T03:15:09.123Z')), '20261226031509');
+  // a run's request is named after the run, the same in every attempt; by hand the moment names it
+  assert.equal(restoreId('20549876543'), 'run20549876543');
+  assert.equal(restoreId(undefined, new Date('2026-12-26T03:15:09.123Z')), '20261226031509');
+  assert.equal(restoreId('7; reboot', new Date('2026-12-26T03:15:09.123Z')), '20261226031509');
+  assert.match(restoreRequest({ id: restoreId('20549876543'), mode: 'swap' }), /^ID=run20549876543$/m);
+});
+
+test('a restore request can name how long the restoring may take: for a swap and its rehearsal, in whole minutes a run can still follow; a check has none', () => {
+  assert.equal(restoreRequest({ id: 'abc123', mode: 'rehearse' }), 'ID=abc123\nNIGHT=latest\nDATABASE=all\nMODE=rehearse\n', 'a rehearsal swaps nothing, so it says nothing to the apps');
+  assert.equal(restoreRequest({ id: 'abc123', mode: 'rehearse', limitMinutes: '45' }), 'ID=abc123\nNIGHT=latest\nDATABASE=all\nMODE=rehearse\nLIMIT=45\n');
+  assert.equal(restoreRequest({ id: 'abc123', mode: 'swap', limitMinutes: 240 }), 'ID=abc123\nNIGHT=latest\nDATABASE=all\nMODE=swap\nDEVICES=recover\nLIMIT=240\n');
+  assert.ok(!restoreRequest({ id: 'abc123', mode: 'swap' }).includes('LIMIT'), 'none named: the script\'s own');
+  assert.ok(!restoreRequest({ id: 'abc123', mode: 'swap', limitMinutes: '' }).includes('LIMIT'), 'an input left empty');
+  assert.ok(!restoreRequest({ id: 'abc123', mode: 'check', limitMinutes: 45 }).includes('LIMIT'), 'a variable that holds a limit for every run does not reach a check');
+  for (const bad of [9, 301, '45.5', '1e2', '45\nMODE=swap', '045x', -30]) assert.throws(() => restoreRequest({ id: 'abc123', mode: 'swap', limitMinutes: bad }), /is no limit for the restoring/, String(bad));
+  assert.equal(SWAP_RESTORE_MINUTES, 180);
+  // a fresh recovery ends with the stack on the night, as a swap does: the same word for the apps, the same limit
+  assert.equal(restoreRequest({ id: 'abc123', mode: 'fresh', limitMinutes: 60 }), 'ID=abc123\nNIGHT=latest\nDATABASE=all\nMODE=fresh\nDEVICES=recover\nLIMIT=60\n');
 });
 
 test('the workflows: every deploy carries both scripts and the certificate, the Bootstrap carries the key into the vault; the check runs every morning and by hand, the restore by hand only and never beside a deploy of its stack', () => {
@@ -162,10 +188,94 @@ test('the workflows: every deploy carries both scripts and the certificate, the 
   assert.match(restore, /^on:\n {2}workflow_dispatch:$/m);
   assert.ok(!/^ {2}(schedule|push|workflow_run|pull_request):/m.test(restore), 'somebody starts it');
   assert.match(restore, /^ {6}group: deploy-\$\{\{ matrix\.stack \}\}$/m);
-  assert.match(restore, /^ {8}options: \[check, swap\]\n {8}default: check$/m, 'the careful mode unless somebody picks the other');
+  assert.match(restore, /^ {8}options: \[check, rehearse, swap, fresh\]\n {8}default: check$/m, 'the careful mode unless somebody picks another');
+  assert.match(restore, /^ {10}LIMIT: \$\{\{ inputs\.limit \|\| vars\.RESTORE_LIMIT_MINUTES \}\}$/m, 'the limit of this run, else the repository\'s, else the script\'s own');
+  assert.match(restore, /node infra\/ci\/backup\.mjs restore .* --limit-minutes "\$LIMIT"$/m);
   for (const wf of [backup, restore]) {
     assert.ok(!wf.includes('toJSON(secrets)'), 'secrets are named one by one');
     assert.deepEqual([...new Set([...wf.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]))].sort(), ['BACKUP_KEY', 'SYNOLOGY_PASS', 'SYNOLOGY_PATH', 'SYNOLOGY_URL', 'SYNOLOGY_USER']);
     assert.match(wf, /^permissions:\n {2}contents: read$/m);
   }
+});
+
+// ---- a request is followed like a deploy (#851): the NAS says what it is doing, and each part has its own limit
+
+async function ask(command, files, flags = [], run = '77') {
+  const nas = await nasStub(files);
+  try {
+    const done = await promisify(execFile)('node', [fileURLToPath(new URL('../ci/backup.mjs', import.meta.url)), command, '--stack', 'munni-nas-prod', '--poll-seconds', '0.05', ...flags], {
+      encoding: 'utf8',
+      env: { ...process.env, SYNOLOGY_URL: nas.url, SYNOLOGY_USER: 'deploy', SYNOLOGY_PASS: 'pw', SYNOLOGY_PATH: '/docker/munni-nas/published', GITHUB_RUN_ID: run, GITHUB_STEP_SUMMARY: '', BACKUP_KEY: 'KEY' },
+    });
+    return { status: 0, log: `${done.stdout}\n${done.stderr}`, sent: nas.sent };
+  } catch (e) {
+    return { status: e.code, log: `${e.stdout}\n${e.stderr}`, sent: nas.sent };
+  } finally {
+    await nas.close();
+  }
+}
+
+test('a backup asked for while the NAS deploys waits its turn and says so, is followed while the NAS works on it, and ends on the note the NAS leaves; then the verdict is read', async () => {
+  let looks = 0;
+  const r = await ask('request', (sent) => {
+    looks += 1;
+    const stamp = (sent.BACKUP_NAS_PROD ?? '').trim();
+    if (looks < 6) return { 'operation.txt': 'NOW deploy munni-nas-dev abc.1 1798254000\n' };
+    if (looks < 12) return { 'operation.txt': 'NOW backup munni-nas-prod - 1798254300\n' };
+    return { 'operation.txt': 'NOW idle - - 1798254500\n', '.backup-asked_munni-nas-prod': `${stamp}\n`, 'backup-status_munni-nas-prod.txt': 'RESULT failed 1798254500 munni-nas-prod - 0 0\n' };
+  });
+  assert.match(r.sent.BACKUP_NAS_PROD, /^\d{14}\.77\n$/, 'the request is a stamp of its own');
+  assert.match(r.log, /the NAS is busy with the deploy of munni-nas-dev: this waits its turn/);
+  assert.match(r.log, /the NAS is working on it/);
+  assert.match(r.log, /waited \d+ s for its turn, then the NAS worked on it for \d+ s/);
+  assert.match(r.log, /::error title=Backup of munni-nas-prod::the last backup was NOT verified/, 'the verdict the NAS left is what counts');
+  assert.equal(r.status, 1);
+});
+
+test('a request whose turn does not come is red with what the NAS was doing; one the NAS never ends is red after the limit of the work, which starts when the NAS does', async () => {
+  const queued = await ask('request', () => ({ 'operation.txt': 'NOW restore munni-nas-shared 20261227081340 1798254000\n' }), ['--wait-minutes', '0.005']);
+  assert.equal(queued.status, 1);
+  assert.match(queued.log, /::error title=Backup of munni-nas-prod::after \d+ s \(the limit, --wait-minutes\) its turn had not come: the NAS is busy with the restore of munni-nas-shared/);
+
+  let looks = 0;
+  const stuck = await ask('restore', (sent) => {
+    looks += 1;
+    const id = /^ID=(\w+)$/m.exec(sent.RESTORE_NAS_PROD ?? '')?.[1];
+    return { 'operation.txt': looks < 5 ? 'NOW idle - - 1798254000\n' : `NOW restore munni-nas-prod ${id} 1798254300\n` };
+  }, ['--mode', 'check', '--run-minutes', '0.005']);
+  assert.equal(stuck.status, 1);
+  assert.match(stuck.sent['restore-munni-nas-prod.key'], /^KEY\n$/);
+  assert.match(stuck.log, /::error title=Restore of munni-nas-prod::the NAS started on it and had not ended it after \d+ s \(the limit, --run-minutes\); it may still be running — read restore-status and the poller log before sending another/);
+});
+
+test('a restore job that is started again follows the request of its first attempt and sends nothing; a rehearsal carries its limit to the NAS and the run waits that long and a little', async () => {
+  const RUN = '20549876543';
+  const answered = { '.restore-done_munni-nas-prod': `run${RUN}\n`, 'operation.txt': 'NOW idle - - 1798254500\n', 'restore-status_munni-nas-prod.txt': `2026-12-27 12:00:00 RESTORE DONE (swap): night 2026-12-27\nRESULT ok 1798254400 munni-nas-prod run${RUN} swap\n` };
+  const again = await ask('restore', () => answered, ['--mode', 'swap', '--confirm', 'munni-nas-prod'], RUN);
+  assert.equal(again.status, 0, again.log);
+  assert.deepEqual(Object.keys(again.sent), [], 'neither the request nor the key travels a second time');
+  assert.match(again.log, /::notice title=Restore of munni-nas-prod: nothing sent::the NAS has answered request run20549876543 already/);
+  assert.match(again.log, /Done: the stack runs on the night/);
+
+  const running = await ask('restore', () => ({ 'operation.txt': `NOW restore munni-nas-prod run${RUN} 1798254300\n` }), ['--mode', 'swap', '--confirm', 'munni-nas-prod', '--run-minutes', '0.005'], RUN);
+  assert.deepEqual(Object.keys(running.sent), [], 'a swap the NAS is in the middle of is not asked for again');
+  assert.match(running.log, /the NAS is working on request run20549876543 already/);
+
+  const rehearsal = await ask('restore', (sent) => {
+    const id = /^ID=(\w+)$/m.exec(sent.RESTORE_NAS_PROD ?? '')?.[1];
+    return id ? { '.restore-done_munni-nas-prod': `${id}\n`, 'operation.txt': 'NOW idle - - 1798254500\n', 'restore-status_munni-nas-prod.txt': `2026-12-27 12:40:00 REHEARSED: a swap of this night would spend about 37 min 12 s restoring beside the live databases (its limit: 45 min)\nRESULT ok 1798254400 munni-nas-prod ${id} rehearse\n` } : {};
+  }, ['--mode', 'rehearse', '--limit-minutes', '45'], RUN);
+  assert.equal(rehearsal.status, 0, rehearsal.log);
+  assert.equal(rehearsal.sent.RESTORE_NAS_PROD, `ID=run${RUN}\nNIGHT=latest\nDATABASE=all\nMODE=rehearse\nLIMIT=45\n`);
+  assert.match(rehearsal.log, /would spend about 37 min 12 s restoring/);
+  assert.match(rehearsal.log, /Done: the lines above say how long a swap of this night would spend restoring\. Nothing live was touched\./);
+
+  const unsure = await ask('restore', () => ({}), ['--mode', 'fresh'], RUN);
+  assert.equal(unsure.status, 1);
+  assert.match(unsure.log, /::error title=Restore of munni-nas-prod::a fresh recovery replaces live data: type the stack's name \(munni-nas-prod\) in "confirm" to mean it/);
+  assert.deepEqual(Object.keys(unsure.sent), []);
+
+  const odd = await ask('restore', () => ({}), ['--mode', 'swap', '--confirm', 'munni-nas-prod', '--limit-minutes', '5'], RUN);
+  assert.notEqual(odd.status, 0);
+  assert.deepEqual(Object.keys(odd.sent), [], 'a limit that is none sends nothing');
 });

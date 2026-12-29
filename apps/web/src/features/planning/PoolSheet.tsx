@@ -5,9 +5,10 @@ import type { PlanningModel, PlanningOps } from '@/application/planning';
 import { POOL_TYPES, poolTotal } from '@/domain/planning';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { useFormFill, useFormTicks } from '@/ui/formFill';
-import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import type { MoneyFmt } from './SegmentSection';
 
 // a credit card pays like a checking account (#532), so it may join the pool
@@ -33,10 +34,7 @@ export function PoolSheet({
   const sameAsDefault = ticks.size === defaults.size && [...ticks].every((id) => defaults.has(id));
   // each balance at the newest rate into the space's currency; one without a rate is left out and counted
   const total = poolTotal(candidates, { planPoolAccountIds: [...ticks] }, model.lens);
-  const save = async () => {
-    await ops.setPoolAccounts(sameAsDefault ? null : [...ticks]);
-    onOpenChange(false);
-  };
+  const { failed, save } = useFormSave('plan-pool', open);
   return (
     <Sheet
       open={open}
@@ -44,9 +42,12 @@ export function PoolSheet({
       title={t('plan.poolTitle')}
       size="tall"
       footer={
-        <Button className="w-full" data-testid="plan-pool-save" onClick={() => void save()}>
-          {t('action.save')}
-        </Button>
+        <>
+          <WriteFailedNote show={failed} testId="plan-pool-failed" className="pb-2" />
+          <Button className="w-full" data-testid="plan-pool-save" onClick={() => void save(() => ops.setPoolAccounts(sameAsDefault ? null : [...ticks]), () => onOpenChange(false))}>
+            {t('action.save')}
+          </Button>
+        </>
       }
     >
       <div className="flex flex-col gap-3" data-testid="plan-pool">
@@ -71,9 +72,7 @@ export function PoolSheet({
                 onClick={() => toggle(account.id)}
                 className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-4 py-3 text-left last:border-0"
               >
-                <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${on ? 'border-accent bg-accent' : 'border-line bg-transparent'}`}>
-                  {on && <Icon name="check" size={14} color="white" />}
-                </span>
+                <ChoiceMark of="several" on={on} />
                 <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{account.name}</span>
                 <span className="m-num text-[13px] text-ink-2">{balance(account.balanceCents, account.currency ?? currency)}</span>
               </button>

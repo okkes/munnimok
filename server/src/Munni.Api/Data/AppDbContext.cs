@@ -48,6 +48,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Munni.Api.Lab.LabRetentionRun> LabRetentionRuns => Set<Munni.Api.Lab.LabRetentionRun>();
     public DbSet<Shopping.CachedProductCategory> ProductCategoryCache => Set<Shopping.CachedProductCategory>();
     public DbSet<Shopping.ReceiptProvenance> ReceiptProvenances => Set<Shopping.ReceiptProvenance>();
+    public DbSet<Shopping.ReceiptReadOutcome> ReceiptReadOutcomes => Set<Shopping.ReceiptReadOutcome>();
     public DbSet<Rates.ExchangeRate> ExchangeRates => Set<Rates.ExchangeRate>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -252,6 +253,13 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(x => x.ReceiptId).HasMaxLength(Shopping.ReceiptProvenances.MaxReceiptId);
             e.Property(x => x.ItemsStamp).HasMaxLength(Shopping.ReceiptProvenances.MaxStamp);
             e.Property(x => x.RanOn).HasMaxLength(Shopping.ReceiptProvenances.MaxRanOn);
+        });
+        modelBuilder.Entity<Shopping.ReceiptReadOutcome>(e =>
+        {
+            e.HasKey(x => new { x.UserId, x.ReadId });
+            e.HasIndex(x => x.At);
+            e.Property(x => x.ReadId).HasMaxLength(Shopping.ReceiptReadOutcomes.MaxReadId);
+            e.Property(x => x.Asked).HasMaxLength(Shopping.ReceiptReadOutcomes.MaxAsked);
         });
     }
 }

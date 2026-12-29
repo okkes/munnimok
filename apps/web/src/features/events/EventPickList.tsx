@@ -13,6 +13,7 @@ import { useRateBook } from '@/application/fxBook';
 import { inSpaceAt } from '@/domain/trends';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { Pill } from '@/ui/primitives';
 import { eventPicture, eventPictureStyle } from './EventsScreen';
@@ -130,13 +131,7 @@ function EventPickRow({
           disabled={!!held}
           className={`m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent px-1 py-2.5 text-left ${held ? 'opacity-60' : ''}`}
         >
-          {variant === 'multi' && (
-            <Icon
-              name={selected ? 'checkbox-marked' : 'checkbox-blank-outline'}
-              size={22}
-              color={selected ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'}
-            />
-          )}
+          {variant === 'multi' && <ChoiceMark of="several" on={selected} />}
           <img
             src={eventPicture(event)}
             alt=""

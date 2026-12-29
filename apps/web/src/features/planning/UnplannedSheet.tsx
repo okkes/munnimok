@@ -9,12 +9,14 @@ import { unplannedKey } from '@/domain/planning';
 import type { UnplannedMain, UnplannedRow } from '@/domain/planning';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import { markEstimated } from '@/features/currency/NotCountedNote';
-import { centsToInput, parseCents } from '@/lib/money';
+import { centsToInput, fieldCents } from '@/lib/money';
+import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Row, Tile } from '@/ui/primitives';
 import type { Tone } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { AmountSuggestions } from './AmountSuggestions';
 import { OverBudgetSheet, useOverBudgetGuard } from './overBudget';
 import type { MoneyFmt } from './SegmentSection';
@@ -53,12 +55,13 @@ function OneOffFunding({
   const funded = row.fundedCents ?? 0;
   const [draft, setDraft] = useState(centsToInput(funded, currency, lang));
   useEffect(() => setDraft(centsToInput(funded, currency, lang)), [funded, currency, lang]);
-  const typed = parseCents(draft, currency, lang);
+  const typed = fieldCents(draft, currency, lang);
+  const { failed, save: saveForm } = useFormSave('plan-one-off', unplannedKey(row));
   const dirty = typed !== null && typed >= 0 && typed !== funded;
   const save = () => {
     if (typed === null) return;
     // beyond the pool asks once a day, as every funding door does
-    overBudget.guard(model.toAllocateOf(plan), typed - funded, () => void ops.fundOneOff(plan, unplannedKey(row), typed, name).then(onDone));
+    overBudget.guard(model.toAllocateOf(plan), typed - funded, () => void saveForm(() => ops.fundOneOff(plan, unplannedKey(row), typed, name), onDone));
   };
   // #494: the field holds the TOTAL set aside, so what it already holds and what is still missing stand on their own
   const needed = Math.max(0, row.cents - funded);
@@ -74,19 +77,23 @@ function OneOffFunding({
           <div className={`m-num text-[15px] font-semibold ${needed > 0 ? 'text-negative' : 'text-accent-deep'}`}>{fmt(needed, currency)}</div>
         </div>
       </div>
-      <div className="m-cap px-1">{t('plan.oneOff.title', { currency })}</div>
+      <div className="m-cap px-1">{t('plan.oneOff.title')}</div>
       <div className="flex gap-2">
-        <input
-          data-testid="plan-oneoff-input"
-          inputMode="decimal"
+        <AmountInput
+          testId="plan-oneoff-input"
+          entry="decimal"
+          currency={currency}
+          label={t('plan.oneOff.title')}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          className="h-11 min-w-0 flex-1 rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none"
+          onValue={setDraft}
+          wrapClassName="min-w-0 flex-1"
+          className="h-11 w-full rounded-input border border-line bg-surface px-4 font-mono text-[14px] text-ink outline-none"
         />
         <Button size="sm" data-testid="plan-oneoff-save" disabled={!dirty} onClick={save}>
           {t('action.save')}
         </Button>
       </div>
+      <WriteFailedNote show={failed} testId="plan-oneoff-failed" />
       <AmountSuggestions
         items={row.cents > 0 ? [{ id: 'spent', label: t('plan.fund.chipSpent'), cents: row.cents }] : []}
         fmt={fmt}
@@ -208,11 +215,12 @@ export function UnplannedSheet({
   fmt: MoneyFmt;
   currency: string;
   onPlan: (row: UnplannedMain) => void;
-  onMirror: (row: UnplannedSource) => void;
+  onMirror: (row: UnplannedSource) => Promise<unknown>;
   onClose: () => void;
 }>) {
   const { t } = useLang();
   const cats = useCategories();
+  const mirroring = useFormSave('plan-mirror', row && unplannedKey(row));
   if (!row) return null;
   const title = row.kind === 'category' ? catName(cats.byId(row.mainId), t) : row.name;
   const funding = <OneOffFunding row={row} model={model} plan={plan} ops={ops} fmt={fmt} currency={currency} name={title} onDone={onClose} />;
@@ -222,8 +230,9 @@ export function UnplannedSheet({
         {row.kind === 'category' ? (
           <CategoryBody row={row} fmt={fmt} currency={currency} funding={funding} onPlan={canPlan ? () => onPlan(row) : null} />
         ) : (
-          <SourceBody row={row} model={model} fmt={fmt} currency={currency} funding={funding} onMirror={canPlan ? () => onMirror(row) : null} />
+          <SourceBody row={row} model={model} fmt={fmt} currency={currency} funding={funding} onMirror={canPlan ? () => void mirroring.save(() => onMirror(row), onClose) : null} />
         )}
+        <WriteFailedNote show={mirroring.failed} testId="plan-unplanned-failed" />
       </div>
     </Sheet>
   );

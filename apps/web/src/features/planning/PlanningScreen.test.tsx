@@ -10,6 +10,7 @@ import { planId } from '@/domain/planning';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
 import { fromAnotherDevice } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 import { saveEvent } from '@/application/eventStore';
 import { localToday } from '@/application/recurring';
 
@@ -167,6 +168,51 @@ describe('Planning (demo identity)', () => {
     // a closed Sheet keeps its children, so the confirm button's absence proves nothing: the funding going through does
     await waitFor(() => expect(screen.queryAllByTestId(/^plan-subject-need-/)).toHaveLength(before - 1));
   }, 30_000);
+
+  it('a subject the device cannot store stays in its editor with what was typed, which says so; the next press stores it', async () => {
+    await startEmptyPlan();
+    fireEvent.click(screen.getByTestId('plan-segment-add-expenses'));
+    await screen.findByTestId('plan-editor');
+    fireEvent.change(screen.getByTestId('plan-editor-name'), { target: { value: 'Housing' } });
+    fireEvent.click(screen.getByTestId('plan-editor-cat-housing'));
+    const editorNotes = () => screen.queryAllByTestId('plan-editor-blocker').map((note) => note.textContent);
+    fireEvent.click(screen.getByTestId('plan-editor-save'));
+    expect(editorNotes()).toEqual(['Enter a target — 0 is fine while you do not know yet.']);
+    // a target that stands there but is no amount is the field's to say
+    fireEvent.change(screen.getByTestId('plan-editor-target'), { target: { value: '1.2.3' } });
+    expect(await screen.findByTestId('unreadable-plan-editor-target')).toBeTruthy();
+    expect(editorNotes()).toEqual([]);
+    fireEvent.change(screen.getByTestId('plan-editor-target'), { target: { value: '500' } });
+    const mend = refuseWrites('planSubject');
+    fireEvent.click(screen.getByTestId('plan-editor-save'));
+    expect((await screen.findByTestId('plan-editor-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('plan-editor-name') as HTMLInputElement).value).toBe('Housing');
+    expect((screen.getByTestId('plan-editor-target') as HTMLInputElement).value).toBe('500');
+    await mend();
+    fireEvent.click(screen.getByTestId('plan-editor-save'));
+    expect(await screen.findAllByTestId(/^plan-subject-need-/)).toHaveLength(1);
+    // a tap on the page itself that the device cannot store says so on the page
+    const mendAgain = refuseWrites('planSubject');
+    fireEvent.click(screen.getAllByTestId(/^plan-subject-need-/)[0]);
+    expect(await screen.findByTestId('plan-action-failed')).toBeTruthy();
+    await mendAgain();
+    fireEvent.click(screen.getAllByTestId(/^plan-subject-need-/)[0]);
+    await waitFor(() => expect(screen.queryAllByTestId(/^plan-subject-need-/)).toHaveLength(0));
+    expect(screen.queryByTestId('plan-action-failed')).toBeNull();
+  }, 25_000);
+
+  it('money for this period the device cannot store stays typed in its sheet, which says so; the next press stores it', async () => {
+    await startEmptyPlan();
+    fireEvent.click((await screen.findAllByTestId(/^plan-unplanned-(?!sheet|plan)/))[0]);
+    fireEvent.change(await screen.findByTestId('plan-oneoff-input'), { target: { value: '25' } });
+    const mend = refuseWrites('plan');
+    fireEvent.click(screen.getByTestId('plan-oneoff-save'));
+    expect((await screen.findByTestId('plan-oneoff-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('plan-oneoff-input') as HTMLInputElement).value).toBe('25');
+    await mend();
+    fireEvent.click(screen.getByTestId('plan-oneoff-save'));
+    expect((await screen.findByTestId(/^plan-unplanned-oneoff-/)).textContent).toContain('25.00');
+  }, 25_000);
 
   it('Fund all funds every subject of the segment to its target', async () => {
     await startEmptyPlan();

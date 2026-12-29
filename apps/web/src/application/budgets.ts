@@ -58,8 +58,9 @@ export function useBudgetOps(): BudgetOps {
       return rowId;
     },
     remove: async (id) => {
-      await logRowActivity(store, repo, spaceId, 'budget', id, 'budgetRemove');
       await repo.remove('budget', spaceId, id);
+      // a removed row keeps its name; the history never says "removed" of one that stayed
+      await logRowActivity(store, repo, spaceId, 'budget', id, 'budgetRemove');
     },
   };
 }

@@ -58,11 +58,14 @@ function resolveBarePot(
   candidates: readonly SpaceAccount[],
   accountId: string,
   catId: string | undefined,
+  ledger: AccountType | undefined,
 ): string | undefined {
-  const kinds = catId ? counterTypesFor(catId) : undefined;
+  const kinds = counterTypesFor(catId, ledger);
   if (!kinds) return undefined;
   return matchCounterAccount(clue, candidates.filter((a) => kinds.includes(a.type)), accountId)?.id;
 }
+
+const typeIn = (accounts: readonly SpaceAccount[], accountId: string): AccountType | undefined => accounts.find((a) => a.id === accountId)?.type;
 
 async function barePartAccount(
   family: string,
@@ -77,7 +80,8 @@ async function barePartAccount(
   slice: TxSplit,
 ): Promise<string | null | undefined> {
   if (family === 'cash') return walletForAutoLink(at.store, at.repo, at.spaceId);
-  return resolveBarePot(clue, await at.candidatesFor(at.spaceId), at.raw.accountId, slice.catId);
+  const candidates = await at.candidatesFor(at.spaceId);
+  return resolveBarePot(clue, candidates, at.raw.accountId, slice.catId, typeIn(candidates, at.raw.accountId));
 }
 
 async function foldBareParts(
@@ -186,10 +190,11 @@ export async function migrateBareSpecialRows(store: StorageBackend, repo: Repo):
       touched++;
       return;
     }
+    const candidates = await candidatesFor(spaceId);
     const targetId =
       family === 'cash'
         ? await walletForAutoLink(store, repo, spaceId)
-        : resolveBarePot(clueOf(raw, meta), await candidatesFor(spaceId), raw.accountId, catId);
+        : resolveBarePot(clueOf(raw, meta), candidates, raw.accountId, catId, typeIn(candidates, raw.accountId));
     if (!targetId) return;
     // the link keeps the row's category (counterparty rule): the generated counter leg carries the money
     await writeTxTransform(repo, tx, { linkedAccountId: targetId });

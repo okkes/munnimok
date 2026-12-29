@@ -143,8 +143,9 @@ export function useRecurringOps(): RecurringOps {
       return rowId;
     },
     remove: async (id) => {
-      await logRowActivity(store, repo, spaceId, 'recurring', id, 'recRemove');
       await repo.remove('recurring', spaceId, id);
+      // a removed row keeps its name; the history never says "removed" of one that stayed
+      await logRowActivity(store, repo, spaceId, 'recurring', id, 'recRemove');
     },
     dismissSuggestion: (key) =>
       repo.upsert('recurringDismiss', spaceId, recurringDismissId(spaceId, key), { merchantKey: key }),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  COUNTERABLE_ACCOUNT_TYPES,
   accountStamp,
   allowedSpecialCats,
   applyTypeChange,
@@ -9,6 +10,7 @@ import {
   familyForCounter,
   fitToMatrix,
   movementCatFor,
+  movementCatOn,
   movementCatsForCounter,
   typeForLinkedAccount,
 } from './txType';
@@ -129,34 +131,68 @@ describe('#133 r5 — the bijection: category ⟺ counter kind ⟺ sign', () => 
 
   describe('counterTypesFor — which accounts an ask may list', () => {
     it('Set aside points only at savings accounts', () => {
-      expect(counterTypesFor('savingDeposit')).toEqual(['savings']);
-      expect(counterTypesFor('savingWithdraw')).toEqual(['savings']);
+      expect(counterTypesFor('savingDeposit', 'checking')).toEqual(['savings']);
+      expect(counterTypesFor('savingWithdraw', 'checking')).toEqual(['savings']);
     });
     it('the debt movements point at loan-backing accounts — credit cards included (#218)', () => {
-      expect(counterTypesFor('loanRepayment')).toEqual(['loan', 'mortgage', 'credit']);
+      expect(counterTypesFor('loanRepayment', 'checking')).toEqual(['loan', 'mortgage', 'credit']);
     });
     it('#218: a credit counter can mean TWO things — transfer or debt payment', () => {
-      expect([...movementCatsForCounter('credit', 'debit')].sort()).toEqual(['loanRepayment', 'transferOut']);
-      expect([...movementCatsForCounter('credit', 'credit')].sort()).toEqual(['debtBorrowed', 'transferIn']);
-      expect([...movementCatsForCounter('savings', 'debit')]).toEqual(['savingDeposit']);
+      expect([...movementCatsForCounter('credit', 'debit', 'checking')].sort()).toEqual(['loanRepayment', 'transferOut']);
+      expect([...movementCatsForCounter('credit', 'credit', 'checking')].sort()).toEqual(['debtBorrowed', 'transferIn']);
+      expect([...movementCatsForCounter('savings', 'debit', 'checking')]).toEqual(['savingDeposit']);
       // #574: a cash counter means the ATM pair alone — never "Transfer out" beside it
-      expect([...movementCatsForCounter('cash', 'debit')]).toEqual(['cashWithdraw']);
-      expect([...movementCatsForCounter('cash', 'credit')]).toEqual(['cashDeposit']);
+      expect([...movementCatsForCounter('cash', 'debit', 'checking')]).toEqual(['cashWithdraw']);
+      expect([...movementCatsForCounter('cash', 'credit', 'checking')]).toEqual(['cashDeposit']);
     });
     it('plain Transfer lists REGULAR accounts only — the special kinds ARE the family categories (user rule)', () => {
-      expect(counterTypesFor('transferOut')).toEqual(['checking', 'credit']);
-      expect(counterTypesFor('transferIn')).toEqual(['checking', 'credit']);
+      expect(counterTypesFor('transferOut', 'checking')).toEqual(['checking', 'credit']);
+      expect(counterTypesFor('transferIn', 'checking')).toEqual(['checking', 'credit']);
     });
     it('the ATM pair points at cash wallets; funding at funding attachments', () => {
-      expect(counterTypesFor('cashWithdraw')).toEqual(['cash']);
-      expect(counterTypesFor('fundingOut')).toEqual(['funding']);
+      expect(counterTypesFor('cashWithdraw', 'checking')).toEqual(['cash']);
+      expect(counterTypesFor('fundingOut', 'checking')).toEqual(['funding']);
     });
     it('a plain category asks nothing', () => {
-      expect(counterTypesFor('groceries')).toBeUndefined();
+      expect(counterTypesFor('groceries', 'checking')).toBeUndefined();
     });
     it('the family read agrees with the per-category read', () => {
-      expect(counterTypesForFamily('saving')).toEqual(counterTypesFor('savingDeposit'));
-      expect(counterTypesForFamily('investment')).toEqual(counterTypesFor('investBuy'));
+      expect(counterTypesForFamily('saving')).toEqual(counterTypesFor('savingDeposit', 'checking'));
+      expect(counterTypesForFamily('investment')).toEqual(counterTypesFor('investBuy', 'checking'));
+    });
+  });
+
+  describe('#857: on a pot’s or a loan’s own ledger the counterparty is where the money came from or went to', () => {
+    const POT: AccountType[] = ['brokerage', 'cash', 'checking', 'credit', 'savings'];
+    const sorted = (types: readonly AccountType[] | undefined) => [...(types ?? [])].sort((a, b) => a.localeCompare(b));
+    it.each<[AccountType, string[], AccountType[]]>([
+      ['savings', ['savingDeposit', 'savingWithdraw', 'savingInterest', 'savingFees', 'uncategorized'], POT],
+      ['brokerage', ['investContribution', 'investWithdraw', 'investBuy', 'investSell', 'investDividend'], POT],
+      ['loan', ['loanRepayment', 'debtBorrowed', 'debtInterest'], sorted([...POT, 'loan', 'mortgage'])],
+      ['mortgage', ['loanRepayment', 'debtBorrowed', 'debtInterest'], sorted([...POT, 'loan', 'mortgage'])],
+    ])('%s: the same list whatever the row is filed as', (ledger, catIds, types) => {
+      for (const catId of catIds) expect(sorted(counterTypesFor(catId, ledger))).toEqual(types);
+      expect(sorted(counterTypesFor(undefined, ledger))).toEqual(types);
+    });
+    it.each<AccountType>(['checking', 'cash', 'credit'])('%s: the category still names the kind', (ledger) => {
+      expect(counterTypesFor('savingDeposit', ledger)).toEqual(['savings']);
+      expect(counterTypesFor('uncategorized', ledger)).toBeUndefined();
+    });
+    it.each<[AccountType, string, string]>([
+      ['savings', 'savingDeposit', 'savingWithdraw'],
+      ['brokerage', 'investContribution', 'investWithdraw'],
+      ['loan', 'loanRepayment', 'debtBorrowed'],
+      ['mortgage', 'loanRepayment', 'debtBorrowed'],
+    ])('%s: any standing counterparty means the ledger’s own movement, and a pick files it', (ledger, moneyIn, moneyOut) => {
+      for (const counter of COUNTERABLE_ACCOUNT_TYPES) {
+        expect([...movementCatsForCounter(counter, 'credit', ledger)]).toEqual([moneyIn]);
+        expect([...movementCatsForCounter(counter, 'debit', ledger)]).toEqual([moneyOut]);
+        expect(movementCatOn(ledger, counter, 1200)).toBe(moneyIn);
+        expect(movementCatOn(ledger, counter, -1200)).toBe(moneyOut);
+      }
+    });
+    it('on a regular account the pick files what the counter’s kind means', () => {
+      for (const counter of COUNTERABLE_ACCOUNT_TYPES) expect(movementCatOn('checking', counter, -1200)).toBe(movementCatFor(counter, -1200));
     });
   });
 
@@ -176,6 +212,9 @@ describe('#133 r5 — the bijection: category ⟺ counter kind ⟺ sign', () => 
     });
     it('a value story that only lives on the pot is no suggestion on an ordinary account', () => {
       expect(fitToMatrix('savingInterest', 'checking', 'credit')).toBeNull();
+      // fees are no other half of interest; what was bought is sold again
+      expect(fitToMatrix('savingInterest', 'savings', 'debit')).toBeNull();
+      expect(fitToMatrix('investBuy', 'brokerage', 'credit')).toBe('investSell');
     });
   });
 });

@@ -8,7 +8,6 @@ import { useSettingsArrivals } from '@/application/accountSettings';
 import { useConnectionOps, useGlobalReceipts, useScansSpaces, useStoreConnMetas } from '@/application/connections';
 import type { FetchedRange } from '@/application/connections';
 import { myScansFeedId } from '@/application/storeFeed';
-import type { CategoriseOutcome } from '@/application/receiptCategorise';
 import { ReceiptAiConsentSheet } from '@/features/shopping/ReceiptAiRead';
 import { ReceiptList } from '@/features/shopping/ReceiptList';
 import {
@@ -20,12 +19,13 @@ import {
   setReceiptAutoRead,
   setReceiptPhotoCleanup,
 } from '@/features/shopping/receiptAi';
-import { useCategoriseAll } from '@/features/shopping/useCategoriser';
+import { ReceiptRunRow } from '@/features/shopping/ReceiptRunRow';
 import { localToday } from '@/application/recurring';
 import type { PhotoCleanup } from '@/features/shopping/receiptAi';
 import { getApiCapabilities } from '@/lib/api';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { Pill, Row } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
@@ -57,7 +57,8 @@ function StandingOrderRow({
   sub,
   read,
   write,
-}: Readonly<{ testId: string; icon: string; title: string; sub: string; read: () => boolean; write: (on: boolean) => void }>) {
+  what,
+}: Readonly<{ testId: string; icon: string; title: string; sub: string; read: () => boolean; write: (on: boolean) => void; what: 'photo' | 'lines' }>) {
   const [on, setOn] = useState(read);
   const [asking, setAsking] = useState(false);
   const set = (next: boolean) => {
@@ -84,7 +85,7 @@ function StandingOrderRow({
         }
         onClick={toggle}
       />
-      <ReceiptAiConsentSheet open={asking} onOpenChange={setAsking} onAnswer={(agreed) => set(agreed)} />
+      <ReceiptAiConsentSheet what={what} open={asking} onOpenChange={setAsking} onAnswer={(agreed) => set(agreed)} />
     </>
   );
 }
@@ -92,7 +93,7 @@ function StandingOrderRow({
 /** #648: a photo is read as soon as it is taken */
 function AutoReadRow() {
   const { t } = useLang();
-  return <StandingOrderRow testId="receipts-autoread" icon="text-recognition" title={t('receipts.autoRead')} sub={t('receipts.autoReadSub')} read={receiptAutoRead} write={setReceiptAutoRead} />;
+  return <StandingOrderRow what="photo" testId="receipts-autoread" icon="text-recognition" title={t('receipts.autoRead')} sub={t('receipts.autoReadSub')} read={receiptAutoRead} write={setReceiptAutoRead} />;
 }
 
 /** #648: the lines of receipts a shop hands over from now on get a suggested category by themselves */
@@ -100,6 +101,7 @@ function AutoCategoriseRow() {
   const { t } = useLang();
   return (
     <StandingOrderRow
+      what="lines"
       testId="receipts-autocat"
       icon="shape-outline"
       title={t('receipts.autoCat')}
@@ -107,60 +109,6 @@ function AutoCategoriseRow() {
       read={() => receiptAutoCategoriseFrom() !== null}
       write={(on) => setReceiptAutoCategorise(on, localToday())}
     />
-  );
-}
-
-type CategoriseAllNote = 'done' | 'none' | 'unanswered' | 'later' | 'unavailable';
-
-/** what a tap came to: answers, nothing due, asked without an answer, or a reader that said stop */
-function categoriseAllNote(outcome: CategoriseOutcome): CategoriseAllNote {
-  if (outcome.receipts > 0) return 'done';
-  if (outcome.state === 'limited' || outcome.state === 'capped') return 'later';
-  if (outcome.state === 'ok') return 'unanswered';
-  return outcome.state;
-}
-
-/** #648: the receipts the person already has are categorised when they say so — never a whole history by itself */
-function CategoriseAllRow() {
-  const { t } = useLang();
-  const run = useCategoriseAll();
-  const [state, setState] = useState<'idle' | 'busy' | CategoriseAllNote>('idle');
-  const [count, setCount] = useState(0);
-  const [more, setMore] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const start = async () => {
-    setState('busy');
-    const outcome = await run();
-    setCount(outcome.receipts);
-    setMore(outcome.more);
-    setState(categoriseAllNote(outcome));
-  };
-  const done = [t(count === 1 ? 'receipts.catAllDoneOne' : 'receipts.catAllDone', { n: count }), more ? t('receipts.catAllMore') : ''].filter(Boolean).join(' ');
-  const note: Record<typeof state, string> = {
-    idle: t('receipts.catAllSub'),
-    busy: t('receipt.cats.busy'),
-    done,
-    none: t('receipts.catAllNone'),
-    unanswered: t('receipts.catAllNoAnswer'),
-    later: t('receipt.cats.later'),
-    unavailable: t('receipt.ai.unavailable'),
-  };
-  return (
-    <>
-      <Row
-        testId="receipts-categorise-all"
-        icon="shape-plus-outline"
-        title={t('receipts.catAll')}
-        sub={note[state]}
-        chevron={false}
-        onClick={() => {
-          if (state === 'busy') return;
-          if (receiptAiChoice() === 'yes') void start();
-          else setAsking(true);
-        }}
-      />
-      <ReceiptAiConsentSheet open={asking} onOpenChange={setAsking} onAnswer={(agreed) => agreed && void start()} />
-    </>
   );
 }
 
@@ -196,7 +144,7 @@ function PhotoCleanupRow() {
               onClick={() => pick(option)}
               className={`m-tap flex w-full items-start gap-3 rounded-card border bg-surface px-4 py-3 text-left ${option === mode ? 'border-accent' : 'border-line'}`}
             >
-              <Icon name={option === mode ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={option === mode ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
+              <ChoiceMark of="one" on={option === mode} />
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-medium text-ink">{t(`receipts.photoCleanup.${option}`)}</span>
                 <span className="text-[11px] leading-snug text-ink-3">{t(`receipts.photoCleanup.${option}Sub`)}</span>
@@ -266,7 +214,7 @@ export function ConnectionReceiptsScreen() {
             <AutoReadRow />
             <PhotoCleanupRow />
             <AutoCategoriseRow />
-            <CategoriseAllRow />
+            <ReceiptRunRow />
           </div>
         )}
         <ScansSharing />

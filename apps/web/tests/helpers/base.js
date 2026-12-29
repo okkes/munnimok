@@ -74,7 +74,9 @@ export async function base(page, variant, opts = {}) {
   // hidden there) — complete it so specs start on a normal home. Specs
   // that test onboarding itself pass keepOnboarding: true.
   if (opts.userSub && !opts.keepOnboarding) await completeOnboardingIfShown(page, opts.userSub);
-  await page.waitForSelector(authed ? '[data-testid="tab-home"]' : '[data-testid="screen-login"]');
+  // kept onboarding hides the tab bar: it may be on screen before the tab bar was ever seen, so either one says the app is up
+  const up = opts.keepOnboarding ? '[data-testid="tab-home"]:visible, [data-testid="screen-onboarding"]:visible' : '[data-testid="tab-home"]';
+  await page.waitForSelector(authed ? up : '[data-testid="screen-login"]');
 }
 
 async function completeOnboardingIfShown(page, userSub) {

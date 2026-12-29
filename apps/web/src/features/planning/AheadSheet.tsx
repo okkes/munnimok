@@ -8,6 +8,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { ProgressBar } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { AheadCircle } from './AheadCircle';
 import type { MoneyFmt } from './SegmentSection';
 
@@ -34,6 +35,7 @@ export function AheadSheet({
   currency,
 }: Readonly<{ open: boolean; onOpenChange: (open: boolean) => void; model: PlanningModel; plan: PlanRow; ops: PlanningOps; fmt: MoneyFmt; currency: string }>) {
   const { t, lang } = useLang();
+  const failure = useWriteFailure('plan-ahead');
   const left = model.toAllocateOf(plan);
   const rhythm = model.data.space?.periodType ?? 'month';
   const rhythmKey = PERIOD_KEY[rhythm as keyof typeof PERIOD_KEY] ?? 'plan.rhythm.month';
@@ -44,9 +46,10 @@ export function AheadSheet({
           <AheadCircle count={model.aheadCount} suggested={model.aheadSuggested} label={t('plan.ahead')} testId="plan-ahead-sheet-circle" />
           <p className="min-w-0 flex-1 text-[12px] text-ink-3">{t('plan.aheadHint', { m: model.aheadSuggested, period: t(rhythmKey) })}</p>
         </div>
-        <Button data-testid="plan-ahead-fund" disabled={left <= 0} onClick={() => void ops.fundAhead(model.nextAheadPeriod)}>
+        <Button data-testid="plan-ahead-fund" disabled={left <= 0} onClick={() => void failure.run(() => ops.fundAhead(model.nextAheadPeriod))}>
           {t('plan.fundNext', { period: periodLabel(model.nextAheadPeriod, lang) })}
         </Button>
+        <WriteFailedNote show={failure.failed} testId="plan-ahead-failed" className="-mt-1" />
         {left <= 0 && <p className="-mt-1 px-1 text-[11px] text-ink-3">{t('plan.aheadNothingLeft')}</p>}
         {model.ahead.length === 0 ? (
           <p className="py-3 text-center text-[13px] text-ink-3" data-testid="plan-ahead-none">
@@ -68,7 +71,7 @@ export function AheadSheet({
                   <button
                     data-testid={`plan-ahead-withdraw-${ahead.period.start}`}
                     aria-label={t('plan.withdrawAhead')}
-                    onClick={() => void ops.withdrawAhead(ahead.plan)}
+                    onClick={() => void failure.run(() => ops.withdrawAhead(ahead.plan))}
                     className="m-tap flex h-9 w-9 items-center justify-center rounded-full border-none bg-transparent text-ink-3"
                   >
                     <Icon name="undo-variant" size={18} />
@@ -81,7 +84,7 @@ export function AheadSheet({
         {aheadDiffers(model, plan) && (
           <div className="rounded-card bg-bg-2 px-3 py-3" data-testid="plan-ahead-differs">
             <p className="text-[12px] text-ink-2">{t('plan.applyAheadHint')}</p>
-            <Button size="sm" variant="outline" className="mt-2" data-testid="plan-ahead-apply" onClick={() => void ops.applyToAhead(plan)}>
+            <Button size="sm" variant="outline" className="mt-2" data-testid="plan-ahead-apply" onClick={() => void failure.run(() => ops.applyToAhead(plan))}>
               {t('plan.applyAhead')}
             </Button>
           </div>

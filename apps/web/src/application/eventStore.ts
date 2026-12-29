@@ -5,6 +5,7 @@ import { withoutEvent } from '@/domain/eventClaims';
 import { eventScopeId, eventSpaceId } from '@/domain/eventIds';
 import { purgeSpaceData } from '@/sync/purge';
 import { heldScopeIds } from '@/sync/scopes';
+import { reportError } from '@/lib/report';
 
 // every reader of events goes through here: "the events of a space" means the links of that space, everywhere
 
@@ -69,8 +70,10 @@ async function linkEvent(repo: Repo, eventId: string, spaceId: string): Promise<
 /** an event's own facts; a space it is not in yet is linked first, so the event never stands in a scope without one */
 export async function saveEvent(repo: Repo, spaceId: string, eventId: string | null, fields: EventFields): Promise<string> {
   const id = eventId ?? repo.newId();
-  await linkEvent(repo, id, spaceId);
-  await repo.upsert('eventInfo', eventScopeId(id), id, fields);
+  await repo.together(async (set) => {
+    await linkEvent(set, id, spaceId);
+    await set.upsert('eventInfo', eventScopeId(id), id, fields);
+  });
   return id;
 }
 
@@ -128,10 +131,15 @@ async function unlinkEvent(repo: Repo, eventId: string, spaceId: string): Promis
 }
 
 /** the event leaves the space and the space's payments leave the event; out of its last space it is removed altogether */
-export async function removeEventFromSpace(repo: Repo, eventId: string, spaceId: string): Promise<void> {
-  await detachSpacePayments(repo, eventId, spaceId);
-  await unlinkEvent(repo, eventId, spaceId);
-  await dropUnlinkedScopes(repo.store);
+export async function removeEventFromSpace(repo: Repo, eventId: string, spaceId: string, history: (set: Repo) => Promise<void> = async () => undefined): Promise<void> {
+  await repo.atomic(async (set) => {
+    // written while this space still reaches the event, and gone with the rest when the removal fails
+    await history(set);
+    await detachSpacePayments(set, eventId, spaceId);
+    await unlinkEvent(set, eventId, spaceId);
+  });
+  // the event has left already: what is not cleared away here goes at the next start
+  await dropUnlinkedScopes(repo.store).catch((err: unknown) => reportError('eventScopes', err));
 }
 
 export interface SpaceEventFates {

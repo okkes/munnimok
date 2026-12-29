@@ -10,6 +10,7 @@ import { buildOps } from './planning';
 import { buildPlanning, loadPlanningData } from './planningModel';
 import { saveEvent } from '@/application/eventStore';
 import { NO_RATES } from '@/test/rateBooks';
+import { refuseWrites } from '@/test/refusedWrites';
 
 const LENS = { currency: 'EUR', book: NO_RATES };
 
@@ -36,6 +37,28 @@ describe('planning ops (#128)', () => {
   const stores: DexieBackend[] = [];
   afterEach(async () => {
     for (const s of stores.splice(0)) await s.destroy();
+  });
+
+  it('money moved from one subject to another stands or falls whole, and so do the sources added together', async () => {
+    const { store, ops } = await fixture();
+    stores.push(store);
+    await ops.startPlan(MARCH, { kind: 'empty' });
+    const sources = [{ id: 'rent', name: 'Rent' }, { id: 'ins', name: 'Insurance' }];
+    const mend = refuseWrites('planSubject', 1);
+    await expect(ops.addAllMirrored(march, 'recurring', sources)).rejects.toThrow('full');
+    expect(await store.bySpace('planSubject', SPACE)).toHaveLength(0);
+    await mend();
+    await ops.addAllMirrored(march, 'recurring', sources);
+    const [rent, ins] = sources.map((source) => mirroredSubjectId(march, 'recurring', source.id));
+    await ops.fund(rent, 10_000);
+
+    const mendAgain = refuseWrites('planSubject', 1);
+    await expect(ops.cover(rent, ins, 4_000)).rejects.toThrow('full');
+    await mendAgain();
+    const funded = async () => (await Promise.all([rent, ins].map((id) => store.get('planSubject', id)))).map((row) => row?.fundedCents);
+    expect(await funded()).toEqual([10_000, 0]);
+    await ops.cover(rent, ins, 4_000);
+    expect(await funded()).toEqual([6_000, 4_000]);
   });
 
   it('making the sandbox the plan stands or falls whole: a write failing half-way leaves the plan, the sandbox and the queue as they were', async () => {

@@ -9,7 +9,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { scratchPlatforms } from './fixture.mjs';
+import { nasStub, scratchPlatforms } from './fixture.mjs';
 
 const fx = scratchPlatforms();
 const { loadStack } = await import('../modules/stack.mjs');
@@ -278,4 +278,95 @@ test('upload.sh: a session DSM does not know is asked for again before a file is
   assert.deepEqual(signedOut(gone), ['SID1', 'SID2', 'SID3', 'SID4'], 'a run that ends without a session leaves none behind');
   assert.deepEqual(gone.uploads, [], 'nothing is sent without a session');
   assert.match(gone.stderr, /four sessions in a row were not recognised/);
+});
+
+// ---- the deploy as the job follows it (#851): the NAS as after-apply.mjs meets it through File Station
+
+async function afterApply(stage, files, flags = []) {
+  const dir = mkdtempSync(join(tmpdir(), 'munni-after-apply-'));
+  const outFile = join(dir, 'github-output');
+  const summaryFile = join(dir, 'summary.md');
+  writeFileSync(outFile, '');
+  writeFileSync(summaryFile, '');
+  const nas = await nasStub(files);
+  let status = 0;
+  let log = '';
+  try {
+    const done = await run('node', [fileURLToPath(new URL('deploy/nas/after-apply.mjs', ROOT)), '--stage', stage, '--stack', 'munni-nas-prod', '--stamp', 'abc12345def.7', '--poll-seconds', '0.05', ...flags], {
+      encoding: 'utf8',
+      env: { ...process.env, SYNOLOGY_URL: nas.url, SYNOLOGY_USER: 'deploy', SYNOLOGY_PASS: 'pw', SYNOLOGY_PATH: '/docker/munni-nas/published', GITHUB_OUTPUT: outFile, GITHUB_STEP_SUMMARY: summaryFile, DEPLOY_WAIT_MINUTES: '', DEPLOY_APPLY_MINUTES: '', DEPLOY_VERIFY_MINUTES: '' },
+    });
+    log = `${done.stdout}\n${done.stderr}`;
+  } catch (e) {
+    status = e.code;
+    log = `${e.stdout}\n${e.stderr}`;
+  } finally {
+    await nas.close();
+  }
+  const outputs = Object.fromEntries(readFileSync(outFile, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => l.split('=')));
+  return { status, log, outputs, summary: readFileSync(summaryFile, 'utf8'), asked: nas.asked };
+}
+const BUSY = 'NOW backup munni-nas-dev - 1798254000\n';
+const FREE = 'NOW idle - - 1798254000\n';
+const APPLYING = 'NOW deploy munni-nas-prod abc12345def.7 1798254300\n';
+
+test('deploy job, started again: what the NAS has applied or is applying right now is not sent a second time; anything else is sent', async () => {
+  const applied = await afterApply('ask', () => ({ '.applied_munni-nas-prod': 'abc12345def.7\n', 'operation.txt': FREE }));
+  assert.deepEqual([applied.status, applied.outputs.send], [0, 'false']);
+  assert.match(applied.log, /::notice title=munni-nas-prod: nothing sent::the NAS has applied abc12345 already/);
+  const applying = await afterApply('ask', () => ({ '.applied_munni-nas-prod': 'older.6\n', 'operation.txt': APPLYING }));
+  assert.equal(applying.outputs.send, 'false');
+  assert.match(applying.log, /is applying abc12345 right now/);
+  const fresh = await afterApply('ask', () => ({ '.applied_munni-nas-prod': 'older.6\n', 'operation.txt': BUSY }));
+  assert.deepEqual([fresh.status, fresh.outputs.send], [0, 'true']);
+  const first = await afterApply('ask', () => ({}));
+  assert.equal(first.outputs.send, 'true', 'a stack that was never deployed, on a NAS that says nothing yet');
+  assert.deepEqual(first.asked, ['.applied_munni-nas-prod', 'operation.txt'], 'both in one File Station session');
+});
+
+test('deploy job, waiting: behind a backup it says what it waits for and ends when the NAS starts on it; a turn that does not come in its own time is red and says that the deploy stays queued', async () => {
+  let looks = 0;
+  const turn = await afterApply('wait', () => ({ 'operation.txt': (looks += 1) < 4 ? BUSY : APPLYING }));
+  assert.equal(turn.status, 0, turn.log);
+  assert.match(turn.log, /the NAS is busy with the backup of munni-nas-dev: this waits its turn/);
+  assert.match(turn.summary, /^### Deploy of munni-nas-prod \(abc12345\)\n- \*\*Waiting for its turn\*\*: \d+ s \(limit 75 min\)$/m);
+
+  const again = await afterApply('wait', () => ({ '.applied_munni-nas-prod': 'abc12345def.7\n', 'operation.txt': FREE }));
+  assert.equal(again.status, 0, again.log);
+  assert.match(again.summary, /Waiting for its turn\*\*: none, the NAS had applied it already/);
+
+  const never = await afterApply('wait', () => ({ 'operation.txt': BUSY }), ['--wait-minutes', '0.005']);
+  assert.equal(never.status, 1);
+  assert.match(never.log, /::error title=munni-nas-prod still waits for its turn on the NAS::the NAS is busy with the backup of munni-nas-dev.*The deploy stays with the NAS and is applied once it is free\. Start this job again to keep following it: nothing is sent twice/);
+  assert.match(never.summary, /Waiting for its turn\*\*: NOT in/);
+});
+
+test('deploy job, applying: the marker of this stamp ends the step, with the poller\'s last lines beside it', async () => {
+  const done = await afterApply('apply', () => ({ '.applied_munni-nas-prod': 'abc12345def.7\n', 'operation.txt': FREE, 'deploy.log': '2026-12-27 05:40:32 munni-nas-prod ok\n' }));
+  assert.deepEqual([done.status, done.outputs.applied], [0, 'true'], done.log);
+  assert.match(done.log, /the NAS applied abc12345 for munni-nas-prod/);
+  assert.match(done.log, /munni-nas-prod ok/);
+  assert.match(done.summary, /- \*\*Applying\*\*: \d+ s \(limit 25 min\)/);
+});
+
+test('deploy-nas: waiting for the NAS, applying and verifying are steps of their own, in that order, each with its own limit; every one follows the same stamp, which an attempt does not change, and the upload is left out when the NAS already has the deploy', () => {
+  const job = read('.github/workflows/deploy-nas.yml').replaceAll('\r\n', '\n').split(/^  deploy:$/m)[1] ?? '';
+  const steps = job.split(/^      - (?:name|uses):/m).slice(1);
+  const step = (pattern) => { const i = steps.findIndex((s) => pattern.test(s.split('\n')[0])); assert.ok(i >= 0, `a step named like ${pattern}`); return { i, text: steps[i] }; };
+  const ask = step(/Anything to send\?/);
+  const upload = step(/Upload to Synology File Station/);
+  const parts = [['wait', /Wait for the NAS to be free/, 'DEPLOY_WAIT_MINUTES'], ['apply', /The NAS applies the release/, 'DEPLOY_APPLY_MINUTES'], ['verify', /The services answer/, 'DEPLOY_VERIFY_MINUTES']].map(([stage, name, variable]) => ({ stage, variable, ...step(name) }));
+  assert.deepEqual([ask.i, upload.i, ...parts.map((p) => p.i)], [ask.i, ask.i + 1, ask.i + 2, ask.i + 3, ask.i + 4], 'ask, upload, wait, apply, verify');
+  assert.match(upload.text, /if: \$\{\{ steps\.ready\.outputs\.ok == 'true' && steps\.ask\.outputs\.send == 'true' \}\}/);
+  const STAMP = '--stamp "${{ github.sha }}.${{ github.run_number }}"';
+  assert.ok(ask.text.includes(`--stage ask --stack "$STACK" ${STAMP}`));
+  for (const p of parts) {
+    assert.ok(p.text.includes(`--stage ${p.stage} --stack "$STACK" ${STAMP}`), `${p.stage} follows the stamp the bundle carries`);
+    assert.ok(p.text.includes(`${p.variable}: \${{ vars.${p.variable} }}`), `${p.stage} takes its limit from ${p.variable}`);
+    for (const other of parts) if (other !== p) assert.ok(!p.text.includes(other.variable), `${p.stage} has no other part's limit`);
+  }
+  assert.ok(job.includes('echo "${{ github.sha }}.${{ github.run_number }}" > "$RUNNER_TEMP/$STAMP"'), 'the stamp of the bundle');
+  assert.ok(!job.includes('run_attempt'), 'a job started again carries the stamp of its first attempt');
+  assert.match(job, /steps\.applied\.outputs\.applied == 'true'/);
+  assert.match(job, /steps\.verified\.outputs\.logto == 'answers'/);
 });

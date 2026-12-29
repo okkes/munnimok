@@ -1,11 +1,11 @@
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
-import type { RecurringKind, SpaceRow } from '@/db/types';
+import { saveAllExpensesAccounts, saveGraph } from '@/application/graphs';
+import type { GraphParts } from '@/application/graphs';
+import type { GraphRow, RecurringKind } from '@/db/types';
+import { useQuery } from '@/db/useQuery';
+import { ACCOUNTS_SET, CATS_SET, KINDS_SET } from '@/domain/graphs';
 import type { LuxuryScope } from '@/domain/recurring';
-
-export type TrendGraph = NonNullable<SpaceRow['trendGraphs']>[number];
-export type CashflowGraph = NonNullable<SpaceRow['cashflowGraphs']>[number];
-export type RecurringGraph = NonNullable<SpaceRow['recurringGraphs']>[number];
 
 export interface TrendGraphDraft {
   /** absent = a new graph */
@@ -18,12 +18,6 @@ export interface TrendGraphDraft {
   skipGoalSpending?: boolean;
 }
 
-export interface CashflowGraphDraft {
-  id?: string;
-  name: string;
-  accountIds: string[];
-}
-
 /** #690: null reads everything — both kinds, luxury or not, every category */
 export interface RecurringGraphDraft {
   id?: string;
@@ -33,82 +27,73 @@ export interface RecurringGraphDraft {
   catIds: string[] | null;
 }
 
+/** what a sheet hands over: only the difference between `base` and `draft` is written */
+export interface GraphEdit<D> {
+  draft: D;
+  /** the graph as it was stored under the person's changes; null = a new one */
+  base: D | null;
+  /** the members they could tick, where a set can stand for everything */
+  offered: { accounts?: readonly string[]; cats?: readonly string[]; kinds?: readonly string[] };
+  /** the subs a ticked main category stands for */
+  partsOf?: (catId: string) => readonly string[];
+}
+
 export interface GraphOps<D> {
-  save: (draft: D) => Promise<string>;
+  save: (edit: GraphEdit<D>) => Promise<string>;
   remove: (id: string) => Promise<void>;
 }
 
-function withGraph<G extends { id: string }>(current: readonly G[], row: G): G[] {
-  if (!current.some((graph) => graph.id === row.id)) return [...current, row];
-  return current.map((graph) => (graph.id === row.id ? row : graph));
+const NO_ROWS: GraphRow[] = [];
+
+/** every graph of the space, for each tab to take its own */
+export function useGraphRows(): GraphRow[] {
+  const { store, spaceId } = useData();
+  return useQuery(store, async () => store.bySpace('graph', spaceId), [spaceId], NO_ROWS);
 }
 
-type GraphField = 'trendGraphs' | 'recurringGraphs' | 'cashflowGraphs';
-type GraphOf<F extends GraphField> = NonNullable<SpaceRow[F]>[number];
+const spendingParts = (draft: TrendGraphDraft): GraphParts => ({
+  fields: { name: draft.name.trim(), skipGoalSpending: draft.skipGoalSpending ? 1 : 0 },
+  picks: { [CATS_SET]: draft.catIds, [ACCOUNTS_SET]: draft.accountIds },
+});
 
-// the custom graphs live on the space row as one list written whole through the Repo, so it syncs like homeBlocks;
-// each write reads the row first: the render's copy dropped the first of two quick edits
-function useGraphList<F extends GraphField, D extends { id?: string }>(field: F, build: (draft: D, id: string) => GraphOf<F>): GraphOps<D> {
+const cashflowParts = (draft: TrendGraphDraft): GraphParts => ({
+  fields: { name: draft.name.trim() },
+  picks: { [ACCOUNTS_SET]: draft.accountIds ?? [] },
+});
+
+const recurringParts = (draft: RecurringGraphDraft): GraphParts => ({
+  fields: { name: draft.name.trim(), luxury: draft.luxury },
+  picks: { [KINDS_SET]: draft.kinds, [CATS_SET]: draft.catIds },
+});
+
+function useGraphOps<D extends { id?: string; name: string }>(chart: GraphRow['chart'], partsOfDraft: (draft: D) => GraphParts): GraphOps<D> {
   const { store, repo, spaceId } = useData();
-  const current = async (): Promise<GraphOf<F>[]> => ((await store.get('space', spaceId))?.[field] ?? []) as GraphOf<F>[];
-  const write = (next: GraphOf<F>[]) => repo.upsert('space', spaceId, spaceId, { [field]: next });
   return {
-    save: async (draft) => {
-      const id = draft.id ?? repo.newId();
-      const row = build(draft, id);
-      const list = await current();
-      const exists = list.some((graph) => graph.id === id);
-      await write(withGraph(list, row));
-      void logActivity(store, repo, spaceId, exists ? 'trendGraphEdit' : 'trendGraphAdd', row.name);
+    save: async ({ draft, base, offered, partsOf }) => {
+      const parts = partsOfDraft(draft);
+      const { id, added } = await saveGraph(repo, spaceId, { id: draft.id, chart, draft: parts, base: base && partsOfDraft(base), offered: { ...offered }, partsOf });
+      void logActivity(store, repo, spaceId, added ? 'trendGraphAdd' : 'trendGraphEdit', parts.fields.name);
       return id;
     },
     remove: async (id) => {
-      const list = await current();
-      const gone = list.find((graph) => graph.id === id);
-      await write(list.filter((graph) => graph.id !== id));
+      const gone = await store.get('graph', id);
+      await repo.remove('graph', spaceId, id);
       void logActivity(store, repo, spaceId, 'trendGraphRemove', gone?.name);
     },
   };
 }
 
-export function useTrendGraphOps(): GraphOps<TrendGraphDraft> {
-  // every account is the absence of a list — accounts added later join by themselves
-  return useGraphList('trendGraphs', (draft: TrendGraphDraft, id): TrendGraph => ({
-    id,
-    name: draft.name.trim(),
-    catIds: [...draft.catIds],
-    ...(draft.accountIds ? { accountIds: [...draft.accountIds] } : {}),
-    ...(draft.skipGoalSpending ? { skipGoalSpending: true } : {}),
-  }));
-}
+export const useTrendGraphOps = (): GraphOps<TrendGraphDraft> => useGraphOps('spending', spendingParts);
+export const useCashflowGraphOps = (): GraphOps<TrendGraphDraft> => useGraphOps('cashflow', cashflowParts);
+export const useRecurringGraphOps = (): GraphOps<RecurringGraphDraft> => useGraphOps('recurring', recurringParts);
 
-/** #531: the built-in card's accounts, a field of its own on the space row; logged as an edit of that card by its name */
-export function useAllExpensesOps(): { setAccounts: (ids: readonly string[] | null, name: string) => Promise<void> } {
+/** #531: the built-in card's accounts, a set of its own on the space row; logged as an edit of that card by its name */
+export function useAllExpensesOps(): { setAccounts: (edit: GraphEdit<TrendGraphDraft>, name: string) => Promise<void> } {
   const { store, repo, spaceId } = useData();
   return {
-    setAccounts: async (ids, name) => {
-      // every account is the absence of a list — accounts added later join by themselves
-      await repo.upsert('space', spaceId, spaceId, { allExpensesAccountIds: ids ? [...ids] : null });
+    setAccounts: async ({ draft, base, offered }, name) => {
+      await saveAllExpensesAccounts(repo, spaceId, { base: base?.accountIds ?? null, draft: draft.accountIds, offered: offered.accounts ?? [] });
       void logActivity(store, repo, spaceId, 'trendGraphEdit', name);
     },
   };
-}
-
-export function useRecurringGraphOps(): GraphOps<RecurringGraphDraft> {
-  // what reads everything is left out: a kind or a category that comes later joins by itself
-  return useGraphList('recurringGraphs', (draft: RecurringGraphDraft, id): RecurringGraph => ({
-    id,
-    name: draft.name.trim(),
-    ...(draft.kinds ? { kinds: [...draft.kinds] } : {}),
-    ...(draft.luxury ? { luxury: draft.luxury } : {}),
-    ...(draft.catIds ? { catIds: [...draft.catIds] } : {}),
-  }));
-}
-
-export function useCashflowGraphOps(): GraphOps<CashflowGraphDraft> {
-  return useGraphList('cashflowGraphs', (draft: CashflowGraphDraft, id): CashflowGraph => ({
-    id,
-    name: draft.name.trim(),
-    accountIds: [...draft.accountIds],
-  }));
 }

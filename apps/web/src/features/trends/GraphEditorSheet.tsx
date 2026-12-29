@@ -4,19 +4,22 @@ import { chosenAccountIds } from '@/domain/trends';
 import { useLang } from '@/i18n';
 import { useData } from '@/app/data';
 import { useSpaceAccounts } from '@/application/transactions';
-import type { SpaceRow } from '@/db/types';
+import type { GraphRow, SpaceRow } from '@/db/types';
+import { allExpensesAccounts, cashflowGraphs, spendingGraphs } from '@/domain/graphs';
 import { useQuery } from '@/db/useQuery';
 import { catName, useCategories } from '@/features/categories/useCategories';
 import type { Cat } from '@/features/categories/useCategories';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { pressedOf } from '@/ui/TickBox';
 import { useFormField, useFormFill } from '@/ui/formFill';
-import { useSingleFlight } from '@/lib/useSingleFlight';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { AccountTicks, graphAccounts, liquidAccountIds } from './AccountTicks';
 import { usePick } from './graphForm';
-import type { TrendGraphDraft } from './useTrendGraphs';
+import type { GraphEdit, TrendGraphDraft } from './useTrendGraphs';
 
 export interface EditableGraph {
   id: string;
@@ -25,9 +28,6 @@ export interface EditableGraph {
   accountIds?: string[];
   skipGoalSpending?: boolean;
 }
-
-/** the graph as the space row holds it; the one that was opened while the row is still read, or no longer has it */
-const storedGraph = (list: readonly EditableGraph[] | undefined, opened: EditableGraph): EditableGraph => list?.find((graph) => graph.id === opened.id) ?? opened;
 
 const draftOf = (graph: EditableGraph): TrendGraphDraft => ({
   id: graph.id,
@@ -38,27 +38,19 @@ const draftOf = (graph: EditableGraph): TrendGraphDraft => ({
 });
 
 type Tick = 'checked' | 'half' | 'off';
-const TICK_BOX: Record<Tick, string> = {
-  checked: 'border-accent bg-accent',
-  half: 'border-accent bg-accent-soft',
-  off: 'border-line bg-transparent',
-};
 
 const mainTick = (picked: ReadonlySet<string>, main: Cat, subs: readonly Cat[]): Tick => {
   if (picked.has(main.id)) return 'checked';
   return subs.some((sub) => picked.has(sub.id)) ? 'half' : 'off';
 };
 
-/** ticking a main stores the main (its subs ride along, future ones too);
- *  unticking it frees them all */
+/** ticking a main stores the main (its subs ride along, future ones too); unticking it clears them all, one that was
+ *  ticked by itself on another device included */
 function toggleMain(picked: ReadonlySet<string>, main: Cat, subs: readonly Cat[]): Set<string> {
   const next = new Set(picked);
-  if (next.has(main.id)) {
-    next.delete(main.id);
-  } else {
-    next.add(main.id);
-    for (const sub of subs) next.delete(sub.id);
-  }
+  if (next.has(main.id)) next.delete(main.id);
+  else next.add(main.id);
+  for (const sub of subs) next.delete(sub.id);
   return next;
 }
 
@@ -67,7 +59,8 @@ function toggleSub(picked: ReadonlySet<string>, main: Cat, sub: Cat, subs: reado
   const next = new Set(picked);
   if (next.has(main.id)) {
     next.delete(main.id);
-    for (const other of subs) if (other.id !== sub.id) next.add(other.id);
+    for (const other of subs) next.add(other.id);
+    next.delete(sub.id);
   } else if (next.has(sub.id)) {
     next.delete(sub.id);
   } else {
@@ -84,12 +77,7 @@ function withoutHeld(cats: ReturnType<typeof useCategories>, ids: string[], stor
 }
 
 export function TickBox({ tick }: Readonly<{ tick: Tick }>) {
-  return (
-    <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border ${TICK_BOX[tick]}`}>
-      {tick === 'checked' && <Icon name="check" size={14} color="white" />}
-      {tick === 'half' && <span className="h-0.5 w-2.5 rounded bg-accent" />}
-    </span>
-  );
+  return <ChoiceMark of="several" on={tick} />;
 }
 
 function CategoryTree({ picked, onChange }: Readonly<{ picked: ReadonlySet<string>; onChange: (next: ReadonlySet<string>) => void }>) {
@@ -124,6 +112,7 @@ function CategoryTree({ picked, onChange }: Readonly<{ picked: ReadonlySet<strin
             <div className="flex items-center gap-3 px-3 py-2">
               <button
                 data-testid={`trends-graph-cat-${main.id}`}
+                aria-pressed={pressedOf(mainTick(picked, main, subs))}
                 onClick={() => onChange(toggleMain(picked, main, subs))}
                 className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
               >
@@ -147,6 +136,7 @@ function CategoryTree({ picked, onChange }: Readonly<{ picked: ReadonlySet<strin
                 <button
                   key={sub.id}
                   data-testid={`trends-graph-cat-${sub.id}`}
+                  aria-pressed={picked.has(sub.id) || picked.has(main.id)}
                   onClick={() => onChange(toggleSub(picked, main, sub, subs))}
                   className="m-tap flex w-full items-center gap-3 border-none bg-transparent py-2 pr-3 pl-11 text-left"
                 >
@@ -212,15 +202,22 @@ function SkipGoalsTick({ checked, locked, onChange }: Readonly<{ checked: boolea
   );
 }
 
-/** the graph as the space row holds it now; the built-in card's accounts stand beside the graphs, and one that is
- *  gone is no choice of its */
+interface Stored {
+  space: SpaceRow | undefined;
+  graphs: GraphRow[];
+}
+
+/** the graph as it is stored now, or the one that was opened while that is still read or it is gone; the built-in card's
+ *  accounts stand on the space row, and one that is gone is no choice of its */
 function graphIn(
-  row: SpaceRow | undefined,
-  graph: EditableGraph,
+  stored: Stored | undefined,
+  opened: EditableGraph,
   held: Readonly<{ builtIn: boolean; spending: boolean; accounts: Parameters<typeof chosenAccountIds>[1] }>,
 ): EditableGraph {
-  if (!held.builtIn) return storedGraph(held.spending ? row?.trendGraphs : row?.cashflowGraphs, graph);
-  return row ? { ...graph, accountIds: chosenAccountIds(row.allExpensesAccountIds, held.accounts) ?? undefined } : graph;
+  if (!stored) return opened;
+  if (held.builtIn) return stored.space ? { ...opened, accountIds: chosenAccountIds(allExpensesAccounts(stored.space), held.accounts) ?? undefined } : opened;
+  const graphs: EditableGraph[] = held.spending ? spendingGraphs(stored.graphs) : cashflowGraphs(stored.graphs);
+  return graphs.find((graph) => graph.id === opened.id) ?? opened;
 }
 
 /** #531: a spending graph reads every account until ticked otherwise;
@@ -236,10 +233,11 @@ export function GraphEditorSheet({
 }: Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** the graph as it was opened, null = a new one; the sheet itself follows what the space row says of it */
+  /** the graph as it was opened, null = a new one; the sheet itself follows what is stored of it */
   initial: EditableGraph | null;
-  onSave: (draft: TrendGraphDraft) => void;
-  onDelete: (id: string) => void;
+  /** the write alone: the sheet closes itself once it is through */
+  onSave: (edit: GraphEdit<TrendGraphDraft>) => Promise<unknown>;
+  onDelete: (id: string) => Promise<unknown>;
   kind?: 'spending' | 'cashflow';
   /** the built-in card: only its accounts change; no delete */
   builtIn?: boolean;
@@ -249,20 +247,24 @@ export function GraphEditorSheet({
   const accounts = graphAccounts(loadedAccounts ?? []);
   const cats = useCategories();
   const { store, spaceId } = useData();
-  const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
+  const readStored = async (): Promise<Stored> => ({ space: await store.get('space', spaceId), graphs: await store.bySpace('graph', spaceId) });
+  const stored = useQuery(store, readStored, [spaceId]);
   const spending = kind === 'spending';
   const held = { builtIn, spending, accounts: loadedAccounts };
-  const initial = opened && graphIn(space, opened, held);
+  const initial = opened && graphIn(stored, opened, held);
   const form = useFormFill(open ? (opened?.id ?? 'new') : null);
   const [name, setName, nameTyped] = useFormField(form, initial?.name ?? '');
   const [skipGoals, setSkipGoals, skipTyped] = useFormField(form, initial?.skipGoalSpending === true);
   const catPick = usePick(form, initial?.catIds ?? [], [], false);
   const picked = catPick.picked ?? new Set<string>();
   const startAccounts = spending ? null : liquidAccountIds(accounts);
-  const accountPick = usePick(form, initial ? (initial.accountIds ?? null) : startAccounts, accounts.map((account) => account.id), spending);
+  const accountIds = accounts.map((account) => account.id);
+  const accountPick = usePick(form, initial ? (initial.accountIds ?? null) : startAccounts, accountIds, spending);
   const [confirming, setConfirming] = useState(false);
   const deletable = initial !== null && !builtIn;
-  const once = useSingleFlight();
+  const { failed, save: saveForm } = useFormSave('trend-graph', form.opening);
+  const removal = useFormSave('trend-graph-remove', confirming);
+  const close = () => onOpenChange(false);
 
   /** the person's changes on a graph as it is stored */
   const changed = (graph: TrendGraphDraft): TrendGraphDraft => ({
@@ -278,18 +280,16 @@ export function GraphEditorSheet({
   const dirty = isChanged(shown);
   const complete = (draft: TrendGraphDraft) => draft.accountIds?.length !== 0 && (builtIn || !spending || draft.catIds.length > 0);
 
-  const save = () => once(async () => {
-    if (!opened) {
-      onSave(changed(blank));
-      return;
-    }
-    // the space row holds a graph whole: the changes go onto the one stored now, not onto the one that was opened
-    const now = draftOf(graphIn(await store.get('space', spaceId), opened, held));
+  const partsOf = (catId: string) => cats.childrenOf(catId).map((sub) => sub.id);
+
+  const write = async (): Promise<unknown> => {
+    if (!opened) return onSave({ draft: changed(blank), base: null, offered: { accounts: accountIds }, partsOf });
+    // the changes go onto the graph as it is stored now, not onto the one that was opened: only they are written
+    const now = draftOf(graphIn(await readStored(), opened, held));
     const draft = changed(now);
-    if (!complete(draft)) return;
-    if (isChanged(now)) onSave(draft);
-    else onOpenChange(false);
-  });
+    if (!complete(draft)) return false;
+    return isChanged(now) ? onSave({ draft, base: now, offered: { accounts: accountIds }, partsOf }) : undefined;
+  };
 
   const canSave = complete(changed(shown)) && (builtIn || name.trim().length > 0);
 
@@ -302,6 +302,8 @@ export function GraphEditorSheet({
         size="tall"
         dirty={dirty}
         footer={
+          <>
+          <WriteFailedNote show={failed} testId="trends-graph-failed" className="pb-2" />
           <div className="flex gap-2">
             {deletable && (
               <Button variant="danger" data-testid="trends-graph-delete" onClick={() => setConfirming(true)}>
@@ -312,11 +314,12 @@ export function GraphEditorSheet({
               className="flex-1"
               data-testid="trends-graph-save"
               disabled={!canSave}
-              onClick={() => void save()}
+              onClick={() => void saveForm(write, close)}
             >
               {t('action.save')}
             </Button>
           </div>
+          </>
         }
       >
         <div className="flex flex-col gap-4 pt-1">
@@ -365,10 +368,16 @@ export function GraphEditorSheet({
           confirmLabel={t('action.delete')}
           testId="trends-graph-delete"
           cooldown={0}
-          onConfirm={() => {
-            setConfirming(false);
-            onDelete(initial.id);
-          }}
+          error={removal.failed ? t('common.notSaved') : null}
+          onConfirm={() =>
+            void removal.save(
+              () => onDelete(initial.id),
+              () => {
+                setConfirming(false);
+                close();
+              },
+            )
+          }
         />
       )}
     </>

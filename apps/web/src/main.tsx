@@ -22,7 +22,8 @@ import { installKeyboardDismiss } from '@/lib/keyboardDismiss';
 import { installKeyboardReveal } from '@/lib/keyboardReveal';
 import { installMemWatch } from '@/lib/memWatch';
 import { installWebVitals, isHeldStream, scrubEvent, transactionFilter } from '@/lib/perf';
-import { gateTransport, reportWarning } from '@/lib/report';
+import { TROUBLE_SCOPE, gateTransport, isCutOff, reportWarning } from '@/lib/report';
+import { watchTrouble } from '@/lib/unreachable';
 import { initPressFeedback } from '@/app/pressFeedback';
 import { ThemeProvider } from '@/app/theme';
 import { router } from '@/app/router';
@@ -94,7 +95,7 @@ if (config.glitchtipDsn) {
     ],
     // routes, never rows: every url an event carries loses its ids,
     // query and fragment (lib/perf scrubEvent); idle sync rounds stay home
-    beforeSend: (event) => (isZeroNetworkIdentity() ? null : scrubEvent(event)),
+    beforeSend: (event, hint) => (isZeroNetworkIdentity() || isCutOff(hint) ? null : scrubEvent(event)),
     beforeSendTransaction: (event) => (isZeroNetworkIdentity() ? null : transactionFilter(event)),
   });
   installWebVitals();
@@ -111,6 +112,7 @@ function start() {
   installKeyboardReveal(); // iOS: fields the keyboard swallowed scroll back into view (#129)
   // #135: sustained JS-heap growth pages GlitchTip once per session (the
   // zero-network gate in beforeSend keeps demo/offline identities silent)
+  watchTrouble((message, facts) => reportWarning(TROUBLE_SCOPE, message, { ...facts }));
   installMemWatch((message, extra) => reportWarning('memwatch', message, extra));
 
   ReactDOM.createRoot(document.getElementById('root')!).render(

@@ -136,7 +136,18 @@ when a human is there (*Sync now* in the hub opens the question in a
 sheet) and left for the hub otherwise (`asking`), then collected with
 the bundle.
 
-**Older history (#460).** A pass that comes back `complete: false` with
+**A shop's older receipts (#838)** are the server's: the first sync brings the
+last thirty days and answers `complete: true`, and the relay brings the rest in
+by itself (relay.md, "A shop's older receipts"). The device keeps no backfill for
+it; the rows arrive like any change from the server and are matched as they
+land. The card shows it as a line of its own under *Synced …*
+(`conn-history-{id}`, from the `history` of `GET /connectors/sessions`, looked
+at again every fifteen seconds while it fills): *Older receipts are still coming
+in · back to {date} so far*, *Older receipts from before {date} follow on the
+next sync* after a stop, *All older receipts are in* for a day.
+
+**Older history (#460).** This is how a bank's is fetched, and what a shop
+synced before #838 still owes. A pass that comes back `complete: false` with
 an `oldest` day leaves the days below it — down to the pass's own `since`,
 or the party's floor on a first sync — on the device row
 (`ConnectorConnRow.backfill`, `nextBackfill`), and the sync goes on with

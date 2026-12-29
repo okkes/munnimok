@@ -24,7 +24,7 @@ public class AccountSourceRecordingTests(ConnectorApiFactory factory) : IClassFi
         const string sub = "source-holder";
         using var client = factory.ClientFor(sub);
         var bundle = await LoginAsync(client, "conn-source");
-        await SyncToTheEndAsync(client, "conn-source", bundle);
+        await client.SyncToTheEndAsync(MockBank, "conn-source", bundle);
 
         var user = factory.Read(db => db.Users.Single(u => u.Sub == sub));
         var reference = factory.Read(db => db.ConnectorAccountRefs.Single(a => a.UserId == user.Id && a.AccountRef == CurrentIban));
@@ -114,27 +114,5 @@ public class AccountSourceRecordingTests(ConnectorApiFactory factory) : IClassFi
         var view = await login.Content.ReadFromJsonAsync<JsonObject>();
         Assert.True(login.StatusCode == HttpStatusCode.OK, view!.ToJsonString());
         return view["bundle"]!.GetValue<string>();
-    }
-
-    private static async Task SyncToTheEndAsync(HttpClient client, string connectionId, string bundle)
-    {
-        using var sync = await client.PostAsJsonAsync($"/connectors/{MockBank}/sync", new { connectionId, bundle });
-        var status = sync.StatusCode;
-        var body = await sync.Content.ReadFromJsonAsync<JsonObject>();
-        while (status == HttpStatusCode.Accepted)
-        {
-            var jobId = body!["jobId"]!.GetValue<string>();
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (body["state"]?.GetValue<string>() != "succeeded" && clock.Elapsed < TimeSpan.FromSeconds(30))
-            {
-                await Task.Delay(100);
-                body = await client.GetFromJsonAsync<JsonObject>($"/connectors/{MockBank}/jobs/{jobId}");
-                Assert.False(body!["state"]?.GetValue<string>() is "failed" or "expired", body.ToJsonString());
-            }
-            using var collect = await client.PostAsJsonAsync($"/connectors/{MockBank}/jobs/{jobId}/collect", new { bundle });
-            status = collect.StatusCode;
-            body = await collect.Content.ReadFromJsonAsync<JsonObject>();
-        }
-        Assert.True(status == HttpStatusCode.OK, body!.ToJsonString());
     }
 }

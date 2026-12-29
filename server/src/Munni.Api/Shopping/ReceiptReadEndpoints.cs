@@ -16,19 +16,25 @@ public sealed record ReceiptReadRequest(IReadOnlyList<string>? Images);
 public sealed record ReceiptReadReply(string State, ReceiptReadResult? Receipt, DateTimeOffset? Until);
 
 /// <summary><c>Lines</c>: the places in the receipt's items to answer, else every line without a current answer;
-/// <c>Ai</c>: the reader may be asked (and a read spent) for what is not known without it.</summary>
-public sealed record ReceiptLinesRequest(string? SpaceId, string? ReceiptId, IReadOnlyList<int>? Lines, bool Ai);
+/// <c>Ai</c>: the reader may be asked (and a read spent) for what is not known without it. <c>ReadId</c>: the device's id
+/// of this one read; asked again under it, the first answer comes back and nothing is spent.</summary>
+public sealed record ReceiptLinesRequest(string? SpaceId, string? ReceiptId, IReadOnlyList<int>? Lines, bool Ai, string? ReadId = null);
 
 /// ok: an outcome per line answered — once the reader was asked, one per asked line, failed where no valid answer came.
 /// limited / capped: nothing read, reading is back at Until. unavailable: the reader gave no usable answer, every line
 /// it was asked failed. Whatever the state, the lines the product memory knew come back answered (cached). More: lines
-/// were left for a next call.
-public sealed record ReceiptLinesReply(string State, string Catalog, IReadOnlyList<LineResult> Lines, bool More, DateTimeOffset? Until);
+/// were left for a next call. Spent: this answer cost one of the person's reads.
+public sealed record ReceiptLinesReply(string State, string Catalog, IReadOnlyList<LineResult> Lines, bool More, DateTimeOffset? Until, bool Spent = false);
 
 /// what a call to the reader needs from the host
-public sealed record ReaderServices(IReceiptReader Reader, ReceiptReadCounts Counts, ReaderCatalogSource Catalogs, AppDbContext Db, ILoggerFactory Logs);
+public sealed record ReaderServices(IReceiptReader Reader, ReceiptReadCounts Counts, ReaderCatalogSource Catalogs, ReaderUsage Usage, AppDbContext Db, ILoggerFactory Logs);
 
-public sealed record ReceiptReadSettings(int? DailyPerUser, int? MonthlyCap, string? Model);
+/// <summary><c>PriceIn</c> / <c>PriceOut</c>: per million tokens of the model in use, both or neither; neither = the known price.</summary>
+public sealed record ReceiptReadSettings(int? DailyPerUser, int? MonthlyCap, string? Model, decimal? PriceIn = null, decimal? PriceOut = null);
+
+/// <summary>What the caller may still have read: of their own day and of everybody's month (null: the operator set no
+/// limit), when each is back, and what one read of a receipt's lines costs at most, where that can be told.</summary>
+public sealed record ReceiptAllowance(int? DayLeft, DateTimeOffset DayBack, int? MonthLeft, DateTimeOffset MonthBack, ReadCost? Cost);
 
 /// #567: the provider's key never leaves the server, every read is counted, nothing of the photo is kept here
 public static class ReceiptReadEndpoints
@@ -53,28 +59,51 @@ public static class ReceiptReadEndpoints
     private const string Capped = "capped";
     private const string Unavailable = "unavailable";
     private const string LogCategory = "ReceiptReading";
+    private const string LinesRoute = "lines";
 
     public static void MapReceiptReading(this IEndpointRouteBuilder app, bool enabled)
     {
         // mapped without a key too, so the portal can say the reader is off
         var admin = app.MapGroup("/admin").RequireAuthorization(AdminScope.Policy);
         admin.MapGet("/receipt-reading", async (AppDbContext db, ReceiptReadCounts counts, ReaderUsage usage, IServiceProvider services, CancellationToken ct) =>
-            Results.Ok(new
+        {
+            var reader = services.GetService<IReceiptReader>();
+            var model = await ModelAsync(db, ct);
+            return Results.Ok(new
             {
                 enabled,
-                provider = services.GetService<IReceiptReader>()?.Provider,
-                defaultModel = services.GetService<IReceiptReader>()?.DefaultModel,
-                model = await ModelAsync(db, ct),
+                provider = reader?.Provider,
+                defaultModel = reader?.DefaultModel,
+                model,
                 dailyPerUser = await LimitAsync(db, DailyLimitKey, DefaultDailyPerUser, ct),
                 monthlyCap = await LimitAsync(db, MonthlyCapKey, DefaultMonthlyCap, ct),
                 readThisMonth = await MonthCountAsync(db, counts.MonthKey, ct),
                 usage = usage.Rows(),
-            }));
+                priceCurrency = ReaderPrices.Currency,
+                prices = await ReaderPrices.AllAsync(db, [model, reader?.DefaultModel], ct),
+                perRead = (model ?? reader?.DefaultModel) is { } inUse ? (await ReaderAverages.CostAsync(db, usage, LinesRoute, inUse, ct))?.PerRead : null,
+            });
+        });
         admin.MapPut("/receipt-reading", SaveSettingsAsync);
 
         if (!enabled) return;
         app.MapPost("/receipts/read", ReadAsync).RequireAuthorization();
         app.MapPost("/receipts/lines", LinesAsync).RequireAuthorization();
+        app.MapGet("/receipts/allowance", AllowanceAsync).RequireAuthorization();
+    }
+
+    private static async Task<IResult> AllowanceAsync(HttpContext http, [AsParameters] ReaderServices services, CancellationToken ct)
+    {
+        var (db, counts) = (services.Db, services.Counts);
+        var day = await LimitAsync(db, DailyLimitKey, DefaultDailyPerUser, ct);
+        var month = await LimitAsync(db, MonthlyCapKey, DefaultMonthlyCap, ct);
+        var model = await ModelAsync(db, ct) ?? services.Reader.DefaultModel;
+        return Results.Ok(new ReceiptAllowance(
+            day is { } most ? Math.Max(0, most - counts.UsedToday(http.GetUserId())) : null,
+            counts.Tomorrow,
+            month is { } cap ? Math.Max(0, cap - await MonthCountAsync(db, counts.MonthKey, ct)) : null,
+            counts.NextMonth,
+            await ReaderAverages.CostAsync(db, services.Usage, LinesRoute, model, ct)));
     }
 
     /// <summary>A stored limit; "0" is "no limit" and nothing stored is the default.</summary>
@@ -100,17 +129,20 @@ public static class ReceiptReadEndpoints
 
     private static bool IsModelId(string value) => value.Length is >= 3 and <= 80 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_' or ':');
 
-    private static async Task<IResult> SaveSettingsAsync(ReceiptReadSettings body, AppDbContext db, CancellationToken ct)
+    private static async Task<IResult> SaveSettingsAsync(ReceiptReadSettings body, AppDbContext db, IServiceProvider services, CancellationToken ct)
     {
         var model = body.Model?.Trim() ?? string.Empty;
         if (body.DailyPerUser is < 1 or > 10_000 || body.MonthlyCap is < 1 or > 1_000_000 || (model.Length > 0 && !IsModelId(model))) return Results.BadRequest();
+        if (!ReaderPrices.IsPrice(body.PriceIn, body.PriceOut)) return Results.BadRequest();
         await StoreAsync(db, DailyLimitKey, body.DailyPerUser, ct);
         await StoreAsync(db, MonthlyCapKey, body.MonthlyCap, ct);
         var setting = await db.AppSettings.FindAsync([ModelKey], ct);
         if (setting is null) db.AppSettings.Add(new AppSetting { Key = ModelKey, Value = model });
         else setting.Value = model;
+        var inUse = model.Length > 0 ? model : services.GetService<IReceiptReader>()?.DefaultModel;
+        if (inUse is not null) await ReaderPrices.StoreAsync(db, inUse, body.PriceIn, body.PriceOut, ct);
         await db.SaveChangesAsync(ct);
-        return Results.Ok(new ReceiptReadSettings(body.DailyPerUser, body.MonthlyCap, model.Length > 0 ? model : null));
+        return Results.Ok(new ReceiptReadSettings(body.DailyPerUser, body.MonthlyCap, model.Length > 0 ? model : null, body.PriceIn, body.PriceOut));
     }
 
     /// <summary>null is "no limit" — stored as 0, so it is told apart from "never set" (the default).</summary>
@@ -167,6 +199,7 @@ public static class ReceiptReadEndpoints
 
         // the provider was asked and answered: that read is paid for, whatever it says
         await CountMonthAsync(db, month, ct);
+        await ReaderAverages.SaveDueAsync(db, services.Usage, ct);
         var receipt = ReceiptReadCheck.Normalize(read, catalog);
         return Results.Ok(receipt is null ? new ReceiptReadReply("unreadable", null, null) : new ReceiptReadReply(Ok, receipt, null));
     }
@@ -176,13 +209,31 @@ public static class ReceiptReadEndpoints
     private static async Task<IResult> LinesAsync(ReceiptLinesRequest request, HttpContext http, [AsParameters] ReaderServices services, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(request.SpaceId) || string.IsNullOrWhiteSpace(request.ReceiptId)) return Results.BadRequest();
+        if (request.ReadId is { } id && !ReceiptReadOutcomes.IsReadId(id)) return Results.BadRequest();
         var db = services.Db;
         var row = await db.EntityRows.AsNoTracking()
             .FirstOrDefaultAsync(r => r.SpaceId == request.SpaceId && r.Entity == ReceiptFeeds.ReceiptEntity && r.EntityId == request.ReceiptId, ct);
         if (row is null || row.Deleted) return Results.NotFound();
         var user = http.GetUserId();
         if (!await MayWriteAsync(db, user, request.SpaceId)) return Results.Forbid();
+        if (!request.Ai || request.ReadId is not { } readId) return Results.Ok(await AnswerAsync(request, row, user, null, services, ct));
 
+        // a second arrival while the first is still being read waits for that answer
+        using var turn = await KeyedLock.AcquireAsync($"receipt-read:{user:N}:{readId}", ct);
+        var asked = ReceiptReadOutcomes.AskedMark(request.SpaceId, request.ReceiptId, request.Lines);
+        if (await db.ReceiptReadOutcomes.AsNoTracking().FirstOrDefaultAsync(o => o.UserId == user && o.ReadId == readId, ct) is { } kept)
+        {
+            return kept.Asked == asked ? Results.Ok(ReceiptReadOutcomes.ReplyOf(kept)) : Results.BadRequest();
+        }
+        // the device may be gone before the answer is: the read is paid for by then, so it is finished and kept
+        return Results.Ok(await AnswerAsync(request, row, user, new IdentifiedRead(readId, asked), services, CancellationToken.None));
+    }
+
+    private sealed record IdentifiedRead(string ReadId, string Asked);
+
+    private static async Task<ReceiptLinesReply> AnswerAsync(ReceiptLinesRequest request, EntityRow row, Guid user, IdentifiedRead? read, ReaderServices services, CancellationToken ct)
+    {
+        var db = services.Db;
         var catalog = await services.Catalogs.CurrentAsync(db, ct);
         var stored = ReceiptLineCats.Load(row.DataJson, catalog);
         var (asked, more) = stored.Ask(request.Lines);
@@ -191,10 +242,19 @@ public static class ReceiptReadEndpoints
         var remembered = await memory.RecallAsync(stored.Source, asked.Select(line => stored.Context.Lines[line]), catalog, ct);
         var open = asked.Except(remembered.Select(r => r.Line)).ToList();
         var call = new LinesCall(row, stored, open, remembered, catalog, user);
-        var outcome = open.Count == 0 || !request.Ai ? new LinesOutcome(Ok, [], null) : await AskReaderAsync(call, memory, services, ct);
-        await memory.SaveAsync(DateOnly.FromDateTime(services.Counts.Now.UtcDateTime), ct);
+        var month = services.Counts.MonthKey;
+        var outcome = open.Count == 0 || !request.Ai ? new LinesOutcome(Ok, [], null) : await AskReaderAsync(call, memory, month, services, ct);
         var lines = remembered.Concat(outcome.Lines).OrderBy(line => line.Line).ToList();
-        return Results.Ok(new ReceiptLinesReply(outcome.State, catalog.Version, lines, more, outcome.Until));
+        var reply = new ReceiptLinesReply(outcome.State, catalog.Version, lines, more, outcome.Until, outcome.Spent);
+        if (outcome.Spent)
+        {
+            if (read is not null) ReceiptReadOutcomes.Keep(db, user, read.ReadId, read.Asked, reply, services.Counts.Now);
+            await CountMonthAsync(db, month, ct);
+        }
+        await memory.SaveAsync(DateOnly.FromDateTime(services.Counts.Now.UtcDateTime), ct);
+        if (outcome.Spent) await ReaderAverages.SaveDueAsync(db, services.Usage, ct);
+        if (outcome.Spent && read is not null) await ReceiptReadOutcomes.ForgetOldAsync(db, services.Counts.Now, ct);
+        return reply;
     }
 
     /// <summary><c>Open</c>: the asked lines the memory did not know, the only ones the reader answers.</summary>
@@ -211,12 +271,12 @@ public static class ReceiptReadEndpoints
         }
     }
 
-    private sealed record LinesOutcome(string State, IReadOnlyList<LineResult> Lines, DateTimeOffset? Until);
+    /// <summary><c>Spent</c>: the provider was asked and answered, so the read is paid for, whatever it says.</summary>
+    private sealed record LinesOutcome(string State, IReadOnlyList<LineResult> Lines, DateTimeOffset? Until, bool Spent = false);
 
-    private static async Task<LinesOutcome> AskReaderAsync(LinesCall call, ProductCategoryCache memory, ReaderServices services, CancellationToken ct)
+    private static async Task<LinesOutcome> AskReaderAsync(LinesCall call, ProductCategoryCache memory, string month, ReaderServices services, CancellationToken ct)
     {
         var db = services.Db;
-        var month = services.Counts.MonthKey;
         var (refused, until) = await SpendAsync(db, services.Counts, month, call.User, ct);
         if (refused is not null) return new LinesOutcome(refused, [], until);
 
@@ -233,8 +293,7 @@ public static class ReceiptReadEndpoints
             return new LinesOutcome(Unavailable, AllFailed(call.Open), null);
         }
 
-        await CountMonthAsync(db, month, ct);
-        if (answer is null) return new LinesOutcome(Unavailable, AllFailed(call.Open), null);
+        if (answer is null) return new LinesOutcome(Unavailable, AllFailed(call.Open), null, Spent: true);
         var judged = ReceiptReadCheck.Answers(answer.Lines, call.Open, receipt, call.Catalog);
         if (await memory.MayLearnFromAsync(call.Row, ct))
         {
@@ -252,7 +311,7 @@ public static class ReceiptReadEndpoints
                 "receipt lines: asked {Asked}, answered {Answered}, missing {Missing}, duplicate {Duplicate}, invalid {Invalid}, not asked {Extra}, from memory {Remembered}",
                 tally.Asked, tally.Answered, tally.Missing, tally.Duplicate, tally.Invalid, tally.Extra, call.Remembered.Count);
         }
-        return new LinesOutcome(Ok, judged.Lines, null);
+        return new LinesOutcome(Ok, judged.Lines, null, Spent: true);
     }
 
     private static List<LineResult> AllFailed(IReadOnlyList<int> asked) => asked.Select(ReceiptReadCheck.FailedLine).ToList();

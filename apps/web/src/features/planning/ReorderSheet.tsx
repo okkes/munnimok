@@ -8,6 +8,7 @@ import { useDragReorder } from '@/ui/dragReorder';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { SEGMENT_COLOR, SEGMENT_META } from './planningUi';
 
 function SubjectList({ rows, onMove }: Readonly<{ rows: PlanSubjectRow[]; onMove: (from: number, to: number) => void }>) {
@@ -66,11 +67,8 @@ export function ReorderSheet({
   const subjects = model.subjectsOf(plan).filter((s) => s.segment === segment);
   const [order, setOrder] = useFormField(useFormFill(segment), subjects.map((s) => s.id));
   const rows = inOrder(subjects, order);
+  const { failed, save } = useFormSave('plan-reorder', segment);
   if (!segment) return null;
-  const save = async () => {
-    await ops.reorderSubjects(rows.map((r) => r.id));
-    onClose();
-  };
   return (
     <Sheet
       open
@@ -78,9 +76,12 @@ export function ReorderSheet({
       title={t('plan.reorder.title', { segment: t(SEGMENT_META[segment].labelKey) })}
       size="tall"
       footer={
-        <Button className="w-full" data-testid="plan-reorder-save" onClick={() => void save()}>
-          {t('action.save')}
-        </Button>
+        <>
+          <WriteFailedNote show={failed} testId="plan-reorder-failed" className="pb-2" />
+          <Button className="w-full" data-testid="plan-reorder-save" onClick={() => void save(() => ops.reorderSubjects(rows.map((r) => r.id)), onClose)}>
+            {t('action.save')}
+          </Button>
+        </>
       }
     >
       <p className="mb-2 text-[12px] text-ink-3">{t('plan.reorder.hint')}</p>

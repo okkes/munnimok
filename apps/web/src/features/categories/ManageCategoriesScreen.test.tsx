@@ -3,6 +3,7 @@ import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { renderApp } from '@/test/harness';
+import { refuseWrites } from '@/test/refusedWrites';
 import { MDI_NAMES } from '@/generated/mdiNames';
 import { DEMO_SPACE_ID } from '@/db/seed';
 
@@ -101,6 +102,22 @@ describe('ManageCategoriesScreen (demo identity)', { timeout: 15_000 }, () => {
       expect(other.disabled).toBe(true);
     });
   }, 15_000);
+
+  it('a category the device cannot store stays in its form with what was typed, which says so; a main never lands without its Other', async () => {
+    await openScreen();
+    fireEvent.click(screen.getByTestId('cats-add'));
+    fireEvent.change(await screen.findByTestId('catform-name'), { target: { value: 'Music lessons' } });
+    // the main itself is let in: the Other that belongs to it is refused
+    const mend = refuseWrites('category', 1);
+    fireEvent.click(screen.getByTestId('catform-save'));
+    expect((await screen.findByTestId('catform-save-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('catform-name') as HTMLInputElement).value).toBe('Music lessons');
+    await mend();
+    expect(screen.queryByText('Music lessons')).toBeNull();
+    fireEvent.click(screen.getByTestId('catform-save'));
+    expect(await screen.findAllByText('Music lessons', {}, { timeout: 5000 })).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByTestId('catform-save-failed')).toBeNull());
+  });
 
   it('hides a main per space via the hold menu; it stays manageable', async () => {
     await openScreen();

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -140,6 +141,9 @@ test('status: the platforms, the lcl stacks, and the stores by NAME — never a 
   assert.equal(lcl.envs[0].store.androidPackage, 'app.munni.lcl.prod');
   const nas = body.platforms[1];
   assert.equal(nas.delivery, 'synology');
+  // #860: the page says the nightly plan in words; a computer's own stacks make no nights
+  assert.match(nas.backupSays, /once a night, from 03:00 on the NAS's clock; the last 7 days are kept/);
+  assert.equal(lcl.backupSays, null);
   assert.equal(nas.domainStored, true);
   assert.deepEqual(nas.envs, []);
   assert.deepEqual(Object.keys(body.stacks), ['munni-lcl-shared', 'munni-lcl-prod']);
@@ -981,6 +985,46 @@ test('envs/pending (nas): what the last run recorded on GitHub vs what is config
     writeFileSync(join(PLATFORMS, 'nas', 'platform.json'), `${JSON.stringify(rest, null, 2)}\n`);
   } finally {
     saveEnv('nas', current);
+    forgetWizardValues(['GH_PAT'], 'nas');
+    gh.cleanup();
+  }
+});
+
+test('#860: a copy GitHub holds from before the code gained a value of its own is no "saved here, not on GitHub yet" — no strip, and "What changed?" says nothing did; a value somebody saved still asks for Publish and names itself in words', async () => {
+  const gh = fakeGh();
+  const kept = readFileSync(join(PLATFORMS, 'nas', 'platform.json'), 'utf8');
+  try {
+    await post(app, '/api/local/gh-pat', { pat: 'github_pat_nas', platform: 'nas' });
+    gh.seed('nas-prod');
+    gh.seed('nas-shared');
+    await post(app, '/api/config/publish', { platform: 'nas', repo: 'okkes/munnimok' });
+    writeApplied({ stack: 'munni-nas-shared', githubEnvironment: 'nas-shared' }, { by: 'deploy', now: new Date('2026-10-01T08:00:00Z') });
+    // the copy as a build from before the nightly backups published it
+    const stored = JSON.parse(gh.state().repoVariables.MUNNI_PLATFORM_NAS);
+    delete stored.platform.backup;
+    execFileSync('gh', ['variable', 'set', 'MUNNI_PLATFORM_NAS', '--repo', 'okkes/munnimok', '--body', JSON.stringify(stored)], { stdio: 'ignore' });
+    assert.equal(JSON.parse(gh.state().repoVariables.MUNNI_PLATFORM_NAS).platform.backup, undefined);
+
+    const ask = async () => (await post(app, '/api/envs/pending', { platform: 'nas', repo: 'okkes/munnimok', stacks: { 'munni-nas-prod': {}, 'munni-nas-shared': {} } })).json().stacks;
+    const diff = async () => (await call(app, { url: '/api/config/diff?platform=nas&repo=okkes/munnimok' })).json();
+    const quiet = await ask();
+    for (const stack of ['munni-nas-prod', 'munni-nas-shared']) {
+      assert.equal(quiet[stack].unpublished, false, stack);
+      assert.equal(quiet[stack].needs, null, stack);
+    }
+    assert.deepEqual((await diff()).envs.map((e) => e.state), ['same', 'same']);
+
+    const { file: _f, ...rest } = loadPlatform('nas');
+    writeFileSync(join(PLATFORMS, 'nas', 'platform.json'), `${JSON.stringify({ ...rest, backup: { ...rest.backup, hour: 4 } }, null, 2)}\n`);
+    const saved = await ask();
+    assert.equal(saved['munni-nas-shared'].unpublished, true);
+    assert.equal(saved['munni-nas-shared'].needs, 'publish');
+    const shared = (await diff()).envs[0];
+    assert.deepEqual(shared.changed.map((c) => [c.key, c.from, c.to]), [['platform.backup.hour', 3, 4]]);
+    assert.match(shared.changed[0].says, /once a night/);
+    assert.deepEqual(shared.added, []);
+  } finally {
+    writeFileSync(join(PLATFORMS, 'nas', 'platform.json'), kept);
     forgetWizardValues(['GH_PAT'], 'nas');
     gh.cleanup();
   }

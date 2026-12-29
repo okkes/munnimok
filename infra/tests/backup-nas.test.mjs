@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { backupPair } from '../modules/secrets.mjs';
-import { canaryOpens, parseBackupStatus, parseRestoreStatus, restoreRequest } from '../modules/backup.mjs';
+import { canaryOpens, parseBackupStatus, parseRestoreStatus, restoreRequest, restoreRunMinutes } from '../modules/backup.mjs';
+import { parseOperations } from '../modules/nasOps.mjs';
 
 const BACKUP = new URL('../../deploy/nas/backup.sh', import.meta.url);
 const RESTORE = new URL('../../deploy/nas/restore.sh', import.meta.url);
@@ -14,10 +15,23 @@ const STACK = 'munni-nas-prod';
 const COMPOSE = `docker-compose.${STACK}.yml`;
 const posix = (p) => p.replaceAll('\\', '/');
 const REAL_DATE = execFileSync('sh', ['-c', 'command -v date'], { encoding: 'utf8' }).trim();
+const REAL_SLEEP = execFileSync('sh', ['-c', 'command -v sleep'], { encoding: 'utf8' }).trim();
 
 // one real pair for the file: the scripts encrypt and open with the real openssl
 const PAIR = backupPair(STACK);
 const OTHER = backupPair('munni-nas-other');
+
+// what pg_dumpall --globals-only writes for a server whose sign-in service keeps roles of its own (made-up hashes)
+const ROLES = [
+  'CREATE ROLE logto_tenant_logto;',
+  'ALTER ROLE logto_tenant_logto WITH NOSUPERUSER INHERIT NOCREATEROLE NOCREATEDB NOLOGIN NOREPLICATION NOBYPASSRLS;',
+  'CREATE ROLE logto_tenant_logto_admin;',
+  'ALTER ROLE logto_tenant_logto_admin WITH NOSUPERUSER INHERIT NOCREATEROLE NOCREATEDB LOGIN NOREPLICATION NOBYPASSRLS PASSWORD \'SCRAM-SHA-256$4096:made-up\';',
+  'CREATE ROLE munni;',
+  'ALTER ROLE munni WITH SUPERUSER INHERIT CREATEROLE CREATEDB LOGIN REPLICATION BYPASSRLS PASSWORD \'SCRAM-SHA-256$4096:of-the-server-that-is-gone\';',
+  'GRANT logto_tenant_logto TO logto_tenant_logto_admin WITH INHERIT TRUE GRANTED BY munni;',
+  '',
+].join('\n');
 
 // docker as the scripts see it: a postgres service that lists its databases, dumps and counts them, a throwaway
 // server that counts what was restored into it, and a vault that hands its data out as an archive
@@ -28,7 +42,7 @@ db=""; prev=""
 for a in "$@"; do [ "$prev" = "-d" ] && db="$a"; prev="$a"; done
 case "$*" in
   *"select datname from pg_database"*) cat "$D/databases" ;;
-  *pg_dumpall*) echo "CREATE ROLE munni;" ;;
+  *pg_dumpall*) cat "$D/roles.sql" ;;
   *query_to_xml*)
     f="$D/live.$db.counts"
     case "$*" in "exec munni-"*) [ -f "$D/drill.$db.counts" ] && f="$D/drill.$db.counts" ;; esac
@@ -40,8 +54,11 @@ case "$*" in
     printf 'PGDMP of %s\\n' "$db"
     [ -f "$D/live.$db.counts.next" ] && mv "$D/live.$db.counts.next" "$D/live.$db.counts"
     [ "$db" = "$FAKE_DUMP_FAILS" ] && exit 1 ;;
-  *" pg_restore "*) cat > /dev/null; [ -n "$FAKE_RESTORE_FAILS" ] && exit 1 ;;
+  *" pg_restore "*) cat > /dev/null; if [ -n "$FAKE_RESTORE_HANGS" ]; then exec "$FAKE_REAL_SLEEP" 30; fi; if [ -n "$FAKE_RESTORE_TAKES" ]; then "$FAKE_REAL_SLEEP" "$FAKE_RESTORE_TAKES"; fi; [ -n "$FAKE_RESTORE_FAILS" ] && exit 1 ;;
   "exec -i munni-"*"-drill-"*" psql -U munni -d postgres -q") cat > "$D/drill.roles" ;;
+  *"exec -T "*" psql -U munni -d postgres -q") cat > "$D/live.roles" ;;
+  *"from pg_roles where rolname in"*) if [ -n "$FAKE_ROLES_THERE" ]; then echo "$FAKE_ROLES_THERE"; else echo 2; fi ;;
+  *"from pg_database where datname ="*) case "$*" in *"'$FAKE_DB_ABSENT'"*) echo 0 ;; *) echo 1 ;; esac ;;
   *" ps -q "*|*" ps -a -q "*) echo c-1 ;;
   inspect*) echo postgres:18.6-alpine ;;
   *"tar -czf - -C /data"*) cat "$D/vault.tar.gz" ;;
@@ -71,6 +88,7 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
   writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nexit 0\n');
   for (const f of ['docker', 'sleep']) chmodSync(join(bin, f), 0o755);
   writeFileSync(join(fake, 'databases'), 'logto\nmunni\n');
+  writeFileSync(join(fake, 'roles.sql'), ROLES);
   writeFileSync(join(fake, 'live.munni.counts'), 'public.accounts 3\npublic."Odd Name" 2\npublic.payments 5000\n');
   writeFileSync(join(fake, 'live.logto.counts'), 'public.users 2\n');
   writeFileSync(join(fake, 'services'), `postgres-prod\napi-prod\n${vault ? 'vaultwarden\n' : ''}`);
@@ -83,7 +101,7 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
   }
   const log = join(root, 'docker.log');
   writeFileSync(log, '');
-  const env = (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_DIR: posix(fake), FAKE_DUMP_FAILS: '', FAKE_RESTORE_FAILS: '', FAKE_RENAME_FAILS: '', FAKE_MARK_FAILS: '', MUNNI_BACKUP_DIR: posix(target), MUNNI_LIVE_DIR: posix(live), TAR_OPTIONS: '--force-local', ...extra });
+  const env = (extra = {}) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_LOG: log, FAKE_DIR: posix(fake), FAKE_DUMP_FAILS: '', FAKE_RESTORE_FAILS: '', FAKE_RESTORE_HANGS: '', FAKE_RESTORE_TAKES: '', FAKE_REAL_SLEEP: REAL_SLEEP, FAKE_RENAME_FAILS: '', FAKE_MARK_FAILS: '', FAKE_ROLES_THERE: '', FAKE_DB_ABSENT: '', MUNNI_BACKUP_DIR: posix(target), MUNNI_LIVE_DIR: posix(live), TAR_OPTIONS: '--force-local', ...extra });
   const run = (script, args, extra) => {
     try { execFileSync('sh', [script, ...args], { cwd: dir, env: env(extra), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }); return 0; } catch (e) { return e.status; }
   };
@@ -94,12 +112,19 @@ function nas({ vault = false, cert = PAIR.cert, keep = '' } = {}) {
     status: () => parseBackupStatus(readFileSync(join(live, `backup-status_${STACK}.txt`), 'utf8')),
     nights,
     night: (name) => join(target, STACK, name),
-    restore: ({ id = 'r1', night = 'latest', database = 'all', mode = 'check', key = PAIR.key, devices, conf } = {}, extra) => {
+    restore: ({ id = 'r1', night = 'latest', database = 'all', mode = 'check', key = PAIR.key, devices, limitMinutes, conf } = {}, extra) => {
       const request = join(root, `request-${id}`);
       mkdirSync(request, { recursive: true });
-      writeFileSync(join(request, 'request.conf'), conf ?? restoreRequest({ id: `${id}00000`.slice(0, 6), night, database, mode, ...(devices ? { devices } : {}) }));
+      writeFileSync(join(request, 'request.conf'), conf ?? restoreRequest({ id: `${id}00000`.slice(0, 6), night, database, mode, limitMinutes, ...(devices ? { devices } : {}) }));
       writeFileSync(join(request, 'key.pem'), key);
       return run('./restore.sh', [COMPOSE, posix(request)], extra);
+    },
+    // what the poller asks before it runs a request: how long may this take?
+    needs: (conf) => {
+      const request = join(root, 'request-needs');
+      mkdirSync(request, { recursive: true });
+      writeFileSync(join(request, 'request.conf'), conf);
+      return Number(execFileSync('sh', ['./restore.sh', '--limit', posix(request)], { cwd: dir, env: env(), encoding: 'utf8' }).trim());
     },
     restored: () => parseRestoreStatus(readFileSync(join(live, `restore-status_${STACK}.txt`), 'utf8')),
     calls: () => readFileSync(log, 'utf8').split('\n').filter(Boolean),
@@ -234,7 +259,7 @@ test('restore.sh check: the night is opened with the key, restored into a throwa
   const calls = n.calls();
   assert.ok(calls.some((c) => /^run -d --name munni-restore-drill-.* --network none /.test(c)));
   assert.ok(calls.some((c) => DRILL_WAITS_FOR_NO_DISK.test(c)));
-  assert.equal(readFileSync(join(n.fake, 'drill.roles'), 'utf8'), 'CREATE ROLE munni;\n', 'the throwaway server gets the roles kept with the night');
+  assert.equal(readFileSync(join(n.fake, 'drill.roles'), 'utf8'), ROLES, 'the throwaway server gets the roles kept with the night');
   const rolesAt = calls.findIndex((c) => /^exec -i munni-restore-drill-\S+ psql -U munni -d postgres -q$/.test(c));
   assert.ok(rolesAt >= 0 && rolesAt < calls.findIndex((c) => / pg_restore /.test(c)), 'before a dump that names them is restored into it');
   assert.ok(!calls.some((c) => /alter database|drop database|create database "?munni__| stop | up -d/.test(c)), 'the live server is not written to');
@@ -345,6 +370,122 @@ test('restore.sh swap: a dump that does not restore or count leaves every live d
   mix.cleanup();
 });
 
+test('restore.sh swap: all the restoring beside the live databases has one limit, the request\'s own or three hours; a restore that is not done by then is stopped, its copy removed with whoever still sits in it, and nothing live is touched; the script tells whoever runs it how long the whole request may take', () => {
+  const n = nas();
+  assert.equal(n.backup(), 0);
+  n.clear();
+  assert.equal(n.restore({ id: 'lim001', mode: 'swap', limitMinutes: 45 }), 0);
+  assert.ok(said(n.restored(), /^.{19} the limit for all the restoring: 45 min$/));
+  assert.ok(said(n.restored(), /munni: restored beside the live database and counted, 3 tables \(\d+ s\)/));
+  assert.ok(said(n.restored(), /everything is restored and counted beside the live databases in \d+ s \(limit: 45 min\): now the services stop and the names change/));
+  n.clear();
+  assert.equal(n.restore({ id: 'lim002', mode: 'swap' }), 0);
+  assert.ok(said(n.restored(), /the limit for all the restoring: 180 min$/), 'no limit named');
+  // the stand-in sleep returns at once, so a limit counts looks, not seconds: twenty looks are over long before a
+  // restore that takes a second is done, the looks of 45 minutes are not
+  const slowDump = { MUNNI_BACKUP_DUMP_LIMIT: '20', FAKE_RESTORE_TAKES: '1' };
+  n.clear();
+  assert.equal(n.restore({ id: 'lim003', mode: 'swap', limitMinutes: 45 }, slowDump), 0, 'the limit of a swap\'s restoring is its own, not the one a single dump has elsewhere');
+  assert.equal(n.restore({ id: 'lim004', mode: 'check', database: 'munni' }, slowDump), 1, 'a check keeps the limit each dump has');
+
+  n.clear();
+  assert.equal(n.restore({ id: 'slow01', conf: 'ID=slow01\nNIGHT=latest\nDATABASE=all\nMODE=swap\nDEVICES=recover\nLIMIT=1\n' }, { FAKE_RESTORE_HANGS: '1' }), 1);
+  const r = n.restored();
+  assert.ok(said(r, /logto: NOT RESTORED WITHIN THE LIMIT \(1 min for all the restoring, over after \d+ s on this one\); the live database is untouched\. A request can name a longer limit, and a rehearsal says how long this night needs/));
+  assert.ok(said(r, /nothing was swapped: every live database is as it was/));
+  const calls = n.calls();
+  assert.ok(!calls.some((c) => /alter database| stop /.test(c)));
+  assert.ok(calls.some((c) => /drop database if exists "logto__restored_slow01" with \(force\)/.test(c)), 'the half-restored copy goes, with a session that may still sit in it');
+
+  // seconds: the restoring, then stopping the services, moving the vault's data and starting again (half an hour each at most) and ten minutes for the short calls
+  const conf = (mode, limit) => `ID=need01\nNIGHT=latest\nDATABASE=all\nMODE=${mode}\n${limit ? `LIMIT=${limit}\n` : ''}`;
+  assert.equal(n.needs(conf('swap')), 180 * 60 + 3 * 1800 + 600);
+  assert.equal(n.needs(conf('swap', 45)), 45 * 60 + 3 * 1800 + 600);
+  assert.equal(n.needs(conf('rehearse', 45)), 45 * 60 + 600);
+  assert.equal(n.needs(conf('fresh', 45)), n.needs(conf('swap', 45)), 'a fresh recovery restores as a swap does');
+  assert.equal(n.needs(conf('check')), 0, 'a check keeps the limit of whoever runs it');
+  assert.equal(n.needs(conf('swap', '9; reboot')), 180 * 60 + 3 * 1800 + 600, 'anything but a plain number is the default');
+  // the run that follows a request waits a little longer than the NAS allows itself, so the NAS\'s own verdict comes first
+  for (const [mode, limit] of [['swap', undefined], ['swap', 45], ['rehearse', undefined], ['rehearse', 240]]) {
+    assert.equal(restoreRunMinutes(mode, limit), n.needs(conf(mode, limit)) / 60 + 5, `${mode} ${limit ?? 'default'}`);
+  }
+  assert.equal(restoreRunMinutes('check'), 70);
+  n.cleanup();
+});
+
+test('restore.sh fresh: for a server that was made anew the roles kept with the night go in first, without the server\'s own superuser; then the night is put back as a swap does, and a database the server does not have yet is put in its place; a swap never gives a server roles', () => {
+  const n = nas({ vault: true });
+  assert.equal(n.backup(), 0);
+  n.clear();
+  assert.equal(n.restore({ id: 'fre001', mode: 'fresh' }), 0);
+  const r = n.restored();
+  assert.deepEqual({ verdict: r.result.verdict, mode: r.result.mode }, { verdict: 'ok', mode: 'fresh' });
+  assert.ok(said(r, /postgres-prod: the 2 roles kept with the night are on this server, with the passwords and rights they had; its own superuser is left as it is/));
+  const fed = readFileSync(join(n.fake, 'live.roles'), 'utf8');
+  assert.ok(!/ROLE munni/.test(fed), 'the new server keeps the superuser password its own stack gave it');
+  assert.match(fed, /^CREATE ROLE logto_tenant_logto_admin;$/m);
+  assert.match(fed, /^ALTER ROLE logto_tenant_logto_admin WITH .* PASSWORD 'SCRAM-SHA-256\$4096:made-up';$/m, 'a service signs in with the password its restored database remembers');
+  assert.match(fed, /^GRANT logto_tenant_logto TO logto_tenant_logto_admin /m, 'who is a member of what');
+  const calls = n.calls();
+  const at = (pattern) => calls.findIndex((c) => pattern.test(c));
+  const FEED = /exec -T postgres-prod psql -U munni -d postgres -q$/;
+  const order = [
+    at(FEED),
+    at(/create database "logto__restored_fre001"/),
+    at(/pg_restore -U munni -d munni__restored_fre001/),
+    at(/ stop api-prod vaultwarden$/),
+    at(/alter database "munni" rename to "munni__before_fre001"/),
+    at(/alter database "munni__restored_fre001" rename to "munni"/),
+    at(/ up -d$/),
+  ];
+  assert.ok(order.every((i) => i >= 0), `every step ran: ${order}`);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'the roles before any dump that names them, the rest as in a swap');
+  assert.ok(said(r, /munni: SWAPPED; the database from before is kept as munni__before_fre001/), 'what the first deploy gave the new server is kept, not dropped');
+  assert.ok(said(r, /munni: marked as put back, the apps will recover/));
+  assert.ok(said(r, /vault: SWAPPED/));
+  assert.ok(!calls.some((c) => /drop database|DROP ROLE/.test(c)), 'nothing is dropped');
+
+  n.clear();
+  assert.equal(n.restore({ id: 'fre002', mode: 'fresh' }, { FAKE_DB_ABSENT: 'logto' }), 0);
+  assert.ok(said(n.restored(), /logto: PUT IN PLACE; this server had no database of that name/));
+  assert.ok(said(n.restored(), /munni: SWAPPED/));
+  assert.ok(!n.calls().some((c) => /alter database "logto" rename to "logto__before_fre002"/.test(c)), 'nothing to set aside');
+  assert.ok(n.calls().some((c) => /alter database "logto__restored_fre002" rename to "logto"/.test(c)));
+
+  n.clear();
+  assert.equal(n.restore({ id: 'fre003', mode: 'fresh' }, { FAKE_ROLES_THERE: '1' }), 1);
+  assert.ok(said(n.restored(), /postgres-prod: THE ROLES OF THE NIGHT COULD NOT BE MADE ON THIS SERVER \(2 kept with the night, 1 there\)/));
+  assert.ok(said(n.restored(), /nothing was restored: no database of this server was touched/));
+  assert.ok(!n.calls().some((c) => /create database|alter database| stop |pg_restore/.test(c)));
+
+  n.clear();
+  assert.equal(n.restore({ id: 'swp002', mode: 'swap' }), 0);
+  assert.ok(!n.calls().some((c) => FEED.test(c) || /pg_roles|ROLE /.test(c)), 'a swap leaves the roles of the server it finds alone');
+  n.cleanup();
+});
+
+test('restore.sh rehearse: a check on a throwaway server that waits for the disk as the live one does, under the swap\'s limit — it says how long each database took and how long a swap would spend restoring, and touches nothing live', () => {
+  const n = nas({ vault: true });
+  assert.equal(n.backup(), 0);
+  n.clear();
+  assert.equal(n.restore({ id: 'reh001', mode: 'rehearse' }), 0);
+  const r = n.restored();
+  assert.deepEqual({ verdict: r.result.verdict, mode: r.result.mode }, { verdict: 'ok', mode: 'rehearse' });
+  assert.ok(said(r, /munni: restored in \d+ s on a server that waits for the disk as the live one does, 3 tables, every count as it was when the night was made/));
+  assert.ok(said(r, /REHEARSED: a swap of this night would spend about \d+ s restoring beside the live databases \(its limit: 180 min\)/));
+  assert.ok(said(r, /vault: CAN BE READ/));
+  const calls = n.calls();
+  const server = calls.find((c) => /^run -d --name munni-restore-drill-/.test(c));
+  assert.match(server, / --network none .* postgres:18\.6-alpine$/, 'the throwaway server runs with the settings of a live one');
+  assert.ok(!DRILL_WAITS_FOR_NO_DISK.test(server));
+  assert.ok(!calls.some((c) => /alter database|drop database|create database "?munni__| stop | up -d|AppSettings/.test(c)), 'the live server is not written to');
+
+  n.clear();
+  assert.equal(n.restore({ id: 'reh002', conf: 'ID=reh002\nNIGHT=latest\nDATABASE=munni\nMODE=rehearse\nLIMIT=1\n' }, { FAKE_RESTORE_HANGS: '1' }), 1);
+  assert.ok(said(n.restored(), /munni: NOT RESTORED WITHIN THE LIMIT \(1 min for all the restoring, over after \d+ s on this one\)\. A swap would stop here too, with the live database untouched/));
+  n.cleanup();
+});
+
 // ---- the poller: when a backup is due, and how a restore request is answered
 
 const FAKE_DATE = `#!/bin/sh
@@ -356,7 +497,7 @@ esac
 exec "$FAKE_REAL_DATE" "$@"
 `;
 const FAKE_BACKUP = '#!/bin/sh\ncd "$(dirname "$0")"\nprintf "backup %s %s\\n" "$(basename "$(pwd)")" "$*" >> "$FAKE_LOG"\n[ -f .fails ] && exit 1\nexit 0\n';
-const FAKE_RESTORE = '#!/bin/sh\ncd "$(dirname "$0")"\nprintf "restore %s %s key=%s conf=%s\\n" "$(basename "$(pwd)")" "$1" "$(cat "$2/key.pem")" "$(tr "\\n" " " < "$2/request.conf")" >> "$FAKE_LOG"\nexit 0\n';
+const FAKE_RESTORE = '#!/bin/sh\ncd "$(dirname "$0")"\nif [ "$1" = --limit ]; then cat .needs 2>/dev/null; exit 0; fi\nprintf "restore %s %s key=%s conf=%s\\n" "$(basename "$(pwd)")" "$1" "$(cat "$2/key.pem")" "$(tr "\\n" " " < "$2/request.conf")" >> "$FAKE_LOG"\nexit 0\n';
 
 function poller(stacks = ['munni-nas-dev', 'munni-nas-prod']) {
   const root = mkdtempSync(join(tmpdir(), 'munni-poller-'));
@@ -473,5 +614,142 @@ test('apply.sh: a restore request is taken out of the shared folder with its key
   assert.deepEqual(keyless.ran, []);
   assert.match(readFileSync(join(p.live, 'restore-status_munni-nas-prod.txt'), 'utf8'), /^RESULT failed \d+ munni-nas-prod 20261226130000 -$/m);
   assert.equal(readFileSync(join(p.live, '.restore-done_munni-nas-prod'), 'utf8').trim(), '20261226130000');
+  p.cleanup();
+});
+
+test('apply.sh: a restore gets the time its script says it needs, never less than the cycle\'s own limit; a key that lies in the shared folder without a request is removed after ten minutes', () => {
+  const p = poller(['munni-nas-prod']);
+  const deadline = () => Number(readFileSync(join(p.live, '.apply.deadline'), 'utf8').trim()) - Number(p.clock.FAKE_NOW);
+  const send = (id) => { p.publish('restore-munni-nas-prod.key', 'KEY-PEM'); p.publish('RESTORE_NAS_PROD', restoreRequest({ id, mode: 'swap' })); };
+  writeFileSync(join(p.dir('munni-nas-prod'), '.needs'), '16800\n');
+  send('20261227100000');
+  assert.equal(p.cycle().ran.length, 1);
+  assert.equal(deadline(), 16800 + 300, 'a later cycle takes this one for hung only after the restore\'s own time');
+  writeFileSync(join(p.dir('munni-nas-prod'), '.needs'), '0\n');
+  send('20261227110000');
+  assert.equal(p.cycle().ran.length, 1);
+  assert.equal(deadline(), 3600 + 300, 'a check, or a script that says nothing: the cycle\'s hour');
+  assert.equal(p.cycle().ran.length, 1, 'the backup that follows');
+  assert.equal(deadline(), 3600 + 300, 'the longer limit was the restore\'s alone');
+
+  const key = join(p.published, 'restore-munni-nas-prod.key');
+  p.publish('restore-munni-nas-prod.key', 'KEY-PEM');
+  p.cycle();
+  assert.ok(existsSync(key), 'a key that just arrived may be a request whose stamp is still on its way');
+  const before = new Date(Date.now() - 11 * 60000);
+  utimesSync(key, before, before);
+  p.cycle();
+  assert.ok(!existsSync(key), 'the key that opens the nights does not stay behind');
+  assert.match(readFileSync(join(p.live, 'deploy.log'), 'utf8'), /a restore key for munni-nas-prod lay in the shared folder without a request — removed/);
+  p.cleanup();
+});
+
+test('apply.sh: a cycle that finds the lock held leaves its holder alone while the holder\'s step may still run, however long the cycle is old; past that time a holder older than ninety minutes is hung and is ended', { skip: process.platform === 'win32' && 'the holder is ended by its process id, which a Windows shell numbers differently' }, async () => {
+  const p = poller(['munni-nas-prod']);
+  writeFileSync(join(p.root, 'bin', 'flock'), '#!/bin/sh\nexit 1\n');
+  const holder = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)', 'apply-holder'], { stdio: 'ignore' });
+  const gone = new Promise((resolve) => { holder.on('exit', () => resolve(true)); });
+  const now = Number(p.clock.FAKE_NOW);
+  writeFileSync(join(p.live, '.apply.pid'), `${holder.pid}\n`);
+  writeFileSync(join(p.live, '.apply.started'), `${now - 3 * 3600}\n`);
+  writeFileSync(join(p.live, '.apply.deadline'), `${now + 1000}\n`);
+  try {
+    assert.equal(p.cycle().rc, 0);
+    assert.equal(holder.exitCode ?? holder.signalCode, null, 'three hours into a restore that may take four: left alone');
+    assert.ok(!existsSync(join(p.live, 'deploy.log')) || !/killing the stale holder/.test(readFileSync(join(p.live, 'deploy.log'), 'utf8')));
+    assert.ok(!existsSync(join(p.live, 'operation.txt')), 'a cycle that is kept out says nothing about the NAS: the holder does');
+
+    writeFileSync(join(p.live, '.apply.deadline'), `${now - 10}\n`);
+    assert.equal(p.cycle().rc, 0);
+    assert.match(readFileSync(join(p.live, 'deploy.log'), 'utf8'), /apply held by PID \d+ for 10800s — killing the stale holder/);
+    assert.equal(await Promise.race([gone, new Promise((resolve) => { setTimeout(() => resolve(false), 5000); })]), true, 'the hung holder is ended');
+  } finally {
+    holder.kill('SIGKILL');
+    p.cleanup();
+  }
+});
+
+test('apply.sh: every look notes what the NAS had to carry at that moment and what it was doing, one line each, a week of them', () => {
+  const p = poller(['munni-nas-prod']);
+  p.clock.FAKE_HOUR = '01';
+  p.cycle();
+  const file = join(p.live, 'host-sample.txt');
+  const lines = () => readFileSync(file, 'utf8').split('\n').filter(Boolean);
+  const LINE = /^1798254000 load=[\d.]+,[\d.]+,[\d.]+ mem_available_kb=\d+ swap_used_kb=\d+ swapped_in=\d+ swapped_out=\d+ waited cpu=\S+ io=\S+ memory=\S+ doing=idle:- top=([^\s,:]+:\d+\+\d+)(,[^\s,:]+:\d+\+\d+){0,4}$/;
+  assert.equal(lines().length, 1);
+  assert.match(lines()[0], LINE, 'numbers, the name of a stack and the names of the largest programs only: nothing of anybody\'s data');
+  const largest = /top=(.*)$/.exec(lines()[0])[1].split(',').map((entry) => { const [, mb, swapped] = /:(\d+)\+(\d+)$/.exec(entry); return Number(mb) + Number(swapped); });
+  assert.deepEqual(largest, [...largest].sort((a, b) => b - a), 'the largest first, each a program\'s memory and what of it is swapped out, in MB');
+  writeFileSync(file, 'an older look\n'.repeat(2100));
+  p.cycle();
+  assert.equal(lines().length, 2016, 'a week of looks, five minutes apart');
+  assert.match(lines().at(-1), LINE);
+  p.cleanup();
+});
+
+// ---- the poller says what it is doing (#851): operation.txt, read by whoever waits for the NAS
+
+// each stand-in notes the line the poller shows while it runs
+const NOTES_NOW = 'head -n 1 "$MUNNI_LIVE_DIR/operation.txt" >> "$MUNNI_LIVE_DIR/../seen.txt"\n';
+const bundle = (p, stack, { fails = false } = {}) => {
+  const stage = join(p.root, `stage-${stack}`);
+  rmSync(stage, { recursive: true, force: true });
+  mkdirSync(stage);
+  writeFileSync(join(stage, 'update.sh'), `#!/bin/sh\n${NOTES_NOW}exit ${fails ? 1 : 0}\n`);
+  writeFileSync(join(stage, `docker-compose.${stack}.yml`), 'services: {}\n');
+  execFileSync('tar', ['-czf', `../munni-nas/published/${stack}.tgz`, '.'], { cwd: stage, env: { ...process.env, TAR_OPTIONS: '--force-local' } });
+};
+
+test('apply.sh: every look leaves what the NAS is doing — free with the time of the look, the deploy while it is applied, and how it ended; a deploy that fails is tried again and both tries stay listed', () => {
+  const p = poller(['munni-nas-prod']);
+  const ops = () => parseOperations(readFileSync(join(p.live, 'operation.txt'), 'utf8'));
+  const seen = () => readFileSync(join(p.root, 'seen.txt'), 'utf8').trim().split('\n');
+  p.clock.FAKE_HOUR = '01';
+  assert.equal(p.cycle().rc, 0);
+  assert.deepEqual(ops(), { now: { kind: 'idle', stack: null, ref: null, at: 1798254000 }, done: [] }, 'nothing to do: the time of this look');
+
+  bundle(p, 'munni-nas-prod', { fails: true });
+  p.publish('VERSION_NAS_PROD', 'abc123.7\n');
+  assert.equal(p.cycle().rc, 1);
+  assert.deepEqual(seen(), ['NOW deploy munni-nas-prod abc123.7 1798254000'], 'while its update runs the NAS names the deploy by its stamp');
+  assert.deepEqual(ops().done.map((d) => `${d.kind} ${d.stack} ${d.ref} ${d.verdict}`), ['deploy munni-nas-prod abc123.7 failed']);
+  assert.equal(ops().now.kind, 'idle');
+  assert.ok(!existsSync(join(p.live, '.applied_munni-nas-prod')), 'a failed deploy is not applied');
+
+  bundle(p, 'munni-nas-prod');
+  p.clock.FAKE_NOW = '1798254300';
+  assert.equal(p.cycle().rc, 0);
+  assert.deepEqual(ops().done.map((d) => `${d.ref} ${d.verdict} ${d.from}`), ['abc123.7 failed 1798254000', 'abc123.7 ok 1798254300']);
+  assert.equal(readFileSync(join(p.live, '.applied_munni-nas-prod'), 'utf8').trim(), 'abc123.7');
+  assert.equal(p.cycle().rc, 0);
+  assert.equal(ops().done.length, 2, 'a look that finds the deploy applied does not apply it again');
+  p.cleanup();
+});
+
+test('apply.sh: a backup and a restore are named the same way while they run, and the list of what ended keeps the last twenty', () => {
+  const p = poller(['munni-nas-prod']);
+  const ops = () => parseOperations(readFileSync(join(p.live, 'operation.txt'), 'utf8'));
+  const seen = () => readFileSync(join(p.root, 'seen.txt'), 'utf8').trim().split('\n');
+  writeFileSync(join(p.dir('munni-nas-prod'), 'backup.sh'), `#!/bin/sh\n${NOTES_NOW}[ -f "$(dirname "$0")/.fails" ] && exit 1\nexit 0\n`);
+  writeFileSync(join(p.dir('munni-nas-prod'), 'restore.sh'), `#!/bin/sh\n${NOTES_NOW}exit 0\n`);
+  assert.equal(p.cycle().rc, 0);
+  assert.deepEqual(seen(), ['NOW backup munni-nas-prod - 1798254000']);
+  assert.deepEqual(ops().done.map((d) => `${d.kind} ${d.stack} ${d.ref} ${d.verdict}`), ['backup munni-nas-prod null ok']);
+
+  p.publish('restore-munni-nas-prod.key', 'KEY-PEM');
+  p.publish('RESTORE_NAS_PROD', restoreRequest({ id: '20261226120000' }));
+  assert.equal(p.cycle().rc, 0);
+  assert.equal(seen()[1], 'NOW restore munni-nas-prod 20261226120000 1798254000', 'a restore carries the id of its request');
+  assert.equal(ops().done.at(-1).verdict, 'ok');
+  p.publish('RESTORE_NAS_PROD', restoreRequest({ id: '20261226130000' }));
+  p.cycle();
+  assert.deepEqual([ops().done.at(-1).ref, ops().done.at(-1).verdict], ['20261226130000', 'failed'], 'a request without its key ended badly');
+
+  writeFileSync(join(p.live, 'operation.txt'), `NOW idle - - 1\n${Array.from({ length: 25 }, (_, i) => `DONE seed munni-nas-prod - ok ${i} ${i}`).join('\n')}\n`);
+  writeFileSync(join(p.dir('munni-nas-prod'), '.fails'), '');
+  p.publish('BACKUP_NAS_PROD', 'ask.1\n');
+  assert.equal(p.cycle().rc, 1);
+  assert.equal(ops().done.length, 20);
+  assert.deepEqual([ops().done[0].from, ops().done.at(-1).kind, ops().done.at(-1).verdict], [6, 'backup', 'failed'], 'the oldest lines made room for the newest');
   p.cleanup();
 });

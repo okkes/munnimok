@@ -5,6 +5,8 @@ import type { Lang, TFunc } from '@/i18n';
 import { useCanEdit } from '@/app/useCanEdit';
 import type { SpaceTx } from '@/application/transactions';
 import type { RecurringRow, SpaceRow } from '@/db/types';
+import { recurringGraphs } from '@/domain/graphs';
+import type { RecurringGraph } from '@/domain/graphs';
 import { costsTotal, recurringsInScope } from '@/domain/recurring';
 import { useRateBook } from '@/application/fxBook';
 import { NotCountedNote } from '@/features/currency/NotCountedNote';
@@ -17,8 +19,7 @@ import { Icon } from '@/ui/Icon';
 import { SlideSwitch } from '@/ui/SlideSwitch';
 import { compactMoney } from './format';
 import { RecurringGraphSheet } from './RecurringGraphSheet';
-import { useRecurringGraphOps } from './useTrendGraphs';
-import type { RecurringGraph } from './useTrendGraphs';
+import { useGraphRows, useRecurringGraphOps } from './useTrendGraphs';
 
 const NO_SCOPE: RecurringScope = {};
 
@@ -145,6 +146,8 @@ export function RecurringTab({
   const cats = useCategories();
   const canEdit = useCanEdit(); // #505: the graphs are the space's
   const ops = useRecurringGraphOps();
+  const graphRows = useGraphRows();
+  const graphs = useMemo(() => recurringGraphs(graphRows), [graphRows]);
   const [editor, setEditor] = useState<{ open: boolean; graph: RecurringGraph | null }>({ open: false, graph: null });
   const linkedByRec = useMemo(() => linkedPayments(txs), [txs]);
   const options = useMemo(() => recurringCatOptions(recurrings, cats, t), [recurrings, cats, t]);
@@ -167,7 +170,7 @@ export function RecurringTab({
           </div>
         }
       />
-      {(space?.recurringGraphs ?? []).map((graph) => {
+      {graphs.map((graph) => {
         const sub = scopeText(graph, options, t);
         return (
           <RecurringCard
@@ -216,14 +219,8 @@ export function RecurringTab({
         onOpenChange={(open) => setEditor((prev) => ({ ...prev, open }))}
         initial={editor.graph}
         options={options}
-        onSave={(draft) => {
-          setEditor({ open: false, graph: null });
-          void ops.save(draft);
-        }}
-        onDelete={(id) => {
-          setEditor({ open: false, graph: null });
-          void ops.remove(id);
-        }}
+        onSave={ops.save}
+        onDelete={ops.remove}
       />
     </>
   );

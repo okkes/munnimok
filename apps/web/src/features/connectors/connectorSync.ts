@@ -5,7 +5,7 @@ import type { SyncEngine } from '@/sync/engine';
 import { appendNotification, syncFailedKey } from '@/application/notifications';
 import { includedSpaces, reevaluateSpace, rematchSpaces } from '@/application/receiptMatching';
 import { myReceiptFeedId } from '@/application/storeFeed';
-import { ConnectorError, connectorApi } from './api';
+import { ConnectorError, connectorApi, relayAway } from './api';
 import { dropBundle, keepBundle, readBundle } from './bundles';
 import { cachedManifest } from './catalogueCache';
 import { fetchedByServer } from './connectionRules';
@@ -151,8 +151,8 @@ async function nextView(provider: string, job: JobView, waitMs: number): Promise
   // a poll that dies on the network (a phone that slept, a tunnel) is a miss, not the end of the follow
   // (prod 2026-10-06)
   return connectorApi.job(provider, job.jobId).catch((err: unknown) => {
-    if (err instanceof ConnectorError) throw err;
-    return null;
+    if (relayAway(err)) return null;
+    throw err;
   });
 }
 

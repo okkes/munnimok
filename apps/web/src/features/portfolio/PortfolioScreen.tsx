@@ -1,4 +1,3 @@
-import { useSingleFlight } from '@/lib/useSingleFlight';
 import { ScrollRow } from '@/ui/ScrollRow';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
@@ -12,6 +11,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { AssetClass, HoldingRow } from '@/db/types';
 import { apiFetch } from '@/lib/api';
 import { amountPlaceholder, centsToInput, fieldCents, fmtSignedPct } from '@/lib/money';
+import { amountProblem } from '@/lib/amountProblem';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import type { HoldingView } from '@/domain/portfolio';
@@ -26,6 +26,7 @@ import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { SearchField } from '@/ui/SearchField';
 import { AmountInput } from '@/ui/AmountInput';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 import { usePortfolioOpen } from './portfolioGate';
 
 export const ASSET_CLASSES: { id: AssetClass; labelKey: TranslationKey; icon: string }[] = [
@@ -100,11 +101,11 @@ export function HoldingFormSheet({
   const [confirmDelete, setConfirmDelete] = useFormField(form, false);
   // #195: tappable — an invalid tap names the blocker
   const [attempted, setAttempted] = useFormField(form, false);
-  const once = useSingleFlight();
+  const { failed, save: saveForm } = useFormSave('holding-save', form.opening);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const priceCurrency = editing?.currency ?? currency;
   // saved, a typed price that is no amount would be no price at all and take the stored one away
-  const priceRefused = !price.live && price.typed.trim() !== '' && (fieldCents(price.typed, priceCurrency, lang) ?? -1) < 0;
+  const priceRefused = !price.live && price.typed.trim() !== '' && amountProblem(price.typed, { currency: priceCurrency, lang, allows: (cents) => cents >= 0 }) !== null;
   const priceBlocked = attempted && priceRefused;
 
   useEffect(() => {
@@ -147,25 +148,22 @@ export function HoldingFormSheet({
     return { name: name.trim(), assetClass, currency: own, ...priceFields(price, own, lang), archived: 0 };
   };
 
-  const save = () => once(async () => {
-    if (!name.trim() || priceRefused) return;
+  const write = async () => {
     if (editing) {
       const fields = changedFields((await store.get('holding', editing.id)) ?? editing);
       if (Object.keys(fields).length > 0) await ops.saveHolding(editing.id, fields);
     } else {
       await ops.saveHolding(null, await newFields());
     }
-    onClose();
-  });
+  };
 
-  const removeHolding = async () => {
+  const removeHolding = () => {
     if (!editing) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
-    await ops.removeHolding(editing.id);
-    onClose();
+    void saveForm(() => ops.removeHolding(editing.id), onClose);
   };
 
   return (
@@ -251,7 +249,6 @@ export function HoldingFormSheet({
             </button>
           </div>
         ) : (
-          <>
             <label className="text-[12px] text-ink-3">
               {t('pf.manualPrice')}
               <AmountInput
@@ -267,10 +264,8 @@ export function HoldingFormSheet({
                 className={`h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(priceBlocked)}`}
               />
             </label>
-            {/* where digits stand in it the field says itself what it cannot read; marks alone it lets pass */}
-            <FormBlockerNote show={priceBlocked && !/\d/u.test(price.typed)} text={t('form.amountUnreadable')} testId="pf-price-blocker" />
-          </>
         )}
+        <WriteFailedNote show={failed} testId="pf-save-failed" />
         <Button
           data-testid="pf-save"
           onClick={() => {
@@ -278,13 +273,13 @@ export function HoldingFormSheet({
               setAttempted(true);
               return;
             }
-            void save();
+            void saveForm(write, onClose);
           }}
         >
           {editing ? t('action.save') : t('action.create')}
         </Button>
         {editing && (
-          <Button variant="danger" data-testid="pf-delete" onClick={() => void removeHolding()}>
+          <Button variant="danger" data-testid="pf-delete" onClick={removeHolding}>
             {confirmDelete ? t('action.confirm') : t('action.delete')}
           </Button>
         )}

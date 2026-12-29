@@ -1,0 +1,89 @@
+using Connector.Kit.Hosting;
+using Connector.Kit.Hosting.Data;
+using Connector.Kit.Jobs;
+using Microsoft.EntityFrameworkCore;
+
+namespace Connector.Api.Tests;
+
+// the suites run on Sqlite, which takes EnsureCreated: only a real Postgres runs the migrations production runs
+public sealed class PostgresMigrationTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// MUNNI_TEST_POSTGRES names a server (Host=…;Username=…;Password=…): each test migrates a database of its own.
+    /// Without it there is no engine to migrate, and the test says so
+    private static ConnectorDbContext Db()
+    {
+        var server = Environment.GetEnvironmentVariable("MUNNI_TEST_POSTGRES");
+        Assert.SkipWhen(string.IsNullOrEmpty(server), "needs MUNNI_TEST_POSTGRES");
+        var builder = new DbContextOptionsBuilder<ConnectorDbContext>();
+        ConnectorDbContext.Configure(builder, new ConnectorDatabaseOptions
+        {
+            Provider = ConnectorDatabaseProvider.Postgres,
+            ConnectionString = $"{server};Database=connector_mig_{Guid.NewGuid():N}",
+        });
+        return new ConnectorDbContext(builder.Options);
+    }
+
+    [Fact]
+    public async Task Every_migration_applies_from_nothing_and_the_model_asks_for_no_further_one()
+    {
+        await using var db = Db();
+
+        await db.EnsureCreatedOrMigrateAsync(Ct);
+
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync(Ct));
+        Assert.False(db.Database.HasPendingModelChanges());
+        Assert.Null(await Record.ExceptionAsync(() => db.EnsureCreatedOrMigrateAsync(Ct)));
+    }
+
+    [Fact]
+    public async Task A_step_of_a_history_run_is_kept_and_found_as_a_run_looks_for_it()
+    {
+        await using var db = Db();
+        await db.EnsureCreatedOrMigrateAsync(Ct);
+        var now = DateTimeOffset.UtcNow;
+        db.Jobs.Add(new JobRow
+        {
+            Id = "job-step-1",
+            SessionId = "session-1",
+            ProviderId = "mock-store",
+            Kind = JobKind.Fetch,
+            State = JobState.Succeeded,
+            Trigger = JobRow.HistoryTrigger,
+            HistoryFloor = new DateOnly(2025, 12, 27),
+            HistoryReached = new DateOnly(2026, 8, 29),
+            HistoryStep = 1,
+            NextJobId = "job-step-2",
+            CreatedAt = now,
+            UpdatedAt = now,
+        });
+        db.Jobs.Add(new JobRow
+        {
+            Id = "job-step-2",
+            SessionId = "session-1",
+            ProviderId = "mock-store",
+            Kind = JobKind.Fetch,
+            State = JobState.Queued,
+            Trigger = JobRow.HistoryTrigger,
+            HistoryFloor = new DateOnly(2025, 12, 27),
+            HistoryStep = 2,
+            MaterialJson = "sealed",
+            CreatedAt = now,
+            UpdatedAt = now,
+        });
+        await db.SaveChangesAsync(Ct);
+        db.ChangeTracker.Clear();
+
+        var done = await db.Jobs.SingleAsync(j => j.Id == "job-step-1", Ct);
+        var waiting = await db.Jobs
+            .Where(j => j.SessionId == done.SessionId && j.Id != done.Id && j.State == JobState.Queued && j.MaterialJson != null)
+            .ToListAsync(Ct);
+        var steps = await db.Jobs.Where(j => j.HistoryFloor != null).OrderBy(j => j.HistoryStep).Select(j => j.Id).ToListAsync(Ct);
+
+        Assert.Equal(new DateOnly(2026, 8, 29), done.HistoryReached);
+        Assert.Equal("job-step-2", done.NextJobId);
+        Assert.Equal("job-step-2", Assert.Single(waiting).Id);
+        Assert.Equal(["job-step-1", "job-step-2"], steps);
+    }
+}

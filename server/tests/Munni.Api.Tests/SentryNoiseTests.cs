@@ -68,6 +68,15 @@ public class SentryNoiseTests
     }
 
     [Fact]
+    public void DropsEfsLineForAQueryAnOutageCutShortAndKeepsTheOutagesOwnReport()
+    {
+        SentryEvent By(string logger, Exception ex) => new(ex) { Logger = logger };
+        Assert.Null(SentryNoise.Quiet(By("Microsoft.EntityFrameworkCore.Query", TestOutage.Refused)));
+        Assert.NotNull(SentryNoise.Quiet(By("Munni.Api.Data.DatabaseOutage", TestOutage.Refused)));
+        Assert.NotNull(SentryNoise.Quiet(By("Microsoft.EntityFrameworkCore.Query", new InvalidOperationException("a wrong query"))));
+    }
+
+    [Fact]
     public void MutesTheSaveChangesLogLineOnlyForAHandledDuplicateKey()
     {
         Assert.True(SentryNoise.IsHandledRace(SaveFailed("PK_UserDevices")));

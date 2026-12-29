@@ -2,7 +2,7 @@ import { LOCALES, useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import type { FileChoice, ImportRoute } from '@/domain/importRoute';
 import { partyName } from '@/features/connectors/logos';
-import { Icon } from '@/ui/Icon';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import type { ImportPlanAccount } from './importCamt';
 
 /** a yyyy-mm-dd read as the local day it names */
@@ -24,7 +24,7 @@ function ChoiceButton({
       onClick={onClick}
       className={`m-tap flex w-full items-start gap-3 rounded-card border bg-surface px-4 py-3 text-left ${selected ? 'border-accent' : 'border-line'}`}
     >
-      <Icon name={selected ? 'radiobox-marked' : 'radiobox-blank'} size={20} color={selected ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
+      <ChoiceMark of="one" on={selected} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="text-[13px] font-medium text-ink">{title}</span>
         <span className="text-[11px] leading-snug text-ink-3">{sub}</span>

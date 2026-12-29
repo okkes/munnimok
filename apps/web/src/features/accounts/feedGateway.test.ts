@@ -70,7 +70,7 @@ describe('feed helpers', () => {
     await expect(attachAccount('s1', 'f1', 'a1')).rejects.toMatchObject({ name: 'AttachRefused', status: 403 });
   });
 
-  it('detachAccount deletes the server link; fetchSpaceLinks lists them (empty on error)', async () => {
+  it('detachAccount deletes the server link; fetchSpaceLinks lists them; a server that says "later" is neither gone nor empty', async () => {
     apiFetchMock.mockResolvedValueOnce(respond(200));
     expect(await detachAccount('s1', 'link9')).toBe(true);
     expect(apiFetchMock).toHaveBeenCalledWith('/spaces/s1/accounts/link9', { method: 'DELETE' });
@@ -79,7 +79,10 @@ describe('feed helpers', () => {
     expect(await detachAccount('s1', 'link9')).toBe(false);
     apiFetchMock.mockResolvedValueOnce(respond(200, [{ id: 'l1', feedSpaceId: 'f1', accountId: 'a1' }]));
     expect(await fetchSpaceLinks('s1')).toHaveLength(1);
-    apiFetchMock.mockResolvedValueOnce(respond(500));
+    apiFetchMock.mockResolvedValueOnce(respond(403));
     expect(await fetchSpaceLinks('s1')).toEqual([]);
+    apiFetchMock.mockResolvedValue(respond(503));
+    await expect(fetchSpaceLinks('s1')).rejects.toThrow('503');
+    await expect(detachAccount('s1', 'link9')).rejects.toThrow('503');
   });
 });

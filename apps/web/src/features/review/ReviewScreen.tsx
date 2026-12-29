@@ -1,4 +1,5 @@
 import { localDate } from '@/domain/periods';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
@@ -68,16 +69,19 @@ import { loanOwedOf, overpaidByPayment, wouldOverpayCents } from '@/application/
 import { useData } from '@/app/data';
 import { logActivity } from '@/application/activity';
 import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application/counterPair';
-import { linkWalkTargets } from '@/features/transactions/similarRows';
+import { linkWalkTargets, takesMovement } from '@/features/transactions/similarRows';
 import { clearCounterPayments, clearCounterRow, showsFundedPurchases } from '@/domain/counterMatch';
 import { CatSaid } from '@/features/categories/CatSaid';
 import { catParts, useCategories } from '@/features/categories/useCategories';
+import { amountProblem, amountSays } from '@/lib/amountProblem';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
-import { legInOtherCurrency, setTypedLeg } from '@/application/mirrorMint';
+import { settleCounterEntry } from '@/application/counterEntry';
+import { legInOtherCurrency } from '@/application/mirrorMint';
+import { txAsStored } from '@/application/txRecord';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
 import type { RateBook } from '@/domain/fx';
-import { isOwnMint, txMetaId } from '@/domain/feedIds';
+import { isOwnMint } from '@/domain/feedIds';
 import { CounterAmountField } from '@/ui/CounterAmountField';
 import { cleanBankText, orDefaultLabel, txTitle } from '@/lib/text';
 import { HelpButton } from '@/features/help/HelpButton';
@@ -643,9 +647,9 @@ function partCounterTxFaceOf(
   return counterTxFaceFor(peer, (counterAcct.source ?? 'manual') !== 'manual', currency, lang, t);
 }
 
-function partCounterAsk(part: TxSplit | undefined): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[] } {
+function partCounterAsk(part: TxSplit | undefined, ledger: AccountType | undefined): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[] } {
   if (!part || !specialCatType(part.catId)) return {};
-  return { defaultFamily: defaultFamilyFor(part.catId) ?? undefined, counterTypes: counterTypesFor(part.catId) };
+  return { defaultFamily: defaultFamilyFor(part.catId) ?? undefined, counterTypes: counterTypesFor(part.catId, ledger) };
 }
 
 function playDeckFlip(
@@ -720,12 +724,9 @@ function loanOverNote(
 /** the amount the person typed on the card for a hand-kept account kept in another currency: the leg the confirm made
  *  by a rate takes it, or is made with it when no rate was known */
 async function typeLegOnConfirm(set: Repo, tx: SpaceTx, linkedId: string, rates: RateBook, typed: number): Promise<void> {
-  const stored = await set.store.get('transaction', tx.id);
-  if (stored?.deleted !== 0) return;
-  const meta = tx.feedSpaceId ? await set.store.get('txMeta', txMetaId(tx.spaceId, tx.id)) : undefined;
-  const peer = (tx.feedSpaceId ? meta?.transferPeerId : stored.transferPeerId) ?? undefined;
-  const mid = await setTypedLeg(set.store, set, { ...stored, spaceId: tx.spaceId, rates, counterCents: typed }, linkedId, peer);
-  if (mid && mid !== peer) await writeTxTransform(set, tx, { transferPeerId: mid });
+  const stored = await txAsStored(set.store, tx.spaceId, tx.id);
+  if (stored?.deleted !== 0 || stored.linkedAccountId !== linkedId) return;
+  await settleCounterEntry(set, stored, { from: linkedId, make: 'asked', rates, cents: typed });
 }
 
 // a row picked for the other side, or the bank's own there, states its own amount: nothing is typed for it
@@ -754,7 +755,7 @@ function useReviewLegAmount(args: {
   const typed = typedNow !== null && typedNow > 0 ? typedNow : undefined;
   const field = (
     <div className="flex flex-col gap-1 px-4 pb-2.5" data-testid="review-leg-amount">
-      {!suggestion && typed === undefined && (
+      {!suggestion && !text?.trim() && (
         <p className="text-[12px] leading-snug text-ink-3" data-testid="review-leg-needed">
           {t('tx.counterAmountNeeded', { name: account.name })}
         </p>
@@ -765,8 +766,10 @@ function useReviewLegAmount(args: {
         value={text ?? (suggestion ? centsToInput(suggestion.cents, account.currency, lang) : '')}
         onValue={setText}
         estimate={text === null && suggestion ? { rate: suggestion.rate, on: suggestion.on, source: suggestion.source } : null}
-        noRate={!suggestion && typed === undefined}
+        // the line above asks for the amount already
+        noRate={false}
         invalid={text !== null && text.trim() !== '' && typed === undefined}
+        blocker={amountSays(t, amountProblem(text ?? '', { currency: account.currency, lang }))}
       />
     </div>
   );
@@ -990,7 +993,7 @@ export function ReviewPartDeck({
     onSplits(slices.map((s) => (s === target ? { ...s, ...patch } : s)));
   };
   const counterPart = counterForIdx === null ? undefined : parts[counterForIdx];
-  const counterAsk = partCounterAsk(counterPart);
+  const counterAsk = partCounterAsk(counterPart, accounts?.find((a) => a.id === tx.accountId)?.type);
   const partLabel = (slice: TxSplit, i: number) =>
     orDefaultLabel(slice.label, `${txTitle(tx)} – ${t('split.partN', { n: i + 1 })}`);
   const swapTo = (i: number) => {
@@ -1490,11 +1493,9 @@ function BulkConfirmSection({
           aria-label={t('review.alsoApply', { n: similar.length })}
           aria-pressed={all}
           onClick={() => onChange(all ? new Set() : new Set(similar.map((s) => s.id)))}
-          className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-            all ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
-          }`}
+          className="m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
         >
-          {all && <Icon name="check" size={12} />}
+          <ChoiceMark of="several" on={all} />
         </button>
         <button
           data-testid="review-bulk-expand"
@@ -1528,11 +1529,9 @@ function BulkConfirmSection({
                   aria-label={cleanBankText(item.merchant)}
                   aria-pressed={checked}
                   onClick={() => toggleOne(item.id)}
-                  className={`m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${
-                    checked ? 'border-accent bg-accent text-on-brand' : 'border-line bg-surface'
-                  }`}
+                  className="m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
                 >
-                  {checked && <Icon name="check" size={12} />}
+                  <ChoiceMark of="several" on={checked} />
                 </button>
                 <div className="flex min-w-0 flex-1 items-center gap-1" data-testid={`review-bulk-open-${item.id}`}>
                   <div className="min-w-0 flex-1">
@@ -1692,13 +1691,9 @@ function RecurringPickSheet({
 const loanCounterOf = (counter: { type: string; name: string } | undefined): { name: string } | undefined =>
   counter && ['loan', 'mortgage'].includes(counter.type) ? { name: counter.name } : undefined;
 
-/** every ask pins its default (the ATM pair pins the cash wallet, not the default bank account) and narrows to the
- *  account types the category can mean (#133, #221) */
+/** every ask pins its default: the ATM pair the cash wallet, not the default bank account (#221) */
 const askDefaultFamily = (catId: string | null): DefaultFamily | undefined =>
   catId ? (defaultFamilyFor(catId) ?? undefined) : undefined;
-const askCounterTypes = (catId: string | null): readonly AccountType[] | undefined =>
-  (catId ? counterTypesFor(catId) : undefined) ?? undefined;
-
 type Cats = ReturnType<typeof useCategories>;
 
 const familyColor = (cats: Cats, cat: ReturnType<Cats['byId']>) => (cat.parentId ? cats.byId(cat.parentId).color : cat.color);
@@ -2262,6 +2257,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   // absolute partitions only fit exact twins (same amount); percentage ones scale to any amount (#211)
   const draftSplits = draft.splits;
   const draftCats = draft.cats;
+  const draftCatId = draft.catId;
+  const draftCounterId = draft.linkedAccountId;
   const similar = useMemo(() => {
     // a filing made from this card's receipt is this payment's alone: similar payments have receipts of their own
     if (!queue || filed) return [] as SpaceTx[];
@@ -2279,9 +2276,10 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         // decisions are sign-bound: a -€1000 sibling must never inherit a "received reimbursement" decision made on +€1000
         Math.sign(item.amountCents) === Math.sign(tx.amountCents) &&
         merchantKey(item.merchant) === key &&
+        takesMovement(item, tx, { catId: draftCatId, linkedAccountId: draftCounterId }, spaceAccounts) &&
         (!mustMatchAmount || item.amountCents === tx.amountCents),
     );
-  }, [tx, queue, draftSplits, draftCats, skipped, filed]);
+  }, [tx, queue, draftSplits, draftCats, draftCatId, draftCounterId, spaceAccounts, skipped, filed]);
 
   // the pick is bound to ITS counter account: re-picking or detaching the counterparty drops it
   useEffect(() => {
@@ -2878,7 +2876,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         currentLinkedId={draft.linkedAccountId}
         amountCents={tx.amountCents}
         defaultFamily={askDefaultFamily(counterAskCat)}
-        counterTypes={askCounterTypes(counterAskCat)}
+        counterTypes={counterTypesFor(counterAskCat ?? undefined, cardAccount?.type)}
         // ONE tap, no fork sheet after the pick: the Counter-transaction row owns the leg question (#237)
         onChoose={(account) => {
           counterChosen.current = true;

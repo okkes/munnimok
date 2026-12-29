@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
 import { Button } from '@/ui/Button';
+import { ChoiceMark } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { connectorApi } from './api';
 import { LiveView } from './LiveView';
@@ -288,7 +289,7 @@ export function ChallengeCard({ provider, sessionId, challenge, busy, onAnswer, 
                 onClick={() => onAnswer(option.value)}
                 className="m-tap flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left text-[14px] text-ink last:border-0"
               >
-                <Icon name="radiobox-blank" size={18} color="var(--m-ink-3)" />
+                <ChoiceMark of="one" on={false} />
                 <span className="min-w-0 flex-1 truncate">{option.label}</span>
               </button>
             ))}

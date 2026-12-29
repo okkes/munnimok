@@ -86,7 +86,7 @@ export function CategoriseDoor({ receipt }: Readonly<{ receipt: ReceiptRow }>) {
           {t(state === 'later' ? 'receipt.cats.later' : 'receipt.ai.unavailable')}
         </p>
       )}
-      <ReceiptAiConsentSheet open={asking} onOpenChange={setAsking} onAnswer={(agreed) => agreed && void suggest()} />
+      <ReceiptAiConsentSheet what="lines" open={asking} onOpenChange={setAsking} onAnswer={(agreed) => agreed && void suggest()} />
     </>
   );
 }

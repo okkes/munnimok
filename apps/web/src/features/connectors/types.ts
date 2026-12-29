@@ -257,6 +257,15 @@ export interface SyncOutcome {
   complete?: boolean;
   /** #460: with complete false, the oldest day the pass brought — the next pass asks up to it */
   oldest?: string;
+  /** a shop's older receipts, which the server brings in after the first fetch */
+  history?: HistoryView | null;
+}
+
+/** where a shop's older receipts stand: `filling` in the background, `waiting` for the next sync, `done` for a day */
+export interface HistoryView {
+  state: 'filling' | 'waiting' | 'done';
+  /** the day down to which the receipts are in; absent once all are */
+  until?: string | null;
 }
 
 export interface BindingView {
@@ -275,6 +284,7 @@ export interface BindingView {
   scheduleNotBefore?: string | null;
   /** #441 L1: a scheduled run failed and left a picture that waits on the person's word — the hub asks */
   artifactsJobId?: string | null;
+  history?: HistoryView | null;
 }
 
 export interface ConnectionAccountLink {

@@ -14,9 +14,12 @@ public sealed class AccountDeletion(
     IConfiguration config,
     ILogger<AccountDeletion> logger,
     TimeProvider time,
-    Connectors.ConnectorDisconnector? connectors = null)
+    Connectors.ConnectorDisconnector? connectors = null,
+    DatabaseOutage? outage = null)
 {
     private static readonly TimeSpan LongestWait = TimeSpan.FromHours(6);
+
+    private bool IsAway(Exception ex) => outage?.IsAway(ex) ?? DatabaseOutage.KindOf(ex) is not null;
 
     /// <returns>true when every step is done; false when some are left to the background retries</returns>
     public async Task<bool> DeleteUserAsync(User user, bool deleteIdentity = true)
@@ -41,7 +44,16 @@ public sealed class AccountDeletion(
             user.Sub = $"deleted:{user.Id:N}";
             await db.SaveChangesAsync();
         }
-        return await RunAsync(erasure, CancellationToken.None);
+        try
+        {
+            return await RunAsync(erasure, CancellationToken.None);
+        }
+        // it is kept and goes on by itself: "later" would tell the person that nothing had happened
+        catch (Exception ex) when (IsAway(ex))
+        {
+            logger.LogWarning(ex, "account deletion: the database went out of reach, the steps left are tried again later");
+            return false;
+        }
     }
 
     public async Task<bool> ContinueAsync(Guid erasureId, CancellationToken ct)
@@ -83,7 +95,7 @@ public sealed class AccountDeletion(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             // what was not saved is dropped; what was saved stays done, and the next run finds only the rest
-            logger.LogError(ex, "account deletion: the data step failed and is tried again later");
+            logger.Log(IsAway(ex) ? LogLevel.Warning : LogLevel.Error, ex, "account deletion: the data step failed and is tried again later");
             db.ChangeTracker.Clear();
             return false;
         }
@@ -104,6 +116,7 @@ public sealed class AccountDeletion(
         //     consent, or a surviving shared space that reads it (decision ①); the rest go
         await LeaveFeedsAsync(db, user.Id, survivingSpaceIds);
         await Accounts.AccountSourceBook.ForgetHolderAsync(db, user.Id, CancellationToken.None);
+        await Shopping.ReceiptReadOutcomes.ForgetPersonAsync(db, user.Id, CancellationToken.None);
 
         db.Friendships.RemoveRange(await db.Friendships.Where(f => f.UserAId == user.Id || f.UserBId == user.Id).ToListAsync());
         db.SpaceInvites.RemoveRange(await db.SpaceInvites.Where(i => i.ToUserId == user.Id || i.FromUserId == user.Id).ToListAsync());

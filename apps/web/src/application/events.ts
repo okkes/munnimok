@@ -137,17 +137,18 @@ export function useEventOps(): EventOps {
     },
     remove: async (id) => {
       const shared = (await eventLinks(store, id)).some((link) => link.linkedSpaceId !== spaceId);
-      if (shared) {
-        const name = (await store.get('eventInfo', id))?.name;
-        const figures = { detail2: await spaceName(store, spaceId) };
-        // written while this space still reaches the event; the space keeps its own line of it too
-        await logActivity(store, repo, eventScopeId(id), 'eventUnshare', name, figures);
-        await logActivity(store, repo, spaceId, 'eventUnshare', name, figures);
-      } else {
-        // the space keeps this line: the scope goes with the event's last space
-        await logRowActivity(store, repo, spaceId, 'eventInfo', id, 'eventRemove');
-      }
-      await removeEventFromSpace(repo, id, spaceId);
+      const name = (await store.get('eventInfo', id))?.name;
+      const figures = { detail2: await spaceName(store, spaceId) };
+      await removeEventFromSpace(repo, id, spaceId, async (set) => {
+        if (shared) {
+          // the space keeps its own line of it too
+          await logActivity(set.store, set, eventScopeId(id), 'eventUnshare', name, figures);
+          await logActivity(set.store, set, spaceId, 'eventUnshare', name, figures);
+        } else {
+          // the space keeps this line: the scope goes with the event's last space
+          await logActivity(set.store, set, spaceId, 'eventRemove', name);
+        }
+      });
     },
     share: async (id, targetSpaceId) => {
       await shareEvent(repo, id, targetSpaceId);
@@ -159,15 +160,20 @@ export function useEventOps(): EventOps {
   };
 }
 
-/** a space about to be deleted lets go of its events first: one that is in another space stays there, and that space's
+/** a space that is deleted lets go of its events with it: one that is in another space stays there, and that space's
  *  members read in its history which space it left */
-export async function unlinkSpaceEvents(store: StorageBackend, repo: Repo, spaceId: string): Promise<void> {
-  const name = await spaceName(store, spaceId);
-  for (const event of await eventsOfSpace(store, spaceId)) {
-    if ((await eventLinks(store, event.id)).some((link) => link.linkedSpaceId !== spaceId)) {
-      await logActivity(store, repo, eventScopeId(event.id), 'eventUnshare', event.name, { detail2: name });
+export async function removeSpaceWithEvents(repo: Repo, spaceId: string): Promise<void> {
+  await repo.atomic(async (set) => {
+    const { store } = set;
+    const name = await spaceName(store, spaceId);
+    for (const event of await eventsOfSpace(store, spaceId)) {
+      if ((await eventLinks(store, event.id)).some((link) => link.linkedSpaceId !== spaceId)) {
+        await logActivity(store, set, eventScopeId(event.id), 'eventUnshare', event.name, { detail2: name });
+      }
     }
-  }
-  await unlinkEventsOfSpace(repo, spaceId);
-  await dropUnlinkedScopes(store);
+    await unlinkEventsOfSpace(set, spaceId);
+    await set.remove('space', spaceId, spaceId);
+  });
+  // the space is gone already: what is not cleared away here goes at the next start
+  await dropUnlinkedScopes(repo.store).catch((err: unknown) => reportError('eventScopes', err));
 }

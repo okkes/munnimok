@@ -7,6 +7,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { SpaceRow } from '@/db/types';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { BlockListEditor } from '@/features/customize/BlockListEditor';
 
 /** every block the landing zone can show, in default order; portfolio has its own tab, net worth left for Trends (#512) */
@@ -78,12 +79,12 @@ export function HomeCustomizeScreen() {
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const blocks = resolveHomeBlocks(space);
   const canEdit = useCanEdit(); // #505
+  const failure = useWriteFailure('home-blocks');
 
   const persist = (next: HomeBlockConfig[]) => {
     if (!canEdit) return;
-    void repo.upsert('space', spaceId, spaceId, {
-      homeBlocks: next.map((entry) => ({ id: entry.id, hidden: entry.hidden ? (1 as const) : (0 as const) })),
-    });
+    const homeBlocks = next.map((entry) => ({ id: entry.id, hidden: entry.hidden ? (1 as const) : (0 as const) }));
+    void failure.run(() => repo.upsert('space', spaceId, spaceId, { homeBlocks }));
   };
 
   // splice, not swap: a long drag lands in one write
@@ -111,6 +112,7 @@ export function HomeCustomizeScreen() {
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-6">
         <p className="pb-2 text-[12px] text-ink-3">{t('home.customizeSub')}</p>
         <ReadOnlyNote className="mb-3" testId="home-customize-readonly-note" />
+        <WriteFailedNote show={failure.failed} testId="home-customize-failed" className="mb-3" />
         {/* render only once the SAVED layout arrived: acting on the defaults mid-load overwrote the real order */}
         {space && (
         <div className="flex flex-col" data-testid="home-customize-list" inert={canEdit ? undefined : true}>

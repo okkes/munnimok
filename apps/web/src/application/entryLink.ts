@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { spaceAccountLinks, spaceReadRows, visibleTransactions } from '@/db/joined';
+import { spaceAccountLinks, spaceReadRows, visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { AccountRow, EntryBankBefore, TransactionRow } from '@/db/types';
 import { autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
 import { inAccountCurrency } from '@/domain/manualBalance';
@@ -8,6 +8,7 @@ import { isIngCardRow } from '@/domain/rowMatch';
 import { GIVE_UP_MS, tombstoneMs } from './reservedCarry';
 import { carry, storyIn, uncarry } from './rowCarry';
 import type { StoryState } from './rowCarry';
+import { txAsStored } from './txRecord';
 
 // #547: a hand-typed entry on a bank account and the bank's transaction read as one: linking moves the entry's story onto
 // the bank's row and hides the entry; unlinking hands it back. Entries live in their space, so all of this does too
@@ -43,6 +44,13 @@ export async function linkEntry(store: StorageBackend, repo: Repo, spaceId: stri
   });
 }
 
+/** the payment whose other side the entry is follows it back: it named the bank's row while the two were one */
+async function repointPeer(set: Repo, spaceId: string, entryId: string, bankId: string): Promise<void> {
+  const peerId = (await set.store.get('transaction', entryId))?.transferPeerId;
+  const peer = peerId ? await txAsStored(set.store, spaceId, peerId) : undefined;
+  if (peer?.deleted === 0 && peer.transferPeerId === bankId) await writeTxTransform(set, peer, { transferPeerId: entryId });
+}
+
 // the story goes back to the entry as it stands, the bank's row to its pre-link state; the pair is never remade without asking
 export async function unlinkEntry(repo: Repo, spaceId: string, entry: TransactionRow, bank: BankRowRef | undefined): Promise<void> {
   const bankId = entry.bankTxId;
@@ -51,6 +59,7 @@ export async function unlinkEntry(repo: Repo, spaceId: string, entry: Transactio
     if (bank) {
       const before: StoryState = { ...entry.bankBefore, needsReview: entry.bankBefore?.needsReview ?? 1 };
       await uncarry(set.store, set, { spaceId, fromId: entry.id, toId: bank.raw.id, before, wrote: [...STORY_KEYS, 'needsReview'] });
+      await repointPeer(set, spaceId, entry.id, bank.raw.id);
     }
     await set.upsert('transaction', spaceId, entry.id, {
       bankTxId: null,

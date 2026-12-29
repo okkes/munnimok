@@ -1,3 +1,4 @@
+#pragma warning disable S107 // minimal-API handlers and DI constructors take their collaborators as parameters
 using Connector.Kit.Adapters;
 using Connector.Kit.AgentProtocol;
 using Connector.Kit.Errors;
@@ -5,6 +6,7 @@ using Connector.Kit.Hosting.Agents;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
 using Connector.Kit.Hosting.Providers;
+using Connector.Kit.Hosting.Sessions;
 using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
 using Connector.Kit.Security;
@@ -21,6 +23,7 @@ public sealed class EfLeasedJobQueue(
     IProviderRegistry registry,
     ConnectorSignals signals,
     RowSecrets secrets,
+    SessionService sessions,
     IOptions<ConnectorOptions> options,
     TimeProvider time,
     ILogger<EfLeasedJobQueue> logger) : ILeasedJobQueue
@@ -62,6 +65,7 @@ public sealed class EfLeasedJobQueue(
             FleetOnly = job.FleetOnly,
             Trigger = job.Trigger,
             Record = job.Record,
+            HistoryFloor = job.HistoryFloor,
             CreatedAt = now,
             UpdatedAt = now,
         };
@@ -98,7 +102,7 @@ public sealed class EfLeasedJobQueue(
     private async Task RefuseIfPastShareAsync(NewJob job, CancellationToken ct)
     {
         var share = options.Value.MaxQueuedJobsPerSubject;
-        if (share <= 0 || job.Trigger is not (JobRow.UserTrigger or JobRow.ScheduleTrigger or JobRow.BackfillTrigger)) return;
+        if (share <= 0 || job.Trigger is not (JobRow.UserTrigger or JobRow.ScheduleTrigger or JobRow.BackfillTrigger or JobRow.HistoryTrigger)) return;
 
         var subject = await db.Sessions
             .Where(s => s.Id == job.SessionId)
@@ -297,6 +301,10 @@ public sealed class EfLeasedJobQueue(
         {
             inputs = secrets.OpenInputs(candidate);
             material = secrets.OpenMaterial(candidate);
+
+            // asked again now that no other run of the session is out: one can have ended while this job was being queued,
+            // and its material was spent before anybody could hand the new one on
+            if (candidate.Kind != JobKind.Login) material = await sessions.UncollectedAsync(candidate.SessionId, ct) ?? material;
         }
         catch (ConnectorException ex) when (ex.Code == ErrorCode.SessionExpired)
         {

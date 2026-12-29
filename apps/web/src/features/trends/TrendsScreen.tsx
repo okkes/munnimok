@@ -118,7 +118,6 @@ export function TrendsScreen() {
 
           {view === 'cashflow' && (
             <CashflowTab
-              space={space}
               periods={periods}
               periodType={periodType}
               periodDay={periodDay}

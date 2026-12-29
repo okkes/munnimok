@@ -64,9 +64,14 @@ export async function attachAccount(
   if (!res.ok) throw new AttachRefused(res.status);
 }
 
-/** false when the server refused it: the space keeps the account */
+// "later" is no fact about the links: read as "there is none", a detach took the account's rows here and left the space
+// reading it on the server
+const isLater = (status: number): boolean => status >= 500 || status === 408 || status === 429;
+
+/** false when the server refused it: the space keeps the account. Throws when the server could not say */
 export async function detachAccount(spaceId: string, serverLinkId: string): Promise<boolean> {
   const res = await apiFetch(`/spaces/${spaceId}/accounts/${serverLinkId}`, { method: 'DELETE' });
+  if (isLater(res.status)) throw new Error(`detach failed (${res.status})`);
   return res.status !== 403;
 }
 
@@ -97,7 +102,9 @@ export interface ServerSpaceLink {
   archived?: boolean;
 }
 
+/** none for a space the caller may not ask about. Throws when the server could not say */
 export async function fetchSpaceLinks(spaceId: string): Promise<ServerSpaceLink[]> {
   const res = await apiFetch(`/spaces/${spaceId}/accounts`);
+  if (isLater(res.status)) throw new Error(`the space's links could not be read (${res.status})`);
   return res.ok ? ((await res.json()) as ServerSpaceLink[]) : [];
 }

@@ -6,6 +6,8 @@ import { CLIENT_OUTDATED, CLIENT_PROTOCOL, PROTOCOL_HEADER, protocolIssueFor } f
 import type { ProtocolIssue } from './protocol';
 import { getDeviceId } from '@/db/device';
 import { isNativeApp } from './platform';
+import { scrubUrl } from './scrubUrl';
+import { reach } from './unreachable';
 
 function devicePlatform(): string {
   if (!isNativeApp()) return 'web';
@@ -82,6 +84,8 @@ function withinLimit(own: AbortSignal | null | undefined, limitMs: number | null
   return typeof AbortSignal.any === 'function' ? AbortSignal.any([own, limit]) : own;
 }
 
+/** the server's whole answer, whatever its status. No answer (the time limit, no network, a connection cut off) throws
+ *  `UnreachableError`; a request the caller's own signal cancelled throws what it was cancelled with */
 export async function apiFetch(
   path: string,
   init: RequestInit = {},
@@ -103,6 +107,8 @@ export async function apiFetch(
   if (oidcUser) await waitForAuthReady();
   // #654: a session known to be gone asks the server nothing — the answer is the 401 it would give
   if (oidcUser && isSessionExpired()) return new Response(null, { status: 401 });
+  const limitMs = opts?.limitMs === undefined ? API_REQUEST_LIMIT_MS : opts.limitMs;
+  const work = `${init.method ?? 'GET'} ${scrubUrl(path)}`;
   let sentBearer = false;
   const attempt = async (): Promise<Response> => {
     const headers = new Headers(init.headers);
@@ -116,8 +122,8 @@ export async function apiFetch(
         if (token) headers.set('Authorization', `Bearer ${token}`);
       }
     }
-    const signal = withinLimit(init.signal, opts?.limitMs === undefined ? API_REQUEST_LIMIT_MS : opts.limitMs);
-    return fetch(`${config.apiUrl}${path}`, { ...init, headers, signal });
+    const signal = withinLimit(init.signal, limitMs);
+    return reach(work, () => fetch(`${config.apiUrl}${path}`, { ...init, headers, signal }), { own: init.signal, stream: limitMs === null });
   };
   let response = await attempt();
   await noticeDeviceRevoked(response);
@@ -130,9 +136,9 @@ export async function apiFetch(
   // #186: unexpected answers reach GlitchTip from here; 401/403/410 have own handlers, plain 4xx are the caller's business
   // 500 and 409 are "should not happen"; 502/503/504 are a gateway's or restart's answer, left to the callers' retry UI
   if ((response.status === 500 || response.status === 409) && !opts?.expectStatuses?.includes(response.status)) {
-    const [{ reportWarning }, { scrubUrl }] = await Promise.all([import('@/lib/report'), import('@/lib/perf')]);
+    const { reportWarning } = await import('@/lib/report');
     // the route only: a query or an id would carry what a person typed or owns, and split one fault into many issues
-    reportWarning('api', `apiFetch ${init.method ?? 'GET'} ${scrubUrl(path)} -> ${response.status}`, { status: response.status });
+    reportWarning('api', `apiFetch ${work} -> ${response.status}`, { status: response.status });
   }
   return response;
 }
@@ -180,7 +186,9 @@ async function askHealth(limitMs = START_HEALTH_LIMIT_MS): Promise<ApiCapabiliti
   // offline identities ask no server anything, and nothing is kept in case a user signs in later
   if (identity && identity.kind !== 'user') return null;
   try {
-    const res = await fetch(`${config.apiUrl}/health`, { signal: AbortSignal.timeout(limitMs) });
+    const res = await reach('GET /health', () => fetch(`${config.apiUrl}/health`, { signal: AbortSignal.timeout(limitMs) }));
+    // a refusal carries no version and no features: read as an answer, it would switch every feature off for this page
+    if (!res.ok) return null;
     const body = (await res.json()) as {
       capabilities?: ApiCapabilities;
       protocol: number;

@@ -18,6 +18,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Row } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import { useQuery } from '@/db/useQuery';
 import type { StorageBackend } from '@/db/backend';
 import { SpacePicture } from '@/features/spaces/SpacePicture';
@@ -178,12 +179,10 @@ export function SettingsScreen() {
       setHistoryImpact(null);
     }
   };
-  const applyHistory = async () => {
-    if (!historyDraft || readOnly) return;
-    await applyHistoryMove(store, repo, spaceId, historyDraft);
-    setHistoryDraft(null);
-    setHistoryImpact(null);
-    setHistoryOpen(false);
+  const currencyFailure = useWriteFailure('space-currency');
+  const historySave = useFormSave('space-history', historyOpen);
+  const applyHistory = () => {
+    if (historyDraft && !readOnly) void historySave.save(() => applyHistoryMove(store, repo, spaceId, historyDraft), () => closeHistory(false));
   };
   // a jump further than ~a month back deserves the step-slowly hint
   const bigOlderJump =
@@ -323,6 +322,8 @@ export function SettingsScreen() {
           </div>
         ))}
 
+        <WriteFailedNote show={currencyFailure.failed} testId="space-currency-failed" className="pt-1" />
+
         {/* #549: notifications are chosen per space — keyed, so a switch of space starts the card fresh */}
         <SpaceNotificationsCard key={spaceId} />
 
@@ -361,7 +362,7 @@ export function SettingsScreen() {
         open={currencyOpen}
         onOpenChange={setCurrencyOpen}
         value={activeSpace?.currency}
-        onPick={(c) => void updateSpace({ currency: c })}
+        onPick={(c) => void currencyFailure.run(() => updateSpace({ currency: c }))}
         testIdPrefix="space-currency"
         disabled={readOnly || currencyFixed !== false}
         note={
@@ -414,7 +415,8 @@ export function SettingsScreen() {
                   {bigOlderJump && <p className="text-[12px] text-ink-3">{t('space.historyStepHint')}</p>}
                 </>
               )}
-              <Button size="sm" data-testid="space-history-apply" onClick={() => void applyHistory()}>
+              <WriteFailedNote show={historySave.failed} testId="space-history-failed" />
+              <Button size="sm" data-testid="space-history-apply" onClick={applyHistory}>
                 {t('space.historyApply')}
               </Button>
             </div>

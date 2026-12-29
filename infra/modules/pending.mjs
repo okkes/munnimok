@@ -72,14 +72,22 @@ export function secretPath(path, value) {
 const MASK = '(secret)';
 const masked = (path, v) => (secretPath(path, v) ? MASK : (v ?? null));
 
+/** what a key means, for the ones whose name and value alone mislead (#860: "hour 3" read as "every three hours") */
+export const KEY_WORDS = {
+  'platform.backup.folder': 'the folder on the NAS the nightly backups go to',
+  'platform.backup.hour': 'the hour of the night from which each stack is backed up, once a night, on the NAS\'s clock (3 = 03:00)',
+  'platform.backup.keep': 'how many days of backups are kept',
+};
+const worded = (path) => (KEY_WORDS[path] ? { says: KEY_WORDS[path] } : {});
+
 export function leafDiff(published, local) {
   const changes = configChanges(published ?? {}, local ?? {});
   const out = { added: [], removed: [], changed: [] };
   for (const c of changes) {
     const secret = secretPath(c.path, c.from) || secretPath(c.path, c.to);
-    if (c.from === undefined) out.added.push({ key: c.path, to: masked(c.path, c.to), secret });
-    else if (c.to === undefined) out.removed.push({ key: c.path, from: masked(c.path, c.from), secret });
-    else out.changed.push({ key: c.path, from: masked(c.path, c.from), to: masked(c.path, c.to), secret });
+    if (c.from === undefined) out.added.push({ key: c.path, to: masked(c.path, c.to), secret, ...worded(c.path) });
+    else if (c.to === undefined) out.removed.push({ key: c.path, from: masked(c.path, c.from), secret, ...worded(c.path) });
+    else out.changed.push({ key: c.path, from: masked(c.path, c.from), to: masked(c.path, c.to), secret, ...worded(c.path) });
   }
   return out;
 }

@@ -12,6 +12,7 @@ import { catName, useCategories } from '@/features/categories/useCategories';
 import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { AmountInput } from '@/ui/AmountInput';
 import { Button } from '@/ui/Button';
+import { TickInput } from '@/ui/ChoiceMark';
 import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
@@ -454,14 +455,12 @@ function LineRow({
       className={`px-2.5 ${shape}`}
     >
       <div className="flex items-center gap-3 py-2.5">
-        <input
+        <TickInput
           id={tickId}
-          type="checkbox"
           data-testid={`receiptcats-tick-${line.index}`}
           aria-label={name}
           checked={ticked}
           onChange={onToggle}
-          className="h-5 w-5 shrink-0 accent-[var(--m-accent-deep)]"
         />
         <div className="min-w-0 flex-1">
           <label
@@ -517,14 +516,12 @@ function TypedLineRow({
       className={`px-2.5 ${shape}`}
     >
       <div className="flex items-center gap-3 py-2.5">
-        <input
+        <TickInput
           id={tickId}
-          type="checkbox"
           data-testid={`receiptcats-tick-${line.index}`}
           aria-label={name}
           checked={ticked}
           onChange={onToggle}
-          className="h-5 w-5 shrink-0 accent-[var(--m-accent-deep)]"
         />
         <div className="min-w-0 flex-1">
           <label htmlFor={tickId} data-testid={`receiptcats-name-${line.index}`} className="block cursor-pointer text-[13px] leading-snug font-semibold break-words text-ink">

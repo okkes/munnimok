@@ -200,6 +200,35 @@ describe('NotificationsBell (user identity)', () => {
     await screen.findByTestId('screen-accounts', {}, { timeout: 5000 });
   }, 15_000);
 
+  it('the end of reading every receipt is told in the bell and leads to the receipts; the history has its line', async () => {
+    const store = new DexieBackend(new MunniDB(USER_TEST_DB));
+    await appendNotification(store, 'receiptsRead', { n: '12', total: '14' }, 'run-1');
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    await new Repo(store, new HlcClock('t'), { trackOutbox: false }).upsert('activity', 's-user', 'a-run', { kind: 'receiptsRead', actorName: 'Sam', detail: '12', at: new Date().toISOString() });
+    await store.metaPut('whatsNewSeenVersion', latestWhatsNewVersion());
+    await store.metaPut('activeSpaceId', 's-user');
+    const [entry] = await readInbox(store);
+    store.close();
+
+    renderAppAsUser('/home', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
+        'GET /me/invites': () => [],
+      },
+    });
+    await screen.findByTestId('screen-home');
+    fireEvent.click(await screen.findByTestId('home-notifications'));
+    const row = await screen.findByTestId(`notif-inbox-${entry.id}`, {}, { timeout: 5000 });
+    expect(row.textContent).toContain('The lines of 12 of 14 receipts have suggested categories now');
+    fireEvent.click(screen.getByTestId('notif-tab-activity'));
+    expect((await screen.findByTestId('history-row-a-run', {}, { timeout: 5000 })).textContent).toContain('had receipts categorised by their lines: 12');
+    fireEvent.click(screen.getByTestId('notif-tab-notifications'));
+    fireEvent.click(await screen.findByTestId(`notif-inbox-${entry.id}`));
+    await screen.findByTestId('screen-connection-receipts', {}, { timeout: 5000 });
+  }, 15_000);
+
   it('payments a recurring cost filed under its category again are named in the bell with the cost and their count', async () => {
     const store = new DexieBackend(new MunniDB(USER_TEST_DB));
     await appendNotification(store, 'recurringRefiled', { spaceId: 's-user', name: 'Gym', n: '2' }, 's-user:rec1:2026-12-01');

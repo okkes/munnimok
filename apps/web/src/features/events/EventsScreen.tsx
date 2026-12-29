@@ -21,7 +21,8 @@ import type { ImageFocus } from '@/lib/imageFocus';
 import { ImageFocusFrame } from '@/ui/ImageFocusFrame';
 import { downscaleImage, ownPicture } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
-import { amountPlaceholder, centsToInput, parseCents } from '@/lib/money';
+import { amountProblem } from '@/lib/amountProblem';
+import { amountPlaceholder, centsToInput, fieldCents } from '@/lib/money';
 import { useRateBook } from '@/application/fxBook';
 import { inSpaceAt } from '@/domain/trends';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
@@ -36,7 +37,8 @@ import { Icon } from '@/ui/Icon';
 import { Pill, ProgressBar } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
-import { DecimalInput } from '@/ui/DecimalInput';
+import { AmountInput } from '@/ui/AmountInput';
+import { WriteFailedNote, useFormSave } from '@/ui/WriteFailedNote';
 
 /** bundled, offline-ready defaults (public/events/*.jpg, Unsplash license) */
 export const EVENT_PICTURES = [
@@ -111,16 +113,9 @@ export function EventFormSheet({
   // space edits it. Unknown until the space is read, unless the event names it
   const knownCurrency = editing?.budgetCurrency ?? space?.currency;
   const budgetCurrency = knownCurrency ?? 'EUR';
-  const openingRef = useRef(opening);
-  openingRef.current = opening;
-  // the close that follows a write belongs to the opening the write was made in
-  const closeAfter = async (work: Promise<unknown>): Promise<void> => {
-    const madeIn = openingRef.current;
-    await work;
-    if (openingRef.current === madeIn) onClose();
-  };
   const storedEstimate = editing?.budgetCents && knownCurrency ? centsToInput(editing.budgetCents, knownCurrency, lang) : '';
   const fill = useFormFill(initial === null ? null : `${editing?.id ?? 'new'}:${opening ?? ''}`);
+  const { failed, save: saveForm } = useFormSave('event-save', fill.opening);
   const [name, setName] = useFormField(fill, editing?.name ?? '');
   const [picture, setPicture] = useFormField<string>(fill, editing?.picture ?? EVENT_PICTURES[0]);
   // #446: the part of an uploaded picture that shows; null = the centre
@@ -146,10 +141,17 @@ export function EventFormSheet({
 
   const { pick: pickPhoto, sheet: pictureSheet } = usePictureSource((file) => void onUpload(file), () => uploadRef.current?.click(), name.trim());
 
-  const write = async (): Promise<void> => {
+  // an estimate may stay empty; one that reads as no amount is never dropped in silence
+  const estimateWrongIn = (money: string) => estimateTyped && estimate.trim() !== '' && amountProblem(estimate, { currency: money, lang, allows: () => true }) !== null;
+  const estimateWrong = estimateWrongIn(budgetCurrency);
+  const write = async (): Promise<void | false> => {
     // a save made before the space is read waits for its currency
     const savedIn = knownCurrency ?? (await store.get('space', spaceId))?.currency ?? 'EUR';
-    const budgetCents = estimateTyped ? parseCents(estimate, savedIn, lang) : editing?.budgetCents;
+    if (estimateWrongIn(savedIn)) {
+      setAttempted(true);
+      return false;
+    }
+    const budgetCents = estimateTyped ? fieldCents(estimate, savedIn, lang) : editing?.budgetCents;
     // null, not undefined: JSON drops an undefined field, so a cleared value would come back from the person's other devices
     const cleared = editing ? (null as never) : undefined;
     const savedId = await ops.save(editing?.id ?? null, {
@@ -167,32 +169,13 @@ export function EventFormSheet({
     onSaved?.(savedId);
   };
 
-  // a second tap while this opening's save is written would write a second event; the form opened again may save
-  const savingIn = useRef<number | null>(null);
-  const save = async () => {
-    if (!name.trim() || savingIn.current === fill.opening) return;
-    savingIn.current = fill.opening;
-    try {
-      await closeAfter(write());
-    } finally {
-      if (savingIn.current === fill.opening) savingIn.current = null;
-    }
-  };
-
-  // a second tap on Confirm while the removal is written would log it twice
-  const removing = useRef(false);
-  const removeEvent = async () => {
-    if (!editing || removing.current) return;
+  const removeEvent = () => {
+    if (!editing) return;
     if (!confirmDelete) {
       setConfirmDelete(true);
       return;
     }
-    removing.current = true;
-    try {
-      await closeAfter(ops.remove(editing.id));
-    } finally {
-      removing.current = false;
-    }
+    void saveForm(() => ops.remove(editing.id), onClose);
   };
 
   // the picture stays out of dirty: picking a bundled one is reversible and uploads are rare
@@ -283,13 +266,17 @@ export function EventFormSheet({
         </div>
         <label className="text-[12px] text-ink-3">
           {t('events.estimate')}
-          {!space || budgetCurrency === space.currency ? null : <span data-testid="eventform-budget-currency">{` · ${budgetCurrency}`}</span>}
-          <DecimalInput
-            data-testid="eventform-budget"
+          <AmountInput
+            testId="eventform-budget"
+            entry="decimal"
+            currency={budgetCurrency}
+            label={t('events.estimate')}
+            invalid={attempted && estimateWrong}
+            wrapClassName="mt-1"
             value={estimate}
             onValue={setEstimate}
             placeholder={amountPlaceholder(budgetCurrency, lang)}
-            className="mt-1 h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
+            className="h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3"
           />
         </label>
         <label className="text-[12px] text-ink-3">
@@ -305,26 +292,27 @@ export function EventFormSheet({
         {editing && (
           <button
             data-testid="eventform-archive"
-            onClick={() => void closeAfter(ops.save(editing.id, { archived: editing.archived === 1 ? 0 : 1 }))}
+            onClick={() => void saveForm(() => ops.save(editing.id, { archived: editing.archived === 1 ? 0 : 1 }), onClose)}
             className="m-tap flex w-full items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-left text-[14px] text-ink"
           >
             <Icon name={editing.archived === 1 ? 'archive-arrow-up-outline' : 'archive-outline'} size={18} />
             {t(editing.archived === 1 ? 'events.unarchive' : 'events.archive')}
           </button>
         )}
+        <WriteFailedNote show={failed} testId="eventform-save-failed" />
         <Button
           data-testid="eventform-save"
           onClick={() => {
-            if (!name.trim()) {
+            if (!name.trim() || estimateWrong) {
               setAttempted(true);
               return;
             }
-            void save();
+            void saveForm(write, onClose);
           }}
         >
           {editing ? t('action.save') : t('action.create')}
         </Button>
-        {editing && <EventRemoveControl event={editing} confirming={confirmDelete} onRemove={() => void removeEvent()} />}
+        {editing && <EventRemoveControl event={editing} confirming={confirmDelete} onRemove={removeEvent} />}
       </div>
     </Sheet>
     <WebcamCaptureSheet open={webcamOpen} onOpenChange={setWebcamOpen} onCapture={(file) => void onUpload(file)} />

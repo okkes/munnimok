@@ -90,6 +90,10 @@ function backupPlan(value, where) {
   return plan;
 }
 
+/** the plan as a person reads it: the hour is a time of the night, and a bare "3" was taken for "every three hours" (#860) */
+export const backupWords = (plan) =>
+  `Backups: every stack once a night, from ${String(plan.hour).padStart(2, '0')}:00 on the NAS's clock; ${plan.keep === 1 ? 'only the last day is' : `the last ${plan.keep} days are`} kept, under ${plan.folder} on the NAS.`;
+
 function validBranch(value, where) {
   if (value === undefined || value === null || value === '') return null;
   if (typeof value !== 'string' || !BRANCH_RE.test(value)) throw new Error(`${where}: branch "${value}" is not a branch name`);

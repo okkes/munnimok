@@ -327,6 +327,107 @@ public class ReceiptLinesTests
         Assert.Equal(1, factory.Reader.Reads);
     }
 
+    private static async Task<JsonElement> ReadOnceAsync(HttpClient client, string readId, string receiptId = ReceiptId, CancellationToken ct = default)
+    {
+        var response = await client.PostAsJsonAsync("/receipts/lines", new { spaceId = Home, receiptId, lines = BothEnds, ai = true, readId }, ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+    }
+
+    private static readonly int[] BothEnds = [0, 6];
+
+    /// <summary>A device whose answer was lost asks again under the read's own id: the first answer comes back, whatever
+    /// the reader would say now, and neither the day nor the month pays twice.</summary>
+    [Fact]
+    public async Task A_read_that_arrives_twice_is_read_once_and_answered_the_same()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        await SeedAsync(factory, Basket());
+        await ClientFor(factory, "the-admin", "admin").PutAsJsonAsync("/admin/receipt-reading", new { dailyPerUser = 2, monthlyCap = 1000 });
+        var owner = ClientFor(factory, Owner);
+
+        var first = await ReadOnceAsync(owner, "read-1");
+        Assert.True(first.GetProperty("spent").GetBoolean());
+        factory.Reader.Lines = (_, asked) => asked.Select(line => new LineAnswer(line, "category", "tips", null)).ToList();
+        var second = await ReadOnceAsync(owner, "read-1");
+
+        Assert.Equal(first.GetRawText(), second.GetRawText());
+        Assert.Equal(1, factory.Reader.Reads);
+        Assert.Equal("1", await SettingAsync(factory, MonthKey));
+        // one of the two reads of the day is still there; with both gone the first answer still comes back
+        Assert.Equal("ok", (await ReadOnceAsync(owner, "read-2")).GetProperty("state").GetString());
+        Assert.Equal("limited", (await ReadOnceAsync(owner, "read-3")).GetProperty("state").GetString());
+        Assert.Equal(first.GetRawText(), (await ReadOnceAsync(owner, "read-1")).GetRawText());
+        // a refusal is no reading: the same id is read once there is room again
+        factory.Clock.Advance(TimeSpan.FromDays(1));
+        Assert.Equal("ok", (await ReadOnceAsync(owner, "read-3")).GetProperty("state").GetString());
+        Assert.Equal(3, factory.Reader.Reads);
+    }
+
+    /// <summary>The line is cut while the reader is at work: the read is finished and kept, and the device that comes
+    /// back for it, even before it is done, gets it.</summary>
+    [Fact]
+    public async Task A_read_whose_device_went_away_is_finished_and_kept_for_it()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        await SeedAsync(factory, Basket());
+        var owner = ClientFor(factory, Owner);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Reader.AtWork = ct =>
+        {
+            started.TrySetResult();
+            return answer.Task.WaitAsync(ct);
+        };
+
+        using var line = new CancellationTokenSource();
+        var lost = ReadOnceAsync(owner, "read-1", ct: line.Token);
+        await started.Task;
+        await line.CancelAsync();
+        var again = ReadOnceAsync(owner, "read-1");
+        answer.SetResult();
+
+        // the test host lets go of a cut request only once its handler is done
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => lost);
+        Assert.Equal("ok", (await again).GetProperty("state").GetString());
+        Assert.Equal(1, factory.Reader.Reads);
+        Assert.Equal("1", await SettingAsync(factory, MonthKey));
+    }
+
+    /// <summary>Cut before the provider answered anything: nothing was paid, so nothing is kept and the read is made.</summary>
+    [Fact]
+    public async Task A_read_that_never_came_to_an_answer_is_made_under_the_same_id()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        await SeedAsync(factory, Basket());
+        var owner = ClientFor(factory, Owner);
+        factory.Reader.AtWork = _ => throw new HttpRequestException("the provider is away");
+        var away = await ReadOnceAsync(owner, "read-1");
+        Assert.Equal(("unavailable", false), (away.GetProperty("state").GetString(), away.GetProperty("spent").GetBoolean()));
+
+        factory.Reader.AtWork = _ => Task.CompletedTask;
+        Assert.Equal("ok", (await ReadOnceAsync(owner, "read-1")).GetProperty("state").GetString());
+        Assert.Equal("1", await SettingAsync(factory, MonthKey));
+    }
+
+    [Fact]
+    public async Task A_read_id_belongs_to_one_person_and_one_question()
+    {
+        await using var factory = new ReceiptReadApiFactory();
+        await SeedAsync(factory, Basket());
+        await SeedAsync(factory, Basket(), id: "receipt-other");
+        var owner = ClientFor(factory, Owner);
+        await ReadOnceAsync(owner, "read-1");
+
+        async Task<HttpStatusCode> Status(HttpClient client, object body) => (await client.PostAsJsonAsync("/receipts/lines", body)).StatusCode;
+        Assert.Equal(HttpStatusCode.BadRequest, await Status(owner, new { spaceId = Home, receiptId = "receipt-other", lines = BothEnds, ai = true, readId = "read-1" }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Status(owner, new { spaceId = Home, receiptId = ReceiptId, lines = EveryLine, ai = true, readId = "read-1" }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Status(owner, new { spaceId = Home, receiptId = ReceiptId, ai = true, readId = "not an id" }));
+        // knowing the id opens nothing for somebody else
+        Assert.Equal(HttpStatusCode.Forbidden, await Status(ClientFor(factory, Stranger), new { spaceId = Home, receiptId = ReceiptId, lines = BothEnds, ai = true, readId = "read-1" }));
+        Assert.Equal(1, factory.Reader.Reads);
+    }
+
     /// <summary>No usable answer fails every asked line: a provider that is away costs nobody a read, an answer that
     /// came but says nothing usable was paid for.</summary>
     [Fact]

@@ -111,8 +111,8 @@ export function FriendsScreen() {
   }, [focusAdd]);
 
   const reload = useCallback(async () => {
-    const res = await apiFetch('/friends');
-    if (!res.ok) return;
+    const res = await apiFetch('/friends').catch(() => null);
+    if (!res?.ok) return;
     const body = (await res.json()) as FriendsResponse;
     setData(body);
     // #614: with the last request answered the phone lets go of its notice
@@ -142,6 +142,7 @@ export function FriendsScreen() {
     // #291: 404 = no such user: the typed id stays for fixing; the input clears only when the request went
     const outcome = await postFriendRequest({ toUserId: id });
     setNotFound(outcome === 'notFound');
+    setActionFailed(outcome === 'failed');
     if (outcome === 'sent') setAddId('');
     await reload();
   };

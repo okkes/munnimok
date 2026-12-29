@@ -667,6 +667,15 @@ public sealed class BolAdapterTests
         Assert.Equal(expected, result.Receipts.Count);
     }
 
+    [Fact]
+    public Task A_window_of_the_history_holds_what_the_whole_read_holds_of_those_days() => WindowedReads.HoldWhatTheWholeReadHoldsAsync(async (since, until) =>
+    {
+        using var ctx = FetchContext(new StubHttpHandler((_, i) => i == 0
+            ? Stub.Fixture("bol/orders-graphql.json")
+            : Stub.Json("""{"data":{"me":{"orders":[]}}}""")));
+        return await Adapter().FetchAsync(ctx, Requests.Receipts(since, until), CancellationToken.None);
+    });
+
     // a window excluding everything is an answer: neither an error nor incomplete
     [Fact]
     public async Task A_window_with_nothing_in_it_is_complete_and_empty()

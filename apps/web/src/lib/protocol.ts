@@ -40,7 +40,10 @@
 // v20 (#829): every sync answer names the database it comes from, and a database put back from a backup is another
 // one — a v19 client keeps its place in the one it knew, skips what the put-back server holds and erases what that
 // server no longer lists
-export const CLIENT_PROTOCOL = 20;
+// v21 (#841): a graph is a row of its own and its ticks are kept one by one, as are those of "All expenses" — a v20
+// client reads the lists those rows replaced as empty and shows no graph; when it makes one it writes a list again,
+// which the updated devices take for the newest list and drop every graph nobody edited since
+export const CLIENT_PROTOCOL = 21;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';
 /** the word of that 426 — and of the handshake's own verdict */
@@ -48,7 +51,7 @@ export const CLIENT_OUTDATED = 'client-outdated';
 /** oldest server protocol this client can safely talk to — its own: this app's rows are in the shape of its one-time
  *  moves (amounts in minor units, a receipt without a total), and a server put back to an older build, or one half-way
  *  a deploy, would hand them to apps that misread them. Raised with every step that changes what is stored */
-export const MIN_SERVER_PROTOCOL = 20;
+export const MIN_SERVER_PROTOCOL = 21;
 
 export type ProtocolIssue = typeof CLIENT_OUTDATED | 'server-outdated';
 

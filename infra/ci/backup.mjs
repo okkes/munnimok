@@ -1,13 +1,17 @@
 #!/usr/bin/env node
 // run: node infra/ci/backup.mjs check   --stack munni-nas-prod [--max-age-hours 30]
-//      node infra/ci/backup.mjs request --stack munni-nas-prod [--wait-minutes 60]
+//      node infra/ci/backup.mjs request --stack munni-nas-prod [--wait-minutes 75] [--run-minutes 70]
 //      node infra/ci/backup.mjs pair    --stack munni-nas-prod
-//      node infra/ci/backup.mjs restore --stack munni-nas-prod --mode check|swap [--night latest] [--database all] [--confirm munni-nas-prod] [--devices recover|rollback]
+//      node infra/ci/backup.mjs restore --stack munni-nas-prod --mode check|rehearse|swap|fresh [--night latest] [--database all] [--confirm munni-nas-prod] [--devices recover|rollback] [--limit-minutes 180]
 // The NAS makes and reads the backups (deploy/nas/backup.sh, restore.sh); this only asks through the published
 // folder and reads the verdict the scripts leave in the live dir. Red when the verdict is not a good one.
+// A request is followed like a deploy (modules/nasOps.mjs): --wait-minutes for its turn, --run-minutes for the work
+// itself, counted from the moment the NAS starts on it. --limit-minutes travels with a swap or its rehearsal: how long
+// the restoring beside the live databases may take on the NAS (restore.sh); the run then waits that long and a little.
 import { appendFileSync } from 'node:fs';
-import { publishFiles, readLiveFile } from '../modules/dsm.mjs';
-import { backupProblems, backupStatusFile, canaryOpens, pairVerdict, parseBackupStatus, parseRestoreStatus, requestId, restoreRequest, restoreStatusFile, stampKey } from '../modules/backup.mjs';
+import { publishFiles, readLiveFile, readLiveFiles } from '../modules/dsm.mjs';
+import { OPERATIONS_FILE, followOperation, minutes, parseOperations, waitingBehind } from '../modules/nasOps.mjs';
+import { backupProblems, backupStatusFile, canaryOpens, ontoLive, pairVerdict, parseBackupStatus, parseRestoreStatus, requestId, restoreId, restoreRequest, restoreRunMinutes, restoreStatusFile, stampKey } from '../modules/backup.mjs';
 
 const [command, ...args] = process.argv.slice(2);
 const arg = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback; };
@@ -22,15 +26,31 @@ const creds = { url: SYNOLOGY_URL, user: SYNOLOGY_USER, pass: SYNOLOGY_PASS };
 const live = async (file) => {
   try { return (await readLiveFile(creds, { publishedPath: SYNOLOGY_PATH, file })).text; } catch { return null; }
 };
-// the poller notes the stamp it answered: the wait ends on that note, never on a clock two machines must agree on
-const answered = async (file, stamp, minutes) => {
-  const until = Date.now() + minutes * 60000;
-  do {
-    if ((await live(file))?.trim() === stamp) return true;
-    await sleep(pollMs);
-  } while (Date.now() < until);
-  return false;
-};
+// the poller notes the stamp it answered: the wait ends on that note, never on a clock two machines must agree on.
+// Until then the NAS says what it is doing, so a request behind a deploy or another backup waits its turn and says so
+async function answered(note, stamp, mine, { waitMinutes, runMinutes }) {
+  let held = {};
+  const r = await followOperation({
+    read: async () => parseOperations(held[OPERATIONS_FILE] ?? null),
+    ended: async () => {
+      try { held = await readLiveFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [note, OPERATIONS_FILE] }); } catch { held = {}; }
+      return (held[note] ?? '').trim() === stamp;
+    },
+    mine,
+    waitMs: waitMinutes * 60000,
+    runMs: runMinutes * 60000,
+    pollMs,
+    sleep,
+    say: (line) => console.log(`${new Date().toISOString().slice(11, 19)} ${line}`),
+  });
+  if (r.outcome === 'ended') {
+    console.log(`waited ${minutes(r.waitedMs)} for its turn, then the NAS worked on it for ${minutes(r.ranMs)}`);
+    return null;
+  }
+  if (r.outcome === 'run-timeout') return `the NAS started on it and had not ended it after ${minutes(r.ranMs)} (the limit, --run-minutes); it may still be running`;
+  if (r.outcome === 'silent') return `nothing on the NAS looked at the published folder for ${minutes(r.waitedMs)}: is the poller running?`;
+  return `after ${minutes(r.waitedMs)} (the limit, --wait-minutes) its turn had not come: ${waitingBehind(parseOperations(held[OPERATIONS_FILE] ?? null))}`;
+}
 
 async function check() {
   const raw = await live(backupStatusFile(stack));
@@ -65,8 +85,9 @@ async function request() {
   const stamp = `${requestId()}.${process.env.GITHUB_RUN_ID ?? 'hand'}`;
   await publishFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [{ name: `BACKUP_${stampKey(stack)}`, content: `${stamp}\n` }] });
   console.log(`asked the NAS for a backup of ${stack} (${stamp}); the poller runs every five minutes, one backup a cycle`);
-  if (!(await answered(`.backup-asked_${stack}`, stamp, Number(arg('wait-minutes', '60'))))) {
-    fail(`Backup of ${stack}`, 'the poller did not answer the request in time — is the stack deployed with its certificate (BACKUP_CERT), and is the poller running?');
+  const late = await answered(`.backup-asked_${stack}`, stamp, (now) => now.kind === 'backup' && now.stack === stack, { waitMinutes: Number(arg('wait-minutes', '75')), runMinutes: Number(arg('run-minutes', '70')) });
+  if (late) {
+    fail(`Backup of ${stack}`, `${late} — a free NAS that never takes the request has no certificate for this stack: is it deployed with BACKUP_CERT?`);
     return;
   }
   await check();
@@ -74,26 +95,39 @@ async function request() {
 
 async function restore() {
   const mode = arg('mode', 'check');
-  if (mode === 'swap' && arg('confirm', '') !== stack) {
-    fail(`Restore of ${stack}`, `a swap replaces live data: type the stack's name (${stack}) in "confirm" to mean it`);
+  if (ontoLive(mode) && arg('confirm', '') !== stack) {
+    fail(`Restore of ${stack}`, `a ${mode === 'fresh' ? 'fresh recovery' : 'swap'} replaces live data: type the stack's name (${stack}) in "confirm" to mean it`);
     return;
   }
   if (!BACKUP_KEY) {
     fail(`Restore of ${stack}`, 'this GitHub environment holds no BACKUP_KEY');
     return;
   }
-  const id = requestId();
+  const id = restoreId(process.env.GITHUB_RUN_ID);
   const devices = arg('devices', 'recover') || 'recover';
-  const conf = restoreRequest({ id, night: arg('night', 'latest') || 'latest', database: arg('database', 'all') || 'all', mode, devices });
-  // the key first, the stamp last: the poller never sees a request before its key
-  await publishFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [
-    { name: `restore-${stack}.key`, content: BACKUP_KEY.endsWith('\n') ? BACKUP_KEY : `${BACKUP_KEY}\n` },
-    { name: `RESTORE_${stampKey(stack)}`, content: conf },
-  ] });
-  if (mode === 'swap') console.log(`the apps will ${devices} once the stack runs on the night`);
-  console.log(`sent restore request ${id} (${mode}) for ${stack}; the poller takes it within five minutes and removes the key from the shared folder first`);
-  if (!(await answered(`.restore-done_${stack}`, id, Number(arg('wait-minutes', '90'))))) {
-    fail(`Restore of ${stack}`, 'the poller did not answer the request in time — it may still be running; read restore-status and the poller log before sending another');
+  const limitMinutes = arg('limit-minutes', '') || undefined;
+  const conf = restoreRequest({ id, night: arg('night', 'latest') || 'latest', database: arg('database', 'all') || 'all', mode, devices, limitMinutes });
+  const mine = (now) => now.kind === 'restore' && now.stack === stack && now.ref === id;
+  // a job that is started again: what an earlier attempt asked for is followed, never asked for a second time
+  let before = {};
+  try { before = await readLiveFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [`.restore-done_${stack}`, OPERATIONS_FILE] }); } catch { /* a NAS that does not answer now is asked again below */ }
+  const ops = parseOperations(before[OPERATIONS_FILE] ?? null);
+  const there = (before[`.restore-done_${stack}`] ?? '').trim() === id ? 'has answered' : ops?.now && mine(ops.now) ? 'is working on' : null;
+  if (there) {
+    console.log(`::notice title=Restore of ${stack}: nothing sent::the NAS ${there} request ${id} already (an earlier attempt of this run sent it); a new request needs a new run`);
+  } else {
+    // the key first, the stamp last: the poller never sees a request before its key
+    await publishFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [
+      { name: `restore-${stack}.key`, content: BACKUP_KEY.endsWith('\n') ? BACKUP_KEY : `${BACKUP_KEY}\n` },
+      { name: `RESTORE_${stampKey(stack)}`, content: conf },
+    ] });
+    if (ontoLive(mode)) console.log(`the apps will ${devices} once the stack runs on the night`);
+    console.log(`sent restore request ${id} (${mode}) for ${stack}; the poller takes it within five minutes and removes the key from the shared folder first`);
+  }
+  const runMinutes = Number(arg('run-minutes', '')) || restoreRunMinutes(mode, limitMinutes);
+  const late = await answered(`.restore-done_${stack}`, id, mine, { waitMinutes: Number(arg('wait-minutes', '75')), runMinutes });
+  if (late) {
+    fail(`Restore of ${stack}`, `${late} — read restore-status and the poller log before sending another`);
     return;
   }
   const status = parseRestoreStatus(await live(restoreStatusFile(stack)));
@@ -101,7 +135,13 @@ async function restore() {
   summary('```');
   for (const l of status.lines) summary(l);
   summary('```');
-  if (status.result?.id === id && status.result.verdict === 'ok') summary(mode === 'swap' ? 'Done: the stack runs on the night. What it held before is kept beside it (see the lines above).' : 'Done: the night can be restored. Nothing live was touched.');
+  const DONE = {
+    swap: 'Done: the stack runs on the night. What it held before is kept beside it (see the lines above).',
+    fresh: 'Done: the new server holds the night\'s roles and runs on the night. What the first deploy gave it is kept beside it (see the lines above).',
+    rehearse: 'Done: the lines above say how long a swap of this night would spend restoring. Nothing live was touched.',
+    check: 'Done: the night can be restored. Nothing live was touched.',
+  };
+  if (status.result?.id === id && status.result.verdict === 'ok') summary(DONE[mode]);
   else fail(`Restore of ${stack}`, 'the NAS did not finish this request well — the lines above say where it stopped');
 }
 

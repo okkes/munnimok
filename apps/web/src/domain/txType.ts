@@ -37,6 +37,13 @@ export function movementCatFor(accountType: AccountType, amountCents: number): s
   return sub ?? (amountCents < 0 ? 'transferOut' : 'transferIn');
 }
 
+/** the category of a movement on this ledger with a counter of this type: a stamped ledger's own pair, whoever the other
+ *  side is, else what the counter's kind means */
+export const movementCatOn = (ledger: AccountType | undefined, counterType: AccountType, amountCents: number): string => {
+  const stamp = accountStamp(ledger);
+  return (stamp ? stampMovementSub(stamp, amountCents) : undefined) ?? movementCatFor(counterType, amountCents);
+};
+
 // #133: the special cats a row may pick by its account type and side; Interest/Fees exist only on the pot's own
 // ledger, where the matrix runs sign-inverted
 export function allowedSpecialCats(sourceType: AccountType | undefined, direction: 'debit' | 'credit'): ReadonlySet<string> {
@@ -64,25 +71,30 @@ export function allowedSpecialCats(sourceType: AccountType | undefined, directio
   }
 }
 
-const sameTypes = (a: readonly AccountType[] | undefined, b: readonly AccountType[] | undefined): boolean =>
-  (a ?? []).join() === (b ?? []).join();
+// the special categories that are each other's other side; interest, dividend and fees have none
+const PAIRS: readonly (readonly [string, string])[] = [
+  ['savingDeposit', 'savingWithdraw'],
+  ['loanRepayment', 'debtBorrowed'],
+  ['investContribution', 'investWithdraw'],
+  ['investBuy', 'investSell'],
+  ['fundingOut', 'fundingIn'],
+  ['transferOut', 'transferIn'],
+  ['cashWithdraw', 'cashDeposit'],
+];
+const INVERSE: ReadonlyMap<string, string> = new Map(PAIRS.flatMap(([a, b]) => [[a, b], [b, a]] as const));
 
-// #564: a suggested category obeys the picker's matrix: a wrong-side special becomes its single sibling here, else null
-export function fitToMatrix(catId: string, sourceType: AccountType | undefined, direction: 'debit' | 'credit'): string | null {
-  const family = specialCatType(catId);
-  if (!family) return catId;
-  const allowed = allowedSpecialCats(sourceType, direction);
+/** the category as these choices allow it: itself, its other side, or null */
+export function sideIn(catId: string, allowed: ReadonlySet<string>): string | null {
   if (allowed.has(catId)) return catId;
-  const siblings = [...allowed].filter(
-    (other) =>
-      specialCatType(other) === family &&
-      isMovementCat(other) === isMovementCat(catId) &&
-      sameTypes(counterTypesFor(other), counterTypesFor(catId)),
-  );
-  return siblings.length === 1 ? siblings[0] : null;
+  const inverse = INVERSE.get(catId);
+  return inverse && allowed.has(inverse) ? inverse : null;
 }
 
-/** the account types a movement family's counterparty may offer: the bijection read the other way */
+// #564: a category obeys the picker's matrix: a wrong-side special becomes its other side here, else null
+export const fitToMatrix = (catId: string, sourceType: AccountType | undefined, direction: 'debit' | 'credit'): string | null =>
+  specialCatType(catId) ? sideIn(catId, allowedSpecialCats(sourceType, direction)) : catId;
+
+/** the account types a movement family's counterparty may offer on a regular account: the bijection read the other way */
 export function counterTypesForFamily(family: TxType): readonly AccountType[] | undefined {
   switch (family) {
     case 'saving':
@@ -114,17 +126,37 @@ export const COUNTERABLE_ACCOUNT_TYPES: ReadonlySet<AccountType> = new Set([
   'cash',
 ]);
 
-/** per-category read of the same table; undefined = no counterparty applies */
-export function counterTypesFor(catId: string): readonly AccountType[] | undefined {
+// a pot is filled from, and emptied to, any account that holds money; never a debt. A funding pot stays out: named from
+// a stamped ledger it would count as funded nowhere
+const POT_COUNTERS: readonly AccountType[] = ['checking', 'cash', 'credit', 'savings', 'brokerage'];
+// a debt is paid from any of those, and a new loan can pay off an old one
+const DEBT_COUNTERS: readonly AccountType[] = [...POT_COUNTERS, 'loan', 'mortgage'];
+
+/** On a stamped ledger the counterparty is where the money came from or went to, so the ledger decides and not the
+ *  category: "Set aside" there does not point at a pot, it stands on one */
+function ledgerCounters(ledger: AccountType | undefined): readonly AccountType[] | undefined {
+  const stamp = accountStamp(ledger);
+  if (!stamp) return undefined;
+  return stamp === 'debtPayment' ? DEBT_COUNTERS : POT_COUNTERS;
+}
+
+/** The account types an ask may list for a payment filed `catId` on a `ledger` of this type; undefined = every account
+ *  (no category that means a kind yet). Whatever a stamped ledger's row is filed as, naming a counterparty makes it that
+ *  ledger's movement, so its list is the same for all of them */
+export function counterTypesFor(catId: string | undefined, ledger: AccountType | undefined): readonly AccountType[] | undefined {
+  const own = ledgerCounters(ledger);
+  if (own) return own;
   if (catId === 'cashWithdraw' || catId === 'cashDeposit') return ['cash'];
   const family = specialCatType(catId);
   return family ? counterTypesForFamily(family) : undefined;
 }
 
-/** #218: with a counterparty picked, the categories narrow to what that counter's kind can mean (a credit card: two) */
-export function movementCatsForCounter(counterType: AccountType, direction: 'debit' | 'credit'): ReadonlySet<string> {
+/** #218: with a counterparty standing, the categories narrow to what it can mean on this ledger (a credit card: two; on
+ *  a stamped ledger its own movement, also for a counterparty an ask would no longer offer) */
+export function movementCatsForCounter(counterType: AccountType, direction: 'debit' | 'credit', ledger: AccountType | undefined): ReadonlySet<string> {
+  if (ledgerCounters(ledger)) return new Set([...allowedSpecialCats(ledger, direction)].filter(isMovementCat));
   const cell = allowedSpecialCats(undefined, direction);
-  return new Set([...cell].filter((catId) => counterTypesFor(catId)?.includes(counterType)));
+  return new Set([...cell].filter((catId) => counterTypesFor(catId, ledger)?.includes(counterType)));
 }
 
 export function categoryConflictsWithType(catTxTypes: TxType[], txType: TxType): boolean {

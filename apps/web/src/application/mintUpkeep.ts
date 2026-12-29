@@ -69,7 +69,8 @@ function lastWord(entry: TransactionRow, rows: ReadonlyMap<string, TransactionRo
 // change: two devices named an account each, or one took the account off without having seen the entry. An entry
 // newer than that word waits, the word that names it may still be on its way
 async function endUnnamedEntries(store: StorageBackend, repo: Repo, rows: readonly TransactionRow[]): Promise<number> {
-  const made = rows.filter((row) => row.deleted === 0 && !!row.mintedFor && !!row.transferPeerId && row.id === mintId(row.transferPeerId, row.accountId));
+  // an entry behind the bank's own row is named by that row's link: the payment names the bank's row
+  const made = rows.filter((row) => row.deleted === 0 && !row.bankTxId && !!row.mintedFor && !!row.transferPeerId && row.id === mintId(row.transferPeerId, row.accountId));
   if (made.length === 0) return 0;
   const overlays = await store.allRows('txMeta');
   const named = namedPeers([...rows, ...overlays]);

@@ -18,6 +18,16 @@ test('the job that restores and runs third-party packages holds no token that ca
   assert.doesNotMatch(jobs['api-tests'], /secrets\./, 'and it is handed no secret');
 });
 
+test('the server tests migrate on the Postgres the stacks run, on a server that lives as long as the job', () => {
+  const render = readFileSync(fileURLToPath(new URL('../modules/render.mjs', import.meta.url)), 'utf8');
+  const stacks = [...new Set([...render.matchAll(/image: (postgres:[\w.-]+)/g)].map((found) => found[1]))];
+  assert.equal(stacks.length, 1, 'every stack runs one Postgres');
+  assert.ok(jobs['api-tests'].includes(`\n    services:\n      postgres:\n        image: ${stacks[0]}\n`), stacks[0]);
+  const password = /\n {10}POSTGRES_PASSWORD: (\S+)\n/.exec(jobs['api-tests'])?.[1];
+  assert.ok(password, 'a password written in the job itself, not a secret');
+  assert.ok(jobs['api-tests'].includes(`\n    env:\n      MUNNI_TEST_POSTGRES: Host=localhost;Username=postgres;Password=${password};Pooling=false\n`));
+});
+
 test('only the jobs that push to the registry may write to it, and no checkout leaves the token behind', () => {
   for (const name of ['images', 'manifest']) assert.match(jobs[name], /\n {4}permissions:\n {6}contents: read\n {6}packages: write\n/, name);
   const checkouts = yml.split('uses: actions/checkout@').slice(1);

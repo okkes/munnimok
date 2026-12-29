@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
+import { refuseWrites } from '@/test/refusedWrites';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import { clearRecurringView } from './recurringView';
@@ -331,14 +332,38 @@ describe('RecurringScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('recurring-add'));
     fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Free Trial' } });
 
-    for (const typed of ['0', ',', '0,00']) {
-      fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: typed } });
-      fireEvent.click(screen.getByTestId('recform-save'));
-      expect((await screen.findByTestId('recform-save-blocker')).textContent).toContain('Enter an amount first');
-      expect(screen.getByTestId('recform-amount').getAttribute('aria-invalid')).toBe('true');
+    const amount = screen.getByTestId('recform-amount');
+    fireEvent.click(screen.getByTestId('recform-save'));
+    expect((await screen.findByTestId('recform-save-blocker')).textContent).toBe('Enter an amount first');
+    for (const typed of ['0', '0,00']) {
+      fireEvent.change(amount, { target: { value: typed } });
+      expect((await screen.findByTestId('recform-save-blocker')).textContent).toBe('Enter an amount above zero');
+      expect(amount.getAttribute('aria-invalid')).toBe('true');
     }
+    // a mark alone is said by the field, and by nothing else
+    fireEvent.change(amount, { target: { value: ',' } });
+    expect((await screen.findByTestId('unreadable-recform-amount')).textContent).toBe("This can't be read as an amount.");
+    expect(screen.queryByTestId('recform-save-blocker')).toBeNull();
     fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '0,01' } });
     await waitFor(() => expect(screen.queryByTestId('recform-save-blocker')).toBeNull());
+  }, 15_000);
+
+  it('a cost the device cannot store stays in its form with what was typed, which says so; the next press stores it', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Sail Club' } });
+    fireEvent.change(screen.getByTestId('recform-amount'), { target: { value: '25' } });
+    const mend = refuseWrites('recurring');
+    fireEvent.click(screen.getByTestId('recform-save'));
+    expect((await screen.findByTestId('recform-save-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('recform-name') as HTMLInputElement).value).toBe('Sail Club');
+    await mend();
+    fireEvent.click(screen.getByTestId('recform-save'));
+    await waitFor(() => expect(screen.queryByTestId('recform-save-failed')).toBeNull());
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect(await db.recurrings.filter((row) => row.name === 'Sail Club').count()).toBe(1));
+    db.close();
   }, 15_000);
 
   it('Add tapped twice writes the cost once', async () => {

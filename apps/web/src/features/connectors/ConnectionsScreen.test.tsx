@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, USER_TEST_SUB, renderAppAsUser } from '@/test/harness';
 import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
 import { receiptFeedId, receiptLinkId, storeConnLinkId } from '@/domain/feedIds';
 import { publishConnectorFrame } from './events';
 import { usePendingLogins } from './pendingLogins';
 import { useSyncActivity } from './syncActivity';
+import { bindingsTuning } from './useCatalogue';
 
 const PROVIDER = 'mock-store-simple';
 const json = (payload: unknown, status = 200) =>
@@ -393,9 +394,9 @@ describe('Connections hub (signed-in user)', () => {
 
     fireEvent.click(screen.getByTestId(`conn-manage-${id}`));
     const rows = [await screen.findByTestId('conn-space-s-user'), await screen.findByTestId('conn-space-s-two')];
-    await waitFor(() => expect(rows.filter((row) => row.querySelector('.mdi-checkbox-marked'))).toHaveLength(1));
-    fireEvent.click(rows.find((row) => !row.querySelector('.mdi-checkbox-marked'))!);
-    await waitFor(() => expect(rows.filter((row) => row.querySelector('.mdi-checkbox-marked'))).toHaveLength(2));
+    await waitFor(() => expect(rows.filter((row) => row.querySelector('[data-mark="several"][data-tick="checked"]'))).toHaveLength(1));
+    fireEvent.click(rows.find((row) => !row.querySelector('[data-mark="several"][data-tick="checked"]'))!);
+    await waitFor(() => expect(rows.filter((row) => row.querySelector('[data-mark="several"][data-tick="checked"]'))).toHaveLength(2));
 
     await waitFor(async () => {
       const links = (await db.storeConnLinks.toArray()).filter((l) => l.deleted === 0);
@@ -478,7 +479,10 @@ describe('Connections hub (signed-in user)', () => {
         [`POST /connectors/${PROVIDER}/login`]: () => live,
         [`GET /connectors/${PROVIDER}/login/ses_l`]: () => {
           polls += 1;
-          return polls < 2 ? live : settled;
+          // a phone that slept through a look, and a server that stalls: neither ends the sign-in
+          if (polls === 1) throw new DOMException('signal timed out', 'TimeoutError');
+          if (polls === 2) return new Response('{"error":"database-unreachable"}', { status: 503 });
+          return settled;
         },
         // the platform refuses further pixels: the sign-in landed
         [`GET /connectors/${PROVIDER}/login/ses_l/challenges/ch_live/live/frame`]: () => envelope(410, 'challenge_expired'),
@@ -492,9 +496,9 @@ describe('Connections hub (signed-in user)', () => {
     fireEvent.change(screen.getByTestId('connect-field-password'), { target: { value: 'pw' } });
     fireEvent.click(screen.getByTestId('connect-next'));
     await screen.findByTestId('connect-live', {}, { timeout: 5000 });
-    expect(await screen.findByTestId('conn-name-input', {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByTestId('conn-name-input', {}, { timeout: 14_000 })).toBeTruthy();
     expect(screen.queryByTestId('connect-live')).toBeNull();
-  }, 20_000);
+  }, 30_000);
 
   it('closing the sheet mid-sign-in keeps it going: the hub lists it, continues it, and adopts it when it settles', async () => {
     let polls = 0;
@@ -903,6 +907,43 @@ describe('Connections hub (signed-in user)', () => {
     await screen.findByTestId('screen-connections', {}, { timeout: 5000 });
     await waitFor(() => expect(screen.getByTestId('conn-state-c-failed').textContent).toMatch(/Last attempt failed · The party changed its site/), { timeout: 5000 });
   }, 15_000);
+
+  describe('#838: the older receipts of a shop that just connected', () => {
+    const bindingWith = (id: string, history: unknown, state = 'active') => ({
+      sessionId: 'ses_1', provider: PROVIDER, connectionId: id, state, createdAt: '2026-09-01T00:00:00Z', lastSeenAt: '2026-10-06T00:00:00Z', scheduled: false, history,
+    });
+    const pace = bindingsTuning.fillingMs;
+    afterEach(() => {
+      bindingsTuning.fillingMs = pace;
+    });
+
+    it('the connection reads as made, a line of its own tells how far back the receipts are in, and it follows to the end', async () => {
+      bindingsTuning.fillingMs = 20;
+      await seedConnection('c-new', { lastSyncAt: new Date().toISOString() });
+      let history: unknown = { state: 'filling', until: '2026-08-02' };
+      renderAppAsUser('/connections', { api: { ...catalogue, 'GET /connectors/sessions': () => [bindingWith('c-new', history)] } });
+
+      await waitFor(() => expect(screen.getByTestId('conn-history-c-new').textContent).toBe('Older receipts are still coming in · back to 2 Aug 2026 so far'), { timeout: 5000 });
+      expect(screen.getByTestId('conn-state-c-new').textContent).toContain('Synced');
+      expect(screen.getByTestId('conn-sync-c-new')).toBeTruthy();
+      // this device has pulled none of them yet: the card does not say "nothing fetched" beside "still coming in"
+      expect(screen.queryByTestId('conn-range-c-new')).toBeNull();
+
+      history = { state: 'filling', until: '2026-02-03' };
+      await waitFor(() => expect(screen.getByTestId('conn-history-c-new').textContent).toContain('back to 3 Feb 2026'));
+      history = { state: 'done', until: null };
+      await waitFor(() => expect(screen.getByTestId('conn-history-c-new').textContent).toBe('All older receipts are in'));
+      expect(screen.getByTestId('conn-range-c-new').textContent).toMatch(/Nothing fetched yet/);
+    }, 15_000);
+
+    it('one that stopped says what follows, beside the sign-in the connection asks for', async () => {
+      await seedConnection('c-stopped', { lastSyncAt: new Date().toISOString() });
+      renderAppAsUser('/connections', { api: { ...catalogue, 'GET /connectors/sessions': () => [bindingWith('c-stopped', { state: 'waiting', until: '2026-08-02' }, 'needs_reauth')] } });
+
+      await waitFor(() => expect(screen.getByTestId('conn-history-c-stopped').textContent).toBe('Older receipts from before 2 Aug 2026 follow on the next sync'), { timeout: 5000 });
+      expect(screen.getByTestId('conn-state-c-stopped').textContent).toContain('Reconnect needed');
+    }, 15_000);
+  });
 
   it('#730: older history that waits says so under the card, and the person can spend the next sync on it — or take that back', async () => {
     // the party ended the session after the last sync: the card asks for the sign-in, the older history waits
@@ -1634,7 +1675,7 @@ const TWO_SPACES = [
   { id: 's-user', name: 'Personal' },
   { id: 's-two', name: 'Second', kind: 'shared' as const },
 ];
-const ticked = (spaceId: string) => !!screen.getByTestId(`conn-space-${spaceId}`).querySelector('.mdi-checkbox-marked');
+const ticked = (spaceId: string) => !!screen.getByTestId(`conn-space-${spaceId}`).querySelector('[data-mark="several"][data-tick="checked"]');
 
 describe('Connections hub: which spaces read a connection’s receipts (#648)', () => {
   beforeEach(() => {
@@ -2052,38 +2093,6 @@ describe('The person’s own receipts (#648)', () => {
     }
   }, 20_000);
 
-  it('“categorise the receipts you have” asks the reader about the lines without an answer, one receipt per call, and says how many receipts got answers', async () => {
-    const api = await import('@/lib/api');
-    const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
-    // the consent is the account's own: given while it is signed in
-    (await import('@/app/session')).useSession.getState().login({ kind: 'user', sub: USER_TEST_SUB });
-    const caps = vi.spyOn(api, 'getApiCapabilities').mockResolvedValue(READER);
-    setReceiptAiChoice('yes');
-    await seedConnection('c-cat', { lastSyncAt: new Date().toISOString() });
-    const feed = await seedReceipts('c-cat');
-    const asked: unknown[] = [];
-    try {
-      renderAppAsUser('/connections/receipts', { api: { ...catalogue, ...granting(feed), 'POST /receipts/lines': readerSays('groceryDairy', asked) } });
-      await screen.findByTestId('receipt-row-rcp2:mock:c-cat:1', {}, { timeout: 5000 });
-      const row = await screen.findByTestId('receipts-categorise-all');
-      expect(row.textContent).toContain('only the lines without an answer');
-      fireEvent.click(row);
-      await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('1 receipt has suggested categories now.'), { timeout: 5000 });
-      // the receipt by its place alone: the server holds its lines, no space's categories go with it
-      expect(asked).toEqual([{ spaceId: feed, receiptId: 'rcp2:mock:c-cat:1', lines: [0], ai: true }]);
-      const db = await userDb();
-      expect((await db.receipts.get('rcp2:mock:c-cat:1'))?.lineCats?.['0']).toMatchObject({ s: 'cat', k: 'groceryDairy', v: 'c1' });
-      db.close();
-
-      // every line has an answer now: a second tap asks nothing
-      fireEvent.click(screen.getByTestId('receipts-categorise-all'));
-      await waitFor(() => expect(screen.getByTestId('receipts-categorise-all').textContent).toContain('every line has an answer'));
-      expect(asked).toHaveLength(1);
-    } finally {
-      caps.mockRestore();
-    }
-  }, 20_000);
-
   it('a fetched receipt of mine offers the reader’s categories for its lines; the lines then show them and the offer is gone', async () => {
     const api = await import('@/lib/api');
     const { setReceiptAiChoice } = await import('@/features/shopping/receiptAi');
@@ -2126,7 +2135,7 @@ describe('The person’s own receipts (#648)', () => {
       renderAppAsUser('/connections/receipts/scan-lines', { api: { ...catalogue, ...granting(scans), 'POST /receipts/lines': readerSays('groceries', asked) } });
       fireEvent.click(await screen.findByTestId('receipt-categorise-ai', {}, { timeout: 5000 }));
       await screen.findByTestId('receipt-item-cat-1', {}, { timeout: 5000 });
-      expect(asked).toEqual([{ spaceId: scans, receiptId: 'scan-lines', lines: [0, 1], ai: true }]);
+      expect(asked).toEqual([{ spaceId: scans, receiptId: 'scan-lines', lines: [0, 1], ai: true, readId: expect.any(String) }]);
     } finally {
       caps.mockRestore();
     }

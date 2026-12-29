@@ -4,6 +4,7 @@ import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { refuseWrites } from '@/test/refusedWrites';
 import { openBackup } from '@/application/backupFile';
 import * as platform from '@/lib/platform';
 import { hashPin, readLockConfig, writeLockConfig } from '@/features/lock/lock';
@@ -97,6 +98,24 @@ describe('SettingsScreen (demo identity)', () => {
       },
       { timeout: 5000 },
     );
+    db.close();
+  });
+
+  it('a history start the device cannot store stays in its sheet, which says so; Apply tries again', async () => {
+    renderApp('/settings');
+    fireEvent.click(await screen.findByTestId('settings-history-row'));
+    fireEvent.change(await screen.findByTestId('space-history-start'), { target: { value: '2026-01-01' } });
+    await screen.findByTestId('space-history-impact');
+    const mend = refuseWrites('space');
+    fireEvent.click(screen.getByTestId('space-history-apply'));
+    expect((await screen.findByTestId('space-history-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect((screen.getByTestId('space-history-start') as HTMLInputElement).value).toBe('2026-01-01');
+    await mend();
+    fireEvent.click(screen.getByTestId('space-history-apply'));
+    await waitFor(() => expect(screen.queryByTestId('space-history-impact')).toBeNull());
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    expect((await db.spaces.get('demo_space'))?.historyStartDate).toBe('2026-01-01');
     db.close();
   });
 

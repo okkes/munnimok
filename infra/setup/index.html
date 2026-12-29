@@ -185,6 +185,8 @@ section,.card,.crow,.reg,details.how,.statline,#local-status{scroll-margin-top:7
 .difftab tr.del td:first-child{color:var(--bad)}
 .difftab tr.chg td:first-child{color:var(--warn)}
 .difftab code{font-size:12px}
+.difftab tr.worded td{border-bottom:none;padding-bottom:0}
+.difftab tr.keysays td{font-size:11px;color:var(--muted);padding-top:1px}
 /* every part of a tile carries its own side padding; `.card .why` would win over a bare class */
 .tile .tile-envs{margin:8px 0 0;padding:0 16px;font-size:12px}
 .tile-envs-off{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin-bottom:4px}
@@ -559,6 +561,7 @@ html{scrollbar-gutter:stable} /* the scroll lock must not reflow the page */
           <h3>Set up shared services <span class="pill">one button</span></h3>
           <p class="why">Creates the GitHub environment <code>nas-shared</code>, stores every platform value into it (and into every existing <code>nas-&lt;env&gt;</code>), commits the platform config to the branch and dispatches <b>Bootstrap</b> for <code>munni-nas-shared</code>: it mints the generated secrets, writes the reverse-proxy rules, requests the wildcard certificate through DSM, ensures the live dir and the poller task, renders the stack — and chains <b>Deploy</b>, which uploads the bundle the poller applies within five minutes. Re-pressing is safe; it only fills gaps. The NAS status below tells what is left.</p>
           <div class="why" data-shared-links><span class="envtag">addresses appear once the domain is saved</span></div>
+          <div class="why" id="nas-backup-plan" hidden></div>
           <div class="runrow">
             <button id="btn-nas-shared-setup">▶ Set up shared services</button>
             <button class="ghost" id="btn-nas-shared-deploy">Deploy again</button>
@@ -2723,6 +2726,8 @@ function renderNasPlatformFields() {
   if (egress && document.activeElement !== egress) egress.value = p?.agentEgress?.kind === 'datacenter' ? 'datacenter' : 'residential';
   const branch = document.getElementById('in-branch');
   if (branch && document.activeElement !== branch) branch.value = p?.branch ?? '';
+  const nights = document.getElementById('nas-backup-plan');
+  if (nights) { nights.textContent = p?.backupSays ?? ''; nights.hidden = !p?.backupSays; }
   const vaultDone = S.localStore.has('VAULT_ADMIN_EMAIL') && S.localStore.has('VAULT_MASTER_PASSWORD');
   setPill('vault-account-pill', vaultDone ? 'generated ✓' : 'not generated yet', vaultDone);
   const ghShared = S.envs[sharedEnvOf('nas')];
@@ -3575,15 +3580,17 @@ function diffTableHtml(d, stack) {
   const rows = [];
   const cell = (row, v) => (row.secret ? '(secret)' : diffValue(v));
   for (const e of entries) {
-    for (const a of e.added) rows.push({ kind: 'add', key: a.key, from: '', to: cell(a, a.to), secret: a.secret });
-    for (const r of e.removed) rows.push({ kind: 'del', key: r.key, from: cell(r, r.from), to: '', secret: r.secret });
-    for (const c of e.changed) rows.push({ kind: 'chg', key: c.key, from: cell(c, c.from), to: cell(c, c.to), secret: c.secret });
+    for (const a of e.added) rows.push({ kind: 'add', key: a.key, from: '', to: cell(a, a.to), secret: a.secret, says: a.says });
+    for (const r of e.removed) rows.push({ kind: 'del', key: r.key, from: cell(r, r.from), to: '', secret: r.secret, says: r.says });
+    for (const c of e.changed) rows.push({ kind: 'chg', key: c.key, from: cell(c, c.from), to: cell(c, c.to), secret: c.secret, says: c.says });
   }
   const published = d.publishedAt ? ` (published ${esc(ago(d.publishedAt))})` : '';
   if (!rows.length) return `<div class="why">GitHub holds exactly this config for ${esc(stackLabel(stack))}${published} — nothing to publish; the strip clears on the next check.</div>`;
   const head = d.published ? `against the copy GitHub holds${published}` : 'nothing is on GitHub yet — every key is new';
   const mark = { add: '+', del: '−', chg: '~' };
-  const body = rows.map((r) => `<tr class="${r.kind}"><td>${mark[r.kind]}</td><td><code>${esc(r.key)}</code>${r.secret ? ' <span class="envtag">secret — never shown</span>' : ''}</td><td>${esc(r.from)}</td><td>${esc(r.to)}</td></tr>`).join('');
+  // what a key means takes a row of its own: inside the key's cell a narrow window left it a few words a line
+  const says = (r) => (r.says ? `<tr class="keysays"><td></td><td colspan="3">${esc(r.says)}</td></tr>` : '');
+  const body = rows.map((r) => `<tr class="${r.kind}${r.says ? ' worded' : ''}"><td>${mark[r.kind]}</td><td><code>${esc(r.key)}</code>${r.secret ? ' <span class="envtag">secret — never shown</span>' : ''}</td><td>${esc(r.from)}</td><td>${esc(r.to)}</td></tr>${says(r)}`).join('');
   return `<div class="why">${rows.length} change${rows.length === 1 ? '' : 's'} ${head}</div><table class="difftab"><thead><tr><th></th><th>key</th><th>on GitHub</th><th>saved here</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 /** `confirm` adds the Publish button: the strip's Publish shows the table first */

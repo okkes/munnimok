@@ -4,6 +4,7 @@ import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
+import { refuseWrites } from '@/test/refusedWrites';
 
 const ME = '11111111-1111-1111-1111-111111111111';
 const BOB = '22222222-2222-2222-2222-222222222222';
@@ -122,6 +123,23 @@ describe('SpaceAccountsScreen (#284 reader gating · #308/#310 attach flow)', ()
     expect(screen.getByTestId('space-accounts-attach')).toBeTruthy();
     expect(screen.queryByTestId('space-accounts-reader-note')).toBeNull();
     expect(screen.queryByTestId('space-account-shared-link-1')).toBeNull();
+  }, 15_000);
+
+  it('a space’s own name for an account that the device cannot store stays typed in the open sheet, which says so', async () => {
+    await seedRows();
+    renderAppAsUser('/spaces/s-user/accounts', { spaces: [{ id: 's-user', name: 'Personal', kind: 'shared' }] });
+    fireEvent.click(await screen.findByTestId('space-account-link-1', {}, { timeout: 5000 }));
+    const field = () => screen.getByTestId('space-account-rename') as HTMLInputElement;
+    await screen.findByTestId('space-account-rename');
+    fireEvent.change(field(), { target: { value: 'Household money' } });
+    const mend = refuseWrites('accountLink');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(await screen.findByTestId('space-account-rename-failed')).toBeTruthy();
+    expect(field().value).toBe('Household money');
+    await mend();
+    fireEvent.blur(field());
+    await waitFor(() => expect(screen.queryByTestId('space-account-rename-failed')).toBeNull());
+    await waitFor(() => expect(screen.getByTestId('space-account-link-1').textContent).toContain('Household money'));
   }, 15_000);
 
   it('a contributor takes out only an account they hold; an owner takes out any', async () => {

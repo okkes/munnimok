@@ -137,6 +137,18 @@ public sealed class MediaMarktAdapterTests
         return new JsonObject { ["data"] = new JsonObject { ["getCombinedOrders"] = orders } }.ToJsonString();
     }
 
+    /// the recorded order made older by three days for every place it stands further down the list
+    private static string SpreadOver(int count, int startingAt = 1)
+    {
+        var page = JsonNode.Parse(PageOf(count, startingAt))!;
+        for (var i = 0; i < count; i++)
+        {
+            var placed = new DateTime(2026, 3, 4, 11, 20, 0, DateTimeKind.Utc).AddDays(-3 * (startingAt + i));
+            page["data"]!["getCombinedOrders"]![i]!["meta"]!["created"] = placed.ToString("yyyy-MM-dd'T'HH:mm:ss'.000Z'", System.Globalization.CultureInfo.InvariantCulture);
+        }
+        return page.ToJsonString();
+    }
+
     /// one made-up order per state, in the recorded shape
     private static string WithStates(params string?[] states)
     {
@@ -158,6 +170,14 @@ public sealed class MediaMarktAdapterTests
 
         Assert.Equal([10, 20, 23], ctx.Counted);
     }
+
+    [Fact]
+    public Task A_window_of_the_history_holds_what_the_whole_read_holds_of_those_days() => WindowedReads.HoldWhatTheWholeReadHoldsAsync(async (since, until) =>
+    {
+        var (ctx, adapter) = Rig();
+        return await adapter.FetchAsync(
+            ctx, Requests.Receipts(since, until), new ScriptedPortal(SpreadOver(10), SpreadOver(10, startingAt: 11), SpreadOver(3, startingAt: 21)), CancellationToken.None);
+    });
 
     // the order's own page offers an invoice, which rides the receipt as a document.
     // a non-PDF answer (a sign-in page behind a .pdf link) is not attached

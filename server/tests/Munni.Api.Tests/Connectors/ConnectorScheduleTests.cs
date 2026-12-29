@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Munni.Api.Connectors;
 using Munni.Api.Data;
@@ -121,7 +122,7 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         var failingFeed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-failing"), "scheduler-failing");
         var laterFeed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef("conn-later"), "scheduler-later");
         var scopes = new FailingFeedScopes(factory.Services.GetRequiredService<IServiceScopeFactory>(), failingFeed);
-        var service = new ConnectorScheduleService(scopes, TimeProvider.System, NullLogger<ConnectorScheduleService>.Instance);
+        var service = new ConnectorScheduleService(scopes, TimeProvider.System, TestOutage.Quiet(), NullLogger<ConnectorScheduleService>.Instance);
 
         try
         {
@@ -145,8 +146,42 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         }
     }
 
+    // refused at the door, or frozen with its connections open: a save that is sent and never answered
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_run_cut_short_by_a_database_out_of_reach_leaves_no_error_on_the_connection(bool silent)
+    {
+        var who = silent ? "scheduler-silent" : "scheduler-away";
+        var connection = silent ? "conn-silent" : "conn-away";
+        var (sessionId, bundle) = await LoginAsync(who, connection);
+        await PatchAsync(sessionId, s => { s.KeptBundle = bundle; s.LastScheduledSyncAt = DateTimeOffset.UtcNow.AddDays(-40); });
+        var feed = ImportIds.PersonalFeedSpaceId(ImportIds.ReceiptFeedRef(connection), who);
+        var told = new LevelLines<DatabaseOutage>();
+        var lines = new LevelLines<ConnectorScheduleService>();
+        var service = new ConnectorScheduleService(
+            new FailingFeedScopes(factory.Services.GetRequiredService<IServiceScopeFactory>(), feed, silent ? TestOutage.Unanswered : TestOutage.Refused),
+            TimeProvider.System, new DatabaseOutage("munni-api", TimeProvider.System, told, silent ? () => false : null), lines);
+
+        try
+        {
+            await service.CycleAsync(CancellationToken.None);
+
+            var row = factory.Read(db => db.ConnectorSessions.Single(s => s.Id == sessionId));
+            Assert.Null(row.LastScheduleError);
+            Assert.Equal("active", row.State);
+            Assert.Contains("work=connector-schedule", Assert.Single(told.At(LogLevel.Warning)));
+            Assert.Empty(lines.At(LogLevel.Error));
+        }
+        finally
+        {
+            // the suite's other runs count what is due in the same database
+            await PatchAsync(sessionId, s => s.KeptBundle = null);
+        }
+    }
+
     /// The scheduler's own scopes, whose save of any change to one feed fails as a clash with another writer would.
-    private sealed class FailingFeedScopes(IServiceScopeFactory inner, string feedId) : IServiceScopeFactory
+    private sealed class FailingFeedScopes(IServiceScopeFactory inner, string feedId, Exception? fault = null) : IServiceScopeFactory
     {
         public IServiceScope CreateScope()
         {
@@ -156,7 +191,7 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
             {
                 if (db.ChangeTracker.Entries<SyncOpRow>().Any(e => e.State == EntityState.Added && e.Entity.SpaceId == feedId))
                 {
-                    throw new DbUpdateException("another writer took the feed's next sequence number");
+                    throw fault ?? new DbUpdateException("another writer took the feed's next sequence number");
                 }
             };
             return scope;
@@ -176,7 +211,7 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
         var amsterdam = BankZones.ZoneFor("NL18MOCK0123456789");
         // 2026-10-06 01:10Z is 03:10 in Amsterdam (summer time until the 25th)
         var clock = new ConnectorUnitTests.TestClock(new DateTimeOffset(2026, 10, 6, 1, 10, 0, TimeSpan.Zero));
-        var service = new ConnectorScheduleService(factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, NullLogger<ConnectorScheduleService>.Instance);
+        var service = new ConnectorScheduleService(factory.Services.GetRequiredService<IServiceScopeFactory>(), clock, TestOutage.Quiet(), NullLogger<ConnectorScheduleService>.Instance);
         var row = new ConnectorSession { Id = "ses_catchup", Provider = MockStore, ConnectionId = "c", State = "active", LastScheduledSyncAt = clock.GetUtcNow().AddDays(-1) };
 
         Assert.True(service.IsDue(row, manifest, amsterdam));          // the preferred hour, as ever

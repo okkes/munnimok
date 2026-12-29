@@ -63,6 +63,22 @@ stack's folder and runs `update.sh` there (`docker compose pull` + `up
 the stamp last applied (or `removed`), `deploy.log` is the poller's own
 log (read by every bootstrap and by `nas-diag.yml`).
 
+**What the NAS is doing.** The NAS does one thing at a time: a deploy, a
+seed, a backup or a restore. `operation.txt` in the live dir says which,
+for whoever waits on it:
+
+    NOW backup munni-nas-dev - 1798254000
+    DONE deploy munni-nas-prod 0a1b2c3d4e.967 ok 1798250000 1798250330
+
+`NOW` names the operation that runs (kind, stack, the deploy's stamp or
+the restore's id, since when), or `idle` with the time of the poller's
+last look, which is also how a reader knows the poller runs at all. The
+`DONE` lines are the last twenty operations that ended, each with its
+verdict and its two times. The file is written beside and moved into
+place, so a reader never meets half of it. `infra/modules/nasOps.mjs`
+reads it for the deploy job and for a backup or restore somebody asked
+for: all three are followed the same way.
+
 Seeds (`deploy/update.sh`): an environment's first deploy inserts the
 minted Logto machine credentials into Logto's database (`infra` with the
 Management API role, and the admin-tenant credential that claims the
@@ -74,15 +90,58 @@ workflow until the marker matches and the services answer with the
 seeded credentials, then the Bootstrap runs once more and writes the app
 ids and DSNs back.
 
+**What the NAS had to carry.** Every look also adds one line to
+`host-sample.txt` in the live dir, and a long step adds one every five
+minutes: the load, the memory still free, the swap in use and how much
+was swapped in and out, the share of the last five minutes in which
+something waited for the processor, the disk or memory (where the kernel
+counts that), what the NAS was doing, and the five programs that hold the
+most memory (`top=name:MB in memory+MB swapped out`, added up over a
+program's processes; shared memory counts once a process, so read it as
+an order, not as a sum). A week of them is kept. All
+stacks share this one machine, so when services of several stacks lose
+their database for a few seconds at the same moment, this file says
+whether the NAS itself stood still then, and during what (#847).
+`nas-diag.yml` with `file=host-sample.txt` fetches it.
+
+**The three parts of a deploy.** After the upload the deploy job follows
+the NAS in three steps, each with a limit of its own:
+
+| Step | What it waits for | Limit (minutes) |
+| --- | --- | --- |
+| Wait for the NAS to be free | its turn: the NAS may be inside a backup, a restore or another stack's deploy | `DEPLOY_WAIT_MINUTES`, 75 |
+| The NAS applies the release | the marker of this stamp, counted from the moment the NAS starts on it | `DEPLOY_APPLY_MINUTES`, 25 |
+| The services answer | the api's readiness question through the public host | `DEPLOY_VERIFY_MINUTES`, 5 |
+
+Each limit is a repository or environment variable of that name; without
+one the default applies. A deploy behind a backup stays queued and its
+step says what it waits behind; none of that time counts against the
+limit for applying. A deploy that fails on the NAS is tried again at
+every look, and the step says how often it failed. A free NAS that has
+not looked for a quarter of an hour ends the wait at once: its poller is
+not running. While the NAS applies a stack, the job asks the api of
+every environment each half minute and lists how often each answered: a
+deploy of one stack should leave the others alone, and this is where it
+shows when it does not.
+
+**Starting a job again.** The stamp is `<sha>.<run number>`, the same in
+every attempt of a run. A job that is started again first asks the NAS
+what it has: a deploy it has applied, or is applying right now, is not
+sent a second time, and the job only follows it. So a run that turned red
+because its wait ran out can be started again to keep watching; the NAS
+never gets one deploy twice. A deploy that failed on the NAS and waits for
+its next try is sent again, because the bundle may be the corrected one.
+
 When a deploy counts as applied: `update.sh` starts the containers and
 then waits (ten minutes at most) until every service whose check is
 written in the stack's own file says it is well: the database, the api
 (its readiness question, which the migrations at its start come before),
 the web app and the control plane. Only then does the poller write the
 marker. A start that fails leaves no marker, the poller tries again each
-cycle, and the workflow turns red with the poller's log. After the marker
-`after-apply.mjs` asks the api's readiness question once more through the
-public host and turns the run red when no good answer comes.
+cycle, and the workflow turns red with the poller's log once the limit
+for applying has passed. After the marker `after-apply.mjs` asks the
+api's readiness question once more through the public host and turns the
+run red when no good answer comes.
 
 DSM starts no new run of the task while one is still running, so nothing
 a cycle starts may wait for ever. Every seed call has a limit (a minute,
@@ -149,7 +208,9 @@ stack it reads the verdict and is red when the night was not verified or
 none was made in thirty hours. It also opens one small file of the night
 with `BACKUP_KEY`: proof that the key GitHub holds fits what the NAS
 encrypts. With `run_now` it asks the NAS for a backup at once (a
-`BACKUP_<STACK>` stamp) and waits for the verdict. A stack's verify (a
+`BACKUP_<STACK>` stamp) and follows it like a deploy: it says what the
+NAS is busy with while the request waits its turn, and the limit for the
+backup itself counts from the moment the NAS starts on it. A stack's verify (a
 push that touches `infra/`, or the Bootstrap with `verify_only`) tries
 the key the same way and says so in one line: a warning when it does not
 fit, never a red run, because that is this workflow's part.
@@ -167,10 +228,41 @@ through the poller:
   Nothing is dropped: removing what was set aside is a later decision of
   your own. When one database cannot be swapped, the ones before it are
   put back, so a stack never runs on a mix of nights.
+- `rehearse` is a check on a throwaway server that waits for the disk as
+  the live one does. It says how long each database took and how long a
+  swap of this night would spend restoring. Nothing live is touched.
+- `fresh` is for a server that was made anew: the roles kept with the
+  night go into it first, then everything goes as in a swap. See
+  "Recovery on a new server or a new NAS" below. A swap never changes a
+  server's roles.
+
+**How long a swap may take.** The long part of a swap is the restoring
+beside the live databases, and the stack runs on as it was all that time:
+it stops only for the renames at the end. A live server waits for the
+disk at every statement, as it must, and on this NAS that is about a
+fifth of a second; a database of very many small tables (the error
+monitor's) so needs most of an hour. All the restoring of one request
+together has one limit, in minutes: the `limit` input of the run, else
+the repository variable `RESTORE_LIMIT_MINUTES`, else 180
+(`SWAP_MINUTES_DEFAULT` in `restore.sh`). Past it the restore is stopped,
+its copy is removed and the live database is as it was. Run a `rehearse`
+before a swap of a large stack and after it has grown: the limit should
+be several times what the rehearsal says. Nothing about how safely the
+live server writes is changed for a restore.
+
+The poller asks the script how long a request may take
+(`restore.sh --limit`) and gives it that instead of its own hour; a later
+cycle takes a running one for hung only after that time. The run on
+GitHub waits a little longer than the NAS allows itself. A GitHub job
+ends after six hours, so a limit above 300 is run by hand on the NAS
+(`LIMIT=` in `request.conf`).
 
 The request travels like a deploy: the key and a `RESTORE_<STACK>` stamp
 go into the published folder, and the poller takes the key out of that
-folder before it does anything else.
+folder before it does anything else. A key that lies there without a
+request is removed after ten minutes. A run's request is named after the
+run (`run<id>`), so a job that is started again follows what its first
+attempt asked for and restores nothing twice; a new restore is a new run.
 
 A swap puts the server back to that night and marks the app's database
 as put back (#829). Every app notices at its next sync and settles its
@@ -204,8 +296,121 @@ leaked, and copy the old one out of the vault first if last week's nights
 still matter.
 
 The nights lie on the NAS they back up. They cover a broken database, a
-bad migration or a mistake, not the loss of the NAS: for that, copy the
-backup folder somewhere else (it is encrypted, so anywhere will do).
+bad migration or a mistake. Losing the NAS itself is the next section.
+
+## Recovery on a new server or a new NAS
+
+### What the loss of the NAS takes with it
+
+| What | Where it is kept | After the NAS is gone |
+|---|---|---|
+| Code, templates, scripts, images | the repository and its registry | still there |
+| The platform's config | the `MUNNI_PLATFORM_NAS` variable on GitHub | still there |
+| Every secret of `infra/secrets.manifest.json`: the generated ones (database passwords, the key that seals connector sessions, push keys, machine credentials) and the operator's own (banks, shops, stores) | each stack's GitHub environment; a workflow can use them, nobody can read them back | still there, for a workflow |
+| `BACKUP_KEY`, the key that opens a stack's nights | the stack's GitHub environment, and a note in the platform's vault | for a workflow only: the vault is on the NAS |
+| The databases (the app's, the sign-in service's, the connector's, the error monitor's) and the vault's data | the NAS, and the nights in the backup folder **on the same NAS** | **gone, unless the backup folder was copied elsewhere** |
+| DSM's settings for munni: reverse-proxy rules, the certificate, the live dir, the poller task | DSM | made again by the Bootstrap |
+| Caches, pgAdmin's settings, the connector agents' browser profiles | the NAS | gone and not needed: rebuilt, or signed in again |
+
+Two things must therefore leave the NAS while it still runs, and neither
+does so by itself:
+
+1. **The backup folder.** It holds encrypted files only, so any place
+   will do: another NAS, a bucket, a disk that is taken away. A DSM Hyper
+   Backup task on the shared folder, scheduled after the night's hour, is
+   enough. Until such a copy exists the nights do not cover the loss of
+   the NAS or of its volume.
+2. **Each stack's backup key.** While the NAS runs, the vault note
+   "Backup key (`<stack>`)" shows it. Keep a copy where the NAS is not.
+   GitHub alone is enough for the recovery below, but then GitHub is the
+   only place that has it, and only a workflow can use it there.
+
+### A database server made anew: mode `fresh`
+
+A night holds each server's roles beside its dumps (`<service>.roles.sql`).
+On the server a dump was taken from, those roles exist, so a `swap` never
+touches them. A server made anew does not have them, or has them with
+other passwords: the sign-in service makes its tenant roles with a new
+password at its first start and keeps that password in its own database.
+Put the night's database back there with a `swap`, and the service can no
+longer sign in to its own database.
+
+`fresh` is a swap with one step before it: the roles kept with the night
+go into the new server first, with the passwords and rights they had. The
+one role left out is the server's own superuser, which every service of
+the new stack signs in with: it keeps the password the new stack gave it.
+A role that is there already gets the night's password; none is dropped.
+After that everything goes as in a swap: restored and counted beside what
+the server holds, marked for the apps, then the renames. What the first
+deploy gave the new server is kept as `<name>__before_<id>`, and a
+database the new server does not have yet is simply put in its place.
+
+Nothing else of a server is carried over. A dump does not hold settings
+or rights given to a database as a whole; today no database here has any.
+
+### The recovery, step by step
+
+1. **The new NAS**, prepared as for a first set-up (the wizard's platform
+   page): DSM, Container Manager, the shared folders, the deploy account,
+   the address. Put the saved backup folder back where the platform
+   config says (`backup.folder`, by default `/backups/munni`).
+2. **A new address or account?** Store it with the wizard, so the
+   platform's secrets on GitHub name the new NAS.
+3. **The shared stack.** Run its Bootstrap: it makes the proxy rules, the
+   certificate, the live dir and the poller task, and chains a Deploy.
+   Once that is applied, run `restore.yml` with mode `fresh`, the stack
+   and its name once more in `confirm`. The vault and the error monitor
+   are back. Run the Bootstrap once more.
+4. **Each environment.** Run its Bootstrap (it chains a Deploy). Once
+   that is applied, run `restore.yml` with mode `fresh` for its stack;
+   `devices` stays `recover`. Then its Bootstrap once more, which chains
+   a Deploy: what the Bootstrap keeps on GitHub (app ids, machine
+   credentials) is then that of the sign-in database that came back.
+5. **Look.** The readiness of each api, a sign-in, one sync. The apps
+   settle themselves against the night (`recover`, above); members,
+   connections and invitations made after the night are made again by
+   hand.
+6. **Later.** What the first deploy made is kept beside the night
+   (`__before_<id>`, `before-<id>` in the vault). Drop it when sure.
+
+A night is only ever put back on the stack whose name its manifest
+carries: production's night cannot be restored into another stack.
+
+### What was tried, and what was not
+
+Tried on 27 December 2026, on real containers with made-up rows, on a
+docker network that reaches nothing outside: a stack of Postgres 18, the
+sign-in service (which keeps roles of its own) and the vault made a
+verified night and was thrown away with its volumes. A server made anew,
+with another database password, got the night back.
+
+- After a plain `swap` on the new server none of the sign-in service's
+  roles could sign in with the password its database remembers. That is
+  why `fresh` exists. The swap had left the server's roles alone.
+- After `fresh` the night's roles were on the server with the night's
+  passwords and every one of them could sign in; the superuser still
+  signed in with the new stack's password; every table counted equal to
+  the night; what the new server had held was kept as `__before_<id>`;
+  the mark for the apps was written; the sign-in service answered on the
+  night.
+
+Not tried: everything outside the database servers on a real replacement
+NAS (DSM, the Bootstrap's proxy rules and certificate on another machine,
+a new address). Those steps are the ones of a first set-up, which is how
+every stack here came to be, but nobody has rehearsed them on a second
+NAS.
+
+### Trying a recovery without touching production
+
+- `check` and `rehearse` on the NAS restore into a throwaway server
+  without a network. They can be run on any night at any time.
+- `fresh` itself is tried on made-up data: two compose projects on a
+  docker network marked `internal`, one that makes a night and is thrown
+  away, one made anew that gets it back. Nothing on such a network can
+  reach a bank, a shop, a phone or the production stack.
+- Never deploy a second copy of a production stack to try a recovery: it
+  would carry production's keys and act as production towards banks,
+  shops and phones.
 
 ## Cleanup
 

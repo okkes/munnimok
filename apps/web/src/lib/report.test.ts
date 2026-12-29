@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { gateTransport, reportError, reportWarning } from './report';
+import { gateTransport, isCutOff, reportError, reportWarning } from './report';
+import { UnreachableError } from './unreachable';
 import type { Envelope, Transport } from './report';
 
 vi.mock('@sentry/react', () => ({ captureException: vi.fn(), captureMessage: vi.fn() }));
@@ -18,6 +19,12 @@ describe('report', () => {
     expect(wrapped.message).toBe('plain');
     reportWarning('memwatch', 'growth', { samples: 3 });
     expect(Sentry.captureMessage).toHaveBeenCalledWith('growth', { level: 'warning', tags: { scope: 'memwatch' }, extra: { samples: 3 } });
+  });
+
+  it('one request without an answer is left out of the reports, a fault never', () => {
+    expect(isCutOff({ originalException: new UnreachableError('GET /x', 'limit', null) })).toBe(true);
+    expect(isCutOff({ originalException: new Error('ours') })).toBe(false);
+    expect(isCutOff(undefined)).toBe(false);
   });
 
   it('the gated transport sends nothing for a zero-network identity and everything otherwise', async () => {

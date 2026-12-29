@@ -7,7 +7,7 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { visibleAccounts, writeTxTransform } from '@/db/joined';
 import { accountLinkId, legacyMintId, mintId, partMirrorSourceId } from '@/domain/feedIds';
-import { NO_RATES, legFigure, legInOtherCurrency, mintMirrorForExistingLink, planMirrorChange, setTypedLeg } from './mirrorMint';
+import { NO_RATES, legFigure, legInOtherCurrency, mintMirrorForExistingLink, planMirrorChange } from './mirrorMint';
 import { shownBalance } from '@/test/balances';
 import type { RateBook } from '@/domain/fx';
 import { RATES_META_KEY } from '@/lib/rates';
@@ -472,17 +472,6 @@ describe('a leg on an account kept in another currency than its payment', () => 
     expect(await mintMirrorForExistingLink(store, repo, payment({ rates: noRates }), 'loan', undefined)).toBeNull();
     expect(await mintMirrorForExistingLink(store, repo, payment({ rates: noRates, counterCents: 7_900 }), 'loan', undefined)).toBe(mintId('usd-pay', 'loan'));
     expect(await shownBalance(db, 'loan')).toBe(-42_100);
-  });
-
-  it('an amount typed for the loan replaces the estimate on the leg, and makes the leg that was missing', async () => {
-    await (await planMirrorChange(store, payment(), undefined, 'loan', undefined, undefined)).execute(repo);
-    expect(await setTypedLeg(store, repo, { ...payment(), counterCents: 8_100 }, 'loan', mintId('usd-pay', 'loan'))).toBe(mintId('usd-pay', 'loan'));
-    expect(await leg()).toMatchObject({ amountCents: 8_100, fx: null });
-    expect(await shownBalance(db, 'loan')).toBe(-41_900);
-
-    await repo.upsert('transaction', 'priv', 'usd-two', { accountId: 'dollars', date: '2026-08-02', amountCents: -1_000, currency: 'USD', merchant: 'Loan instalment', needsReview: 0 });
-    expect(await setTypedLeg(store, repo, { ...payment({ id: 'usd-two', amountCents: -1_000, rates: noRates }), counterCents: 790 }, 'loan', undefined)).toBe(mintId('usd-two', 'loan'));
-    expect(await leg('usd-two')).toMatchObject({ amountCents: 790, currency: 'EUR' });
   });
 
   it('the same currency on both sides mints exactly as before: the payment\'s own amount, no mark, no rate asked', async () => {

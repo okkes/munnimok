@@ -193,8 +193,20 @@ jobs:
           VITE_GLITCHTIP_DSN: ${{ vars.VITE_GLITCHTIP_DSN }}
           VITE_GLITCHTIP_DSN_ADMIN: ${{ vars.VITE_GLITCHTIP_DSN_ADMIN }}
           VITE_GLITCHTIP_DSN_LAB: ${{ vars.VITE_GLITCHTIP_DSN_LAB }}
-      - name: Upload to Synology File Station (bundle first, stamp last)
+      # the stamp is the run's and the same in every attempt: a job that is started again finds what an earlier
+      # attempt sent and follows that, so the NAS never gets one deploy twice (#851)
+      - name: Anything to send? (what the NAS already has is not sent again)
+        id: ask
         if: ${{ steps.ready.outputs.ok == 'true' }}
+        run: node deploy/nas/after-apply.mjs --stage ask --stack "$STACK" --stamp "${{ github.sha }}.${{ github.run_number }}"
+        env:
+          STACK: ${{ matrix.stack }}
+          SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
+          SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
+          SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
+          SYNOLOGY_PATH: ${{ secrets.SYNOLOGY_PATH }}
+      - name: Upload to Synology File Station (bundle first, stamp last)
+        if: ${{ steps.ready.outputs.ok == 'true' && steps.ask.outputs.send == 'true' }}
         run: |
           set -euo pipefail
           : "${SYNOLOGY_PATH:?SYNOLOGY_PATH secret missing}"
@@ -212,14 +224,41 @@ jobs:
           SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
           SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
           SYNOLOGY_PATH: ${{ secrets.SYNOLOGY_PATH }}
-      # the first deploy carries the seeds; once the services answer with them the Bootstrap runs again
-      # and deploys again so the frontends get the app ids
-      - name: Wait for the poller, read its log, and see whether the seeds landed
-        id: applied
+      # Three parts, each a step with a limit of its own (minutes; a repository or environment variable, else the
+      # default in after-apply.mjs). The NAS does one thing at a time and says which (operation.txt): behind a backup
+      # the deploy waits its turn and says so, and the limit for applying counts from the moment the NAS starts on it
+      - name: Wait for the NAS to be free (a backup or another deploy comes first)
+        id: turn
         if: ${{ steps.ready.outputs.ok == 'true' }}
-        run: node deploy/nas/after-apply.mjs --stack "$STACK" --stamp "${{ github.sha }}.${{ github.run_number }}"
+        run: node deploy/nas/after-apply.mjs --stage wait --stack "$STACK" --stamp "${{ github.sha }}.${{ github.run_number }}"
         env:
           STACK: ${{ matrix.stack }}
+          DEPLOY_WAIT_MINUTES: ${{ vars.DEPLOY_WAIT_MINUTES }}
+          SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
+          SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
+          SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
+          SYNOLOGY_PATH: ${{ secrets.SYNOLOGY_PATH }}
+      - name: The NAS applies the release
+        id: applied
+        if: ${{ steps.ready.outputs.ok == 'true' }}
+        run: node deploy/nas/after-apply.mjs --stage apply --stack "$STACK" --stamp "${{ github.sha }}.${{ github.run_number }}"
+        env:
+          STACK: ${{ matrix.stack }}
+          DEPLOY_APPLY_MINUTES: ${{ vars.DEPLOY_APPLY_MINUTES }}
+          SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
+          SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
+          SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
+          SYNOLOGY_PATH: ${{ secrets.SYNOLOGY_PATH }}
+          PLATFORM_DOMAIN: ${{ secrets.PLATFORM_DOMAIN }}
+      # the first deploy carries the seeds; once the services answer with them the Bootstrap runs again
+      # and deploys again so the frontends get the app ids
+      - name: The services answer, and whether the seeds landed
+        id: verified
+        if: ${{ steps.ready.outputs.ok == 'true' }}
+        run: node deploy/nas/after-apply.mjs --stage verify --stack "$STACK" --stamp "${{ github.sha }}.${{ github.run_number }}"
+        env:
+          STACK: ${{ matrix.stack }}
+          DEPLOY_VERIFY_MINUTES: ${{ vars.DEPLOY_VERIFY_MINUTES }}
           SYNOLOGY_URL: ${{ secrets.SYNOLOGY_URL }}
           SYNOLOGY_USER: ${{ secrets.SYNOLOGY_USER }}
           SYNOLOGY_PASS: ${{ secrets.SYNOLOGY_PASS }}
@@ -236,7 +275,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GH_PAT || secrets.GITHUB_TOKEN }}
           PLATFORM_DOMAIN: ${{ secrets.PLATFORM_DOMAIN }}
       - name: A seed landed and its write-back is missing — run the Bootstrap once more (it chains this Deploy)
-        if: ${{ steps.ready.outputs.ok == 'true' && ((steps.applied.outputs.logto == 'answers' && vars.VITE_LOGTO_APP_ID == '') || (steps.applied.outputs.glitchtip == 'answers' && vars.VITE_GLITCHTIP_DSN == '' && matrix.role == 'env')) }}
+        if: ${{ steps.ready.outputs.ok == 'true' && ((steps.verified.outputs.logto == 'answers' && vars.VITE_LOGTO_APP_ID == '') || (steps.verified.outputs.glitchtip == 'answers' && vars.VITE_GLITCHTIP_DSN == '' && matrix.role == 'env')) }}
         run: |
           gh workflow run iac.yml --ref "$REF" -f stack="$STACK" -f chain=deploy
           echo "chained: Bootstrap $STACK → Deploy" >> "$GITHUB_STEP_SUMMARY"
