@@ -130,7 +130,7 @@ describe('the Sync page (user identity, scripted server)', () => {
 
       fireEvent.click(screen.getByTestId('sync-page-held-send'));
       await waitFor(() => expect(screen.getByTestId('sync-page-held-outcome').textContent).toBe('The server accepted them.'), { timeout: 8000 });
-      expect(screen.queryByTestId('sync-page-held-changes')).toBeNull();
+      await waitFor(() => expect(screen.queryByTestId('sync-page-held-changes')).toBeNull(), { timeout: 5000 });
       expect(server.pushed.filter((op) => op.entity !== 'activity').map((op) => op.entity).sort()).toEqual(['goal', 'transaction', 'transaction']);
       await waitFor(() => expect(server.pushed.some((op) => op.entity === 'activity' && op.fields.kind === 'syncHeldSend')).toBe(true), { timeout: 5000 });
     }, 30_000);

@@ -84,6 +84,15 @@ describe('#829: what a device says after the server was put back from a backup',
     await waitFor(async () => expect(await storedNotice()).toBeUndefined());
   }, 25_000);
 
+  it('an owner whose server stands with the access of the backup is asked to look at it, with the way to the spaces', async () => {
+    await seed({ mode: 'recover', sent: 0, taken: 0, kept: [], removed: [], checkAccess: true });
+    renderAppAsUser('/', { spaces });
+    const sheet = await screen.findByTestId('server-restored-sheet', undefined, { timeout: 8000 });
+    expect(sheet.textContent).toContain('Check who has access to your shared spaces');
+    fireEvent.click(screen.getByTestId('server-restored-to-spaces'));
+    expect(await screen.findByTestId('screen-spaces', undefined, { timeout: 5000 })).toBeTruthy();
+  }, 25_000);
+
   it('a device with nothing to tell shows nothing', async () => {
     await seed();
     renderAppAsUser('/', { spaces });

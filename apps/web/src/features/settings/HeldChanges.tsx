@@ -149,7 +149,7 @@ export function HeldChanges({ engine }: Readonly<{ engine: SyncEngine }>) {
         open={open}
         onOpenChange={setOpen}
         title={t('sync.page.heldDiscardTitle')}
-        body={`${t('sync.page.heldDiscardBody')}${asking?.leaves ? ` ${t('sync.page.heldDiscardLeaves')}` : ''}`}
+        body={[t('sync.page.heldDiscardBody'), ...(asking?.leaves ? [t('sync.page.heldDiscardLeaves')] : [])].join(' ')}
         confirmLabel={t('sync.page.heldDiscard')}
         busy={busy}
         onConfirm={() => asking && void discard(asking)}

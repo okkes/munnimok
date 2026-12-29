@@ -51,9 +51,9 @@ export class Server {
     return structuredClone(this.db);
   }
 
-  putBack(night: Database, mode: 'recover' | 'rollback' = 'recover'): void {
+  putBack(night: Database, mode: 'recover' | 'rollback' = 'recover', access?: string): void {
     this.db = structuredClone(night);
-    this.db.restores.push({ id: `20261226T0000${String(++this.restored).padStart(2, '0')}Z-night`, mode });
+    this.db.restores.push({ id: `20261226T0000${String(++this.restored).padStart(2, '0')}Z-night`, mode, ...(access ? { access } : {}) });
   }
 
   grant(spaceId: string, user: string, role: SpaceRole): void {

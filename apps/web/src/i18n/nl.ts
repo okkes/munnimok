@@ -1629,6 +1629,8 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'restored.backTitle': 'De server is teruggezet naar een eerdere stand',
   'restored.back': '{n} onderdelen op dit apparaat zijn mee teruggegaan.',
   'restored.backOne': 'Eén onderdeel op dit apparaat is mee teruggegaan.',
+  'restored.access': 'Controleer wie toegang heeft tot je gedeelde spaces: de server is teruggezet vanuit een back-up, en mensen of apparaten die sindsdien zijn verwijderd kunnen weer toegang hebben.',
+  'restored.toSpaces': 'Naar je spaces',
   'restored.held': '{n} wijzigingen die daarvoor op dit apparaat zijn gemaakt, zijn niet verstuurd. Ze blijven hier staan tot je op de pagina Synchronisatie beslist.',
   'restored.heldOne': 'Eén wijziging die daarvoor op dit apparaat is gemaakt, is niet verstuurd. Die blijft hier staan tot je op de pagina Synchronisatie beslist.',
   'restored.toSync': 'Naar de pagina Synchronisatie',

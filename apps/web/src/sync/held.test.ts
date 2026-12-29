@@ -37,7 +37,7 @@ describe('the same in a phone’s encrypted store', () => {
     const repo = new Repo(store, new HlcClock('phone'), { trackOutbox: true });
     await repo.upsert('space', 's1', 's1', TRIP);
     await repo.upsert('category', 's1', 'c1', { name: 'Offline' });
-    await beginRecovery(store, { generation: 'g1', mode: 'rollback', roles: {} });
+    await beginRecovery(store, { generation: 'g1', mode: 'rollback', roles: {}, checkAccess: false });
     expect(await store.outboxAll()).toEqual([]);
     expect(await countHeld(store)).toBe(0); // not before the space is settled
     await spaceSettled(store, 's1');

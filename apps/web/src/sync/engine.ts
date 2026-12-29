@@ -17,7 +17,7 @@ import type { SyncEnvelope } from './merge';
 import { followReadableFrom } from './readableFrom';
 import { followFeedAttention } from './feedAttention';
 import { noteUnsavedUndone, readSpaceRoles } from './spaceAccess';
-import type { SpaceAccess } from './spaceAccess';
+import type { SpaceAccess, SpaceRole } from './spaceAccess';
 import { absentHeldIds, holdQueued, markHeldAbsent, readHeld, releaseHeld } from './held';
 import { parkedKey, purgeSpaceData, undoKey } from './purge';
 import { sendable } from './refused';
@@ -28,6 +28,7 @@ import { reopenSkippedSpaces, retakeScopesOnce } from './skippedKinds';
 import {
   GENERATION_KEY,
   NO_GENERATION,
+  accessAsOfBackup,
   awaitServer,
   beginRecovery,
   heldGeneration,
@@ -413,9 +414,16 @@ export class SyncEngine {
     const held = await heldGeneration(this.store);
     // another tab moved already: its recovery is this one's too
     if (held !== generation) {
-      await beginRecovery(this.store, { generation, mode: modeFor(held ?? NO_GENERATION, restores), roles: await readSpaceRoles(this.store) });
+      const roles = await readSpaceRoles(this.store);
+      const known = held ?? NO_GENERATION;
+      const checkAccess = accessAsOfBackup(known, restores) && (await this.ownsShared(roles));
+      await beginRecovery(this.store, { generation, mode: modeFor(known, restores), roles, checkAccess });
     }
     this.backend.expect?.(generation);
+  }
+
+  private async ownsShared(roles: Readonly<Record<string, SpaceRole>>): Promise<boolean> {
+    return (await this.store.allRows('space')).some((space) => space.deleted === 0 && space.kind === 'shared' && roles[space.id] === 'owner');
   }
 
   // one tab settles a space at a time: two would queue the same changes twice over

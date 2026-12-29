@@ -1,4 +1,5 @@
 import type { StorageBackend } from '@/db/backend';
+import { ACCESS_AS_OF_BACKUP } from './backend';
 import type { ServerRestore } from './backend';
 import { cursorKey, snapshotKey } from './drain';
 import { heldSpaceIds, holdUnsent } from './held';
@@ -38,6 +39,8 @@ export interface RestoreTally {
   kept: string[];
   /** names of what left this device with a rollback */
   removed: string[];
+  /** the person owns a shared space, and people or devices taken out of it since the backup may be back */
+  checkAccess?: boolean;
 }
 
 export interface Recovery extends RestoreTally {
@@ -65,11 +68,16 @@ const plus = (a: RestoreTally, b: Partial<RestoreTally>): RestoreTally => ({
   taken: a.taken + (b.taken ?? 0),
   kept: [...a.kept, ...(b.kept ?? [])],
   removed: [...a.removed, ...(b.removed ?? [])],
+  ...(a.checkAccess || b.checkAccess ? { checkAccess: true } : {}),
 });
 
 /** a rollback anywhere after the database this device knew decides: what it holds from before must not come back */
 export const modeFor = (held: string, restores: readonly ServerRestore[]): RestoreMode =>
   restores.some((restore) => restore.id > held && restore.mode === 'rollback') ? 'rollback' : 'recover';
+
+/** whether any restore since the database this device knew left the server with the access of the backup */
+export const accessAsOfBackup = (held: string, restores: readonly ServerRestore[]): boolean =>
+  restores.some((restore) => restore.id > held && restore.access === ACCESS_AS_OF_BACKUP);
 
 /** the database this device is in step with; null for a device that is in step with none yet */
 export async function heldGeneration(store: StorageBackend): Promise<string | null> {
@@ -112,7 +120,7 @@ export async function noteDeletedHere(store: StorageBackend, spaceId: string, st
  */
 export async function beginRecovery(
   store: StorageBackend,
-  next: { generation: string; mode: RestoreMode; roles: Readonly<Record<string, SpaceRole>> },
+  next: { generation: string; mode: RestoreMode; roles: Readonly<Record<string, SpaceRole>>; checkAccess: boolean },
 ): Promise<Recovery | null> {
   const keys = await store.metaKeys();
   const stepped = [
@@ -135,7 +143,7 @@ export async function beginRecovery(
     const holding = next.mode === 'rollback' ? await holdUnsent(tx, { stepped: new Set(stepped), awaiting, roles: next.roles }) : [];
     const pending = [...new Set([...(prior?.pending ?? []), ...stepped, ...holding])];
     recovery = {
-      ...plus(NOTHING, prior ?? {}),
+      ...plus({ ...NOTHING, ...(next.checkAccess ? { checkAccess: true } : {}) }, prior ?? {}),
       generation: next.generation,
       mode: prior?.mode === 'rollback' ? 'rollback' : next.mode,
       pending,
@@ -169,8 +177,8 @@ export async function spaceSettled(store: StorageBackend, spaceId: string, did: 
     await tx.metaDelete(RECOVERY_KEY);
     const mode = recovery?.mode ?? 'recover';
     const holding = mode === 'rollback' && (await heldSpaceIds(tx)).length > 0;
-    const told = mode === 'rollback' ? holding || tally.taken > 0 || tally.removed.length > 0 : tally.sent > 0 || tally.kept.length > 0;
-    if (!told) return;
+    const changed = mode === 'rollback' ? holding || tally.taken > 0 || tally.removed.length > 0 : tally.sent > 0 || tally.kept.length > 0;
+    if (!changed && !tally.checkAccess) return;
     const unread = await readRestoredNotice(tx);
     await tx.metaPut(RESTORED_KEY, { ...plus(unread ?? NOTHING, tally), mode: unread?.mode === 'rollback' ? 'rollback' : mode } satisfies RestoredNotice);
   });

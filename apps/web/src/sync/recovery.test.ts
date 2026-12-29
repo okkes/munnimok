@@ -588,6 +588,19 @@ describe('#829: a server put back from a backup', () => {
     expect((await a.store.get('account', 'acc1'))?.name).toBe('Current');
   });
 
+  it('where the server stands with the access of the backup, the owner of a shared space is asked to look at it, and nobody else', async () => {
+    const { a, b } = await household(server);
+    const night = server.backup();
+    server.putBack(night, 'recover', 'carried');
+    await a.engine.syncAll();
+    expect(await readRestoredNotice(a.store)).toBeNull();
+    server.putBack(night, 'recover', 'as-of-backup');
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    expect(await readRestoredNotice(a.store)).toMatchObject({ mode: 'recover', sent: 0, checkAccess: true });
+    expect(await readRestoredNotice(b.store)).toBeNull();
+  });
+
   describe('what was deleted stays deleted', () => {
     it('a device that only received the delete brings it back when the one that deleted never returns, and the record never stands on its screen in between', async () => {
       const { a, b } = await household(server);

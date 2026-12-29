@@ -1627,6 +1627,8 @@ export const en = {
   'restored.backTitle': 'The server was set back to an earlier state',
   'restored.back': '{n} items on this device went back with it.',
   'restored.backOne': 'One item on this device went back with it.',
+  'restored.access': 'Check who has access to your shared spaces: the server was put back from a backup, and people or devices removed since then may be back.',
+  'restored.toSpaces': 'Go to your spaces',
   'restored.held': '{n} changes made on this device before that were not sent. They stay here until you decide on the Sync page.',
   'restored.heldOne': 'One change made on this device before that was not sent. It stays here until you decide on the Sync page.',
   'restored.toSync': 'Go to the Sync page',
