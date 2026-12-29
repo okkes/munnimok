@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountRow, GoalRow, TxView } from '@/db/types';
+import { pickedFields } from '@/test/ticks';
 import {
+  GOAL_POOL_SET,
   cashOutCandidates,
   cashOutCents,
   cashOutSet,
@@ -51,13 +53,13 @@ describe('#368: the savings pool behind the goals', () => {
   });
 
   it('a picked list narrows the pool to those accounts; an empty pick is an empty pool', () => {
-    expect(savingsTotal(accounts, EUR, { goalPoolAccountIds: ['linked', 'checking'] }).cents).toBe(20_000);
-    expect(savingsTotal(accounts, EUR, { goalPoolAccountIds: [] }).cents).toBe(0);
+    expect(savingsTotal(accounts, EUR, pickedFields(GOAL_POOL_SET, ['linked', 'checking'])).cents).toBe(20_000);
+    expect(savingsTotal(accounts, EUR, pickedFields(GOAL_POOL_SET, [])).cents).toBe(0);
   });
 
   it('the overview reads the pool; a pool that shrank under its goals goes negative', () => {
     const goal = { id: 'g', spaceId: 's1', name: 'g', targetCents: 100_000, allocatedCents: 60_000, deleted: 0, fieldVersions: {} } as never;
-    expect(goalOverview([goal], accounts, EUR, { goalPoolAccountIds: ['manual'] }).unallocatedCents).toBe(-10_000);
+    expect(goalOverview([goal], accounts, EUR, pickedFields(GOAL_POOL_SET, ['manual'])).unallocatedCents).toBe(-10_000);
     expect(goalOverview([goal], accounts, EUR, undefined).unallocatedCents).toBe(20_000);
   });
 
@@ -130,7 +132,7 @@ describe('#455: cashing out a reached goal', () => {
     const picks = cashOutCandidates(all, accounts, undefined, [], '2026-10-20');
     expect(picks.map((t) => t.id)).toEqual(['direct', 'out', 'bare']);
     expect(cashOutCandidates(all, accounts, undefined, [cashed], '2026-10-20').map((t) => t.id)).toEqual(['direct', 'bare']);
-    expect(cashOutCandidates(all, accounts, { goalPoolAccountIds: [] }, [], '2026-10-20').map((t) => t.id)).toEqual(['bare']);
+    expect(cashOutCandidates(all, accounts, pickedFields(GOAL_POOL_SET, []), [], '2026-10-20').map((t) => t.id)).toEqual(['bare']);
   });
 
   it('what the money bought is picked from the spending outside the pool — newest first; moves, income, reserved rows and another goal’s purchase stay out', () => {

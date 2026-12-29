@@ -6,16 +6,19 @@ import type { Period } from './periods';
 import { addDays } from './recurring';
 import { addInto, emptyTally } from './spaceLens';
 import type { SpaceLens, Tally } from './spaceLens';
+import { countsIn } from './tickSet';
 import { txSliceViews } from './txSlices';
 
 // the savings balance is the only truth: withdrawals can push unallocated negative; the app flags it, the user rebalances
 
-type PoolSpace = Pick<SpaceRow, 'goalPoolAccountIds'> | null | undefined;
+/** on the space row: the savings accounts that feed the goals */
+export const GOAL_POOL_SET = 'goalPool';
 
-/** #368: manual, linked and imported savings accounts alike; the space's picked list narrows them, no list = all */
+type PoolSpace = Partial<Pick<SpaceRow, 'goalPool' | `goalPool/${string}` | 'fieldVersions'>> | null | undefined;
+
+/** #368: manual, linked and imported savings accounts alike; the space's own pick narrows them, no pick = all */
 export function poolAccounts<A extends Pick<AccountRow, 'id' | 'type' | 'deleted' | 'archived'>>(accounts: readonly A[], space: PoolSpace): A[] {
-  const picked = space?.goalPoolAccountIds;
-  return accounts.filter((a) => a.deleted === 0 && a.type === 'savings' && a.archived !== 1 && (!picked || picked.includes(a.id)));
+  return accounts.filter((a) => a.deleted === 0 && a.type === 'savings' && a.archived !== 1 && countsIn(space, GOAL_POOL_SET, a.id, true));
 }
 
 /** the pool in the lens currency at the newest rate; a balance without a rate is left out and named */

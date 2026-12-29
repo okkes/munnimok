@@ -1,10 +1,20 @@
 import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
-import { cashOutSet, goalsAllocated } from '@/domain/goals';
+import type { Repo } from '@/db/repo';
+import { GOAL_POOL_SET, cashOutSet, goalsAllocated, poolAccounts } from '@/domain/goals';
 import { localToday } from './recurring';
 import { logRowActivity } from './activity';
+import { pickSpaceMembers } from './ticks';
 import type { GoalRow, TxView } from '@/db/types';
+
+/** #368: ticks or clears one savings account of the goals' pool: worked out on the row as it stands, so the second of
+ *  two quick ticks sees the first */
+export const toggleGoalPoolAccount = (repo: Repo, spaceId: string, accounts: Parameters<typeof poolAccounts>[0], accountId: string): Promise<void> =>
+  pickSpaceMembers(repo, spaceId, GOAL_POOL_SET, (space) => {
+    const base = poolAccounts(accounts, space).map((a) => a.id);
+    return { base, draft: base.includes(accountId) ? base.filter((id) => id !== accountId) : [...base, accountId], ruled: false };
+  });
 
 // allocation is DERIVED from the contribution rows so concurrent funding on two devices converges by addition, not LWW;
 // the stored allocatedCents is a display snapshot, never trusted

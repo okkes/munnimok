@@ -4,10 +4,11 @@ import { isShownRow, partyTypeOf } from '@/db/joined';
 import type { AccountLinkRow, AccountRow, SpaceRow, TransactionRow } from '@/db/types';
 import { accountLinkId } from '@/domain/feedIds';
 import { BAND_ACCOUNTS_SET } from '@/domain/balanceBand';
+import { GOAL_POOL_SET } from '@/domain/goals';
 import { ACCOUNTS_SET, ALL_EXPENSES_SET } from '@/domain/graphs';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import type { RowPair } from '@/domain/rowMatch';
-import { movedTicks } from '@/domain/tickSet';
+import { movedTicks, movedWords } from '@/domain/tickSet';
 import { AttachRefused, attachAccount } from '@/features/accounts/feedGateway';
 import { cursorKey } from '@/sync/drain';
 import { moveServerAttachment, reconcileSpaceLinks } from './accountAttach';
@@ -425,7 +426,9 @@ async function moveMirrors(store: StorageBackend, repo: Repo, moves: readonly Mo
   }
 }
 
-const LIST_KEYS = ['goalPoolAccountIds', 'planPoolAccountIds', 'spendAccountIds'] as const;
+/** the space's picks that follow a rule until a person picks */
+const RULED_PICKS: readonly string[] = [GOAL_POOL_SET];
+const LIST_KEYS = ['planPoolAccountIds', 'spendAccountIds'] as const;
 
 const swapped = (ids: readonly string[], from: string, to: string): string[] => [...new Set(ids.map((id) => (id === from ? to : id)))];
 
@@ -433,6 +436,7 @@ const swapped = (ids: readonly string[], from: string, to: string): string[] => 
 function settingsNaming(space: SpaceRow, from: string, to: string): Partial<SpaceRow> {
   const moves = new Map([[from, to]]);
   const fields: Record<string, unknown> = { ...movedTicks(space, ALL_EXPENSES_SET, moves), ...movedTicks(space, BAND_ACCOUNTS_SET, moves) };
+  for (const set of RULED_PICKS) Object.assign(fields, movedWords(space, set, moves));
   for (const key of LIST_KEYS) {
     const ids = space[key];
     if (ids?.includes(from)) fields[key] = swapped(ids, from, to);

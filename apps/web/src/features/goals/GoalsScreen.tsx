@@ -10,7 +10,7 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useRateBook } from '@/application/fxBook';
-import { useGoalOps, useGoals } from '@/application/goals';
+import { toggleGoalPoolAccount, useGoalOps, useGoals } from '@/application/goals';
 import { parseLocalDate } from '@/application/planningModel';
 import { useSpaceAccounts } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
@@ -334,15 +334,7 @@ export function GoalsScreen() {
   const overview = goalOverview(goals ?? [], accounts ?? [], { currency, book }, space);
   const negative = overview.unallocatedCents < 0;
   const today = localToday();
-  // #368: which savings accounts feed the goals — the row is read FRESH
-  // (two quick ticks from a render-stale object dropped the first write)
-  const togglePoolAccount = async (accountId: string) => {
-    const live = await store.get('space', spaceId);
-    if (!live) return;
-    const current = live.goalPoolAccountIds ?? poolAccounts(accounts ?? [], undefined).map((a) => a.id);
-    const next = current.includes(accountId) ? current.filter((id) => id !== accountId) : [...current, accountId];
-    await repo.upsert('space', spaceId, spaceId, { goalPoolAccountIds: next });
-  };
+  const togglePoolAccount = (accountId: string) => toggleGoalPoolAccount(repo, spaceId, accounts ?? [], accountId);
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-goals">

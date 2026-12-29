@@ -9,6 +9,7 @@ import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
 import type { AccountRow, SpaceRow, SpendSetAside } from '@/db/types';
 import { BAND_ACCOUNTS_SET, bandIncludes } from '@/domain/balanceBand';
+import { poolAccounts } from '@/domain/goals';
 import type { FoldWrite } from '@/domain/rowFold';
 import { SET_ASIDES_SET, SET_ASIDE_KINDS } from '@/domain/safeToSpend';
 import { tickedIn } from '@/domain/tickSet';
@@ -18,6 +19,7 @@ import type { Op } from '@/sync/merge';
 import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 import { OpLog, newDevice } from '@/test/twoDevices';
 import type { Device } from '@/test/twoDevices';
+import { toggleGoalPoolAccount } from './goals';
 import { buildSafeToSpendOps } from './safeToSpend';
 import { flipSpaceTick } from './ticks';
 import { foldTickSets } from './tickSetsFold';
@@ -72,6 +74,13 @@ const SETTINGS: readonly Setting[] = [
     now: (space) => idsWhere((a) => bandIncludes('custom', a, space)),
     flip: ({ repo }, member) => flipSpaceTick(repo, SPACE, BAND_ACCOUNTS_SET, member),
     sample: { on: ['acc-main', 'acc-save'], off: 'acc-card', untouched: [] },
+  },
+  {
+    field: 'goalPoolAccountIds',
+    before: (row) => idsWhere((a) => a.type === 'savings' && (listOf(row, 'goalPoolAccountIds')?.includes(a.id) ?? true)),
+    now: (space) => poolAccounts(ACCOUNTS, space).map((a) => a.id),
+    flip: ({ repo }, member) => toggleGoalPoolAccount(repo, SPACE, ACCOUNTS, member),
+    sample: { on: ['acc-save', 'acc-nest'], off: 'acc-pot', untouched: ['acc-save', 'acc-nest', 'acc-pot'] },
   },
 ];
 const SETTING_OF = new Map(SETTINGS.map((setting) => [setting.field, setting]));

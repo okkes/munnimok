@@ -1,6 +1,7 @@
 import type { SpaceRow } from '@/db/types';
 import { BAND_ACCOUNTS_SET } from './balanceBand';
 import { importOpId } from './feedIds';
+import { GOAL_POOL_SET } from './goals';
 import { behind, hasMoved, isFolded, leftTicks, listStamp, texts } from './rowFold';
 import type { FoldWrite } from './rowFold';
 import { SET_ASIDES_SET } from './safeToSpend';
@@ -21,6 +22,7 @@ interface OldList {
 export const OLD_LISTS: readonly OldList[] = [
   { field: 'spendSetAsides', set: SET_ASIDES_SET, ruled: false },
   { field: 'balanceBandAccounts', set: BAND_ACCOUNTS_SET, ruled: false },
+  { field: 'goalPoolAccountIds', set: GOAL_POOL_SET, ruled: true },
 ];
 
 const ticked = (set: string, picked: readonly string[]): Record<string, unknown> => Object.fromEntries(picked.map((member) => [tickField(set, member), 1]));
@@ -50,7 +52,9 @@ export function settleTickSets(space: SpaceRow): FoldWrite[] {
   return OLD_LISTS.flatMap(({ field, set }) => {
     const newest = space.fieldVersions[field];
     if (!isFolded(newest)) return [];
-    const fields = leftTicks(space, [set], newest);
+    // in a set that follows a rule null would leave the member to that rule
+    const listed = (space as unknown as Record<string, unknown>)[set] === 'some';
+    const fields = leftTicks(space, [set], newest, listed ? 0 : null);
     return Object.keys(fields).length > 0 ? [{ entity: 'space' as const, entityId: space.id, fields, hlc: listStamp(newest) }] : [];
   });
 }

@@ -337,6 +337,271 @@
         "acc-card",
         "acc-main"
       ]
+    },
+    {
+      "name": "goalPoolAccountIds: never picked",
+      "field": "goalPoolAccountIds",
+      "row": {},
+      "fieldVersions": {},
+      "ops": [],
+      "counts": [
+        "acc-nest",
+        "acc-pot",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "goalPoolAccountIds: an empty list",
+      "field": "goalPoolAccountIds",
+      "row": {
+        "goalPoolAccountIds": []
+      },
+      "fieldVersions": {
+        "goalPoolAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "goalPoolAccountIds": null,
+            "goalPool": "some"
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "cc31d701-bc13-5606-a259-ee58f90cf91a"
+        }
+      ],
+      "counts": []
+    },
+    {
+      "name": "goalPoolAccountIds: two picked",
+      "field": "goalPoolAccountIds",
+      "row": {
+        "goalPoolAccountIds": [
+          "acc-nest",
+          "acc-save"
+        ]
+      },
+      "fieldVersions": {
+        "goalPoolAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "goalPoolAccountIds": null,
+            "goalPool": "some",
+            "goalPool/acc-nest": 1,
+            "goalPool/acc-save": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "cc31d701-bc13-5606-a259-ee58f90cf91a"
+        }
+      ],
+      "counts": [
+        "acc-nest",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "goalPoolAccountIds: a member that is gone, one named twice, and what is no id",
+      "field": "goalPoolAccountIds",
+      "row": {
+        "goalPoolAccountIds": [
+          "acc-save",
+          "acc-gone",
+          "acc-save",
+          7,
+          null
+        ]
+      },
+      "fieldVersions": {
+        "goalPoolAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "goalPoolAccountIds": null,
+            "goalPool": "some",
+            "goalPool/acc-save": 1,
+            "goalPool/acc-gone": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "cc31d701-bc13-5606-a259-ee58f90cf91a"
+        }
+      ],
+      "counts": [
+        "acc-save"
+      ]
+    },
+    {
+      "name": "goalPoolAccountIds: back to the rule",
+      "field": "goalPoolAccountIds",
+      "row": {
+        "goalPoolAccountIds": null
+      },
+      "fieldVersions": {
+        "goalPoolAccountIds": "0mj4k2b00-0000-devB"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "goalPoolAccountIds": null,
+            "goalPool": "all"
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "cc31d701-bc13-5606-a259-ee58f90cf91a"
+        }
+      ],
+      "counts": [
+        "acc-nest",
+        "acc-pot",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "goalPoolAccountIds: an older build saved its list after the return to the rule: what that cleared stays cleared",
+      "field": "goalPoolAccountIds",
+      "row": {
+        "goalPoolAccountIds": [
+          "acc-save",
+          "acc-gone"
+        ],
+        "goalPool": "all",
+        "goalPool/acc-save": null,
+        "goalPool/acc-gone": null
+      },
+      "fieldVersions": {
+        "goalPoolAccountIds": "0mj4k2c00-0000-devC",
+        "goalPool": "0mj4k3000-0000-devA",
+        "goalPool/acc-save": "0mj4k3000-0000-devA",
+        "goalPool/acc-gone": "0mj4k3000-0000-devA"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "goalPoolAccountIds": null,
+            "goalPool": "some",
+            "goalPool/acc-save": 1,
+            "goalPool/acc-gone": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "2cc23602-e033-5887-bfa2-fd976a5f5226"
+        }
+      ],
+      "counts": [
+        "acc-nest",
+        "acc-pot",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "goalPoolAccountIds: the rule, moved already",
+      "field": "goalPoolAccountIds",
+      "row": {
+        "goalPoolAccountIds": null,
+        "goalPool": "all"
+      },
+      "fieldVersions": {
+        "goalPoolAccountIds": "0mj4k2b00-0000-devB~",
+        "goalPool": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [],
+      "counts": [
+        "acc-nest",
+        "acc-pot",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "goalPoolAccountIds: moved already",
+      "field": "goalPoolAccountIds",
+      "row": {
+        "goalPoolAccountIds": null,
+        "goalPool": "some",
+        "goalPool/acc-save": 1,
+        "goalPool/acc-nest": 1
+      },
+      "fieldVersions": {
+        "goalPoolAccountIds": "0mj4k2b00-0000-devB~",
+        "goalPool": "0mj4k2b00-0000-devB~",
+        "goalPool/acc-save": "0mj4k2b00-0000-devB~",
+        "goalPool/acc-nest": "0mj4k2b00-0000-devB~"
+      },
+      "ops": [],
+      "counts": [
+        "acc-nest",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "goalPoolAccountIds: moved by another device, and changed since",
+      "field": "goalPoolAccountIds",
+      "row": {
+        "goalPoolAccountIds": null,
+        "goalPool": "some",
+        "goalPool/acc-save": 1,
+        "goalPool/acc-nest": 0,
+        "goalPool/acc-pot": 1
+      },
+      "fieldVersions": {
+        "goalPoolAccountIds": "0mj4k2b00-0000-devB~",
+        "goalPool": "0mj4k2b00-0000-devB~",
+        "goalPool/acc-save": "0mj4k2b00-0000-devB~",
+        "goalPool/acc-nest": "0mj4k3000-0000-devA",
+        "goalPool/acc-pot": "0mj4k3000-0000-devA"
+      },
+      "ops": [],
+      "counts": [
+        "acc-pot",
+        "acc-save"
+      ]
+    },
+    {
+      "name": "goalPoolAccountIds: an older build saved its list after the move: a tick made since stands",
+      "field": "goalPoolAccountIds",
+      "row": {
+        "goalPoolAccountIds": [
+          "acc-nest",
+          "acc-save"
+        ],
+        "goalPool": "some",
+        "goalPool/acc-save": 1,
+        "goalPool/acc-nest": 0,
+        "goalPool/acc-pot": 1
+      },
+      "fieldVersions": {
+        "goalPoolAccountIds": "0mj4k2c00-0000-devC",
+        "goalPool": "0mj4k2b00-0000-devB~",
+        "goalPool/acc-save": "0mj4k2b00-0000-devB~",
+        "goalPool/acc-nest": "0mj4k3000-0000-devA",
+        "goalPool/acc-pot": "0mj4k3000-0000-devA"
+      },
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "goalPoolAccountIds": null,
+            "goalPool": "some",
+            "goalPool/acc-nest": 1,
+            "goalPool/acc-save": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "2cc23602-e033-5887-bfa2-fd976a5f5226"
+        }
+      ],
+      "counts": [
+        "acc-pot",
+        "acc-save"
+      ]
     }
   ]
 }

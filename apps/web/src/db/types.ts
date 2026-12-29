@@ -45,8 +45,10 @@ export interface SpaceRow extends SyncEnvelope {
   balanceBandMode?: 'networth' | 'cash' | 'spendable' | 'custom';
   /** the accounts the picked mode sums, a set synced member by member (domain/tickSet) */
   [account: `bandAccounts/${string}`]: Tick | undefined;
-  /** #368: the savings accounts that feed the goals; absent = every savings account */
-  goalPoolAccountIds?: string[];
+  /** #368: the savings accounts that feed the goals, a set synced member by member that follows a rule until a person
+   *  picks (domain/tickSet); absent or 'all' = every savings account */
+  goalPool?: TickScope;
+  [account: `goalPool/${string}`]: Tick | undefined;
   /** #128: the accounts whose balances make the planning pool; absent = every checking and cash account */
   planPoolAccountIds?: string[];
   /** #541: the accounts safe to spend sums; absent or null = every checking
