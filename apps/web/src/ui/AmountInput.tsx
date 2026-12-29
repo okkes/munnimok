@@ -90,6 +90,28 @@ function amountWays(value: string, currency: string, lang: Lang): TwoWaysChoice[
   }));
 }
 
+/** what the field has to say about its text: the one note that refuses it, or what a text that could be read two ways was read as */
+function readingOf(
+  value: string,
+  { code, lang, entry, invalid, masked, settledAs }: Readonly<{ code: string; lang: Lang; entry: Props['entry']; invalid: boolean; masked: boolean; settledAs: string | null }>,
+) {
+  const problem = amountProblem(value, { currency: code, lang, entry, allows: 'anySign' });
+  const tooFine = problem === 'tooFine';
+  const open = problem === 'twoWays';
+  const settled = problem === null && (settledAs === value || settledTwoWays(value, code, lang));
+  const readAs = settled && !masked ? evalAmountCents(value, code, lang) : null;
+  // said while typing only of digits that make no number: a sum, a sign or a lone mark may still become one
+  const unreadable = problem === 'unreadable' && (invalid || (entry === 'decimal' && /\d/u.test(value)));
+  return { tooFine, open, settled, readAs, unreadable, refused: tooFine || unreadable || open };
+}
+
+/** the ids of the notes that stand, in the order they are drawn, for the field to point at */
+const noteIds = (noteId: string, standing: Readonly<Record<string, boolean>>): string =>
+  Object.entries(standing)
+    .filter(([, stands]) => stands)
+    .map(([name]) => `${noteId}-${name}`)
+    .join(' ');
+
 /**
  * The one field a money amount is typed in, the same way everywhere (`lib/amountTyping`). A currency that changes under a typed amount keeps the text as typed and
  * says so: the text is read in the currency shown beside it, never rescaled, and a fraction it cannot hold stays visible
@@ -128,13 +150,7 @@ export function AmountInput({
     setShown(code);
     setSwitchedTo(value === '' ? null : code);
   }
-  const problem = amountProblem(value, { currency: code, lang, entry, allows: 'anySign' });
-  const tooFine = problem === 'tooFine';
-  const open = problem === 'twoWays';
-  const settled = problem === null && (settledAs === value || settledTwoWays(value, code, lang));
-  const readAs = settled && !masked ? evalAmountCents(value, code, lang) : null;
-  // said while typing only of digits that make no number: a sum, a sign or a lone mark may still become one
-  const unreadable = problem === 'unreadable' && (invalid || (entry === 'decimal' && /\d/u.test(value)));
+  const { tooFine, open, settled, readAs, unreadable, refused } = readingOf(value, { code, lang, entry, invalid, masked, settledAs });
 
   const change = (e: ChangeEvent<HTMLInputElement>) => {
     setSwitchedTo(null);
@@ -153,22 +169,13 @@ export function AmountInput({
     if (next !== value) onValue(next);
   };
 
-  const refused = tooFine || unreadable || open;
   const refusal = useRef<HTMLDivElement>(null);
   const stoppedSave = invalid && refused;
   // #195: the save that was refused brings what refused it into view
   useEffect(() => {
     if (stoppedSave) refusal.current?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
   }, [stoppedSave]);
-  const notes = [
-    switchedTo ? `${noteId}-switched` : '',
-    tooFine ? `${noteId}-decimals` : '',
-    unreadable ? `${noteId}-unreadable` : '',
-    open ? `${noteId}-two-ways` : '',
-    readAs === null ? '' : `${noteId}-read-as`,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const notes = noteIds(noteId, { switched: !!switchedTo, decimals: tooFine, unreadable, 'two-ways': open, 'read-as': readAs !== null });
   return (
     <div className={wrapClassName}>
       <div className="relative">

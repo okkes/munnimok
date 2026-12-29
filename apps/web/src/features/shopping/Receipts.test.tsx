@@ -2220,7 +2220,7 @@ describe('Receipts (demo identity)', () => {
       const { router } = renderApp('/scan');
       const before = vi.mocked(receiptAi.readReceiptPhotos).mock.calls.length;
       await scanAndRead('second');
-      await waitFor(() => expect(vi.mocked(receiptAi.readReceiptPhotos).mock.calls.length).toBe(before + 1));
+      await waitFor(() => expect(vi.mocked(receiptAi.readReceiptPhotos).mock.calls).toHaveLength(before + 1));
       fireEvent.click(screen.getByTestId('receipt-scan-next'));
       await screen.findByTestId('screen-receipt-scan');
       land();

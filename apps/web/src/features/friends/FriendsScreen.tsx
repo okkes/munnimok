@@ -161,6 +161,9 @@ export function FriendsScreen() {
     if (unknownId) change.clear();
     await reload();
   };
+  const syncQuietly = async () => {
+    await engine?.syncAll().catch(() => undefined);
+  };
   const accept = async (request: RequestDto) => {
     // #277: the accept answer names no space id: snapshot the known spaces so what sync delivers NEW is stamped shared
     // (the sender owns the space, so their name backfills the creator line)
@@ -178,9 +181,7 @@ export function FriendsScreen() {
         await stampJoinedSharedSpace(
           store,
           repo,
-          async () => {
-            await engine?.syncAll().catch(() => undefined);
-          },
+          syncQuietly,
           { except: known, name: request.spaceName },
           request.fromName ?? null,
         );

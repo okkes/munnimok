@@ -39,6 +39,41 @@ import type {
   TxSeenRow,
 } from './types';
 
+// each entity's table: a new entity is one line here
+const TABLE_OF = {
+  space: 'spaces',
+  account: 'accounts',
+  category: 'categories',
+  transaction: 'transactions',
+  txMeta: 'txMeta',
+  accountLink: 'accountLinks',
+  recurring: 'recurrings',
+  recurringDismiss: 'recurringDismissals',
+  txSeen: 'txSeen',
+  budget: 'budgets',
+  event: 'events',
+  goal: 'goals',
+  goalContribution: 'goalContributions',
+  receipt: 'receipts',
+  receiptLink: 'receiptLinks',
+  receiptFile: 'receiptFiles',
+  storeConn: 'storeConns',
+  storeConnLink: 'storeConnLinks',
+  holding: 'holdings',
+  lot: 'lots',
+  insightDismiss: 'insightDismissals',
+  plan: 'plans',
+  planSubject: 'planSubjects',
+  activity: 'activities',
+  eventInfo: 'eventInfos',
+  eventSpace: 'eventSpaces',
+  eventTx: 'eventTxs',
+  eventFile: 'eventFiles',
+  eventSplit: 'eventSplits',
+  graph: 'graphs',
+  linePreference: 'linePreferences',
+} as const satisfies Record<EntityName, keyof MunniDB>;
+
 // one Dexie database per identity: demo reset and logout are a whole-database delete,
 // identities never bleed into each other
 export class MunniDB extends Dexie {
@@ -147,72 +182,9 @@ export class MunniDB extends Dexie {
   }
 
   tableFor<E extends EntityName>(entity: E) {
-    switch (entity) {
-      case 'space':
-        return this.spaces;
-      case 'account':
-        return this.accounts;
-      case 'category':
-        return this.categories;
-      case 'transaction':
-        return this.transactions;
-      case 'txMeta':
-        return this.txMeta;
-      case 'accountLink':
-        return this.accountLinks;
-      case 'recurring':
-        return this.recurrings;
-      case 'recurringDismiss':
-        return this.recurringDismissals;
-      case 'txSeen':
-        return this.txSeen;
-      case 'budget':
-        return this.budgets;
-      case 'event':
-        return this.events;
-      case 'goal':
-        return this.goals;
-      case 'goalContribution':
-        return this.goalContributions;
-      case 'receipt':
-        return this.receipts;
-      case 'receiptLink':
-        return this.receiptLinks;
-      case 'receiptFile':
-        return this.receiptFiles;
-      case 'storeConn':
-        return this.storeConns;
-      case 'storeConnLink':
-        return this.storeConnLinks;
-      case 'holding':
-        return this.holdings;
-      case 'lot':
-        return this.lots;
-      case 'insightDismiss':
-        return this.insightDismissals;
-      case 'plan':
-        return this.plans;
-      case 'planSubject':
-        return this.planSubjects;
-      case 'activity':
-        return this.activities;
-      case 'eventInfo':
-        return this.eventInfos;
-      case 'eventSpace':
-        return this.eventSpaces;
-      case 'eventTx':
-        return this.eventTxs;
-      case 'eventFile':
-        return this.eventFiles;
-      case 'eventSplit':
-        return this.eventSplits;
-      case 'graph':
-        return this.graphs;
-      case 'linePreference':
-        return this.linePreferences;
-      default:
-        throw new Error(`unknown entity: ${entity}`);
-    }
+    // asked with a name from a stored op too: one that is no entity must not reach a member of the object itself
+    if (!Object.hasOwn(TABLE_OF, entity)) throw new Error(`unknown entity: ${entity}`);
+    return this[TABLE_OF[entity]];
   }
 }
 

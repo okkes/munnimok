@@ -158,6 +158,9 @@ export function SpaceInvitesBanner() {
   useEffect(() => void reload(), [reload]);
   useServerRefresh(reload);
 
+  const syncQuietly = async () => {
+    await engine?.syncAll().catch(() => undefined);
+  };
   const respond = async (invite: InviteDto, action: 'accept' | 'decline') => {
     // an invitation that ran out joined nothing: there is no space to stamp
     let gone = false;
@@ -176,9 +179,7 @@ export function SpaceInvitesBanner() {
         await stampJoinedSharedSpace(
           store,
           repo,
-          async () => {
-            await engine?.syncAll().catch(() => undefined);
-          },
+          syncQuietly,
           { spaceId: invite.spaceId },
           invite.fromName,
         );

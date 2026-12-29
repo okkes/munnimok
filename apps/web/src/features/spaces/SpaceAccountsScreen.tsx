@@ -131,6 +131,12 @@ function infoFacts(t: T, lang: Lang, info: AttachedAccountEntry, mySub: string |
   ].filter((row): row is readonly [string, string] => row !== null);
 }
 
+/** what an attach or a detach that did not go through says: an answer that got lost is not called a refusal */
+function notGoneText(t: T, outcome: string | null, refusedKey: 'acct.attachFailed' | 'acct.detachFailed'): string | null {
+  if (!outcome || outcome === 'waiting') return null;
+  return t(outcome === 'unknown' ? 'change.unconfirmed' : refusedKey);
+}
+
 export function SpaceAccountsScreen() {
   const { t, lang } = useLang();
   const { store, repo, engine } = useData();
@@ -156,6 +162,7 @@ export function SpaceAccountsScreen() {
   const [busy, setBusy] = useState(false);
   // an attach that waits or was refused says so: a sheet that only stays open reads as a dead button
   const [attachNote, setAttachNote] = useState<'waiting' | 'failed' | 'unknown' | null>(null);
+  const attachSaid = notGoneText(t, attachNote, 'acct.attachFailed');
   const [detachTarget, setDetachTarget] = useState<AttachedAccountEntry | null>(null);
   const [detachFailed, setDetachFailed] = useState<ReturnType<typeof outcomeOfError> | null>(null);
   const [editing, setEditing] = useState<AccountRow | null>(null);
@@ -645,9 +652,9 @@ export function SpaceAccountsScreen() {
               {t('acct.attachWaiting')}
             </output>
           )}
-          {(attachNote === 'failed' || attachNote === 'unknown') && (
+          {attachSaid && (
             <p className="px-1 text-[13px] leading-snug text-negative" data-testid="space-attach-failed" role="alert">
-              {t(attachNote === 'unknown' ? 'change.unconfirmed' : 'acct.attachFailed')}
+              {attachSaid}
             </p>
           )}
           <Button data-testid="space-attach-save" disabled={!picked || busy} onClick={() => void attach()}>
@@ -676,7 +683,7 @@ export function SpaceAccountsScreen() {
         title={t('acct.detachConfirmTitle')}
         body={t('acct.detachConfirmBody', { name: detachTarget?.name ?? '' })}
         busy={busy}
-        error={detachFailed && t(detachFailed === 'unknown' ? 'change.unconfirmed' : 'acct.detachFailed')}
+        error={notGoneText(t, detachFailed, 'acct.detachFailed')}
         onConfirm={() => void detach()}
         testId="space-account-detach"
       />

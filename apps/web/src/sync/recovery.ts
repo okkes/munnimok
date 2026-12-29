@@ -112,6 +112,13 @@ function takeBack(local: Row, server: SnapshotRow, fields: readonly string[]): R
   return { ...row, fieldVersions, deleted: deriveDeleted(fieldVersions) };
 }
 
+/** a row with changes the set-back server does not have: the server's word stands */
+function setBack(local: Row, server: SnapshotRow | null, free: readonly string[], options: SettleOptions): Verdict {
+  if (server) return { put: takeBack(local, server, free), ops: [] };
+  // part of it was in step with the server, and the server no longer has it: the rollback took the row back
+  return options.waiting || options.carries ? { hold: true, ops: [] } : { remove: true, ops: [] };
+}
+
 /** what becomes of one row; `server` null: the server holds no such row. The server's fields are already merged in */
 export function settleRow(entity: EntityName, local: Row, server: SnapshotRow | null, options: SettleOptions): Verdict {
   const stamps = local.fieldVersions ?? {};
@@ -124,11 +131,7 @@ export function settleRow(entity: EntityName, local: Row, server: SnapshotRow | 
   if (options.mode === 'rollback' && !server && options.held) return { hold: true, ops: [] };
   if (free.length === 0) return KEEP;
 
-  if (options.mode === 'rollback') {
-    // part of it was in step with the server, and the server no longer has it: the rollback took the row back
-    if (!server) return options.waiting || options.carries ? { hold: true, ops: [] } : { remove: true, ops: [] };
-    return { put: takeBack(local, server, free), ops: [] };
-  }
+  if (options.mode === 'rollback') return setBack(local, server, free, options);
   // sent now, what the rollback took back would return without the person's word
   if (options.lacking) return KEEP;
   if (!server) {

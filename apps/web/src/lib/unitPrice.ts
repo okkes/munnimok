@@ -17,8 +17,14 @@ export interface TypedUnitPrice {
 
 const refused = (problem: Exclude<AmountProblem, 'range'>): TypedUnitPrice => ({ price: null, problem });
 
+const withoutEndingZeros = (digits: string): string => {
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === '0') end -= 1;
+  return digits.slice(0, end);
+};
+
 const plain = (whole: string, decimals: string): string => {
-  const kept = decimals.replace(/0+$/u, '');
+  const kept = withoutEndingZeros(decimals);
   const units = whole.replace(/^0+(?=\d)/u, '') || '0';
   return kept ? `${units}.${kept}` : units;
 };

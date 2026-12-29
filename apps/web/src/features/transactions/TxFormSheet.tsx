@@ -910,6 +910,26 @@ function useLegCounter(args: {
   return { rates, typed: typedCents === undefined ? undefined : { on: legAccount.id, cents: typedCents }, touched, invalid, field };
 }
 
+/** what keeps a stored payment's money as it is while the form is open: links that read it as paid back, a direction
+ *  its links hold, and the other side of a movement */
+function useMoneyHolds(tx: SpaceTx | undefined, reading: TxFormReading, isExpense: boolean, typed: Readonly<{ amount: boolean; sign: boolean; account: boolean }>) {
+  const { t, lang } = useLang();
+  const { store, repo } = useData();
+  // what another space reads as paid back holds the amount up as well: it is one amount for all of them
+  const moneyMoved = typed.amount || typed.sign || typed.account;
+  const linkHold = useQuery(store, async () => (tx && moneyMoved ? reimbursementHold(store, tx) : NO_HOLD), [tx, moneyMoved]) ?? NO_HOLD;
+  const linkedBlockOn = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean, hold = linkHold) =>
+    rowBlockFor(t, lang, { row, read, expense, hold });
+  const turns = !!tx && !isKeptEntry(tx) && turnsRow(tx, reading, isExpense);
+  // the last answer stays until the next is read: turned back, nothing is held any more
+  const heldNow = useQuery(store, async () => (tx && turns ? turnHeldBy(store, tx) : null), [tx, turns]);
+  const turnHeld = turns ? heldNow : null;
+  const amountMoved = !!tx && (typed.amount || typed.sign);
+  const otherSide = useQuery(store, async () => (tx && amountMoved ? otherSideOf(repo, tx) : null), [tx, amountMoved]);
+  const linkedBlock = linkedBlockOn(tx, reading, isExpense) ?? movementBlockFor(t, lang, tx, reading, otherSide);
+  return { linkedBlockOn, turnHeld, linkedBlock };
+}
+
 function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLinkReimb }: TxFormHost) {
   const { t, lang } = useLang();
   const navigate = useNavigate();
@@ -1010,18 +1030,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     typed: { accountId: effectiveAccount, date, cents, isExpense, currency: formCurrency, merchant, catId, cats: stagedCats },
     onOpen: onLinkReimb,
   });
-  // what another space reads as paid back holds the amount up as well: it is one amount for all of them
-  const moneyMoved = amountTyped || signTyped || accountTyped;
-  const linkHold = useQuery(store, async () => (tx && moneyMoved ? reimbursementHold(store, tx) : NO_HOLD), [tx, moneyMoved]) ?? NO_HOLD;
-  const linkedBlockOn = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean, hold = linkHold) =>
-    rowBlockFor(t, lang, { row, read, expense, hold });
-  const turns = !!tx && !isKeptEntry(tx) && turnsRow(tx, reading, isExpense);
-  // the last answer stays until the next is read: turned back, nothing is held any more
-  const heldNow = useQuery(store, async () => (tx && turns ? turnHeldBy(store, tx) : null), [tx, turns]);
-  const turnHeld = turns ? heldNow : null;
-  const amountMoved = !!tx && (amountTyped || signTyped);
-  const otherSide = useQuery(store, async () => (tx && amountMoved ? otherSideOf(repo, tx) : null), [tx, amountMoved]);
-  const linkedBlock = linkedBlockOn(tx, reading, isExpense) ?? movementBlockFor(t, lang, tx, reading, otherSide);
+  const { linkedBlockOn, turnHeld, linkedBlock } = useMoneyHolds(tx, reading, isExpense, { amount: amountTyped, sign: signTyped, account: accountTyped });
   const valid = reading.valid && !reimb.over && !linkedBlock && !turnHeld && !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({
     attempted, valid, merchant, amountWrong, lostCat: !!lostCatId, counterConflict: !!counterConflict, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,

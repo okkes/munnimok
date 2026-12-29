@@ -117,7 +117,8 @@ export function suggestLoanCounter(
   if (tx.amountCents > 0 && !debtFiled) return draft;
   // filed as a debt's movement, only an account the table lets stand there is asked about: what arrives on a card as a
   // repayment comes from no loan
-  const kinds = debtFiled ? counterTypesFor(draft.catId, ledger, tx.amountCents < 0 ? 'debit' : 'credit') : undefined;
+  const direction = tx.amountCents < 0 ? 'debit' : 'credit';
+  const kinds = debtFiled ? counterTypesFor(draft.catId, ledger, direction) : undefined;
   const loan = loanFor(tx, accounts ?? [], debtFiled, kinds);
   return loan ? withLinkedAccount(draft, { id: loan.id, type: loan.type }, cats, tx.amountCents, ledger) : draft;
 }

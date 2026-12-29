@@ -46,6 +46,7 @@ import { merchantKey } from '@/domain/merchantKey';
 import { draftReady, initDraft, withCategory, withCats, withKind, withLinkedAccount, withSplits, withType } from '@/domain/reviewDraft';
 import { EXPECTED_REIMBURSE_ID, RECEIVED_REIMBURSE_ID, REIMBURSED_ID, UNCATEGORIZED_ID, isMovementCat, specialCatType } from '@/domain/categories';
 import { stillOwnFill } from '@/domain/autoFill';
+import { directionOfTx } from '@/domain/categoryRules';
 import { accountStamp, counterTypesFor, pickedCounterCat } from '@/domain/txType';
 import { partNetCents } from '@/domain/reimbursement';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
@@ -2395,7 +2396,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     setStagedDraft(family || ownStamp ? next : { ...next, linkedAccountId: undefined });
     // a family pick asks the counterparty right away (bare is legal; Confirm links the default, #221); Funding asks
     // WHICH funding account, its shared pot pinned (#152)
-    const asks = !next.linkedAccountId && !ownStamp && counterTypesFor(catId, cardAccount?.type, tx.amountCents < 0 ? 'debit' : 'credit')?.length !== 0;
+    const asks = !next.linkedAccountId && !ownStamp && counterTypesFor(catId, cardAccount?.type, directionOfTx(tx))?.length !== 0;
     if (family && family !== 'transfer' && asks) {
       setCounterAskCat(catId);
       counterFallback.current = null;
@@ -2803,7 +2804,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
           transferPeerId: tx.transferPeerId,
         }}
         currency={tx.currency}
-        direction={tx.amountCents < 0 ? 'debit' : 'credit'}
+        direction={directionOfTx(tx)}
         txType={draft.txType}
         allowedCatIds={recurringAllowedCats}
         title={t('split.catsTitle')}
@@ -2885,7 +2886,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
         currentLinkedId={draft.linkedAccountId}
         amountCents={tx.amountCents}
         defaultFamily={askDefaultFamily(counterAskCat)}
-        counterTypes={counterTypesFor(counterAskCat ?? undefined, cardAccount?.type, tx.amountCents < 0 ? 'debit' : 'credit')}
+        counterTypes={counterTypesFor(counterAskCat ?? undefined, cardAccount?.type, directionOfTx(tx))}
         // ONE tap, no fork sheet after the pick: the Counter-transaction row owns the leg question (#237)
         onChoose={(account) => {
           counterChosen.current = true;
