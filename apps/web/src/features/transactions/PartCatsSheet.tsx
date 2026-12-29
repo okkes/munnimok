@@ -519,7 +519,7 @@ export function CatsSheet({
             <div
               key={`settled-${entry.catId}-${entry.amountCents}`}
               data-testid={`part-cat-settled-${i}`}
-              className="flex items-center gap-2 opacity-60"
+              className="flex items-center gap-2"
             >
               <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-input border border-line bg-bg-2 px-3 text-[14px] text-ink-2">
                 <Icon name={cats.byId(entry.catId).icon} size={17} color="var(--m-ink-4)" />

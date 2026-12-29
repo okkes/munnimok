@@ -106,6 +106,19 @@ describe('safe to spend (#541)', () => {
     expect(screen.getByTestId('band-row-demo_main').dataset.included).toBe('1');
   }, 20_000);
 
+  it('the accounts the band leaves out read as well as the ones it sums: a check tells them apart', async () => {
+    renderApp('/home');
+    fireEvent.click(await screen.findByTestId('home-balance-band'));
+    fireEvent.click(await screen.findByTestId('band-mode-spendable'));
+    await waitFor(() => expect(screen.getByTestId('band-row-demo_save').dataset.included).toBe('0'));
+    const marks = () => ['demo_main', 'demo_save'].map((id) => screen.getByTestId(`band-mark-${id}`).querySelector('.mdi') !== null);
+    expect(marks()).toEqual([true, false]);
+    for (const row of document.querySelectorAll('[data-testid^="band-row-"]')) expect(row.className).not.toContain('opacity');
+    // where every account counts there is nothing to tell apart
+    fireEvent.click(screen.getByTestId('band-mode-networth'));
+    await waitFor(() => expect(screen.queryByTestId('band-mark-demo_save')).toBeNull());
+  }, 20_000);
+
   it('a pick the device cannot store stays ticked in the open sheet, which says so; the next press stores it', async () => {
     await openBreakdown();
     fireEvent.click(screen.getByTestId('cashflow-accounts-change'));

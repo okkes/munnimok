@@ -191,6 +191,10 @@ const BAR_H = { sm: 'h-1', md: 'h-1.5', lg: 'h-2' } as const;
 /** fills read best in the tone's base color (deep is for icons/text) */
 const BAR_FILL: Record<Tone, string> = { ...TONE_FG, accent: 'var(--m-accent)' };
 
+/** the ground of a card: what is over (archived, paid off, ended) lies flat on the page where a live one stands out. Its
+ *  words keep their ink: it is said by a word or by the section it stands in, never by fading it */
+export const cardGround = (past: boolean): string => (past ? 'bg-transparent' : 'bg-surface');
+
 export function ProgressBar({
   value,
   tone = 'accent',

@@ -79,11 +79,11 @@ describe('a subject’s row in the plan (#557)', () => {
     expect(screen.queryByTestId('plan-subject-settled-s1')).toBeNull();
   });
 
-  it('ahead, a loan the funding before it pays off stays in the list, greyed, with nothing to fund', () => {
+  it('ahead, a loan the funding before it pays off stays in the list, as readable as the rest, with nothing to fund', () => {
     show(view({ status: 'settled', settledAhead: true, targetCents: 0 }, { segment: 'debts', name: 'Car loan' }));
     const row = screen.getByTestId('plan-subject-s1');
     expect(row.getAttribute('data-settled')).toBe('true');
-    expect(row.className).toContain('opacity-55');
+    expect(row.className).not.toContain('opacity');
     expect(screen.getByTestId('plan-subject-status-s1').textContent).toBe('Nothing to fund');
     expect(screen.getByTestId('plan-subject-settled-s1').textContent).toMatch(/^Paid off by what the periods before/);
   });

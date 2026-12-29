@@ -2233,6 +2233,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'goals.poolAvailable': 'Birikim havuzunda ayrılmamış: {amount}',
   'goals.poolExceeded': 'Birikim havuzunda yalnızca {amount} ayrılmamış — önce başka bir hedeften para çek.',
   'goals.reached': 'Hedefe ulaşıldı',
+  'goals.archivedPill': 'Arşivlendi',
   'goals.pace': 'Yolunda gitmek için {unit} başına {amount}',
   'goals.paceLong': '{date} için {n} kez daha {unit} başına {amount} kenara koy',
   'goals.paceLongOnce': '{date} için bu {unit} {amount} kenara koy',

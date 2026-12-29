@@ -1361,11 +1361,11 @@ function PartDetailBody({
             key={`settled-${entry.catId}-${entry.amountCents}`}
             data-testid={`tx-part-cat-settled-${i}`}
             onClick={() => setSpreadOpen(true)}
-            className="m-tap flex w-full items-center gap-3 border-t border-line-2 bg-transparent px-4 py-3.5 text-left opacity-60"
+            className="m-tap flex w-full items-center gap-3 border-t border-line-2 bg-transparent px-4 py-3.5 text-left"
           >
             <Icon name={cats.byId(entry.catId).icon} size={20} color="var(--m-ink-4)" />
             <span className="min-w-0 flex-1 truncate text-[15px] text-ink-2">{catName(cats.byId(entry.catId), t)}</span>
-            <span className="m-num text-[13px] text-ink-3">{fmtCents(entry.amountCents, tx.currency, lang)}</span>
+            <span className="m-num text-[13px] text-ink-2">{fmtCents(entry.amountCents, tx.currency, lang)}</span>
             <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
           </button>
         ))}

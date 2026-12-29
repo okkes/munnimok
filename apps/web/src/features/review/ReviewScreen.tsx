@@ -1067,7 +1067,7 @@ export function ReviewPartDeck({
               }}
               data-testid={`deck-part-${i}`}
               onClick={() => swapTo(i)}
-              className="m-tap -mb-1.5 flex w-full items-center gap-2.5 rounded-t-card border border-line bg-surface px-4 pt-2 pb-3.5 text-left opacity-90"
+              className="m-tap -mb-1.5 flex w-full items-center gap-2.5 rounded-t-card border border-line bg-surface px-4 pt-2 pb-3.5 text-left"
             >
               <span className="relative flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-bg-2 text-[11px] font-semibold text-ink-3">
                 {i + 1}

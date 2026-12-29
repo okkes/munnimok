@@ -272,7 +272,7 @@ export function SplitPeopleSheet({
             <div key={member.userId} className={ROW} data-testid={`split-member-${member.userId}`} data-state={member.state}>
               <Avatar picture={member.picture} size={32} />
               <span className="min-w-0 flex-1">
-                <span className={`block truncate text-[14px] ${member.state === 'active' ? 'text-ink' : 'text-ink-3'}`}>{memberName(member, t)}</span>
+                <span className="block truncate text-[14px] text-ink">{memberName(member, t)}</span>
                 <span className="block text-[11px] text-ink-3">{standing(member)}</span>
               </span>
               {owner && !member.isMe && member.state === 'active' && (

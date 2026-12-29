@@ -37,9 +37,7 @@ export function BlockListEditor({
           className="flex items-center gap-2.5 border-b border-line-2 py-2 last:border-0"
         >
           <Icon name={entry.icon} size={19} color={entry.hidden ? 'var(--m-ink-4)' : 'var(--m-accent-deep)'} />
-          <span className={`min-w-0 flex-1 truncate text-[14px] ${entry.hidden ? 'text-ink-3' : 'text-ink'}`}>
-            {entry.label}
-          </span>
+          <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{entry.label}</span>
           <button
             aria-label={t('home.blockToggle')}
             data-testid={`${testPrefix}-toggle-${entry.id}`}

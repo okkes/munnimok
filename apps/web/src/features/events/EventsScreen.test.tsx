@@ -1243,7 +1243,8 @@ describe('Events (demo identity)', () => {
     await waitFor(
       () => {
         const archived = document.querySelector('[data-testid^="event-card-"]');
-        expect(archived?.className).toContain('opacity-60');
+        expect(archived?.className).toContain('bg-transparent');
+        expect(archived?.className).not.toContain('opacity');
         expect(archived?.querySelector('[data-testid^="event-archived-"]')?.textContent).toBe('Archived');
       },
       { timeout: 5000 },

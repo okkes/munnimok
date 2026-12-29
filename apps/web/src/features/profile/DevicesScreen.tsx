@@ -211,8 +211,8 @@ function RowActions({ device, mine, onRename, onRevoke }: Readonly<Pick<RowProps
 
 function DeviceRow(props: Readonly<RowProps>) {
   const { device, mine, selecting, selected, onToggle } = props;
-  const rowClass = `flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left last:border-0 ${device.revoked ? 'opacity-55' : ''}`;
-  const platformIcon = <Icon name={PLATFORM_ICONS[device.platform ?? 'web'] ?? 'laptop'} size={20} color="var(--m-ink-3)" />;
+  const rowClass = 'flex w-full items-center gap-3 border-b border-line-2 bg-transparent px-4 py-3 text-left last:border-0';
+  const platformIcon = <Icon name={PLATFORM_ICONS[device.platform ?? 'web'] ?? 'laptop'} size={20} color={device.revoked ? 'var(--m-ink-4)' : 'var(--m-ink-3)'} />;
   if (selecting && !mine && !device.revoked) {
     return (
       <button

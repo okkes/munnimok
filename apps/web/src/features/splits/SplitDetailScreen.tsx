@@ -166,7 +166,7 @@ function Plan({
           return (
             <div key={payment.id} className="flex items-center gap-2 border-b border-line-2 px-4 py-2.5 text-[13px] last:border-0" data-testid={`split-payment-${payment.id}`} data-paid={payment.paidAt ? 'true' : undefined}>
               <Icon name={payment.paidAt ? 'check-circle' : 'circle-outline'} size={18} color={payment.paidAt ? 'var(--m-accent-deep)' : 'var(--m-ink-3)'} />
-              <span className={`min-w-0 flex-1 ${payment.paidAt ? 'text-ink-3' : 'text-ink-2'}`}>{line(payment.fromUserId, payment.toUserId, payment.amountCents)}</span>
+              <span className="min-w-0 flex-1 text-ink-2">{line(payment.fromUserId, payment.toUserId, payment.amountCents)}</span>
               {split.status === 'settled' && (mine || owner) && (
                 <button
                   data-testid={`split-payment-toggle-${payment.id}`}

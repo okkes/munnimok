@@ -34,7 +34,7 @@ import { Button } from '@/ui/Button';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
-import { Pill, ProgressBar } from '@/ui/primitives';
+import { Pill, ProgressBar, cardGround } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
 import { AmountInput } from '@/ui/AmountInput';
@@ -360,7 +360,7 @@ export function EventsScreen() {
         key={event.id}
         data-testid={`event-card-${event.id}`}
         onClick={() => void navigate({ to: '/events/$eventId', params: { eventId: event.id } })}
-        className={`m-tap w-full overflow-hidden rounded-card border border-line bg-surface p-0 text-left ${event.archived === 1 ? 'opacity-60' : ''}`}
+        className={`m-tap w-full overflow-hidden rounded-card border border-line p-0 text-left ${cardGround(event.archived === 1)}`}
       >
         <div className="relative h-24 w-full">
           <img src={eventPicture(event)} alt="" loading="lazy" className="h-full w-full object-cover" style={eventPictureStyle(event)} />
@@ -374,7 +374,6 @@ export function EventsScreen() {
           <span className="flex items-baseline justify-between gap-2">
             <span className="flex min-w-0 items-center gap-2">
               <span className="truncate text-[15px] font-semibold text-ink">{event.name}</span>
-              {/* #537: a dimmed card alone did not say why it was dim */}
               {event.archived === 1 && <Pill testId={`event-archived-${event.id}`}>{t('events.archivedPill')}</Pill>}
             </span>
             {budgetText ? (

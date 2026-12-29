@@ -2231,6 +2231,7 @@ export const en = {
   'goals.poolAvailable': 'Unallocated in your savings pool: {amount}',
   'goals.poolExceeded': 'Only {amount} is unallocated in your savings pool — take money out of another goal first.',
   'goals.reached': 'Goal reached',
+  'goals.archivedPill': 'Archived',
   'goals.pace': '{amount} / {unit} to stay on track',
   'goals.paceLong': 'Put aside {amount} per {unit}, {n} more times, to make it by {date}',
   'goals.paceLongOnce': 'Put aside {amount} this {unit} to make it by {date}',

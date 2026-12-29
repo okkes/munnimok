@@ -602,7 +602,8 @@ describe('Debts (demo identity)', () => {
       expect(el).toBeTruthy();
       return el!;
     });
-    expect(archived.className).toContain('opacity-60');
+    expect(archived.className).toContain('bg-transparent');
+    expect(archived.className).not.toContain('opacity');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
   }, 15_000);
 

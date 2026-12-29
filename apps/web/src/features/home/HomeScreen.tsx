@@ -385,6 +385,7 @@ export function HomeScreen() {
   const [hiddenInfoOpen, setHiddenInfoOpen] = useState(false);
 
   const bandFailure = useWriteFailure('home-band');
+  const marksIncluded = !bandEditable(bandMode) && (accounts ?? []).some((a) => !bandIncludes(bandMode, a, space));
   // #142: only Picked accounts takes toggles
   const toggleBandAccount = async (accountId: string) => {
     if (!canEdit || !bandEditable(bandMode)) return;
@@ -564,15 +565,20 @@ export function HomeScreen() {
                   </div>
                   <div className="mt-2 flex flex-col gap-1" data-testid="home-balance-accounts">
                     {(accounts ?? []).map((a) => {
-                      // #541: under Safe to spend the accounts it sums read bright, the rest dimmed
                       const included = bandIncludes(bandMode, a, space);
                       return (
                         <div
                           key={a.id}
                           data-testid={`band-row-${a.id}`}
                           data-included={included ? '1' : '0'}
-                          className={`flex items-center gap-2 text-[13px] ${included ? 'opacity-90' : 'opacity-45'}`}
+                          className="flex items-center gap-2 text-[13px]"
                         >
+                          {/* #541: the accounts the figure sums wear a check where the rows carry no box of their own */}
+                          {marksIncluded && (
+                            <span className="inline-flex w-4 shrink-0" data-testid={`band-mark-${a.id}`}>
+                              {included && <Icon name="check" size={16} color="currentColor" />}
+                            </span>
+                          )}
                           {canEdit && bandEditable(bandMode) && bandEligible(bandMode, a) && (
                             <input
                               data-testid={`band-acct-${a.id}`}

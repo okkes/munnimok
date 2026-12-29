@@ -2233,6 +2233,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'goals.poolAvailable': 'Niet toegewezen in je spaarpot: {amount}',
   'goals.poolExceeded': 'Slechts {amount} is niet toegewezen in je spaarpot — haal eerst geld uit een ander doel.',
   'goals.reached': 'Doel bereikt',
+  'goals.archivedPill': 'Gearchiveerd',
   'goals.pace': '{amount} / {unit} om op schema te blijven',
   'goals.paceLong': 'Zet nog {n} keer {amount} per {unit} opzij om {date} te halen',
   'goals.paceLongOnce': 'Zet deze {unit} {amount} opzij om {date} te halen',

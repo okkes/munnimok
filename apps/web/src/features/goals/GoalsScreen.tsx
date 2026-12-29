@@ -31,7 +31,7 @@ import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedN
 import { TickInput } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { IconPicker } from '@/ui/IconPicker';
-import { ProgressBar, Tile } from '@/ui/primitives';
+import { ProgressBar, Tile, cardGround, Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
 import { AmountInput } from '@/ui/AmountInput';
@@ -418,7 +418,7 @@ export function GoalsScreen() {
                 key={goal.id}
                 data-testid={`goal-card-${goal.id}`}
                 onClick={() => void navigate({ to: '/goals/$goalId', params: { goalId: goal.id } })}
-                className={`m-tap w-full rounded-card border border-line bg-surface p-4 text-left ${goal.archived === 1 ? 'opacity-60' : ''}`}
+                className={`m-tap w-full rounded-card border border-line p-4 text-left ${cardGround(goal.archived === 1)}`}
               >
                 <div className="flex items-center gap-3">
                   {ownPicture(goal.picture) ? (
@@ -428,7 +428,10 @@ export function GoalsScreen() {
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline justify-between gap-2">
-                      <span className="truncate text-[15px] font-semibold text-ink">{goal.name}</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-[15px] font-semibold text-ink">{goal.name}</span>
+                        {goal.archived === 1 && <Pill testId={`goal-archived-${goal.id}`}>{t('goals.archivedPill')}</Pill>}
+                      </span>
                       <span className="m-num shrink-0 text-[13px] font-semibold text-ink">
                         {balance(goal.allocatedCents)} / {money(goal.targetCents)}
                       </span>

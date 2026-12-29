@@ -16,6 +16,7 @@ import { ColorPicker } from '@/ui/ColorPicker';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Collapse } from '@/ui/Collapse';
 import { Icon } from '@/ui/Icon';
+import { cardGround } from '@/ui/primitives';
 import { useUserInk } from '@/ui/userInk';
 import { IconPicker } from '@/ui/IconPicker';
 import { Sheet } from '@/ui/Sheet';
@@ -639,11 +640,11 @@ export function ManageCategoriesScreen() {
           // refused ones say why (#385, #389)
           const drop = lifted && !mainHidden ? dropStateOf(parent.id, lifted, cats.all) : null;
           return (
-            <div key={parent.id} data-cat-group={!dragging || drop === 'open' ? parent.id : undefined} className={mainHidden ? 'opacity-55' : ''}>
+            <div key={parent.id} data-cat-group={!dragging || drop === 'open' ? parent.id : undefined}>
               <Collapse open={!dragging}>
               {/* #651: one card per main, as wide as the list — its subs open inside it, inset under its icon */}
               <div className="pt-2.5">
-              <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid={`cats-card-${parent.id}`}>
+              <div className={`overflow-hidden rounded-card border border-line ${cardGround(mainHidden)}`} data-testid={`cats-card-${parent.id}`}>
               <GroupHeader
                 parent={parent}
                 subCount={cats.childrenOf(parent.id).length}
