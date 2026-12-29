@@ -1675,6 +1675,41 @@ describe('Bank connections: several per account, one primary', () => {
     expect(synced).not.toContain('c-a-wait');
   }, 20_000);
 
+  it('older receipts that stopped coming go on when the app opens: nothing is pressed and nobody signs in again', async () => {
+    await seedConnection('c-wait', {
+      lastSyncAt: new Date(Date.now() - 13 * 60 * 60_000).toISOString(),
+      lastError: { code: 'munni_unavailable', messageKey: 'connect.error.munni_unavailable', userAction: 'wait', at: new Date().toISOString() },
+    });
+    let history = { state: 'waiting', until: '2026-05-01' };
+    const logins: unknown[] = [];
+    const synced: { bundle?: string }[] = [];
+    renderAppAsUser('/connections', {
+      api: {
+        ...catalogue,
+        'GET /connectors/sessions': () => [
+          { sessionId: 'ses_w', provider: PROVIDER, connectionId: 'c-wait', state: 'active', createdAt: '2026-12-01T00:00:00Z', lastSeenAt: '2026-12-01T00:00:00Z', scheduled: false, history },
+        ],
+        [`POST /connectors/${PROVIDER}/login`]: (body) => {
+          logins.push(body);
+          return {};
+        },
+        [`POST /connectors/${PROVIDER}/sync`]: (body) => {
+          synced.push(body as { bundle?: string });
+          history = { state: 'filling', until: '2026-05-01' };
+          return { sessionId: 'ses_w', state: 'active', ingested: NO_INGEST };
+        },
+      },
+    });
+    await waitFor(() => expect(synced).toHaveLength(1), { timeout: 5000 });
+    expect(synced[0].bundle).toBeTruthy();
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB(USER_TEST_DB);
+    // the trouble that was munni's is off the row once a sync went through
+    await waitFor(async () => expect((await db.connectorConns.get('c-wait'))?.lastError).toBeUndefined());
+    db.close();
+    expect(logins).toEqual([]);
+  }, 20_000);
+
   it('adding another login makes a new connection, and a bank no connection reaches is not asked about', async () => {
     await seedIngConnection();
     const logins: { connectionId: string }[] = [];
