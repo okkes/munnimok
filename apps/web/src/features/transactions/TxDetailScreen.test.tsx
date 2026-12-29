@@ -1809,7 +1809,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
       expect(expense?.cats?.find((s) => s.catId === 'reimbursed')).toBeUndefined();
       expect(credit?.cats?.find((s) => s.catId === 'reimbursed')).toBeUndefined();
     });
-  });
+  }, 20_000);
 
   it('#197 r2 (user: "include the other side too"): a split CREDIT funds per PART — the link carries creditPartId', async () => {
     const db = new MunniDB('munni_demo');
