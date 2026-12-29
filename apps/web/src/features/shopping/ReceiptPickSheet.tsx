@@ -490,7 +490,7 @@ export function ReceiptPickSheet({
             data-testid={id('none')}
             aria-pressed={noneSelected}
             onClick={() => onPick([])}
-            className="m-tap flex min-w-0 items-center gap-1.5 border-none bg-transparent p-0 text-left text-[13px] font-semibold text-ink-3"
+            className="m-tap flex min-h-11 min-w-0 items-center gap-1.5 border-none bg-transparent p-0 text-left text-[13px] font-semibold text-ink-3"
           >
             {noneSelected && <ChoiceMark of="one" on />}
             <span className="min-w-0">{noneLabel ?? t('receipt.without')}</span>

@@ -12,6 +12,7 @@ import { AUTO_DAYS, autoReceiptFor } from '@/features/review/reviewReceipt';
 import { fmtCents } from '@/lib/money';
 import { txTitle } from '@/lib/text';
 import { InfoHint } from '@/ui/InfoHint';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { TwinNote } from './ReceiptDuplicate';
 import { ReceiptPickSheet } from './ReceiptPickSheet';
 import { ReceiptShotsStep, useKeepLabel, useReceiptShots } from './ReceiptShots';
@@ -36,6 +37,7 @@ function ReceiptQueueStep({
   // #726: a picture kept before stores nothing; this turn stays open with the receipt that holds it on offer
   const [twin, setTwin] = useState<ReceiptRow | null>(null);
   const working = useRef(false);
+  const turnedDown = useWriteFailure('receipt-queue-reject');
   const proposal = (proposals ?? []).find((link) => link.proposedTxId === tx.id && !link.txId);
   const candidates = useMemo(() => candidatesFor(tx, attachable, proposal?.receiptId), [tx, attachable, proposal?.receiptId]);
   const elsewhere = useMemo(() => attachedElsewhere(attachable?.attachedTo, tx.id), [attachable, tx.id]);
@@ -86,6 +88,7 @@ function ReceiptQueueStep({
     });
 
   const context = (
+    <>
     <div className="rounded-card border border-accent/40 bg-accent-soft/30 px-3 py-2" data-testid="receipt-queue-context">
       <div className="m-cap flex items-center gap-1 pb-0.5 text-accent-deep">
         <span className="min-w-0 flex-1">
@@ -108,6 +111,9 @@ function ReceiptQueueStep({
         {fmtCents(tx.amountCents, tx.currency, lang, { sign: true })}
       </p>
     </div>
+    {/* the sheet shows its children only while a picture is added: a "no" that was not stored is said here */}
+    <WriteFailedNote show={turnedDown.failed} testId="receipt-queue-reject-failed" className="pt-1" />
+    </>
   );
 
   return (
@@ -136,7 +142,7 @@ function ReceiptQueueStep({
       describeTx={describeTx}
       onAccept={(link) => void answer(() => ops.acceptMatch(link))}
       // a "no" to the proposal keeps this turn open: another pick, No receipt or Skip follows
-      onReject={(link) => void ops.rejectMatch(link)}
+      onReject={(link) => void turnedDown.run(() => ops.rejectMatch(link))}
       onPick={(rows) => void pick(rows)}
       context={context}
     >

@@ -832,6 +832,37 @@ describe('Receipts (demo identity)', () => {
     check.close();
   }, 30_000);
 
+  it('#842: a "no" to what munni asked that the device cannot store says so, and the question stands until it is stored', async () => {
+    await openFirstTx();
+    cleanup();
+    await (globalThis as { __munniSuggestPass?: Promise<unknown> }).__munniSuggestPass;
+    const { db, repo } = await demoRepo();
+    const ASKED = 'rcp2:ah:demo_conn_ah:na';
+    const payment = { accountId: 'demo_main', currency: 'EUR', merchant: 'AH Noshop', catId: 'groceries' } as const;
+    await repo.upsert('transaction', 'demo_space', 'no-a', { ...payment, date: '2026-03-02', amountCents: -1250, needsReview: 1 });
+    await repo.upsert('transaction', 'demo_space', 'no-b', { ...payment, date: '2026-03-09', amountCents: -3100, needsReview: 0 });
+    const feed = await seedShopReceipt(repo, 'demo_conn_ah', 'ah', ASKED, { date: '2026-03-09', totalCents: 3100, merchant: 'Albert Heijn' });
+    await seedLink(repo, ASKED, feed, { proposedTxId: 'no-b' });
+    db.close();
+    renderApp('/transactions/no-a');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-hobby'));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    await screen.findByTestId('tx-detail-bulk-offer', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('tx-detail-bulk-apply'));
+    await screen.findByTestId('receipt-queue-context', {}, { timeout: 5000 });
+    const { refuseWrites } = await import('@/test/refusedWrites');
+    const mend = refuseWrites('receiptLink');
+    fireEvent.click(await screen.findByTestId('receipt-queue-reject', {}, { timeout: 5000 }));
+    expect((await screen.findByTestId('receipt-queue-reject-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(screen.getByTestId('receipt-queue-reject')).toBeTruthy();
+    await mend();
+    fireEvent.click(screen.getByTestId('receipt-queue-reject'));
+    await waitFor(() => expect(screen.queryByTestId('receipt-queue-reject')).toBeNull(), { timeout: 5000 });
+    expect(screen.queryByTestId('receipt-queue-reject-failed')).toBeNull();
+  }, 30_000);
+
   it('#806: the bulk walk ticks several receipts and attaches them together, turning down what munni asked about', async () => {
     await openFirstTx();
     cleanup();
