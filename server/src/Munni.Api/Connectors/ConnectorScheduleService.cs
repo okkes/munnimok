@@ -190,7 +190,9 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
                 : await UnbudgetedAsync(cycle, row, manifest, zone, ct);
             if (started) ran++;
         }
-        _nextRetry = due.Where(s => s is { State: "active", KeptBundle: not null }).Min(s => s.ScheduleRetryAt);
+        // one whose moment passed was held back by something else, its bank's day or a standby: the hour looks at it again
+        var now = time.GetUtcNow();
+        _nextRetry = due.Where(s => s is { State: "active", KeptBundle: not null } && s.ScheduleRetryAt > now).Min(s => s.ScheduleRetryAt);
         return ran;
     }
 

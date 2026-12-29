@@ -277,6 +277,23 @@ public class ConnectorFetchBudgetTests(BankBudgetApiFactory factory) : IClassFix
         Assert.Equal(TimeSpan.FromHours(1), scheduler.NextPause());
     }
 
+    [Fact]
+    public async Task A_try_that_has_to_wait_for_the_banks_next_day_does_not_keep_the_schedule_awake()
+    {
+        Alone();
+        var (sessionId, _) = await ConsentConnect.ConnectAsync(factory, "budget-late", "conn-budget-late");
+        var clock = new ConnectorUnitTests.TestClock(new DateTimeOffset(2026, 10, 23, 1, 0, 0, TimeSpan.Zero));
+        var scheduler = Scheduler(clock);
+        Patch(sessionId, row =>
+        {
+            row.ScheduleRetryAt = clock.GetUtcNow().AddMinutes(-1);
+            row.ScheduleNotBefore = clock.GetUtcNow().AddHours(20);
+        });
+
+        Assert.Equal(0, await scheduler.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(TimeSpan.FromHours(1), scheduler.NextPause());
+    }
+
     private static async Task AssertFetchedByServerAsync(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
