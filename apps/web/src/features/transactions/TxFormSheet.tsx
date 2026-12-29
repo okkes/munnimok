@@ -19,7 +19,9 @@ import { counterTypesFor, pickedCounterCat } from '@/domain/txType';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { useLang } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
-import { totalReimbursedCents } from '@/domain/reimbursement';
+import { NO_HOLD, totalReimbursedCents } from '@/domain/reimbursement';
+import type { ReimbursementHold } from '@/domain/reimbursement';
+import { reimbursementHold, turnHeldBy } from '@/application/reimbursementHold';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { useQuery } from '@/db/useQuery';
@@ -37,7 +39,7 @@ import { centsToInput, fieldCents, fmtCents } from '@/lib/money';
 import { legInOtherCurrency, mintOn } from '@/application/mirrorMint';
 import { settleCounterEntry } from '@/application/counterEntry';
 import { hasTurned, turnPartEntries, turnedWord } from '@/application/turnedPayment';
-import { followInOtherSpaces, otherReadings, txAsStored, writeTxEdit } from '@/application/txRecord';
+import { followInOtherSpaces, txAsStored, writeTxEdit } from '@/application/txRecord';
 import type { RateBook } from '@/domain/fx';
 import { useRateBook } from '@/application/fxBook';
 import { suggestCounter } from '@/domain/counterAmount';
@@ -66,6 +68,7 @@ import { ReimburseLinkPicker, StagedLinkRows, linkEntriesFor } from './Reimburse
 import type { PickedLink } from './ReimburseLinkScreen';
 import { useReimburseLinks } from './useReimburseLinks';
 import { minaSuggestedTx } from '@/features/mina/steps';
+import { TurnHeldNote } from './TurnHeldNote';
 import { CounterpartySheet } from './TxKindSheet';
 import { readForm } from './txFormReading';
 import type { TxFormReading } from './txFormReading';
@@ -263,17 +266,16 @@ const askDefaultFamily = (catId: string | null) =>
 const fieldBlocker = (field: string, current: string, text: string): string | undefined =>
   current === field ? text : undefined;
 
-/** links already on an entry: corrected below what came back, or turned into money in, the money that paid it back
- *  would stay used up and count nowhere */
+/** links already on an entry, on either side of them: corrected below what was paid back, the rest would stay used up
+ *  and count nowhere */
 function linkedBlockFor(
   t: TFunc,
   lang: Lang,
-  entry: { linkedCents: number; linkedCurrency: string; isExpense: boolean; cents: number | null; currency: string },
+  entry: { linkedCents: number; linkedCurrency: string; cents: number | null; currency: string },
 ): string | undefined {
   if (entry.linkedCents <= 0) return undefined;
   // what was paid back is in the entry's own currency: no rate is at hand to weigh it against another
   if (entry.linkedCurrency !== entry.currency) return t('txform.linkedCurrency', { currency: entry.linkedCurrency });
-  if (!entry.isExpense) return t('txform.linkedFlip');
   if (entry.cents === null || entry.linkedCents <= entry.cents) return undefined;
   return t('txform.linkedOver', { amount: fmtCents(entry.linkedCents, entry.currency, lang) });
 }
@@ -289,21 +291,24 @@ const asksDebtRows = (tx: unknown, adjustment: boolean, counter: { type?: string
 const opensCounter = (linkedAccountId: string | null | undefined, catId: string | undefined, staged: readonly { catId: string }[] | null | undefined): boolean =>
   !!linkedAccountId || !!specialCatType(catId) || !!staged?.some((e) => specialCatType(e.catId));
 
-/** what holds the stored payment's side or amount up as the form reads now; `elsewhere` is the most another space reads as paid back */
+/** what holds the stored payment's side or amount up as the form reads now; `hold` is what the links in every space say */
 const rowBlockFor = (
   t: TFunc,
   lang: Lang,
-  { row, read, expense, elsewhere }: { row: TransactionRow | undefined; read: TxFormReading; expense: boolean; elsewhere: number },
+  { row, read, expense, hold }: { row: TransactionRow | undefined; read: TxFormReading; expense: boolean; hold: ReimbursementHold },
 ): string | undefined =>
   // munni's own entry is the other side of a payment: turned by itself, the two would run the same way
   (row && isKeptEntry(row) && expense !== (row.amountCents < 0) ? t('txform.entryFollows') : undefined) ??
   linkedBlockFor(t, lang, {
-    linkedCents: Math.max(totalReimbursedCents(row ?? {}), elsewhere),
+    linkedCents: Math.max(totalReimbursedCents(row ?? {}), hold.paidBackCents, hold.givenCents),
     linkedCurrency: row?.currency ?? read.currency,
-    isExpense: expense,
     cents: read.cents,
     currency: read.currency,
   });
+
+/** the money would run the other way than it is stored; a balance to land on can turn it as well as the switch does */
+const turnsRow = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean): boolean =>
+  !!row && (read.adjustDelta === null ? expense !== row.amountCents < 0 : hasTurned(row, read.adjustDelta));
 
 /** the other side of the movement holds the amount where it is; undefined where it follows, or keeps its own */
 function movementBlockFor(t: TFunc, lang: Lang, row: SpaceTx | undefined, read: TxFormReading, other: OtherSide | null | undefined): string | undefined {
@@ -465,6 +470,8 @@ function manualBlockerFor(args: {
   startGateBlocking: string | undefined;
   futureOnBank: boolean;
   stagedOver?: string;
+  /** said with its own button from the moment the payment is turned */
+  turnHeld: boolean;
   linkedBlock?: string;
   /** the counterparty's side of the amount, said under its own field */
   legWrong: boolean;
@@ -475,6 +482,7 @@ function manualBlockerFor(args: {
   if (!args.merchant.trim()) return ['merchant', t('form.needName')];
   if (args.amountWrong) return ['amount', amountSays(t, args.amountWrong)];
   if (args.adjustNoop) return ['amount', t('txform.adjustNoop')];
+  if (args.turnHeld) return ['amount', ''];
   if (args.linkedBlock) return ['amount', args.linkedBlock];
   if (!args.effectiveAccount) return ['account', t('form.needAccount')];
   if (args.futureOnBank) return ['date', t('txform.futureDate')];
@@ -692,12 +700,6 @@ async function storedPayment(store: StorageBackend, spaceId: string, txId: strin
 async function writeTxRow(set: Repo, at: { spaceId: string; id: string; record?: TransactionRow; row?: SpaceTx }, fields: Partial<TransactionRow>): Promise<void> {
   if (at.record && at.row) await writeTxEdit(set, at.row, at.record, fields);
   else await set.upsert('transaction', at.spaceId, at.id, fields);
-}
-
-async function mostPaidBackElsewhere(store: StorageBackend, spaceId: string, txId: string): Promise<number> {
-  const record = await store.get('transaction', txId);
-  if (!record) return 0;
-  return Math.max(0, ...(await otherReadings(store, spaceId, record)).map(totalReimbursedCents));
 }
 
 interface TypedTx {
@@ -1008,17 +1010,22 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     onOpen: onLinkReimb,
   });
   // what another space reads as paid back holds the amount up as well: it is one amount for all of them
-  const txId = open ? tx?.id : undefined;
-  const paidBackElsewhere = useQuery(store, async () => (txId ? mostPaidBackElsewhere(store, spaceId, txId) : 0), [spaceId, txId]) ?? 0;
-  const linkedBlockOn = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean, elsewhere = paidBackElsewhere) =>
-    rowBlockFor(t, lang, { row, read, expense, elsewhere });
+  const moneyMoved = amountTyped || signTyped || accountTyped;
+  const linkHold = useQuery(store, async () => (tx && moneyMoved ? reimbursementHold(store, tx) : NO_HOLD), [tx, moneyMoved]) ?? NO_HOLD;
+  const linkedBlockOn = (row: TransactionRow | undefined, read: TxFormReading, expense: boolean, hold = linkHold) =>
+    rowBlockFor(t, lang, { row, read, expense, hold });
+  const turns = !!tx && !isKeptEntry(tx) && turnsRow(tx, reading, isExpense);
+  // the last answer stays until the next is read: turned back, nothing is held any more
+  const heldNow = useQuery(store, async () => (tx && turns ? turnHeldBy(store, tx) : null), [tx, turns]);
+  const turnHeld = turns ? heldNow : null;
   const amountMoved = !!tx && (amountTyped || signTyped);
   const otherSide = useQuery(store, async () => (tx && amountMoved ? otherSideOf(repo, tx) : null), [tx, amountMoved]);
   const linkedBlock = linkedBlockOn(tx, reading, isExpense) ?? movementBlockFor(t, lang, tx, reading, otherSide);
-  const valid = reading.valid && !reimb.over && !linkedBlock && !legCounter.invalid;
+  const valid = reading.valid && !reimb.over && !linkedBlock && !turnHeld && !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({
     attempted, valid, merchant, amountWrong, lostCat: !!lostCatId, counterConflict: !!counterConflict, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
     stagedOver: reimb.over,
+    turnHeld: !!turnHeld,
     linkedBlock,
     legWrong: legCounter.invalid,
   });
@@ -1033,7 +1040,9 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     // the balance a correction lands on is the account's at this very moment
     const accountsNow = adjustTarget ? await Promise.all(writable.map((a) => (a.id === now.accountId ? withManualBalance(store, a) : a))) : writable;
     const read = readForm(formEntry(settled), { ...facts, writable: accountsNow, row });
-    if (!read.valid || !read.accountId || linkedBlockOn(row, read, now.isExpense, await mostPaidBackElsewhere(store, spaceId, row.id))) return null;
+    const money = touched.amount || touched.isExpense || touched.accountId;
+    if (!read.valid || !read.accountId || linkedBlockOn(row, read, now.isExpense, money ? await reimbursementHold(store, row) : NO_HOLD)) return null;
+    if (turnsRow(row, read, now.isExpense) && (await turnHeldBy(store, row))) return null;
     if ((touched.amount || touched.isExpense) && movementBlockFor(t, lang, row, read, await otherSideOf(set, row))) return null;
     // the number was typed beside another currency's code: it is shown in this one before it counts
     if (touched.amount && read.currency !== formCurrency) return null;
@@ -1204,6 +1213,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
             />
           </div>
           <FormBlockerNote show={blockerField === 'amount'} text={blockerText} testId="txform-save-blocker" />
+          {turnHeld && tx && <TurnHeldNote held={turnHeld} ownId={tx.id} />}
 
           <input
             data-testid="txform-merchant"

@@ -545,7 +545,7 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.change(screen.getByTestId('txform-amount'), { target: { value: '100,00' } });
     fireEvent.click(screen.getByTestId('txform-income'));
     fireEvent.click(screen.getByTestId('txform-save'));
-    expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('Unlink them');
+    expect((await screen.findByTestId('txform-turn-held-says')).textContent).toContain('Remove them first');
     expect(await db.transactions.get('lent404')).toMatchObject({ amountCents: -10_000, reimbursements: [{ txId: 'back404', amountCents: 10_000 }] });
 
     // raised, it saves: the links still fit, and what was paid back stays what it was
@@ -1730,6 +1730,56 @@ describe('a hand-entered payment edited here while another device writes it', ()
     expect(row.splits?.map((one) => one.catId)).toEqual(['uncategorized', 'expenseReimburse']);
     expect(row).toMatchObject({ amountCents: -10_000, needsReview: 1 });
   }, 30_000);
+
+  describe('turned around with reimbursements linked to it', () => {
+    const LINK = { txId: ID, amountCents: 4_000 };
+    const lent = (id: string, more: Partial<TransactionRow> = {}) => async (repo: Repo) =>
+      void (await repo.upsert('transaction', 'demo_space', id, { ...FIELDS, merchant: `Lent ${id}`, reimbursements: [LINK], cats: [{ catId: 'groceries', amountCents: 6_000 }, { catId: 'reimbursed', amountCents: 4_000 }], ...more }));
+    const linksOf = async (id: string) => ((await stored(id)).reimbursements ?? []).map((link) => link.txId);
+
+    it('money that paid an expense back is not turned into money out; its links are taken off from the form, and then it turns', async () => {
+      await openEditor({ amountCents: 10_000, catId: 'reimburse' }, async (repo) => {
+        await lent('lent-1')(repo);
+        await lent('lent-2')(repo);
+      });
+      type('txform-merchant', 'Typed before');
+      fireEvent.click(screen.getByTestId('txform-expense'));
+      expect((await screen.findByTestId('txform-turn-held-says')).textContent).toContain('(2). Remove them first');
+      fireEvent.click(screen.getByTestId('txform-save'));
+      expect(hasOpenSheet()).toBe(true);
+      expect((await stored()).amountCents).toBe(10_000);
+      expect([await linksOf('lent-1'), await linksOf('lent-2')]).toEqual([[ID], [ID]]);
+
+      fireEvent.click(await screen.findByTestId('txform-manage-reimb'));
+      for (const id of ['lent-1', 'lent-2']) {
+        fireEvent.click((await screen.findAllByTestId(`reimb-unlink-out-${id}`)).at(-1)!);
+        await waitFor(async () => expect(await linksOf(id)).toEqual([]), { timeout: 5000 });
+      }
+      await waitFor(() => expect(screen.queryByTestId('txform-turn-held')).toBeNull(), { timeout: 5000 });
+      expect(shown('txform-merchant')).toBe('Typed before');
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await closed();
+      expect(await stored()).toMatchObject({ amountCents: -10_000, merchant: 'Typed before' });
+    }, 40_000);
+
+    it('a link made on another device while the form is open and turned holds the save, which says why', async () => {
+      await openEditor({ amountCents: 10_000, catId: 'gift' });
+      fireEvent.click(screen.getByTestId('txform-expense'));
+      expect(screen.queryByTestId('txform-turn-held')).toBeNull();
+      await fromAnotherDevice('munni_demo', lent('lent-1'));
+      fireEvent.click(screen.getByTestId('txform-save'));
+      expect((await screen.findByTestId('txform-turn-held-says', {}, { timeout: 5000 })).textContent).toContain('Remove them first');
+      expect((await stored()).amountCents).toBe(10_000);
+      expect(await linksOf('lent-1')).toEqual([ID]);
+    }, 30_000);
+
+    it('money that came in is not lowered under what it paid back', async () => {
+      await openEditor({ amountCents: 10_000, catId: 'reimburse' }, lent('lent-1'));
+      type('txform-amount', '30,00');
+      fireEvent.click(screen.getByTestId('txform-save'));
+      expect((await screen.findByTestId('txform-save-blocker')).textContent).toContain('40.00 — more than the amount');
+    }, 30_000);
+  });
 
   it('interest turned into money out is not a fee: the form asks for a category, and turned back it is interest again', async () => {
     await openEditor({ accountId: 'demo_save', amountCents: 10_000, catId: 'savingInterest', linkedAccountId: 'demo_main' });

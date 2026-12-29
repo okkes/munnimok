@@ -8,6 +8,7 @@ import { txMetaId } from '@/domain/feedIds';
 import type { RateBook } from '@/domain/fx';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { settleCounterEntry } from './counterEntry';
+import { turnHeldBy } from './reimbursementHold';
 import { retireLegs } from './rowCarry';
 import { hasTurned, turnPartEntries, turnedWord } from './turnedPayment';
 
@@ -72,6 +73,8 @@ function halves(before: TransactionRow, fields: TxFields): { facts: TxFields; wo
 /** Writes an edit of a stored payment: its facts onto the record, in the space that keeps it, and the rest as this
  *  space's word. `seen` is the payment as this space reads it at the save. */
 export async function writeTxEdit(set: Repo, seen: SpaceTx, before: TransactionRow, fields: TxFields): Promise<void> {
+  // every caller explains it first; whoever does not is stopped here
+  if (hasTurned(before, fields.amountCents) && (await turnHeldBy(set.store, seen))) throw new Error('a payment with reimbursements linked to it is not turned around');
   if (!seen.feedSpaceId) {
     await set.upsert('transaction', seen.spaceId, seen.id, fields);
     return;

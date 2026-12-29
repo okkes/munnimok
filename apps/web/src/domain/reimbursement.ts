@@ -182,6 +182,37 @@ export function givenCents(allTxs: readonly LinkRow[], creditId: string): number
   return creditSideSum(allTxs, creditId, () => true);
 }
 
+/** what the reimbursements linked to a payment hold it to: as the expense, what came back; as the money that came in,
+ *  what it paid back; each in the payment's own currency, the most any one space says */
+export interface ReimbursementHold {
+  paidBackCents: number;
+  givenCents: number;
+  /** the links in either role, also those whose amounts are still to confirm */
+  links: number;
+}
+
+export const NO_HOLD: ReimbursementHold = { paidBackCents: 0, givenCents: 0, links: 0 };
+
+/** a payment as one space reads it, with the links that space gave it */
+export type NamedLinks = Pick<TransactionRow, 'id' | 'currency'> & { reimbursements: readonly TxReimbursement[] };
+
+/** THE rule for both sides of a reimbursement: a payment with a link in either role keeps its direction, since an expense
+ *  turned into money in, or money in turned into an expense, would leave the other side counting it. The links go first,
+ *  by hand: nothing here takes one away */
+export function holdOf(tx: Pick<TransactionRow, 'id' | 'currency'>, spaces: ReadonlyMap<string, readonly NamedLinks[]>): ReimbursementHold {
+  let hold = NO_HOLD;
+  for (const rows of spaces.values()) {
+    const own = rows.filter((row) => row.id === tx.id).flatMap((row) => row.reimbursements);
+    const given = rows.flatMap((row) => row.reimbursements.filter((link) => link.txId === tx.id).map((link) => ({ link, expenseCurrency: row.currency })));
+    hold = {
+      paidBackCents: Math.max(hold.paidBackCents, totalReimbursedCents({ reimbursements: own })),
+      givenCents: Math.max(hold.givenCents, given.reduce((sum, { link, expenseCurrency }) => sum + (linkCreditCents(link, { expenseCurrency, creditCurrency: tx.currency }) ?? 0), 0)),
+      links: Math.max(hold.links, own.length + given.length),
+    };
+  }
+  return hold;
+}
+
 /** what every credit of a list gave, each in its own currency: one pass where a list nets all its credits */
 export function givenByCredit(rows: readonly Pick<TransactionRow, 'id' | 'currency' | 'reimbursements'>[]): Map<string, number> {
   const given = new Map<string, number>();

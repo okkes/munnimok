@@ -5,8 +5,8 @@ import { namedCurrency } from '@/domain/currency';
 import { isEntry } from '@/domain/entryMatch';
 import { isKeptEntry } from '@/domain/feedIds';
 import type { RateBook } from '@/domain/fx';
-import { totalReimbursedCents } from '@/domain/reimbursement';
-import { changeRecordAmount, otherReadings, txAsStored, writeTxEdit } from './txRecord';
+import { reimbursementHold } from './reimbursementHold';
+import { changeRecordAmount, txAsStored, writeTxEdit } from './txRecord';
 
 // A movement is one sum of money on two accounts. Between two accounts of one currency its two rows hold one amount, so
 // a change of either is a change of both; between two currencies each row states its own account's amount, and the rate
@@ -72,7 +72,7 @@ export async function otherSideOf(repo: Repo, side: SpaceTx): Promise<OtherSide 
   const part = partId ? seen?.splits?.find((one) => one.id === partId) : undefined;
   if (partId && !part) return null;
   const account = await store.get('account', raw.accountId);
-  const readings = [...(seen ? [seen] : []), ...(await otherReadings(store, side.spaceId, raw))];
+  const hold = await reimbursementHold(store, raw);
   const sign = raw.amountCents < 0 ? -1 : 1;
   const kept = entry ? 'payment' : 'row';
   return {
@@ -82,7 +82,7 @@ export async function otherSideOf(repo: Repo, side: SpaceTx): Promise<OtherSide 
     of: part ? 'part' : kept,
     stated: account?.source !== 'manual' && !isEntry(raw, account),
     writable: repo.canWrite(raw.spaceId),
-    paidBackCents: Math.max(0, ...readings.map(totalReimbursedCents)),
+    paidBackCents: Math.max(hold.paidBackCents, hold.givenCents),
   };
 }
 
