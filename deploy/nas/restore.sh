@@ -299,7 +299,13 @@ prepare_database() { # prepare_database SERVICE DATABASE
 mark_restored() { # mark_restored SERVICE DATABASE: only the app's own database has the table
   held="$(psql_live "$1" "$2" "select to_regclass('public.\"AppSettings\"') is not null")" || return 1
   [ "$held" = t ] || return 0
-  psql_live "$1" "$2" "insert into \"AppSettings\" (\"Key\", \"Value\") values ('restore:' || to_char(now() at time zone 'utc', 'YYYYMMDD\"T\"HH24MISS\"Z\"') || '-$ID', '$DEVICES')" >/dev/null || return 1
+  # a swap sets the database from before aside on this same server: its name goes with the mark, so the API can take
+  # over from it who lost access since the night. A server made anew has no such database: fresh names none
+  before=""
+  if [ "$MODE" = swap ]; then
+    before=", ('restore-before:' || to_char(now() at time zone 'utc', 'YYYYMMDD\"T\"HH24MISS\"Z\"') || '-$ID', '${2%%__restored_*}__before_$ID')"
+  fi
+  psql_live "$1" "$2" "insert into \"AppSettings\" (\"Key\", \"Value\") values ('restore:' || to_char(now() at time zone 'utc', 'YYYYMMDD\"T\"HH24MISS\"Z\"') || '-$ID', '$DEVICES')$before" >/dev/null || return 1
   say "$1/${2%%__restored_*}: marked as put back, the apps will $DEVICES"
 }
 drop_sides() {
