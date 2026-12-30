@@ -319,19 +319,31 @@ export class SyncEngine {
       const heads = new Map((await this.backend.heads()).map((h) => [h.spaceId, h.latestSeq]));
       const listed = new Set(heads.keys());
       this.listedLater = listed;
-      let laidMeanwhile = false;
-      for (const { scopeId, brought } of open) {
-        if (this.stopped) return null;
-        try {
-          if ((await this.readWhole(scopeId, heads, listed, round)) && !(await settleScope(this.store, scopeId, brought))) laidMeanwhile = true;
-        } catch (err) {
-          if (isTransient(err) || err instanceof GenerationMovedError) throw err;
-          return err;
-        }
-      }
-      if (!laidMeanwhile) return null;
+      const { again, error } = await this.settleEach(open, heads, listed, round);
+      if (!again) return error;
     }
     return null;
+  }
+
+  /** each scope read whole and settled; `again`: rows were laid into one of them meanwhile */
+  private async settleEach(
+    open: readonly { scopeId: string; brought: string }[],
+    heads: ReadonlyMap<string, number>,
+    listed: ReadonlySet<string>,
+    round: Span,
+  ): Promise<{ again: boolean; error: unknown }> {
+    let again = false;
+    for (const { scopeId, brought } of open) {
+      if (this.stopped) return { again: false, error: null };
+      try {
+        const whole = await this.readWhole(scopeId, heads, listed, round);
+        if (whole && !(await settleScope(this.store, scopeId, brought))) again = true;
+      } catch (err) {
+        if (isTransient(err) || err instanceof GenerationMovedError) throw err;
+        return { again: false, error: err };
+      }
+    }
+    return { again, error: null };
   }
 
   /** what the heads named when the round looked at them once more, after its own pushes; null: it did not */

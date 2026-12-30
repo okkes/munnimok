@@ -130,6 +130,16 @@ const dropsCostAs = (row: TransactionRow | undefined, read: TxFormReading, value
   return values.filing.adjustment && row.adjustment !== 1 ? 'correction' : null;
 };
 
+/** the person took the payment's own link off in the form */
+const linkTakenOff = (touched: TxFormTouched, values: TxFormValues): boolean => touched.recurringId && !values.recurringId;
+
+/** saving the editor confirms the payment: one that waits for its review is marked seen whatever was changed. A bank
+ *  row the person said is another payment is kept apart from this one */
+const confirmFields = (row: SpaceTx | undefined, apart: string | undefined) => ({
+  ...(row?.needsReview === 1 ? { needsReview: 0 as const } : {}),
+  ...tickFields(NOT_BANK_SET, apart ? [apart] : []),
+});
+
 /** the costs that keep the payment from becoming what the form says. A link the person took off in the form is let go
  *  already; a correction is this space's word and takes no other side along */
 async function costHoldFor(store: StorageBackend, row: SpaceTx, as: HeldAs, linkOff: boolean, letGo: readonly string[]): Promise<RecurringHold | null> {
@@ -1105,7 +1115,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     onOpen: onLinkReimb,
   });
   const { linkedBlockOn, turnHeld, linkedBlock } = useMoneyHolds(tx, reading, isExpense, { amount: amountTyped, sign: signTyped, account: accountTyped });
-  const costHold = useCostHold(form, tx, reading, held.values, recurringTyped && !recurringId, () => setRecurringId(null));
+  const costHold = useCostHold(form, tx, reading, held.values, linkTakenOff(touched, held.values), () => setRecurringId(null));
   const valid = reading.valid && !reimb.over && !linkedBlock && !turnHeld && !costHold.held && !legCounter.invalid;
   const [blockerField, blockerText] = manualBlockerFor({
     attempted, valid, merchant, amountWrong, lostCat: !!lostCatId, counterConflict: !!counterConflict, adjustNoop, effectiveAccount, counterMissing, startGateBlocking, futureOnBank, t,
@@ -1129,7 +1139,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     if (!read.valid || !read.accountId || linkedBlockOn(row, read, now.isExpense, money ? await reimbursementHold(store, row) : NO_HOLD)) return null;
     if (turnsRow(row, read, now.isExpense) && (await turnHeldBy(store, row))) return null;
     const drops = dropsCostAs(row, read, now);
-    if (drops && (await costHoldFor(store, row, drops, touched.recurringId && !now.recurringId, costHold.letGo))) return null;
+    if (drops && (await costHoldFor(store, row, drops, linkTakenOff(touched, now), costHold.letGo))) return null;
     if ((touched.amount || touched.isExpense) && movementBlockFor(t, lang, row, read, await otherSideOf(set, row))) return null;
     // the number was typed beside another currency's code: it is shown in this one before it counts
     if (touched.amount && read.currency !== formCurrency) return null;
@@ -1151,9 +1161,7 @@ function useTxForm({ open, tx, prefill, extended = false, onClose, onSaved, onLi
     const edit = tx ? await editOf(set, asked.row) : newTxFields(held.values, { ...reading, accountId: effectiveAccount });
     if (!edit) return false;
     const { record, row } = (await leaveCosts(set, asked.row)) ? await storedPayment(set.store, spaceId, rowId) : asked;
-    // saving the editor confirms the payment: one that waits for its review is marked seen whatever was changed
-    const seen = row?.needsReview === 1 ? { needsReview: 0 as const } : {};
-    const fields = { ...edit, ...seen, ...tickFields(NOT_BANK_SET, bank?.apart ? [bank.apart] : []) };
+    const fields = { ...edit, ...confirmFields(row, bank?.apart) };
     const written = Object.keys(fields).length > 0;
     // saved as it was opened: nothing of the payment is written, and the history has nothing to tell
     if (!written && !legCounter.typed) return true;

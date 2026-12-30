@@ -32,8 +32,10 @@ const counts = (account: Pick<ManualOpening, 'id' | 'openingDate'>, row: Balance
   row.accountId === account.id &&
   (row.loanCounted === 1 || !account.openingDate || row.date >= account.openingDate);
 
+type CountedAccount = Pick<ManualOpening, 'id' | 'openingDate' | 'currency'>;
+
 /** whether a row is part of what the account holds */
-export const countsOnAccount = (account: Pick<ManualOpening, 'id' | 'openingDate' | 'currency'>, row: BalanceRow): boolean =>
+export const countsOnAccount = (account: CountedAccount, row: BalanceRow): boolean =>
   counts(account, row) && inAccountCurrency(account, row);
 
 /** A correction is said of the balance that stands, so it counts after the opening whatever its day: a loan opens the
@@ -43,7 +45,7 @@ export const correctionMark = (account: { openingDate?: string | null }, date: s
   account.openingDate && date < account.openingDate ? { loanCounted: 1 } : {};
 
 // the move to an opening counts by this rule too, exactly as the server's fold does
-const countedCents = (account: Pick<ManualOpening, 'id' | 'openingDate' | 'currency'>, rows: readonly BalanceRow[]): number =>
+const countedCents = (account: CountedAccount, rows: readonly BalanceRow[]): number =>
   rows.reduce((sum, row) => (countsOnAccount(account, row) ? sum + knownCents(row.amountCents) : sum), 0);
 
 /** the balance of a hand-kept account; `rows` may hold any account's rows */
@@ -71,7 +73,7 @@ export function newestCorrectionDay(account: Pick<ManualOpening, 'id' | 'opening
 /** the opening under which the account's rows add up to the balance it shows today, so a move to this model changes no
  *  balance anybody sees */
 export function openingToKeep(
-  account: Pick<ManualOpening, 'id' | 'openingDate' | 'currency'>,
+  account: CountedAccount,
   rows: readonly BalanceRow[],
   balanceCents: number | undefined,
 ): number {
