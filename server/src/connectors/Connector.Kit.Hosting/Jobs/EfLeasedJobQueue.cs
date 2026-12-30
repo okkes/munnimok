@@ -66,6 +66,7 @@ public sealed class EfLeasedJobQueue(
             Trigger = job.Trigger,
             Record = job.Record,
             HistoryFloor = job.HistoryFloor,
+            HistoryRunId = job.HistoryRunId,
             CreatedAt = now,
             UpdatedAt = now,
         };

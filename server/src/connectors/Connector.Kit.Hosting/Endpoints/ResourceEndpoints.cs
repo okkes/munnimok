@@ -154,6 +154,8 @@ public sealed class FetchRunner(
     ResultService results,
     ConnectorSignals signals,
     SyncInterval interval,
+    HistoryRunService runs,
+    SessionService sessions,
     IOptions<ConnectorOptions> options,
     TimeProvider time)
 {
@@ -171,6 +173,14 @@ public sealed class FetchRunner(
 
         var manifest = registry.RequireManifest(providerId);
         RequestContext.StampManifestVersion(http, manifest.ManifestVersion);
+
+        var trigger = RequestContext.TriggerOf(http);
+        var runId = trigger == FetchTrigger.History ? HistoryRunIdOf(http) : null;
+        // asked again it is the run that exists, also one that has ended: before every check that could refuse a new one
+        if (runId is not null && await runs.FindAsync(manifest.Id, grant.Subject, runId, ct) is { } known)
+        {
+            return ConnectorResults.Json(await views.AcceptedAsync(known, ct), StatusCodes.Status202Accepted);
+        }
 
         var status = await statuses.GetAsync(manifest.Id, ct);
         if (!status.AcceptsWork)
@@ -196,19 +206,18 @@ public sealed class FetchRunner(
         }
 
         await interval.RequireElapsedAsync(
-            RequestContext.TriggerOf(http), manifest, session.Subject, JobKind.Fetch, resource.Id, session.Id, ct);
+            trigger, manifest, session.Subject, JobKind.Fetch, resource.Id, session.Id, ct);
         await RequireProfileHolderOnlineAsync(session, ct);
 
         // an in-flight fetch of this resource for this connection IS the caller's fetch, if it asks the same (prod 2026-10-06:
         // a reopening phone queued four Amazon fetches in 12 min; three died as agent_unavailable behind the session lease)
-        var trigger = RequestContext.TriggerOf(http);
         var floor = trigger == FetchTrigger.History ? HistoryFloorOf(request) : null;
         if (await InFlightAsync(session.Id, request, floor is not null, ct) is { } inFlight)
         {
             return ConnectorResults.Json(await views.AcceptedAsync(inFlight, ct), StatusCodes.Status202Accepted);
         }
 
-        var job = await queue.EnqueueAsync(new NewJob
+        var job = await EnqueueAsync(new NewJob
         {
             SessionId = session.Id,
             ProviderId = manifest.Id,
@@ -216,6 +225,7 @@ public sealed class FetchRunner(
             ResourceId = resource.Id,
             Request = floor is null ? request : HistoryWalk.FirstStep(request),
             HistoryFloor = floor,
+            HistoryRunId = runId,
             Config = MergeConfig(session, grant),
             Material = grant.Material,
             ProfileId = session.ProfileId,
@@ -224,7 +234,7 @@ public sealed class FetchRunner(
             FleetOnly = session.FleetOnly,
             Trigger = RequestContext.TriggerNameOf(http),
             Record = record,
-        }, ct);
+        }, grant.Subject, ct);
 
         if (inline.CanRun(manifest)) inline.Dispatch();
 
@@ -245,7 +255,7 @@ public sealed class FetchRunner(
             case JobState.Succeeded:
             {
                 var page = await results.ReadAsync(settled.Id, ct);
-                var rotated = await CollectBundleAsync(settled.SessionId, ct);
+                var rotated = await sessions.TakeBundleAsync(settled.SessionId, ct);
 
                 return ConnectorResults.Json(new DataResponse
                 {
@@ -272,7 +282,31 @@ public sealed class FetchRunner(
             ? floor
             : throw ConnectorException.InvalidRequest("a history run needs a first and a last day");
 
-    /// a history run is one per connection whatever window it is asked for: its running step is the answer
+    /// two requests under one id at the same moment: the index lets one through, and the other is answered with its run
+    private async Task<JobRow> EnqueueAsync(NewJob job, string subject, CancellationToken ct)
+    {
+        try
+        {
+            return await queue.EnqueueAsync(job, ct);
+        }
+        catch (DbUpdateException) when (job.HistoryRunId is not null)
+        {
+            db.ChangeTracker.Clear();
+            if (await runs.FindAsync(job.ProviderId, subject, job.HistoryRunId, ct) is { } first) return first;
+            throw;
+        }
+    }
+
+    private static string? HistoryRunIdOf(HttpContext http)
+    {
+        var runId = RequestContext.IdempotencyKey(http);
+        return runId is null || runId.Length <= JobRow.HistoryRunIdLength
+            ? runId
+            : throw ConnectorException.InvalidRequest($"{RequestContext.IdempotencyHeader} is longer than {JobRow.HistoryRunIdLength} characters");
+    }
+
+    /// a history run is one per connection whatever window it is asked for. The answer is its FIRST step: a caller that has
+    /// to ask has read none of them, and one step skipped is receipts nobody ever reads
     private async Task<JobRow?> InFlightAsync(string sessionId, ResourceRequest request, bool history, CancellationToken ct)
     {
         var running = await db.Jobs.AsNoTracking()
@@ -286,7 +320,8 @@ public sealed class FetchRunner(
             .OrderByDescending(j => j.CreatedAt)
             .ThenByDescending(j => j.Id)
             .ToListAsync(ct);
-        return running.Find(j => history ? j.HistoryFloor is not null : j.HistoryFloor is null && SameAsk(j.ParamsJson, request));
+        var found = running.Find(j => history ? j.HistoryFloor is not null : j.HistoryFloor is null && SameAsk(j.ParamsJson, request));
+        return history && found is not null ? await runs.FirstStepAsync(found, ct) : found;
     }
 
     internal static bool SameAsk(string paramsJson, ResourceRequest request)
@@ -355,17 +390,6 @@ public sealed class FetchRunner(
 
         foreach (var (key, value) in grant.Config) merged[key] = value;
         return merged;
-    }
-
-    private async Task<string?> CollectBundleAsync(string sessionId, CancellationToken ct)
-    {
-        var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId, ct);
-        if (session?.PendingBundle is not { } bundle) return null;
-
-        session.PendingBundle = null;
-        session.UpdatedAt = time.GetUtcNow();
-        await db.SaveChangesAsync(ct);
-        return bundle;
     }
 
     private async Task WaitAsync(string jobId, TimeSpan window, CancellationToken ct)

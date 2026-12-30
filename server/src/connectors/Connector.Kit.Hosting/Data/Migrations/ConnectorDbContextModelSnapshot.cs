@@ -329,6 +329,10 @@ namespace Connector.Kit.Hosting.Data.Migrations
                     b.Property<DateOnly?>("HistoryReached")
                         .HasColumnType("date");
 
+                    b.Property<string>("HistoryRunId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<int>("HistoryStep")
                         .HasColumnType("integer");
 
@@ -416,6 +420,9 @@ namespace Connector.Kit.Hosting.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("AgentId");
+
+                    b.HasIndex("HistoryRunId")
+                        .IsUnique();
 
                     b.HasIndex("LeaseExpiresAt");
 

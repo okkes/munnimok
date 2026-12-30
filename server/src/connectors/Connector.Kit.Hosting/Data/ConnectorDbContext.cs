@@ -218,6 +218,9 @@ public sealed class ConnectorDbContext(DbContextOptions<ConnectorDbContext> opti
             e.HasIndex(x => x.AgentId);
             e.Property(x => x.ProfileId).HasMaxLength(64);
             e.Property(x => x.NextJobId).HasMaxLength(64);
+            e.Property(x => x.HistoryRunId).HasMaxLength(JobRow.HistoryRunIdLength);
+            // every row without one is a null, and nulls never meet each other in a unique index
+            e.HasIndex(x => x.HistoryRunId).IsUnique();
             e.Property(x => x.Kind).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.State).HasConversion<string>().HasMaxLength(16);
             e.Property(x => x.Step).HasConversion<string>().HasMaxLength(32);

@@ -18,7 +18,7 @@ omitted.
 | `X-Connector-Ticket` | request | `GET /v1/{provider}/{resource}`, `…/ack` | a ticket from `sessions/resume` |
 | `X-Connector-Trigger` | request | login, fetch | `user` (default), `schedule` (held to the provider's `min_interval_seconds` since the session's last scheduled fetch — each session its own clock, a login the subject's), `backfill` (a schedule's pass over older history, #460: held to the same interval on a clock of its own), `history` (fetch only: the older records of a new connection, see "A history run") or `lab` (the operator's own run; honoured for the admin scope only, and the one trigger that may carry `record`) |
 | `X-Device-Class` | request | login | `native` (default) or `web`; web bundles live shorter |
-| `Idempotency-Key` | request | login | a repeated login with the same key for the same subject returns the same session |
+| `Idempotency-Key` | request | login, a history run | a repeated login with the same key for the same subject returns the same session; a history run asked for again under its id (64 characters at most) is the run that exists, also after it ended or the control plane restarted |
 | `X-Manifest-Version` | response | the routes that read a provider's manifest: login, session view, resume, disconnect, fetch, ack, job view | which contract version of that provider answered |
 | `ETag` / `If-None-Match` | catalogue | `GET /v1/providers`, `/v1/providers/{id}` | the catalogue changes on a deploy or a health change; revalidate instead of refetching |
 
@@ -47,6 +47,7 @@ omitted.
 | `POST /{provider}/{resource}:fetch` | one round trip: `subject`, `bundle`, `params`, `record` (#441 L3, the lab trigger only) |
 | `POST /{provider}/{resource}/ack` | `cursor` → purges the staged rows up to it |
 | `GET /{provider}/jobs/{jobId}`, `…/events`, `POST …/answer` | following a fetch that did not finish inside its window; identical contract to a login. `?keep_bundle=true` reads the view without taking the rotated bundle, which then waits for the caller that keeps bundles; a succeeded step of a history run carries `history` |
+| `GET /{provider}/history/{runId}` | what became of a history run whose start was never answered: its first step, or `unsupported_resource` when the person has no run under that id |
 | `POST /{provider}/jobs/{jobId}/artifacts/share`, `DELETE /{provider}/jobs/{jobId}/artifacts` | #441 L1: what a failed run left behind — the last picture of the page (never taken while a secret field holds content) and a digest of the page's shape — is the person's to give. A session or job view whose `artifacts_job_id` is set says a picture waits on their answer; yes retains it for the operator for a month (`{ job_id, expires_at }`), no deletes it, no answer within two days deletes it too, and a disconnect takes the open question with it. Both go through the same subject join as the view |
 | `GET /agents`, `POST /agents/enrollment`, `DELETE /agents/{agentId}`, `GET /agents/{agentId}/profiles` | the caller's household agents: list, mint an enrollment code (`subject`, `name`), revoke, profile health — a hosted slot in the caller's list (`hosted`, `bound`) is given back by the delete, never revoked |
 | `GET /private-agents/mine`, `POST /private-agents/requests`, `DELETE /private-agents/requests/{requestId}`, `DELETE /private-agents/mine` | hosted private agents (#420 A2): the caller's standing (`offered`, `free`, `request`, `agent`), a request (`subject`; asking twice is one request; refused where no slot exists or one is already theirs), withdrawing a pending one, giving the slot back |
@@ -217,8 +218,9 @@ does not, so a completed order hashes as it does without the field.
 `GET /{provider}/{resource}?since=…&until=…` with `X-Connector-Trigger: history`
 reads everything between the two days newest to oldest in steps, each a fetch job
 of its own, and answers 202 with the first at once. Both days are required
-(`invalid_request`). Asked for again while one runs, the answer is its running
-step.
+(`invalid_request`). Asked for again while one runs, or under the
+`Idempotency-Key` it was started with, the answer is its **first** step: a caller
+that has to ask has read none of them.
 
 - **The windows** are 90 days for the first step and double after it, down to
   `since`. A step its record cap cut short goes on from its oldest day (asked
@@ -233,8 +235,9 @@ step.
 - **Beside it** a session still runs one job at a time, oldest first: a fetch
   asked for meanwhile goes between two steps. Every run of a session goes on the
   newest material, also when the bundle its caller holds is spent.
-- **A succeeded step's view** carries `history`: `reached` (everything from that
-  day on is read), `next_job_id`, `done` (it reached `since`) and `lapsed` (nobody
+- **A succeeded step's view** carries `history`: `until` (the last day the step was
+  asked for), `reached` (everything from that
+  day up to it is read), `next_job_id`, `done` (it reached `since`) and `lapsed` (nobody
   read it within the retention and its records are gone: ask its window again).
 - **A step that fails** ends the run. What the steps before it brought stands.
 

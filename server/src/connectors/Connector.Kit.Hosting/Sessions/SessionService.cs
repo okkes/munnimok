@@ -261,6 +261,23 @@ public sealed class SessionService(
         }
     }
 
+    /// <summary>Hands the waiting bundle over, once. The clear names the bundle it read: a run that ends in between has left a
+    /// newer one, and wiping that would leave its owner with a spent sign-in.</summary>
+    public async Task<string?> TakeBundleAsync(string sessionId, CancellationToken ct)
+    {
+        while (await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.PendingBundle).FirstOrDefaultAsync(ct) is { } waiting)
+        {
+            var now = time.GetUtcNow();
+            var taken = await db.Sessions
+                .Where(s => s.Id == sessionId && s.PendingBundle == waiting)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(x => x.PendingBundle, (string?)null)
+                    .SetProperty(x => x.UpdatedAt, now), ct);
+            if (taken == 1) return waiting;
+        }
+        return null;
+    }
+
     /// tickets die first so no request slips in behind the purge;
     /// upstream logout is the caller's and its failure never blocks a local disconnect
     public async Task PurgeAsync(SessionRow session, CancellationToken ct)

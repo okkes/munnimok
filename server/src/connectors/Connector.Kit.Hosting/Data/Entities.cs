@@ -183,6 +183,11 @@ public sealed class JobRow
     /// <summary>The step that follows this one; null when the run ended with it.</summary>
     public string? NextJobId { get; set; }
 
+    /// <summary>The id its caller gave the run, on its first step alone: asked for again it is this run, never a second one.</summary>
+    public string? HistoryRunId { get; set; }
+
+    public const int HistoryRunIdLength = 64;
+
     /// <summary>T4 affinity, denormalised from the session for the same reason as the provider.</summary>
     public string? ProfileId { get; set; }
 

@@ -37,6 +37,24 @@ internal static class JobEndpoints
             return ConnectorResults.Json(await views.JobAsync(job, deliverBundle: keepBundle != true, ct));
         });
 
+        // what became of a history run whose start was never answered: its first step, or unknown when none was started
+        api.MapGet("/{provider}/history/{runId}", async (
+            HttpContext http,
+            string provider,
+            string runId,
+            IProviderRegistry registry,
+            HistoryRunService runs,
+            ViewBuilder views,
+            CancellationToken ct) =>
+        {
+            var manifest = registry.RequireManifest(provider);
+            RequestContext.StampManifestVersion(http, manifest.ManifestVersion);
+
+            var first = await runs.FindAsync(manifest.Id, RequestContext.RequireSubject(http), runId, ct)
+                        ?? throw ConnectorException.Unsupported($"unknown history run '{runId}'");
+            return ConnectorResults.Json(await views.AcceptedAsync(first, ct));
+        });
+
         api.MapGet("/{provider}/jobs/{jobId}/events", async (
             HttpContext http,
             string provider,

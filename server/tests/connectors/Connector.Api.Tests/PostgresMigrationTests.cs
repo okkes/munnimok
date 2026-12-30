@@ -54,6 +54,7 @@ public sealed class PostgresMigrationTests
             HistoryFloor = new DateOnly(2025, 12, 27),
             HistoryReached = new DateOnly(2026, 8, 29),
             HistoryStep = 1,
+            HistoryRunId = "hr_1",
             NextJobId = "job-step-2",
             CreatedAt = now,
             UpdatedAt = now,
@@ -85,5 +86,13 @@ public sealed class PostgresMigrationTests
         Assert.Equal("job-step-2", done.NextJobId);
         Assert.Equal("job-step-2", Assert.Single(waiting).Id);
         Assert.Equal(["job-step-1", "job-step-2"], steps);
+
+        // rows without a run id never meet each other in its unique index; a second run under one id is refused
+        Assert.Null(waiting[0].HistoryRunId);
+        db.Jobs.Add(new JobRow { Id = "job-step-3", SessionId = "session-1", ProviderId = "mock-store", HistoryRunId = "hr_1", CreatedAt = now, UpdatedAt = now });
+        await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync(Ct));
+        db.ChangeTracker.Clear();
+        db.Jobs.Add(new JobRow { Id = "job-step-4", SessionId = "session-1", ProviderId = "mock-store", CreatedAt = now, UpdatedAt = now });
+        await db.SaveChangesAsync(Ct);
     }
 }

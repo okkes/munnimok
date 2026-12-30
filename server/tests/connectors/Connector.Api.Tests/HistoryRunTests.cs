@@ -3,9 +3,13 @@ using System.Net;
 using System.Text.Json;
 using Connector.Api.Tests.Infrastructure;
 using Connector.Kit.Errors;
+using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Endpoints;
 using Connector.Kit.Hosting.Jobs;
+using Connector.Kit.Hosting.Sessions;
 using Connector.Kit.Jobs;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Connector.Api.Tests;
 
@@ -164,6 +168,103 @@ public sealed class HistoryRunTests(ShopApiFactory factory)
         await ErrorEnvelope.AssertAsync(open, HttpStatusCode.BadRequest, "invalid_request");
     }
 
+    [Fact]
+    public async Task Asked_again_under_its_id_a_run_is_the_same_one_from_its_first_step_while_it_goes_on_and_after()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var connection = await ConnectAsync(http, "history-id");
+        var ticket = await Flows.ResumeAsync(http, Provider, connection);
+        var runId = $"hr_{Guid.NewGuid():N}";
+        var held = HistoryStoreAdapter.HoldAfter(connection.SessionId, 2);
+
+        var first = await StartAsync(http, ticket, runId);
+        await ReadsAsync(connection, 2);
+
+        // the third step runs now
+        Assert.Equal(first, await StartAsync(http, ticket, runId));
+        Assert.Equal(first, await FoundAsync(http, runId));
+        // a caller with another id, or none, has read no step of it either
+        Assert.Equal(first, await StartAsync(http, ticket, "hr_another"));
+        Assert.Equal(first, await StartAsync(http, ticket));
+
+        held.SetResult();
+        var steps = await FollowAsync(http, first);
+        Assert.True(steps[^1].GetProperty("history").GetProperty("done").GetBoolean());
+        var reads = HistoryStoreAdapter.ReadsOf(connection.SessionId).Count;
+        Assert.Equal(first, await StartAsync(http, ticket, runId));
+        Assert.Equal(first, await FoundAsync(http, runId));
+        Assert.Equal(reads, HistoryStoreAdapter.ReadsOf(connection.SessionId).Count);
+
+        // each step says which days it speaks of
+        Assert.Equal(Iso(Recent), steps[0].GetProperty("history").Text("until"));
+        Assert.Equal(steps[0].GetProperty("history").Text("reached"), steps[1].GetProperty("history").Text("until"));
+    }
+
+    [Fact]
+    public async Task Starts_under_one_id_at_the_same_moment_are_one_run()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var connection = await ConnectAsync(http, "history-at-once");
+        var ticket = await Flows.ResumeAsync(http, Provider, connection);
+
+        var started = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => StartAsync(http, ticket, "hr_at_once")));
+
+        Assert.Single(started.Distinct());
+        await FollowAsync(http, started[0]);
+        Assert.Equal(1, Db.Read(factory, db => db.Jobs.Count(j => j.SessionId == connection.SessionId && j.HistoryFloor != null && j.HistoryStep == 0)));
+    }
+
+    [Fact]
+    public async Task A_run_is_found_by_its_own_person_alone_and_an_id_nobody_started_is_unknown()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var connection = await ConnectAsync(http, "history-whose");
+        var first = await StartAsync(http, await Flows.ResumeAsync(http, Provider, connection), "hr_whose");
+        await FollowAsync(http, first);
+
+        using var never = await http.GetAsync($"/v1/{Provider}/history/hr_never");
+        await ErrorEnvelope.AssertAsync(never, HttpStatusCode.BadRequest, "unsupported_resource");
+        http.ActAs(Flows.NewSubject("somebody-else"));
+        using var others = await http.GetAsync($"/v1/{Provider}/history/hr_whose");
+        await ErrorEnvelope.AssertAsync(others, HttpStatusCode.BadRequest, "unsupported_resource");
+    }
+
+    // the reader looked at the row, and a step ended before the reader's own write: what it left is the only sign-in that works
+    [Fact]
+    public async Task A_bundle_handed_over_while_a_step_ends_is_the_one_that_step_left()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var connection = await ConnectAsync(http, "history-handover");
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ConnectorDbContext>();
+        Db.Write(factory, other => other.Sessions.Single(s => s.Id == connection.SessionId).PendingBundle = "older");
+        Assert.Equal("older", (await db.Sessions.SingleAsync(s => s.Id == connection.SessionId)).PendingBundle);
+
+        Db.Write(factory, other => other.Sessions.Single(s => s.Id == connection.SessionId).PendingBundle = "newer");
+        var sessions = scope.ServiceProvider.GetRequiredService<SessionService>();
+
+        Assert.Equal("newer", await sessions.TakeBundleAsync(connection.SessionId, CancellationToken.None));
+        Assert.Null(await sessions.TakeBundleAsync(connection.SessionId, CancellationToken.None));
+    }
+
+    private static async Task ReadsAsync(Connection connection, int count)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (HistoryStoreAdapter.ReadsOf(connection.SessionId).Count < count)
+        {
+            Assert.True(clock.Elapsed < Flows.SettleBudget, "the shop was not read");
+            await Task.Delay(20);
+        }
+    }
+
+    private static async Task<string> FoundAsync(HttpClient http, string runId)
+    {
+        using var response = await http.GetAsync($"/v1/{Provider}/history/{runId}");
+        var body = await response.JsonAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, body.ToString());
+        return body.Text("job_id");
+    }
+
     private static ResourceRequest Ask(DateOnly since, DateOnly until) => new() { ResourceId = "receipts", Since = since, Until = until };
 
     private static (int From, int To) Window(ResourceRequest request) =>
@@ -181,19 +282,20 @@ public sealed class HistoryRunTests(ShopApiFactory factory)
     private static IEnumerable<string> IdsOf(JsonElement step) =>
         step.GetProperty("data").EnumerateArray().Select(r => r.Text("external_id"));
 
-    private static async Task<string> StartAsync(HttpClient http, string ticket)
+    private static async Task<string> StartAsync(HttpClient http, string ticket, string? runId = null)
     {
-        using var response = await SendAsync(http, Url(Floor, Recent), ticket);
+        using var response = await SendAsync(http, Url(Floor, Recent), ticket, runId);
         var body = await response.JsonAsync();
         Assert.True(response.StatusCode == HttpStatusCode.Accepted, body.ToString());
         return body.Text("job_id");
     }
 
-    private static async Task<HttpResponseMessage> SendAsync(HttpClient http, string url, string ticket)
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient http, string url, string ticket, string? runId = null)
     {
         using var request = Wire.Get(url);
         request.AddHeader(RequestContext.TicketHeader, ticket);
         request.AddHeader(RequestContext.TriggerHeader, "history");
+        if (runId is not null) request.AddHeader(RequestContext.IdempotencyHeader, runId);
         return await http.SendAsync(request);
     }
 

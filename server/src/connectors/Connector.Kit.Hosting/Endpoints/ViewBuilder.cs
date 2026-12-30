@@ -5,6 +5,7 @@ using Connector.Kit.Hosting.Challenges;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
 using Connector.Kit.Hosting.Jobs;
+using Connector.Kit.Hosting.Sessions;
 using Connector.Kit.Hosting.Staging;
 using Connector.Kit.Jobs;
 using Microsoft.EntityFrameworkCore;
@@ -18,6 +19,7 @@ public sealed class ViewBuilder(
     ChallengeService challenges,
     ResultService results,
     JobArtifactService artifacts,
+    SessionService sessions,
     IOptions<ConnectorOptions> options,
     TimeProvider time)
 {
@@ -42,10 +44,9 @@ public sealed class ViewBuilder(
         if (deliverBundle && (session.PendingBundle ?? session.PendingCredentialBundle) is not null)
         {
             // the credential bundle follows the session bundle's rule: handed over once, then forgotten
-            bundle = session.PendingBundle;
+            bundle = await sessions.TakeBundleAsync(session.Id, ct);
             credentials = session.PendingCredentialBundle;
 
-            session.PendingBundle = null;
             session.PendingCredentialBundle = null;
             session.UpdatedAt = time.GetUtcNow();
             await db.SaveChangesAsync(ct);
@@ -78,19 +79,12 @@ public sealed class ViewBuilder(
         ArgumentNullException.ThrowIfNull(job);
 
         var pending = await challenges.PendingAsync(job.Id, ct);
-        var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == job.SessionId, ct);
 
         StagedPage? page = null;
         if (job.State == JobState.Succeeded) page = await results.ReadAsync(job.Id, ct);
 
         string? bundle = null;
-        if (deliverBundle && job.State == JobState.Succeeded && session?.PendingBundle is { } issued)
-        {
-            bundle = issued;
-            session.PendingBundle = null;
-            session.UpdatedAt = time.GetUtcNow();
-            await db.SaveChangesAsync(ct);
-        }
+        if (deliverBundle && job.State == JobState.Succeeded) bundle = await sessions.TakeBundleAsync(job.SessionId, ct);
 
         return new JobResponse
         {
@@ -116,14 +110,19 @@ public sealed class ViewBuilder(
         };
     }
 
+    // the sweep counts from the moment the records were staged, just before their step ended: a step is called lapsed a
+    // little early rather than read as one that brought nothing
+    private static readonly TimeSpan LapseMargin = TimeSpan.FromMinutes(5);
+
     private HistoryView? HistoryOf(JobRow job) =>
         job is { State: JobState.Succeeded, HistoryFloor: { } floor, HistoryReached: { } reached }
             ? new HistoryView
             {
+                Until = ConnectorJson.DeserializeOr<ResourceRequest?>(job.ParamsJson, null)?.Until ?? reached,
                 Reached = reached,
                 NextJobId = job.NextJobId,
                 Done = reached <= floor,
-                Lapsed = job.UpdatedAt < time.GetUtcNow().AddDays(-options.Value.Timeouts.ResultRetentionDays),
+                Lapsed = job.UpdatedAt < time.GetUtcNow().AddDays(-options.Value.Timeouts.ResultRetentionDays) + LapseMargin,
             }
             : null;
 

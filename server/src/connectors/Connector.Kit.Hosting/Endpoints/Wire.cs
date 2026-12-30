@@ -323,6 +323,9 @@ public sealed record JobResponse
 
 public sealed record HistoryView
 {
+    /// <summary>The last day the step was asked for: it says something of the days from <see cref="Reached"/> up to here only.</summary>
+    public required DateOnly Until { get; init; }
+
     /// <summary>Everything from this day on is read.</summary>
     public required DateOnly Reached { get; init; }
 

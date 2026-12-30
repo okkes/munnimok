@@ -26,7 +26,8 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
 
     private static readonly ConcurrentDictionary<string, int> Issued = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, (int AfterReads, ErrorCode Code, int Times)> Refusals = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, TaskCompletionSource> Gates = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<(string SessionId, int AfterReads), TaskCompletionSource> Gates = new();
+    private static readonly ConcurrentDictionary<(string SessionId, int Read), TaskCompletionSource> Answers = new();
     private static readonly ConcurrentDictionary<string, ConcurrentQueue<ResourceRequest>> Reads = new(StringComparer.Ordinal);
 
     /// <summary>The windows a session was read in, in order.</summary>
@@ -37,8 +38,17 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
     public static void Refuse(string sessionId, int afterReads, ErrorCode code, int times = 1) => Refusals[sessionId] = (afterReads, code, times);
 
     /// <summary>Holds the session's fetches until the returned source is completed.</summary>
-    public static TaskCompletionSource Hold(string sessionId) =>
-        Gates[sessionId] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    public static TaskCompletionSource Hold(string sessionId) => HoldAfter(sessionId, Always);
+
+    /// <summary>Holds the one fetch that follows so many reads of the session until the returned source is completed.</summary>
+    public static TaskCompletionSource HoldAfter(string sessionId, int afterReads) =>
+        Gates[(sessionId, afterReads)] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The session's read of that number spends its sign-in and is answered only when the returned source is completed.</summary>
+    public static TaskCompletionSource HoldAnswer(string sessionId, int read) =>
+        Answers[(sessionId, read)] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private const int Always = -1;
 
     public static IReadOnlyList<DateOnly> Days(DateOnly today, DateOnly since, DateOnly until) =>
         [.. Enumerable.Range(0, (HistoryDays / EveryDays) + 1).Select(n => today.AddDays(-n * EveryDays)).Where(d => d >= since && d <= until)];
@@ -62,7 +72,10 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
         ArgumentNullException.ThrowIfNull(ctx);
         ArgumentNullException.ThrowIfNull(request);
 
-        if (Gates.TryGetValue(ctx.SessionId, out var gate)) await gate.Task.WaitAsync(ct);
+        if (Gates.TryGetValue((ctx.SessionId, Always), out var gate) || Gates.TryGetValue((ctx.SessionId, ReadsOf(ctx.SessionId).Count), out gate))
+        {
+            await gate.Task.WaitAsync(ct);
+        }
         if (Refusals.TryGetValue(ctx.SessionId, out var refusal) && ReadsOf(ctx.SessionId).Count == refusal.AfterReads)
         {
             if (refusal.Times > 1) Refusals[ctx.SessionId] = refusal with { Times = refusal.Times - 1 };
@@ -74,6 +87,7 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
         if (ctx.Material?.RefreshToken != Token(current).RefreshToken) throw ConnectorException.SessionExpired("a spent token");
         Issued[ctx.SessionId] = current + 1;
         Reads.GetOrAdd(ctx.SessionId, _ => new ConcurrentQueue<ResourceRequest>()).Enqueue(request);
+        if (Answers.TryGetValue((ctx.SessionId, ReadsOf(ctx.SessionId).Count), out var answer)) await answer.Task.WaitAsync(ct);
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var days = Days(today, request.Since ?? DateOnly.MinValue, request.Until ?? today);

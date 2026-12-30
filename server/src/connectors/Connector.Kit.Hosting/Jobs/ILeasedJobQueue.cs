@@ -76,4 +76,7 @@ public sealed record NewJob
 
     /// <summary>The oldest day a history run goes down to; the request is then its first step.</summary>
     public DateOnly? HistoryFloor { get; init; }
+
+    /// <summary>The caller's id for that run; at most one run is ever queued under it.</summary>
+    public string? HistoryRunId { get; init; }
 }

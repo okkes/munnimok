@@ -18,6 +18,27 @@ public sealed class HistoryRunService(
     TimeProvider time,
     ILogger<HistoryRunService> logger)
 {
+    /// <summary>The first step of the run a person's caller named so, whichever of their sessions it ran on; null when none
+    /// was ever started under that id.</summary>
+    public Task<JobRow?> FindAsync(string providerId, string subject, string runId, CancellationToken ct) =>
+        db.Jobs.AsNoTracking()
+            .Where(j => j.HistoryRunId == runId && j.ProviderId == providerId)
+            .Join(db.Sessions.Where(s => s.Subject == subject), j => j.SessionId, s => s.Id, (j, _) => j)
+            .FirstOrDefaultAsync(ct);
+
+    /// <summary>The first step of the run a step belongs to: a caller that meets a run half-way has read none of it.</summary>
+    public async Task<JobRow> FirstStepAsync(JobRow step, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        var first = step;
+        while (first.HistoryStep > 0
+               && await db.Jobs.AsNoTracking().FirstOrDefaultAsync(j => j.SessionId == first.SessionId && j.NextJobId == first.Id, ct) is { } before)
+        {
+            first = before;
+        }
+        return first;
+    }
+
     /// stages, never saves: the caller's transaction carries it. Called before the job is completed, which clears its material
     public async Task StageAsync(JobRow job, JobResultRequest result, CancellationToken ct)
     {
