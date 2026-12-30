@@ -7,8 +7,10 @@ using System.Text.Json.Nodes;
 using Connector.Api.Tests.Infrastructure;
 using Connector.Kit.Adapters;
 using Connector.Kit.Errors;
+using Connector.Kit.Jobs;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -20,7 +22,7 @@ using ShopConnector.Adapters.Mock;
 namespace Munni.Api.Tests.Connectors;
 
 /// <summary>The follower does not run by itself here: a test decides when a run is looked at.</summary>
-public sealed class HistoryApiFactory : ConnectorApiFactory
+public class HistoryApiFactory : ConnectorApiFactory
 {
     protected override IReadOnlyList<IProviderAdapter> ExtraAdapters => [new HistoryStoreAdapter()];
 
@@ -34,20 +36,31 @@ public sealed class HistoryApiFactory : ConnectorApiFactory
             {
                 services.Remove(hosted);
             }
+            services.ConfigureDbContext<AppDbContext>(o => o.AddInterceptors(new Away(this)));
         });
     }
+
+    /// <summary>The API's database is not there: every save is sent and never answered.</summary>
+    public bool DatabaseAway { get; set; }
+
+    private sealed class Away(HistoryApiFactory factory) : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+            factory.DatabaseAway ? throw TestOutage.Unanswered : base.SavingChangesAsync(eventData, result, cancellationToken);
+    }
+}
+
+/// <summary>A control plane that takes a run back a moment after its machine fell silent, so a restart does not hold a test up.</summary>
+public sealed class RestartingHistoryApiFactory : HistoryApiFactory
+{
+    protected override int? LeaseSeconds => 2;
 }
 
 /// <summary>#838: a shop's first fetch brings the recent weeks and the connection is of use; the older receipts follow
 /// without a device, from where they stopped, and each once.</summary>
-public class ConnectorHistoryTests(HistoryApiFactory factory) : IClassFixture<HistoryApiFactory>
+public class ConnectorHistoryTests(HistoryApiFactory factory) : HistorySuite(factory), IClassFixture<HistoryApiFactory>
 {
-    private const string Shop = HistoryStoreAdapter.ProviderId;
-
-    private static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow);
-    private static readonly DateOnly Floor = Today.AddDays(-HistoryStoreAdapter.HistoryDays);
-    private static readonly DateOnly Recent = Today.AddDays(-30);
-
+    private readonly HistoryApiFactory factory = factory;
     [Fact]
     public async Task The_first_fetch_brings_the_recent_weeks_and_the_connection_reads_as_made_while_the_rest_is_to_come()
     {
@@ -303,11 +316,255 @@ public class ConnectorHistoryTests(HistoryApiFactory factory) : IClassFixture<Hi
         }
     }
 
+    [Fact]
+    public async Task A_step_that_cannot_be_stored_leaves_the_run_where_it_was_and_it_goes_on_later()
+    {
+        var shop = await ShopAsync("history-away");
+        await shop.SyncAsync();
+        await SettledAsync(shop);
+        var before = shop.Row();
+
+        factory.DatabaseAway = true;
+        Assert.Equal(1, await RunOnceAsync());
+        factory.DatabaseAway = false;
+
+        var after = shop.Row();
+        Assert.Equal((before.BackfillUntil, before.HistoryJobId, null), (after.BackfillUntil, after.HistoryJobId, after.HistoryDoneAt));
+        Assert.Equal("filling", (await shop.HistoryAsync())!["state"]!.GetValue<string>());
+
+        await FollowToTheEndAsync();
+        Assert.Equal(DaysFrom(Floor), shop.ReceiptDays());
+        Assert.NotNull(shop.Row().HistoryDoneAt);
+    }
+}
+
+/// <summary>#879: a run the relay did not hear start is found again and read from its first step, whether it still goes on
+/// or has ended.</summary>
+public class ConnectorHistoryLostStartTests(RestartingHistoryApiFactory factory) : HistorySuite(factory), IClassFixture<RestartingHistoryApiFactory>
+{
+    private readonly RestartingHistoryApiFactory factory = factory;
+
+    [Fact]
+    public async Task A_sync_while_the_unheard_run_goes_on_reads_it_from_its_first_step()
+    {
+        var shop = await ShopAsync("lost-during");
+        var held = HistoryStoreAdapter.HoldAfter(shop.SessionId, 3);
+        await LoseStartAsync(shop);
+        await ReadsAsync(shop, 3);
+        // the sync's own fetch is the fifth read; the step after it waits until the sync is through
+        var later = HistoryStoreAdapter.HoldAfter(shop.SessionId, 5);
+
+        var sync = shop.SyncAsync(Iso(Today.AddDays(-1)));
+        await UntilAsync(async () => await factory.ControlPlane.ReadAsync(db => db.Jobs.AnyAsync(j =>
+            j.SessionId == shop.SessionId && j.State == JobState.Queued && j.HistoryFloor == null)), "the sync's own fetch was never asked");
+        held.SetResult();
+        await sync;
+        later.SetResult();
+        await FollowToTheEndAsync();
+
+        await AssertWholeAsync(shop);
+        AssertOneRun(shop, besides: 2);
+    }
+
+    [Fact]
+    public async Task A_sync_after_the_unheard_run_ended_reads_what_it_left_and_starts_no_second_one()
+    {
+        var shop = await LostStartAsync("lost-after");
+        await SettledAsync(shop);
+
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+        await FollowToTheEndAsync();
+
+        await AssertWholeAsync(shop);
+        AssertOneRun(shop, besides: 2);
+    }
+
+    // stands for the relay's process ending between the request and its answer: the device hears nothing either, and
+    // holds a sign-in the fetch and the run have spent since
+    [Fact]
+    public async Task A_relay_that_ended_before_the_answer_finds_the_run_at_its_next_start_and_the_device_need_not_sign_in()
+    {
+        var shop = await ShopAsync("lost-restart");
+        factory.AnswerLost = request => IsStart(request) ? new InvalidOperationException("the process ended") : null;
+        await Assert.ThrowsAnyAsync<Exception>(() => shop.SyncAsync());
+        factory.AnswerLost = null;
+        await SettledAsync(shop);
+
+        await FollowToTheEndAsync();
+
+        Assert.Equal(DaysFrom(Floor), shop.ReceiptDays());
+        Assert.NotNull(shop.Row().HistoryDoneAt);
+        await AssertWholeAsync(shop);
+    }
+
+    [Fact]
+    public async Task A_start_that_never_arrived_is_asked_again_and_is_one_run()
+    {
+        var shop = await ShopAsync("lost-never");
+        factory.Between = request => IsStart(request) ? throw new HttpRequestException(HttpRequestError.ConnectionError, "nobody there") : null;
+        await shop.SyncAsync();
+        factory.Between = null;
+        Assert.Equal(0, await RunOnceAsync());
+        Assert.Equal("waiting", (await shop.HistoryAsync())!["state"]!.GetValue<string>());
+
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+        await FollowToTheEndAsync();
+
+        await AssertWholeAsync(shop);
+        AssertOneRun(shop, besides: 2);
+    }
+
+    [Fact]
+    public async Task A_control_plane_that_restarts_in_the_middle_of_a_run_ends_it_whole()
+    {
+        var shop = await ShopAsync("lost-plane");
+        var held = HistoryStoreAdapter.HoldAfter(shop.SessionId, 3);
+        await shop.SyncAsync();
+        await ReadsAsync(shop, 3);
+        await UntilAsync(async () => await factory.ControlPlane.ReadAsync(db => db.Jobs.AnyAsync(j =>
+            j.SessionId == shop.SessionId && j.HistoryStep == 2 && j.State != JobState.Queued)), "the third step never began");
+
+        await factory.ControlPlane.RestartAsync();
+        held.SetResult();
+        await FollowToTheEndAsync();
+
+        await AssertWholeAsync(shop);
+        AssertOneRun(shop, besides: 1);
+    }
+
+    // the shop has issued the next sign-in and nobody but this process holds it
+    [Fact]
+    public async Task A_step_the_shop_has_answered_is_stored_before_a_control_plane_that_stops_is_gone()
+    {
+        var shop = await ShopAsync("lost-drained");
+        var answer = HistoryStoreAdapter.HoldAnswer(shop.SessionId, read: 3);
+        await shop.SyncAsync();
+        await ReadsAsync(shop, 3);
+
+        var told = factory.ControlPlane.ToldToStop();
+        var restart = factory.ControlPlane.RestartAsync();
+        await told;
+        answer.SetResult();
+        await restart;
+        await FollowToTheEndAsync();
+
+        await AssertWholeAsync(shop);
+        AssertOneRun(shop, besides: 1);
+    }
+
+    // stands for a relay put back from a copy older than the run
+    [Fact]
+    public async Task A_run_that_begins_below_what_is_stored_leaves_the_days_between_to_be_asked()
+    {
+        var shop = await ShopAsync("lost-gap");
+        await shop.SyncAsync();
+        var above = Today.AddDays(-9);
+        factory.Write(db =>
+        {
+            var row = db.ConnectorSessions.Single(s => s.Id == shop.SessionId);
+            row.BackfillUntil = above;
+        });
+
+        await FollowToTheEndAsync();
+
+        Assert.Equal((above, null, null), (shop.Row().BackfillUntil, shop.Row().HistoryJobId, shop.Row().HistoryDoneAt));
+        var before = HistoryStoreAdapter.ReadsOf(shop.SessionId).Count;
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+        await FollowToTheEndAsync();
+        Assert.Equal(above, HistoryStoreAdapter.ReadsOf(shop.SessionId)[before + 1].Until);
+        await AssertWholeAsync(shop);
+    }
+
+    [Fact]
+    public async Task Steps_nobody_read_in_time_are_asked_again_by_a_run_of_their_own()
+    {
+        var shop = await LostStartAsync("lost-lapsed");
+        await SettledAsync(shop);
+        await factory.ControlPlane.ReadAsync(async db =>
+        {
+            await db.Results.Where(r => r.SessionId == shop.SessionId).ExecuteDeleteAsync();
+            var longAgo = DateTimeOffset.UtcNow.AddDays(-2);
+            return await db.Jobs.Where(j => j.SessionId == shop.SessionId).ExecuteUpdateAsync(s => s.SetProperty(j => j.UpdatedAt, longAgo));
+        });
+
+        await FollowToTheEndAsync();
+        Assert.Equal((Recent, null), (shop.Row().BackfillUntil, shop.Row().HistoryDoneAt));
+
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+        await FollowToTheEndAsync();
+        await AssertWholeAsync(shop);
+    }
+
+    private async Task<ConnectedShop> LostStartAsync(string sub)
+    {
+        var shop = await ShopAsync(sub);
+        await LoseStartAsync(shop);
+        return shop;
+    }
+
+    private async Task LoseStartAsync(ConnectedShop shop)
+    {
+        factory.AnswerLost = request => IsStart(request) ? new HttpRequestException(HttpRequestError.ResponseEnded, "lost on its way") : null;
+        await shop.SyncAsync();
+        factory.AnswerLost = null;
+        Assert.Null(shop.Row().HistoryJobId);
+    }
+
+    private static bool IsStart(HttpRequestMessage request) =>
+        request.Headers.TryGetValues(ConnectorClient.TriggerHeader, out var trigger) && trigger.Single() == "history";
+
+    /// <summary>Every day once, the run closed, and the sign-in the device holds still opens the shop.</summary>
+    private static async Task AssertWholeAsync(ConnectedShop shop)
+    {
+        Assert.Equal(DaysFrom(Floor), shop.ReceiptDays());
+        Assert.Equal((null, null), (shop.Row().BackfillUntil, shop.Row().HistoryJobId));
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+        Assert.Equal("active", shop.Row().State);
+        Assert.Equal(DaysFrom(Floor), shop.ReceiptDays());
+    }
+
+    /// <summary>Every older window was asked of the shop once.</summary>
+    private static void AssertOneRun(ConnectedShop shop, int besides)
+    {
+        var older = HistoryStoreAdapter.ReadsOf(shop.SessionId).Where(r => r.Until is not null).Select(r => r.Until).ToList();
+        Assert.Equal(older.Count, older.Distinct().Count());
+        Assert.Equal(older.Count + besides + 1, HistoryStoreAdapter.ReadsOf(shop.SessionId).Count);
+    }
+}
+
+/// <summary>What the suites over a shop's older receipts share.</summary>
+public abstract class HistorySuite(HistoryApiFactory factory)
+{
+    protected const string Shop = HistoryStoreAdapter.ProviderId;
+
+    protected static readonly DateOnly Today = DateOnly.FromDateTime(DateTime.UtcNow);
+    protected static readonly DateOnly Floor = Today.AddDays(-HistoryStoreAdapter.HistoryDays);
+    protected static readonly DateOnly Recent = Today.AddDays(-30);
+
+    /// <summary>Until the shop was read so many times.</summary>
+    protected static Task ReadsAsync(ConnectedShop shop, int count) =>
+        UntilAsync(() => Task.FromResult(HistoryStoreAdapter.ReadsOf(shop.SessionId).Count >= count), "the shop was not read");
+
+    protected static async Task UntilAsync(Func<Task<bool>> holds, string otherwise)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!await holds())
+        {
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(60), otherwise);
+            await Task.Delay(20);
+        }
+    }
+
+    /// <summary>Until the control plane has nothing left to do for the connection.</summary>
+    protected Task SettledAsync(ConnectedShop shop) =>
+        UntilAsync(async () => !await factory.ControlPlane.ReadAsync(db => db.Jobs.AnyAsync(j => j.SessionId == shop.SessionId
+            && j.State != JobState.Succeeded && j.State != JobState.Failed && j.State != JobState.Expired)), "the run never ended");
+
     // the state is on the rows: every look is a service that was not there before, as after a restart
-    private Task<int> RunOnceAsync() => new ConnectorHistoryService(
+    protected Task<int> RunOnceAsync() => new ConnectorHistoryService(
         factory.Services.GetRequiredService<IServiceScopeFactory>(), TestOutage.Quiet(), NullLogger<ConnectorHistoryService>.Instance).RunOnceAsync(CancellationToken.None);
 
-    private async Task FollowToTheEndAsync()
+    protected async Task FollowToTheEndAsync()
     {
         var clock = Stopwatch.StartNew();
         while (await RunOnceAsync() > 0)
@@ -317,18 +574,18 @@ public class ConnectorHistoryTests(HistoryApiFactory factory) : IClassFixture<Hi
         }
     }
 
-    private static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    protected static string Iso(DateOnly day) => day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-    private static IEnumerable<string> DaysFrom(DateOnly since) => HistoryStoreAdapter.Days(Today, since, Today).Select(Iso).Order(StringComparer.Ordinal);
+    protected static IEnumerable<string> DaysFrom(DateOnly since) => HistoryStoreAdapter.Days(Today, since, Today).Select(Iso).Order(StringComparer.Ordinal);
 
-    private async Task<ConnectedShop> ShopAsync(string sub)
+    protected async Task<ConnectedShop> ShopAsync(string sub)
     {
         var shop = new ConnectedShop(factory, sub);
         await shop.SignInAsync();
         return shop;
     }
 
-    private sealed class ConnectedShop(HistoryApiFactory factory, string sub)
+    protected sealed class ConnectedShop(HistoryApiFactory factory, string sub)
     {
         public HttpClient Client { get; } = factory.ClientFor(sub);
 

@@ -197,11 +197,17 @@ use at once. The older receipts follow without the app:
 2. **The run.** The relay asks the control plane for a history run
    (contract.md, "A history run") down to the party's floor while it still has
    the ticket of that sync. The steps go on in the control plane, newest to
-   oldest, whether or not a device is there.
+   oldest, whether or not a device is there. The run's id (`HistoryRunId`) is
+   the relay's and is stored **before** it asks: when the answer is lost, or the
+   relay ends before it comes, the follower asks the control plane for the run
+   under that id (at its start and every ten minutes) and the next sync asks
+   under the same id, so there is one run and it is read from its first step.
 3. **Following it.** `ConnectorHistoryService` looks at every connection with a
    `HistoryJobId` (ten seconds apart while one runs), lands each settled step
    through the ingest, moves `BackfillUntil` down and wakes the spaces it
-   touched, so receipts are matched as they land. It reads the jobs under the
+   touched, so receipts are matched as they land. The day moves only for a step
+   whose records are stored and whose window reaches up to it, and a step read
+   twice lands on the same receipts. It reads the jobs under the
    person's subject and with `keep_bundle`: **it never holds the sign-in**, and
    the rotated bundle waits at the control plane for the device's next sync.
 4. **A stop.** A step that fails, or a run that used its ten steps, leaves

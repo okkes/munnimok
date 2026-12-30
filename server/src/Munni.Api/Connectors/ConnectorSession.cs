@@ -52,6 +52,10 @@ public class ConnectorSession
     // the running step of the run over a shop's older receipts; null while none runs
     public string? HistoryJobId { get; set; }
 
+    // the id that run was, or is to be, started under: stored before the control plane is asked, so a start whose answer
+    // never came is found again under it. Without a HistoryJobId beside it, nobody has said yet whether the run exists
+    public string? HistoryRunId { get; set; }
+
     // when a run stopped short of the end: the next one waits out the party's interval
     public DateTimeOffset? HistoryTriedAt { get; set; }
 

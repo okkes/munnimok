@@ -580,6 +580,7 @@ public static partial class ConnectorRelayEndpoints
         row.BackfillSince = known.BackfillSince;
         row.BackfillUntil = known.BackfillUntil;
         row.HistoryJobId = known.HistoryJobId;
+        row.HistoryRunId = known.HistoryRunId;
         row.HistoryDoneAt = known.HistoryDoneAt;
     }
 

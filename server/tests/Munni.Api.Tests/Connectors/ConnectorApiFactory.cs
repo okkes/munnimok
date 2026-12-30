@@ -22,13 +22,33 @@ public sealed class ControlPlaneHost : IAsyncDisposable
 {
     public const string DevKey = "test-connector-key";
 
-    private readonly WebApplication _app;
+    private readonly Func<Task<WebApplication>> _start;
     private readonly string _root;
+    private WebApplication _app;
 
-    private ControlPlaneHost(WebApplication app, string root)
+    private ControlPlaneHost(WebApplication app, Func<Task<WebApplication>> start, string root)
     {
         _app = app;
+        _start = start;
         _root = root;
+    }
+
+    /// <summary>The process ends and another one starts on the same database and keys, as a deploy does it.</summary>
+    public async Task RestartAsync()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        _app = await _start();
+    }
+
+    /// <summary>Until this process takes no new run any more because it is to stop.</summary>
+    public Task ToldToStop() => Task.WhenAny(
+        _app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<Connector.Kit.Hosting.Jobs.InlineJobPump>().Single().ExecuteTask!);
+
+    public async Task<T> ReadAsync<T>(Func<Connector.Kit.Hosting.Data.ConnectorDbContext, Task<T>> query)
+    {
+        using var scope = _app.Services.CreateScope();
+        return await query(scope.ServiceProvider.GetRequiredService<Connector.Kit.Hosting.Data.ConnectorDbContext>());
     }
 
     public TestServer Server => _app.GetTestServer();
@@ -101,11 +121,22 @@ public sealed class ControlPlaneHost : IAsyncDisposable
 
     /// <param name="mockRecordCap">The mock banks' per-fetch ceiling, so a pass comes back partial (#460); null keeps the manifest's.</param>
     /// <param name="mockBankClock">The mock banks' clock - the day their ledger and window end on; null is the system's.</param>
-    public static async Task<ControlPlaneHost> StartAsync(int fetchWaitSeconds = 1, int? mockRecordCap = null, TimeProvider? mockBankClock = null, IReadOnlyList<Connector.Kit.Adapters.IProviderAdapter>? extra = null)
+    /// <param name="leaseSeconds">How long a run's machine may be silent before the run is taken back; null keeps the shipped one.</param>
+    public static async Task<ControlPlaneHost> StartAsync(int fetchWaitSeconds = 1, int? mockRecordCap = null, TimeProvider? mockBankClock = null, IReadOnlyList<Connector.Kit.Adapters.IProviderAdapter>? extra = null, int? leaseSeconds = null)
     {
         var root = Path.Combine(Path.GetTempPath(), "munni-relay-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
+        // a deployed control plane keeps its keys over a restart
+        var key = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
 
+        Task<WebApplication> Start() => BuildAsync(root, key, fetchWaitSeconds, new BankAdapterOptions { MockRecordCap = mockRecordCap }, mockBankClock, extra ?? [], leaseSeconds);
+        return new ControlPlaneHost(await Start(), Start, root);
+    }
+
+    private static async Task<WebApplication> BuildAsync(
+        string root, string key, int fetchWaitSeconds, BankAdapterOptions banks, TimeProvider? mockBankClock,
+        IReadOnlyList<Connector.Kit.Adapters.IProviderAdapter> extra, int? leaseSeconds)
+    {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Development" });
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -113,21 +144,32 @@ public sealed class ControlPlaneHost : IAsyncDisposable
             ["Connector:Database:Provider"] = "Sqlite",
             ["Connector:Database:ConnectionString"] = $"Data Source={Path.Combine(root, "connector.db")}",
             ["Connector:Auth:SharedSecret"] = DevKey,
+            ["Connector:Bundle:CurrentKid"] = "test",
+            ["Connector:Bundle:Keys:test"] = key,
             // a loaded CI agent: the wait only makes a 202 deterministic
             ["Connector:Timeouts:LoginWaitSeconds"] = "15",
             // one second, so the slow mock outruns the window and the job path is exercised.
             // zero for the walk suite, where every fetch becomes a job
             ["Connector:Timeouts:FetchWaitSeconds"] = fetchWaitSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
         });
+        if (leaseSeconds is { } lease)
+        {
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Connector:Timeouts:LeaseSeconds"] = lease.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["Connector:Timeouts:ExpirySweepSeconds"] = "1",
+                ["Connector:Timeouts:InlineDrainSeconds"] = "3",
+            });
+        }
         builder.WebHost.UseTestServer();
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
         builder.Services.AddConnectorPlatform(builder.Configuration, platform =>
         {
-            foreach (var adapter in BankAdapters.All(new BankAdapterOptions { MockRecordCap = mockRecordCap }, mockBankClock)) platform.AddAdapter(adapter);
+            foreach (var adapter in BankAdapters.All(banks, mockBankClock)) platform.AddAdapter(adapter);
             foreach (var adapter in ShopAdapters.All(new ShopAdapterOptions())) platform.AddAdapter(adapter);
             foreach (var adapter in RegistryAdapters.All(new RegistryAdapterOptions())) platform.AddAdapter(adapter);
-            foreach (var adapter in extra ?? []) platform.AddAdapter(adapter);
+            foreach (var adapter in extra) platform.AddAdapter(adapter);
         });
 
         var app = builder.Build();
@@ -135,7 +177,7 @@ public sealed class ControlPlaneHost : IAsyncDisposable
         app.MapConnectorApi();
         app.MapAgentApi();
         await app.StartAsync();
-        return new ControlPlaneHost(app, root);
+        return app;
     }
 
     public async ValueTask DisposeAsync()
@@ -183,10 +225,21 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
     /// <summary>What stands between the relay and the control plane: an answer of its own, a throw, or null to let a request through.</summary>
     public Func<HttpRequestMessage, HttpResponseMessage?>? Between { get; set; }
 
-    private sealed class BetweenHandler(ConnectorApiFactory factory, HttpMessageHandler inner) : DelegatingHandler(inner)
+    /// <summary>What the relay meets instead of the answer to a request the control plane did take; null hands the answer over.</summary>
+    public Func<HttpRequestMessage, Exception?>? AnswerLost { get; set; }
+
+    private sealed class BetweenHandler(ConnectorApiFactory factory) : HttpMessageHandler
     {
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            factory.Between?.Invoke(request) is { } answer ? Task.FromResult(answer) : base.SendAsync(request, cancellationToken);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (factory.Between?.Invoke(request) is { } answer) return answer;
+            // asked for per request: a control plane that restarted has another handler
+            using var plane = new HttpMessageInvoker(factory.ControlPlane.Server.CreateHandler(), disposeHandler: false);
+            var reply = await plane.SendAsync(request, cancellationToken);
+            if (factory.AnswerLost?.Invoke(request) is not { } lost) return reply;
+            reply.Dispose();
+            throw lost;
+        }
     }
 
     /// <summary>How long the control plane waits for a fetch before it answers 202; a suite overrides it to force the job path.</summary>
@@ -204,7 +257,10 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
     /// <summary>Runs a bank allows per account and day.</summary>
     protected virtual int BankRunsPerDay => 1000;
 
-    public async ValueTask InitializeAsync() => ControlPlane = await ControlPlaneHost.StartAsync(FetchWaitSeconds, MockRecordCap, MockBankClock, ExtraAdapters);
+    /// <summary>The control plane's lease; a suite that restarts it sets a short one.</summary>
+    protected virtual int? LeaseSeconds => null;
+
+    public async ValueTask InitializeAsync() => ControlPlane = await ControlPlaneHost.StartAsync(FetchWaitSeconds, MockRecordCap, MockBankClock, ExtraAdapters, LeaseSeconds);
 
     async ValueTask IAsyncDisposable.DisposeAsync()
     {
@@ -246,7 +302,7 @@ public class ConnectorApiFactory : MunniApiFactory, IAsyncLifetime
             services.AddSingleton<Munni.Api.Push.IPushSender>(Pushes);
 
             services.AddHttpClient<ConnectorClient>()
-                .ConfigurePrimaryHttpMessageHandler(() => new BetweenHandler(this, ControlPlane.Server.CreateHandler()));
+                .ConfigurePrimaryHttpMessageHandler(() => new BetweenHandler(this));
         });
     }
 

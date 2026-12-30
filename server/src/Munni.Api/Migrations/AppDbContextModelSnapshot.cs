@@ -327,6 +327,9 @@ namespace Munni.Api.Migrations
                     b.Property<string>("HistoryJobId")
                         .HasColumnType("text");
 
+                    b.Property<string>("HistoryRunId")
+                        .HasColumnType("text");
+
                     b.Property<DateTimeOffset?>("HistoryTriedAt")
                         .HasColumnType("timestamp with time zone");
 

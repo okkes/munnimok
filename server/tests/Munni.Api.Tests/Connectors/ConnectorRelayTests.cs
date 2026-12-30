@@ -525,7 +525,7 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
             // BackfillSince/Until (#460) are the days older history still spans. ReplacesSessionId names the session a renewal ends
             // HeldAt (#877) is the moment a restore put the connection on hold.
             // FetchedTo and History* (#838) are days and a job's id: where a shop's older receipts stand
-            ["BackfillSince", "BackfillUntil", "ConnectionId", "CreatedAt", "FetchedTo", "HeldAt", "HistoryDoneAt", "HistoryJobId", "HistoryTriedAt", "Id", "KeptBundle", "Label", "LastScheduledSyncAt", "LastScheduleError", "LastSeenAt", "PendingArtifactsJobId", "Provider", "ReplacesSessionId", "ScheduleNotBefore", "ScheduleRetries", "ScheduleRetryAt", "State", "UserId"],
+            ["BackfillSince", "BackfillUntil", "ConnectionId", "CreatedAt", "FetchedTo", "HeldAt", "HistoryDoneAt", "HistoryJobId", "HistoryRunId", "HistoryTriedAt", "Id", "KeptBundle", "Label", "LastScheduledSyncAt", "LastScheduleError", "LastSeenAt", "PendingArtifactsJobId", "Provider", "ReplacesSessionId", "ScheduleNotBefore", "ScheduleRetries", "ScheduleRetryAt", "State", "UserId"],
             typeof(ConnectorSession).GetProperties().Select(p => p.Name).Order().ToArray());
         Assert.Equal(
             // Identity (#491) is the party's opaque hash naming an account across consents — a reference like the rest

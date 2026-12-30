@@ -57,7 +57,7 @@ public sealed class ConnectorHistoryService(IServiceScopeFactory scopes, Databas
         using (var scope = scopes.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-            followed = await db.ConnectorSessions.Where(s => s.HistoryJobId != null).Select(s => s.Id).ToListAsync(ct);
+            followed = await db.ConnectorSessions.Where(s => s.HistoryJobId != null || s.HistoryRunId != null).Select(s => s.Id).ToListAsync(ct);
         }
         outage.Answered();
 
