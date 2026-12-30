@@ -1,6 +1,6 @@
 {
   "name": "munni-monorepo",
-  "version": "5.47.0",
+  "version": "5.48.0",
   "private": true,
   "workspaces": [
     "apps/web",
