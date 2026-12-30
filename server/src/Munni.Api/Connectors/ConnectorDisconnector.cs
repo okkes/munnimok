@@ -1,9 +1,11 @@
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Accounts;
+using Munni.Api.Owed;
 
 namespace Munni.Api.Connectors;
 
-// Party: ended, gone (the control plane no longer had it), refused (with the code) or unreachable
+// Party: ended, gone (the control plane no longer had it), refused (with the code) or unreachable; the last two are asked again
 public sealed record SessionDisconnectOutcome(string Party, string? PartyError, int AccountsForgotten)
 {
     public const string Ended = "ended";
@@ -14,8 +16,10 @@ public sealed record SessionDisconnectOutcome(string Party, string? PartyError, 
 
 // a connection ends at the party as well as here (§15): deleting a feed ends the consent only when it was the last account,
 // deleting the munni account ends every consent; where the relay keeps the bundle the party is told with it,
-// a client-custody session is told without and expires on its own
-public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<ConnectorDisconnector> logger)
+// a client-custody session is told without and expires on its own.
+// Every end is one path: the save that forgets the session writes down that the control plane is owed its end, then it is
+// asked, and what it does not confirm is asked again by OwedStepService
+public sealed class ConnectorDisconnector(ConnectorRelay relay, ConnectorEnds ends, OwedSteps owed, ILogger<ConnectorDisconnector> logger)
 {
     public async Task DisconnectFeedAsync(Guid userId, string feedSpaceId, CancellationToken ct = default)
     {
@@ -32,10 +36,8 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
             .ToListAsync(ct);
         var ending = connections.Where(c => !staying.Contains(c)).ToList();
 
-        foreach (var session in await relay.Db.ConnectorSessions.Where(s => s.UserId == userId && ending.Contains(s.ConnectionId)).ToListAsync(ct))
-        {
-            await EndAsync(session, ct);
-        }
+        var sessions = await relay.Db.ConnectorSessions.Where(s => s.UserId == userId && ending.Contains(s.ConnectionId)).ToListAsync(ct);
+        foreach (var session in sessions) await OweEndAsync(session, ct);
         // a consent that ends takes every reference it ever made with it, the excluded ones included
         var forgotten = await relay.Db.ConnectorAccountRefs
             .Where(a => a.UserId == userId && a.ConnectionId != null && ending.Contains(a.ConnectionId))
@@ -47,23 +49,35 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
             kept.Excluded = true;
         }
         await relay.Db.SaveChangesAsync(ct);
+        await AskAsync(sessions.ConvertAll(s => s.Id), ct);
     }
 
     public async Task DisconnectAllAsync(Guid userId, CancellationToken ct = default)
     {
         var sessions = await relay.Db.ConnectorSessions.Where(s => s.UserId == userId).ToListAsync(ct);
-        foreach (var session in sessions) await EndAsync(session, ct);
+        foreach (var session in sessions) await OweEndAsync(session, ct);
         await ForgetAsync(await relay.Db.ConnectorAccountRefs.Where(a => a.UserId == userId).ToListAsync(ct), ct);
+        await relay.Db.SaveChangesAsync(ct);
+        await AskAsync(sessions.ConvertAll(s => s.Id), ct);
     }
 
     // after DisconnectAllAsync told the sessions' ends: this takes the rest the control plane keeps for the person, a hosted slot they
     // hold included. Answering twice changes nothing there, so a later retry is safe
     public async Task<bool> EraseSubjectAsync(Guid userId, CancellationToken ct = default)
     {
+        // the erase drops the sessions without signing out at the party, so their own ends go first
+        var open = await relay.Db.OwedSteps.AsNoTracking()
+            .Where(s => s.Kind == ConnectorEnds.StepKind && s.UserId == userId).Select(s => s.Key).ToListAsync(ct);
+        if (!await AskAsync(open, ct)) return false;
         try
         {
             var reply = await relay.Client.DeleteAsync("v1/subjects/mine", new ConnectorCall { Subject = relay.Minter.For(userId) }, ct);
-            if (reply.IsSuccess) return true;
+            if (reply.IsSuccess)
+            {
+                relay.Db.OwedSteps.RemoveRange(await relay.Db.OwedSteps.Where(s => s.Kind == ConnectorEnds.StepKind && s.UserId == userId).ToListAsync(ct));
+                await relay.Db.SaveChangesAsync(ct);
+                return true;
+            }
             if (logger.IsEnabled(LogLevel.Warning))
             {
                 logger.LogWarning("the control plane did not erase a deleted account's data: {Code}", reply.Error?.Code ?? "-");
@@ -76,33 +90,64 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
         return false;
     }
 
-    // best effort at the party; the binding and account references go either way, so nothing is scheduled or settled
+    // the binding and account references go whatever the party says, so nothing is scheduled or settled
     // the feed's account rows stay: a reconnect lands on them, history included (#445)
     public async Task<SessionDisconnectOutcome?> DisconnectSessionAsync(string sessionId, CancellationToken ct = default)
     {
         var session = await relay.Db.ConnectorSessions.FirstOrDefaultAsync(s => s.Id == sessionId, ct);
         if (session is null) return null;
-        var (party, error) = await EndAsync(session, ct);
-        return new SessionDisconnectOutcome(party, error, await ForgetSessionAsync(session, ct));
+        var (ended, forgotten) = await ForgetAllAsync(session, ct);
+        var answer = await owed.SettleAsync(ConnectorEnds.StepKind, session.Id, ct);
+        if (answer.End != StepEnd.Away) await AskAsync(ended.Where(id => id != session.Id), ct);
+        return new SessionDisconnectOutcome(PartyOf(answer), answer.Code, forgotten);
     }
 
-    // for a caller that already had the party end the session: a second sign-out there would only be refused. A renewal
-    // still signing in, or the session it renews, goes with it: the connection is gone, not one of its sign-ins
-    public async Task<int> ForgetSessionAsync(ConnectorSession session, CancellationToken ct = default)
+    private static string PartyOf(StepAnswer answer) => answer switch
     {
-        ArgumentNullException.ThrowIfNull(session);
+        { End: StepEnd.Done, Code: null } => SessionDisconnectOutcome.Ended,
+        { End: StepEnd.Done } => SessionDisconnectOutcome.Gone,
+        { End: StepEnd.Refused } => SessionDisconnectOutcome.Refused,
+        _ => SessionDisconnectOutcome.Unreachable,
+    };
+
+    /// <summary>Forgets the connection and leaves telling the control plane to the background: for a start, which waits for
+    /// nobody. False when the session is not known here.</summary>
+    public async Task<bool> ForgetSessionAsync(string sessionId, CancellationToken ct = default)
+    {
+        var session = await relay.Db.ConnectorSessions.FirstOrDefaultAsync(s => s.Id == sessionId, ct);
+        if (session is null) return false;
+        await ForgetAllAsync(session, ct);
+        return true;
+    }
+
+    /// <summary>The person's own ask, with what their device holds to sign out with. Null when neither the session nor an
+    /// end of it is known here: what the control plane says is then all there is.</summary>
+    public async Task<JsonObject?> EndMineAsync(Guid userId, string provider, string sessionId, string? bundle, CancellationToken ct = default)
+    {
+        var session = await relay.Db.ConnectorSessions.FirstOrDefaultAsync(s => s.Id == sessionId && s.UserId == userId && s.Provider == provider, ct);
+        if (session is null && !await relay.Db.OwedSteps.AnyAsync(s => s.Kind == ConnectorEnds.StepKind && s.Key == sessionId && s.UserId == userId, ct)) return null;
+        var ended = session is null ? [] : (await ForgetAllAsync(session, ct)).Ended;
+        JsonObject? said = null;
+        var answer = await owed.SettleAsync(ConnectorEnds.StepKind, sessionId, (step, stop) => ends.TryAsync(step, bundle, body => said = body, stop), ct);
+        if (answer.End != StepEnd.Away) await AskAsync(ended.Where(id => id != sessionId), ct);
+        return said ?? new JsonObject { ["logged_out"] = false, ["reason"] = answer.End == StepEnd.Done ? "gone" : "pending" };
+    }
+
+    // a renewal still signing in, or the session it renews, goes with it: the connection is gone, not one of its sign-ins
+    private async Task<(List<string> Ended, int AccountsForgotten)> ForgetAllAsync(ConnectorSession session, CancellationToken ct)
+    {
         if (session.HistoryJobId is not null)
         {
             await HistoryRunCounts.AddAsync(relay.Db, session.Provider, HistoryRunCounts.StoppedRemoved, relay.Time.GetUtcNow(), ct);
         }
-        relay.Db.ConnectorSessions.Remove(session);
+        await OweEndAsync(session, ct);
         var siblings = await relay.Db.ConnectorSessions
             .Where(s => s.UserId == session.UserId && s.Provider == session.Provider && s.ConnectionId == session.ConnectionId && s.Id != session.Id)
             .ToListAsync(ct);
-        foreach (var sibling in siblings) await EndAsync(sibling, ct);
+        foreach (var sibling in siblings) await OweEndAsync(sibling, ct);
         var forgotten = await ForgetReferencesAsync(session.UserId, session.Provider, session.ConnectionId, ct);
         await relay.Db.SaveChangesAsync(ct);
-        return forgotten;
+        return ([session.Id, .. siblings.Select(s => s.Id)], forgotten);
     }
 
     /// <summary>A renewal that fetched in full ends the session it renews at the party, the old consent with it; the
@@ -114,8 +159,9 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
         renewal.ReplacesSessionId = null;
         var old = await relay.Db.ConnectorSessions.FirstOrDefaultAsync(
             s => s.Id == replaced && s.UserId == renewal.UserId && s.ConnectionId == renewal.ConnectionId, ct);
-        if (old is not null) await EndAsync(old, ct);
+        if (old is not null) await OweEndAsync(old, ct);
         await relay.Db.SaveChangesAsync(ct);
+        if (old is not null) await AskAsync([old.Id], ct);
     }
 
     // an ended sign-in took its binding along, so only the connection id the app names still reaches its references,
@@ -135,43 +181,20 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ILogger<Connecto
         return refs.Count;
     }
 
-    private async Task<(string Party, string? Error)> EndAsync(ConnectorSession session, CancellationToken ct)
+    private async Task OweEndAsync(ConnectorSession session, CancellationToken ct)
     {
-        (string Party, string? Error) outcome;
-        try
-        {
-            var reply = await relay.Client.DeleteAsync($"v1/{session.Provider}/sessions/{session.Id}", new ConnectorCall
-            {
-                Subject = relay.Minter.For(session.UserId),
-                Body = new WireDisconnect(session.KeptBundle),
-            }, ct);
-            if (reply.IsSuccess)
-            {
-                outcome = (SessionDisconnectOutcome.Ended, null);
-            }
-            else if (reply.Error?.Code is "unsupported_resource" or "session_expired")
-            {
-                // the control plane no longer had it: nothing to end, nothing to warn about
-                outcome = (SessionDisconnectOutcome.Gone, reply.Error.Code);
-            }
-            else
-            {
-                var code = reply.Error?.Code ?? "-";
-                outcome = (SessionDisconnectOutcome.Refused, code);
-                if (logger.IsEnabled(LogLevel.Warning))
-                {
-                    logger.LogWarning("could not end connector session {Session} of {Provider} at the party: {Code}", session.Id, session.Provider, code);
-                }
-            }
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            // the party being away — or too slow, which arrives as a cancelled call — is no reason to keep a row the person asked to be rid of
-            logger.LogWarning(ex, "could not end connector session {Session} of {Provider} at the party", session.Id, session.Provider);
-            outcome = (SessionDisconnectOutcome.Unreachable, null);
-        }
+        await ConnectorEnds.OweAsync(relay.Db, session, relay.Time.GetUtcNow(), ct);
         relay.Db.ConnectorSessions.Remove(session);
-        return outcome;
+    }
+
+    /// <summary>Asks for each end; false when nobody answered: the rest would wait for the same silence and is left to the background.</summary>
+    private async Task<bool> AskAsync(IEnumerable<string> sessionIds, CancellationToken ct)
+    {
+        foreach (var id in sessionIds)
+        {
+            if ((await owed.SettleAsync(ConnectorEnds.StepKind, id, ct)).End == StepEnd.Away) return false;
+        }
+        return true;
     }
 
     private async Task ForgetAsync(List<ConnectorAccountRef> refs, CancellationToken ct)

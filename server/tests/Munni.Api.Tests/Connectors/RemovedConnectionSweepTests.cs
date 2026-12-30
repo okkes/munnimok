@@ -208,6 +208,8 @@ public class RemovedConnectionEndingTests(ConnectorApiFactory factory) : IClassF
         var counts = await RemovedConnectionSweep.SweepAsync(startDb, NullLogger.Instance, CancellationToken.None, disconnector);
 
         Assert.Equal((1, 0), (counts.Ended, counts.StillBound));
+        // a start tells the control plane nothing itself: the background round does
+        await ActivatorUtilities.CreateInstance<Munni.Api.Owed.OwedStepService>(factory.Services).RunOnceAsync(CancellationToken.None);
         Assert.Equal(["conn-listed", "conn-twice"], factory.Read(db => db.ConnectorSessions.Where(s => s.UserId == userId).Select(s => s.ConnectionId).OrderBy(c => c).ToList()));
         Assert.Equal(Connector.Kit.Sessions.SessionState.Disabled, await factory.ControlPlane.SessionStateAsync(proven));
         Assert.Equal(0, (await RemovedConnectionSweep.SweepAsync(startDb, NullLogger.Instance, CancellationToken.None, disconnector)).Ended);

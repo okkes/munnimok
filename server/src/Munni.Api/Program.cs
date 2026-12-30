@@ -15,6 +15,7 @@ using Munni.Api.ImportWatch;
 using Munni.Api.Investments;
 using Munni.Api.Images;
 using Munni.Api.Logos;
+using Munni.Api.Owed;
 using Munni.Api.Rates;
 using Munni.Api.Push;
 using Munni.Api.Shopping;
@@ -42,6 +43,8 @@ builder.Services.AddSingleton<SyncUsage>();
 // the account's full cleanup, party-side consents first (its optional services resolve to null where absent)
 builder.Services.AddScoped<Munni.Api.Social.AccountDeletion>();
 builder.Services.AddHostedService<Munni.Api.Social.AccountErasureService>();
+// what another service still has to be told, offered again until it confirms
+builder.Services.AddOwedSteps();
 
 builder.Services.AddOpenApi();
 

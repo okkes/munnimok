@@ -53,7 +53,9 @@ public sealed record ConnectorSessionDto(
     // a scheduled run failed and left a picture waiting on the person's answer (#441 L1)
     string? ArtifactsJobId = null,
     // a shop's older receipts, which follow its first fetch; null when nothing is to be said of them
-    ConnectorHistoryDto? History = null);
+    ConnectorHistoryDto? History = null,
+    // put on hold after a restore: nothing is fetched until its owner says it is still wanted
+    bool Held = false);
 
 public sealed record ConnectorEnrollmentDto(string Code, DateTimeOffset ExpiresAt, string? ControlPlaneUrl, string? ComposeCommand);
 
@@ -88,6 +90,7 @@ public static partial class ConnectorRelayEndpoints
     internal const string SessionIdField = "session_id";
     internal const string StateField = "state";
     internal const string LabelField = "label";
+    private const string ActiveState = "active";
 
     /// <summary>Session states in which nothing is running any more; every other state has a stream worth following.</summary>
     private static readonly HashSet<string> SettledSessionStates = new(StringComparer.Ordinal)
@@ -124,6 +127,7 @@ public static partial class ConnectorRelayEndpoints
         group.MapGet("/{provider}/login/{sessionId}/challenges/{challengeId}/live/stream", LiveStream);
         group.MapPost("/{provider}/login/{sessionId}/challenges/{challengeId}/live/input", LiveInput);
         group.MapDelete("/{provider}/sessions/{sessionId}", Disconnect);
+        group.MapPost("/{provider}/sessions/{sessionId}/confirm", ConfirmHeld).WithOneEffect();
 
         MapSync(group);
         MapAgents(group);
@@ -195,13 +199,36 @@ public static partial class ConnectorRelayEndpoints
             .ToListAsync();
         var listed = rows
             .GroupBy(s => (s.Provider, s.ConnectionId))
-            .Select(g => g.OrderByDescending(s => s.State == "active").ThenByDescending(s => s.CreatedAt).First())
-            .OrderBy(s => s.CreatedAt)
-            .Select(s => new ConnectorSessionDto(
-                s.Id, s.Provider, s.ConnectionId, s.State, s.Label, s.CreatedAt, s.LastSeenAt,
-                s.KeptBundle != null, s.LastScheduledSyncAt, s.LastScheduleError, s.ScheduleNotBefore, s.PendingArtifactsJobId,
-                ConnectorHistory.ViewOf(s, relay.Time.GetUtcNow())));
+            .Select(g => (Told: g.OrderByDescending(s => s.State == ActiveState).ThenByDescending(s => s.CreatedAt).First(), Held: IsHeld(g)))
+            .OrderBy(c => c.Told.CreatedAt)
+            .Select(c => new ConnectorSessionDto(
+                c.Told.Id, c.Told.Provider, c.Told.ConnectionId, c.Told.State, c.Told.Label, c.Told.CreatedAt, c.Told.LastSeenAt,
+                c.Told.KeptBundle != null, c.Told.LastScheduledSyncAt, c.Told.LastScheduleError, c.Told.ScheduleNotBefore, c.Told.PendingArtifactsJobId,
+                ConnectorHistory.ViewOf(c.Told, relay.Time.GetUtcNow()), c.Held));
         return Results.Ok(listed);
+    }
+
+    /// <summary>A sign-in started after the hold speaks for its connection only once it went through.</summary>
+    internal static bool IsHeld(IEnumerable<ConnectorSession> connection)
+    {
+        var rows = connection.ToList();
+        return rows.Exists(s => s.HeldAt is not null) && !rows.Exists(s => s is { HeldAt: null, State: ActiveState });
+    }
+
+    // the owner's word that a connection a backup brought back is still wanted. Asks nobody else, so it holds also while the
+    // control plane is away
+    private static async Task<IResult> ConfirmHeld(
+        string provider, string sessionId, HttpContext http, ConnectorRelay relay, ConnectorScheduleService schedule, CancellationToken ct)
+    {
+        var userId = http.GetUserId();
+        if (await OwnedAsync(relay.Db, userId, provider, sessionId) is not { } row) return UnknownSession(http);
+        var held = await relay.Db.ConnectorSessions
+            .Where(s => s.UserId == userId && s.Provider == provider && s.ConnectionId == row.ConnectionId && s.HeldAt != null)
+            .ToListAsync(ct);
+        foreach (var session in held) session.HeldAt = null;
+        await relay.Db.SaveChangesAsync(ct);
+        if (held.Exists(s => s.KeptBundle is not null)) schedule.Wake();
+        return Results.NoContent();
     }
 
     private static async Task<IResult> Login(
@@ -363,7 +390,8 @@ public static partial class ConnectorRelayEndpoints
         return reply.IsSuccess ? Results.Accepted() : Relay(http, reply);
     }
 
-    // reaches the connector with or without a binding row: a caller that lost its row must still be able to disconnect
+    // the end is written down before the connector is asked, so a person's removal stands whoever answers. A caller that lost
+    // its row must still be able to disconnect: then what the connector says is the answer
     private static async Task<IResult> Disconnect(
         string provider,
         string sessionId,
@@ -385,18 +413,17 @@ public static partial class ConnectorRelayEndpoints
         }
 
         var userId = http.GetUserId();
+        if (await disconnector.EndMineAsync(userId, provider, sessionId, request?.Bundle, ct) is { } ended) return Results.Json(ConnectorJson.ToCamel(ended));
         var reply = await relay.Client.DeleteAsync($"v1/{provider}/sessions/{sessionId}", new ConnectorCall
         {
             Subject = relay.Minter.For(userId),
             Body = new WireDisconnect(request?.Bundle),
         }, ct);
 
-        // the connection's account references go with the binding, or their reserved rows never settle
-        if (reply.IsSuccess || reply.Error?.Code is "unsupported_resource" or "session_expired")
+        // the connection's account references go with it, or their reserved rows never settle
+        if ((reply.IsSuccess || ConnectorEnds.IsGone(reply)) && request?.ConnectionId is { } connectionId)
         {
-            var row = await OwnedAsync(relay.Db, userId, provider, sessionId);
-            if (row is not null) await disconnector.ForgetSessionAsync(row, ct);
-            else if (request?.ConnectionId is { } connectionId) await disconnector.ForgetConnectionAsync(userId, provider, connectionId, ct);
+            await disconnector.ForgetConnectionAsync(userId, provider, connectionId, ct);
         }
 
         return reply.IsSuccess ? Results.Json(ConnectorJson.ToCamel(reply.Object)) : Relay(http, reply);
@@ -491,12 +518,14 @@ public static partial class ConnectorRelayEndpoints
     /// <summary>
     /// One row per connection: the session that answered the login replaces whatever the connection had, except a
     /// consent that still fetches, which stays beside its renewal until the renewal has fetched: an abandoned renewal
-    /// must not cost the person a working connection.
+    /// must not cost the person a working connection. One on hold stays beside it for the same reason, and still on hold.
     /// </summary>
     internal static async Task<ConnectorSession> BindAsync(
         AppDbContext db, Guid userId, string provider, string connectionId, JsonObject view, TimeProvider time, CancellationToken ct)
     {
         var sessionId = view.Text(SessionIdField) ?? throw new InvalidOperationException("a session view without a session id");
+        // the control plane may not have heard of the end yet and answer for the session as if it stood
+        await ConnectorGate.RequireNotEndedAsync(db, sessionId, ct);
         var now = time.GetUtcNow();
 
         var row = await db.ConnectorSessions.FindAsync([sessionId], ct);
@@ -507,7 +536,7 @@ public static partial class ConnectorRelayEndpoints
         foreach (var other in stale)
         {
             if (other.ReplacesSessionId == sessionId || other.Id == replaces) continue;
-            if (row is null && replaces is null && other is { State: "active", KeptBundle: not null })
+            if (row is null && replaces is null && other is { State: ActiveState, KeptBundle: not null } or { HeldAt: not null })
             {
                 replaces = other.Id;
                 continue;

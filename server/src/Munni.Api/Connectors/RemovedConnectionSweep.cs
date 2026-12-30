@@ -33,7 +33,8 @@ public static class RemovedConnectionSweep
     public static async Task<RemovedConnectionCounts> SettleAsync(AppDbContext db, CancellationToken ct, ConnectorDisconnector? connectors = null)
     {
         ArgumentNullException.ThrowIfNull(db);
-        var ended = connectors is null ? 0 : await EndRemovedAsync(db, connectors, null, ct);
+        // told in the background: a start waits for nobody
+        var ended = connectors is null ? 0 : await EndRemovedAsync(db, null, connectors.ForgetSessionAsync, ct);
         var bound = (await db.ConnectorSessions.Select(s => new { s.UserId, s.ConnectionId }).ToListAsync(ct))
             .Select(s => (s.UserId, s.ConnectionId))
             .ToHashSet();
@@ -56,13 +57,17 @@ public static class RemovedConnectionSweep
 
     /// <summary>
     /// Ends every binding whose connection the person proved removed, of the named connections or of all of them:
-    /// signed out at the party where it can be (an aggregator's consent with it), then forgotten with its references.
+    /// forgotten with its references and signed out at the party where it can be (an aggregator's consent with it).
     /// </summary>
+    /// <param name="db">the database the bindings are in</param>
+    /// <param name="connectionIds">the connections to look at; null for all of them</param>
+    /// <param name="end">ends one session; false when it was not there any more</param>
+    /// <param name="ct">stops between two sessions</param>
     public static async Task<int> EndRemovedAsync(
-        AppDbContext db, ConnectorDisconnector connectors, IReadOnlyCollection<string>? connectionIds, CancellationToken ct)
+        AppDbContext db, IReadOnlyCollection<string>? connectionIds, Func<string, CancellationToken, Task<bool>> end, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
-        ArgumentNullException.ThrowIfNull(connectors);
+        ArgumentNullException.ThrowIfNull(end);
         var sessions = connectionIds is null
             ? await db.ConnectorSessions.AsNoTracking().Select(s => new { s.Id, s.UserId, s.ConnectionId }).ToListAsync(ct)
             : await db.ConnectorSessions.AsNoTracking().Where(s => connectionIds.Contains(s.ConnectionId))
@@ -73,8 +78,7 @@ public static class RemovedConnectionSweep
         var ended = 0;
         foreach (var session in sessions.Where(s => removed.Contains((s.UserId, s.ConnectionId))))
         {
-            var gone = await connectors.DisconnectSessionAsync(session.Id, ct);
-            ended += gone is null ? 0 : 1;
+            if (await end(session.Id, ct)) ended++;
         }
         return ended;
     }

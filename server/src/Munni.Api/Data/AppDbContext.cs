@@ -53,6 +53,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     public DbSet<Rates.ExchangeRate> ExchangeRates => Set<Rates.ExchangeRate>();
     public DbSet<Requests.RequestOutcome> RequestOutcomes => Set<Requests.RequestOutcome>();
     public DbSet<HistoryRunCount> HistoryRunCounts => Set<HistoryRunCount>();
+    public DbSet<Owed.OwedStep> OwedSteps => Set<Owed.OwedStep>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -278,6 +279,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.HasIndex(x => x.At);
             e.Property(x => x.RequestKey).HasMaxLength(Requests.RequestOutcomes.MaxKey);
             e.Property(x => x.Asked).HasMaxLength(Requests.RequestOutcomes.MaxAsked);
+        });
+        modelBuilder.Entity<Owed.OwedStep>(e =>
+        {
+            e.HasKey(x => new { x.Kind, x.Key });
+            e.Property(x => x.Kind).HasMaxLength(Owed.OwedStep.MaxKind);
+            e.Property(x => x.Key).HasMaxLength(Owed.OwedStep.MaxKey);
         });
         modelBuilder.Entity<HistoryRunCount>(e =>
         {

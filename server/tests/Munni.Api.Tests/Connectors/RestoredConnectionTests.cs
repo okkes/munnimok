@@ -64,6 +64,7 @@ public class RestoredConnectionTests(ConnectorApiFactory factory) : IClassFixtur
 
         Assert.Equal(1, carried!.Done[AccessKinds.Connections]);
         Assert.Equal([kept], factory.Read(db => db.ConnectorSessions.Select(s => s.Id).ToList()));
+        await ActivatorUtilities.CreateInstance<Munni.Api.Owed.OwedStepService>(factory.Services).RunOnceAsync(ct);
         Assert.Equal(Connector.Kit.Sessions.SessionState.Disabled, await factory.ControlPlane.SessionStateAsync(ended));
         Assert.NotEqual(Connector.Kit.Sessions.SessionState.Disabled, await factory.ControlPlane.SessionStateAsync(kept));
     }

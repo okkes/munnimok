@@ -269,6 +269,10 @@ public class RestoreAccessRuleTests
         // signed in again since: another session of the same connection
         NothingToDo(Plan(night, night with { Connections = [bank with { SessionId = "session-9" }, shop] }, mode));
 
+        // put on hold since, by another restore: it waits for its owner again; a hold only the night has is not lifted
+        Assert.Equal([new HoldConnection("session-2")], Plan(night, night with { HeldSessions = new HashSet<string> { "session-2" } }, mode).Actions);
+        NothingToDo(Plan(night with { HeldSessions = new HashSet<string> { "session-2" } }, night, mode));
+
         var expired = Plan(night, night with { Connections = [shop] }, mode);
         Assert.Empty(expired.Actions);
         Assert.Equal(1, expired.LeftAlone[AccessKinds.Connections]);
@@ -1246,6 +1250,8 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
             Assert.Equal([_ada], await db.SpaceMembers.Select(m => m.UserId).ToListAsync(Ct));
             Assert.False(await db.Users.AnyAsync(u => u.Id == _cas, Ct));
             Assert.False(await db.ConnectorSessions.AnyAsync(Ct));
+            // no control plane is configured here: its end waits for one
+            Assert.Equal("ses-1", (await db.OwedSteps.SingleAsync(Ct)).Key);
             Assert.True(await db.SplitInvites.AnyAsync(Ct));
             var carried = JsonSerializer.Deserialize<AccessCarried>((await db.AppSettings.SingleAsync(s => s.Key == RestoreGenerations.CarriedPrefix + Generation, Ct)).Value)!;
             Assert.Equal([AccessKinds.Notifications, AccessKinds.SplitInvitations], carried.Unread);
@@ -1258,6 +1264,32 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
         var after = await DumpAsync(_name, still);
         await using (var host = new Host(_name, errors)) await ClientOf(host, "ada").GetAsync("/sync/heads", Ct);
         Assert.Equal(after, await DumpAsync(_name, still));
+    }
+
+    [Fact]
+    public async Task On_a_server_made_anew_the_connections_wait_for_their_owner_and_a_later_start_leaves_a_confirmed_one_alone()
+    {
+        await using (var db = Db(_name))
+        {
+            // the statement of deploy/nas/restore.sh for a server made anew
+            await db.Database.ExecuteSqlAsync(
+                $"""insert into "AppSettings" ("Key", "Value") values ({RestoreGenerations.KeyPrefix + Generation}, 'recover'), ({RestoreGenerations.HoldPrefix + Generation}, 'connections')""", Ct);
+        }
+        var errors = new List<string>();
+        await using (var host = new Host(_name, errors))
+        {
+            Assert.Equal(HttpStatusCode.OK, (await ClientOf(host, "ada").GetAsync("/sync/heads", Ct)).StatusCode);
+        }
+        await using (var db = Db(_name))
+        {
+            var held = await db.ConnectorSessions.SingleAsync(Ct);
+            Assert.NotNull(held.HeldAt);
+            held.HeldAt = null;
+            await db.SaveChangesAsync(Ct);
+        }
+        await using (var host = new Host(_name, errors)) await ClientOf(host, "ada").GetAsync("/sync/heads", Ct);
+        await using (var db = Db(_name)) Assert.Null((await db.ConnectorSessions.SingleAsync(Ct)).HeldAt);
+        Assert.Empty(errors);
     }
 
     [Theory]
@@ -1277,5 +1309,6 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
         Assert.Equal(members, await DumpAsync(_name, typeof(SpaceMember), typeof(Space), typeof(User)));
         await using var db = Db(_name);
         Assert.False(await db.AppSettings.AnyAsync(s => s.Key.StartsWith(RestoreGenerations.CarriedPrefix), Ct));
+        Assert.NotNull((await db.ConnectorSessions.SingleAsync(Ct)).HeldAt);
     }
 }

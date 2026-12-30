@@ -63,4 +63,8 @@ public class ConnectorSession
     // the working session of the same connection this sign-in renews: ended at the party, its consent with it, only
     // once this one has fetched, so an abandoned renewal leaves the connection as it was
     public string? ReplacesSessionId { get; set; }
+
+    // a backup was put back and nobody can tell whether this connection was removed since: nothing is fetched from it until
+    // its owner says it is still wanted (ConnectorGate)
+    public DateTimeOffset? HeldAt { get; set; }
 }

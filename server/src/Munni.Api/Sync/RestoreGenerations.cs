@@ -32,6 +32,13 @@ public static class RestoreGenerations
     /// <summary>What <see cref="RestoreAccessCarry"/> took over from it: written once, when it is done.</summary>
     public const string CarriedPrefix = "restore-carried:";
 
+    /// <summary>Written by the restore procedure where nothing can say what was removed since the backup: a server that was
+    /// made anew. Without this row a restore without a database from before is one from an older procedure.</summary>
+    public const string HoldPrefix = "restore-hold:";
+
+    /// <summary>When the bank and shop connections of the backup were put on hold for that restore: once.</summary>
+    public const string HeldPrefix = "restore-held:";
+
     /// <summary>Everybody who lost access between the backup and the restore is without it again.</summary>
     public const string Carried = "carried";
 

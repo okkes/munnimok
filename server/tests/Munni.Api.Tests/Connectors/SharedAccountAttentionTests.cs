@@ -137,7 +137,7 @@ public class SharedAccountAttentionTests(ConnectorApiFactory factory) : IClassFi
         using (var scope = factory.Services.CreateScope())
         {
             var disconnector = scope.ServiceProvider.GetRequiredService<ConnectorDisconnector>();
-            await disconnector.ForgetSessionAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>().ConnectorSessions.Single(s => s.Id == "ses-attention-holder-removed"));
+            await disconnector.ForgetSessionAsync("ses-attention-holder-removed");
         }
         Assert.Equal(home.AccountId, Assert.Single((await FeedHeadAsync(home.Reader, home.FeedId)).Attention!).AccountId);
 

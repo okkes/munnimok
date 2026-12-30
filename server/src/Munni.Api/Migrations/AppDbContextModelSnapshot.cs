@@ -318,6 +318,9 @@ namespace Munni.Api.Migrations
                     b.Property<DateOnly?>("FetchedTo")
                         .HasColumnType("date");
 
+                    b.Property<DateTimeOffset?>("HeldAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("HistoryDoneAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1156,6 +1159,36 @@ namespace Munni.Api.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("LabSessions");
+                });
+
+            modelBuilder.Entity("Munni.Api.Owed.OwedStep", b =>
+                {
+                    b.Property<string>("Kind")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("DetailJson")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Kind", "Key");
+
+                    b.ToTable("OwedSteps");
                 });
 
             modelBuilder.Entity("Munni.Api.Push.PushSubscriptionRow", b =>

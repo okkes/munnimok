@@ -38,6 +38,7 @@ public static class LiveAccess
                 .Select(d => new SyncDeviceFact(d.Id, d.UserId, d.DeviceId, d.PublicJwk, d.CreatedAt)).ToListAsync(ct),
             Ciphers = await db.ConnectionCiphers.AsNoTracking().Select(c => new CipherFact(c.Id, c.UserId, c.ConnectionId, c.UpdatedAt)).ToListAsync(ct),
             Connections = await db.ConnectorSessions.AsNoTracking().Select(s => new ConnectionFact(s.Id, s.UserId, s.ConnectionId, s.CreatedAt)).ToListAsync(ct),
+            HeldSessions = (await db.ConnectorSessions.AsNoTracking().Where(s => s.HeldAt != null).Select(s => s.Id).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal),
             AccountRefs = await db.ConnectorAccountRefs.AsNoTracking().Select(r => new AccountRefFact(r.Id, r.UserId, r.ConnectionId, r.Excluded)).ToListAsync(ct),
             Feeds = await db.FeedSpaces.AsNoTracking().Select(f => new { f.Id, f.OwnerUserId }).ToDictionaryAsync(f => f.Id, f => f.OwnerUserId, StringComparer.Ordinal, ct),
             Holders = await db.FeedOwners.AsNoTracking().Select(o => new HolderFact(o.FeedSpaceId, o.UserId, o.ReadCapSeq, o.CreatedAt)).ToListAsync(ct),
@@ -132,6 +133,8 @@ public sealed partial class PostgresAccessBefore(string connectionString) : IAcc
                 Connections = await ReadAsync(
                     AccessKinds.Connections, """select "Id", "UserId", "ConnectionId", "CreatedAt" from "ConnectorSessions" """,
                     r => new ConnectionFact(r.GetString(0), r.GetGuid(1), r.GetString(2), At(r, 3))),
+                // a database from before there were holds had none: a missing column is an answer here
+                HeldSessions = await IdsAsync(null, """select "Id" from "ConnectorSessions" where "HeldAt" is not null"""),
                 AccountRefs = await ReadAsync(
                     AccessKinds.Connections, """select "Id", "UserId", "ConnectionId", "Excluded" from "ConnectorAccountRefs" """,
                     r => new AccountRefFact(r.GetString(0), r.GetGuid(1), Text(r, 2), r.GetBoolean(3))),
@@ -168,10 +171,10 @@ public sealed partial class PostgresAccessBefore(string connectionString) : IAcc
 
         private static string? Text(DbDataReader row, int column) => row.IsDBNull(column) ? null : row.GetString(column);
 
-        private async Task<HashSet<string>?> IdsAsync(string kind, string sql) =>
+        private async Task<HashSet<string>?> IdsAsync(string? kind, string sql) =>
             (await ReadAsync(kind, sql, r => r.GetString(0)))?.ToHashSet(StringComparer.Ordinal);
 
-        private async Task<List<T>?> ReadAsync<T>(string kind, string sql, Func<DbDataReader, T> row)
+        private async Task<List<T>?> ReadAsync<T>(string? kind, string sql, Func<DbDataReader, T> row)
         {
             try
             {
@@ -184,7 +187,7 @@ public sealed partial class PostgresAccessBefore(string connectionString) : IAcc
             // a table or column of another migration, or one that holds something else by now
             catch (Exception ex) when (ex is PostgresException { SqlState: PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn } or InvalidCastException)
             {
-                _unread.Add(kind);
+                if (kind is not null) _unread.Add(kind);
                 return null;
             }
         }

@@ -232,7 +232,8 @@ public static class SyncEndpoints
     {
         var removed = ops.Where(o => o.Deleted && o.Entity == ReceiptFeeds.StoreConnEntity).Select(o => o.EntityId).ToList();
         if (connectors is null || removed.Count == 0) return;
-        await Connectors.RemovedConnectionSweep.EndRemovedAsync(db, connectors, removed, CancellationToken.None);
+        await Connectors.RemovedConnectionSweep.EndRemovedAsync(
+            db, removed, async (sessionId, ct) => await connectors.DisconnectSessionAsync(sessionId, ct) is not null, CancellationToken.None);
     }
 
     private static async Task<IResult> Pull(string spaceId, long since, AppDbContext db, HttpContext http)

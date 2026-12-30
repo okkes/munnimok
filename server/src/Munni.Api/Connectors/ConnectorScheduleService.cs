@@ -171,7 +171,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         await TakeOverAsync(scope.ServiceProvider, relay.Db, ct);
         await SettleOwedAsync(relay.Db, ct);
         var due = await relay.Db.ConnectorSessions
-            .Where(s => s.KeptBundle != null && s.State == "active")
+            .Where(s => s.KeptBundle != null && s.State == "active" && s.HeldAt == null)
             .OrderBy(s => s.LastScheduledSyncAt)
             .ToListAsync(ct);
         var renewed = due.Select(s => s.ReplacesSessionId).OfType<string>().ToHashSet(StringComparer.Ordinal);
@@ -180,6 +180,12 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         {
             // a renewal that can fetch speaks for its connection now; a standby costs the bank no fetch
             if (renewed.Contains(row.Id)) continue;
+            // the runs before this one take minutes, and a person may have removed it meanwhile
+            if (!await ConnectorGate.IsOpenAsync(relay.Db, row.Id, ct))
+            {
+                relay.Db.Entry(row).State = EntityState.Detached;
+                continue;
+            }
             if (await AccountSourceBook.StandsByOnlyAsync(relay.Db, row.UserId, row.Provider, row.ConnectionId, ct)) continue;
             var manifest = await relay.Catalogue.ProviderAsync(relay.Client, row.Provider, ct);
             // skipped, not refused: a refusal would mark the person's connection as needing a new sign-in

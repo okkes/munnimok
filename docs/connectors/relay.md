@@ -82,7 +82,8 @@ An unconfigured one is simply absent — never a stand-in.
 | `GET /connectors/providers` | the catalogue, with the connector's ETag (send `If-None-Match`, get 304) |
 | `GET /connectors/{provider}/options/{field}?q=…` | a `lookup` field's values, listed by the party at connect time (an aggregator's institutions; every other query parameter is context, the step's country) — `{ options: [{ value, label, hasLogo }] }` |
 | `GET …/options/{field}/{token}/logo` | the option's logo, vendored by the control plane and kept by the browser for a month; `token` is the value as base64url; anonymous — a public brand image an `<img>` fetches, nothing of anyone's in it |
-| `GET /connectors/sessions` | the caller's bindings: session, provider, connection, state, label, times, and whether the relay syncs it by itself (`scheduled`, `lastScheduledSyncAt`, `lastScheduleError`) |
+| `GET /connectors/sessions` | the caller's bindings: session, provider, connection, state, label, times, whether the relay syncs it by itself (`scheduled`, `lastScheduledSyncAt`, `lastScheduleError`) and whether it is on hold after a restore (`held`) |
+| `POST /connectors/{provider}/sessions/{sessionId}/confirm` | the owner's word that a connection on hold is still wanted: 204, and it is fetched again. Takes an `Idempotency-Key`; asks the control plane nothing |
 | `GET /connectors/accounts` | #524: which account each of the caller's connections reaches — `[{ connectionId, provider, feedSpaceId, accountId }]` from the references the ingest keeps per person (excluded accounts left out). An account row's own `connectionId` names whoever fetched it last, which on an IBAN feed two people connected is not the viewer's; the app files an account under the connection that fetches it from this list |
 | `POST /connectors/{provider}/login` | `{ connectionId, inputs?, credentialBundle?, config?, label?, preferAgent?, idempotencyKey? }` → the session view; 200 with the bundle attached, or 202 to follow. `X-Device-Class: native\|web` is honoured; absent, the platform header decides (web bundles live shorter) |
 | `GET …/login/{sessionId}` | the view; the bundle is handed over exactly once |
@@ -97,7 +98,7 @@ An unconfigured one is simply absent — never a stand-in.
 | `POST …/jobs/{jobId}/answer` | `{ challengeId, value }` |
 | `POST …/jobs/{jobId}/collect` | `{ bundle, since?, until? }` (the window the sync asked with) once the job succeeded: ingests its page, acknowledges it, then walks on to the resources after the job's — each pass may become a job of its own, answered as 202 with THAT job's view, to follow and collect in turn; 200 with the view, `ingested` (the walk's total) and `complete` once the walk is done; 202 with the job's own view while it still runs. The walk used to end at the collect (2026-10-04: a bank's accounts pass outran its window and the transactions were never asked for) |
 | `POST …/jobs/{jobId}/artifacts/share`, `DELETE …/jobs/{jobId}/artifacts` | #441 L1: the person's answer to "report this failure?". A session or job view whose `artifactsJobId` is set says a failed run left a picture that waits on them; yes relays the share under their subject and answers `{ jobId, expiresAt }`, no deletes it (204). Both close the open question on the binding: the relay's scheduler records a failed run's `artifactsJobId` on the row (`PendingArtifactsJobId`) and `GET /sessions` carries it, so the hub can ask for a run nobody was there for |
-| `DELETE /connectors/{provider}/sessions/{sessionId}` | `{ bundle?, connectionId? }` → `{ loggedOut, jobId?, reason? }`; once the party ended the session (or no longer had it) the caller's binding row is removed with the connection's account references, and the reserved rows they tracked go to another live reference of the account or are tombstoned (`ConnectorDisconnector`). Without a binding row — a sign-in that ended took it along — the `connectionId` the app names finds the caller's own references of that connection, unless the caller still has a binding for it under another session. Reaches the control plane with a binding row or without one: a caller must always be able to remove a connection |
+| `DELETE /connectors/{provider}/sessions/{sessionId}` | `{ bundle?, connectionId? }` → `{ loggedOut, jobId?, reason? }`; the caller's binding row is removed with the connection's account references in the save that writes down the end the control plane is owed, and only then is it asked: 200 with its answer, `reason` `gone` when it no longer had the session, `pending` when it did not end it yet (see "An end that is owed" below); and the reserved rows they tracked go to another live reference of the account or are tombstoned (`ConnectorDisconnector`). Without a binding row — a sign-in that ended took it along — the `connectionId` the app names finds the caller's own references of that connection, unless the caller still has a binding for it under another session. Reaches the control plane with a binding row or without one: a caller must always be able to remove a connection |
 | `GET /connectors/private-agents/mine`, `POST /connectors/private-agents/requests`, `DELETE …/requests/{requestId}`, `DELETE /connectors/private-agents/mine` | hosted private agents (#420 A2): the caller's standing `{ offered, free, request?, agent? }` — whether the environment hosts any slot, how many are free, their latest request (`pending`, `approved`, `denied`, `withdrawn`, `released`), the slot bound to them; a request (asking twice is one request; refused where no slot exists or one is already theirs); withdrawing a pending request; giving the slot back (it wipes its profiles before the next person). `DELETE /connectors/agents/{agentId}` on a hosted agent gives it back too — munni's container is never revoked by a user |
 | `GET /connectors/agents`, `POST /connectors/agents/enrollment`, `DELETE /connectors/agents/{agentId}`, `GET …/{agentId}/profiles` | the caller's household agents; enrollment answers `{ code, expiresAt, controlPlaneUrl, composeCommand }` — the one line beside `deploy/connectors/household-agent.yml` |
 
@@ -274,11 +275,34 @@ removal left standing (the person removed the connection while the server
 was out of reach, so the scheduler kept fetching it) is ended the way the
 relay's disconnect ends one: `ConnectorDisconnector.DisconnectSessionAsync`
 signs it out at the control plane with the kept bundle where there is one,
-an aggregator's consent ending with it (best effort), then forgets the
+an aggregator's consent ending with it, and forgets the
 binding and its references, which retires its source. That runs at every
-start and when the tombstoned `storeConn` row arrives by `/sync/{space}/push`.
+start (which only writes the end down and waits for nobody) and when the
+tombstoned `storeConn` row arrives by `/sync/{space}/push`.
 Without a control plane to end it at, the binding is only counted. The
 start's log line carries counts only.
+
+**An end that is owed.** Every end of a connection is one path: the save
+that forgets the session writes a row in `OwedSteps` (`connector-end`, the
+session's id, the bundle the relay kept, never one a device holds), then
+the control plane is asked. The row goes when it confirms, or says it does
+not know the session. Until then `OwedStepService` asks again: every row
+once at a start of the api, then after 2, 4, 8 minutes and so on, six
+hours at most. One silence stands for all of them, so a control plane that
+is down costs a log line per round; what waits for a day is one error. The
+row names a session, so a new sign-in to the same party is not touched.
+
+**On hold.** Where a restore cannot tell which connections were removed
+since the backup (a server made anew, a database from before that could
+not be read), the api's first start sets `HeldAt` on every connection the
+backup holds. Only its owner lifts it (`confirm` above, or a new sign-in
+on that connection that went through), or a later start that could read
+the database from before.
+
+`ConnectorGate` is asked wherever a fetch can start: a sync, each resource
+of a walk, a job's answer and its collect, a custody hand-over, the
+schedule. A session whose end is owed answers as one the control plane
+does not know (`unsupported_resource`), one on hold `connection_held` (409).
 
 ## Events
 

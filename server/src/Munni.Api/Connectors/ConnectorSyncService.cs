@@ -60,6 +60,7 @@ public sealed class ConnectorSyncService(
         if (manifest is null) return UnknownProvider();
 
         var resumed = await ResumeAsync(subject, provider, request.Bundle, ct);
+        await ConnectorGate.RequireOpenAsync(relay.Db, userId, request.ConnectionId, resumed.Text(ConnectorRelayEndpoints.SessionIdField) ?? string.Empty, ct);
         var row = await ConnectorRelayEndpoints.BindAsync(relay.Db, userId, provider, request.ConnectionId, resumed, relay.Time, ct);
         var asked = ConnectorHistory.WindowFor(row, manifest, request, relay.Time.GetUtcNow());
         var run = new SyncRun(userId, subject, provider, asked, deviceClass, manifest)
@@ -133,6 +134,8 @@ public sealed class ConnectorSyncService(
         // a connection that only stands by keeps none of its rows: the accounts pass before told which it reaches
         if (shape == TransactionShape && await Accounts.AccountSourceBook.StandsByOnlyAsync(relay.Db, run.UserId, run.Provider, run.Request.ConnectionId, ct)) return null;
 
+        // a walk of several resources can outlast the connection it began for
+        await ConnectorGate.RequireOpenAsync(relay.Db, run.UserId, run.Request.ConnectionId, run.SessionId, ct);
         var fetch = await AskPartyAsync(run, resourceId, QueryFor(resource, run.Manifest, run.Request.Since, run.Request.Until), ct);
         if (fetch.Status == HttpStatusCode.Accepted) return Accepted(run, fetch.Object);
         if (!fetch.IsSuccess) throw new ConnectorReplyException(fetch);
@@ -235,6 +238,9 @@ public sealed class ConnectorSyncService(
     public async Task<ConnectorOutcome> AnswerJobAsync(
         Guid userId, string subject, string provider, string jobId, ConnectorAnswerRequest request, CancellationToken ct)
     {
+        var asking = await relay.Client.GetAsync($"v1/{provider}/jobs/{jobId}", new ConnectorCall { Subject = subject }, ct);
+        if (!asking.IsSuccess) throw new ConnectorReplyException(asking);
+        await RequireOpenJobAsync(userId, asking.Object, ct);
         var reply = await relay.Client.PostAsync($"v1/{provider}/jobs/{jobId}/answer", new ConnectorCall
         {
             Subject = subject,
@@ -246,6 +252,15 @@ public sealed class ConnectorSyncService(
         return new ConnectorOutcome((int)reply.Status, ViewOf(provider, reply.Object));
     }
 
+    /// <summary>A run that began before its connection was ended or put on hold goes no further through here.</summary>
+    private async Task RequireOpenJobAsync(Guid userId, JsonObject job, CancellationToken ct)
+    {
+        if (job.Text(ConnectorRelayEndpoints.SessionIdField) is not { } sessionId) return;
+        var connectionId = await relay.Db.ConnectorSessions.AsNoTracking()
+            .Where(s => s.Id == sessionId && s.UserId == userId).Select(s => s.ConnectionId).FirstOrDefaultAsync(ct);
+        await ConnectorGate.RequireOpenAsync(relay.Db, userId, connectionId ?? sessionId, sessionId, ct);
+    }
+
     // a pass further down the walk that became a job answers 202 with THAT job's view, to follow and collect in turn
     public async Task<ConnectorOutcome> CollectAsync(
         Guid userId, string subject, string provider, string jobId, ConnectorCollectCall call, CancellationToken ct)
@@ -254,6 +269,7 @@ public sealed class ConnectorSyncService(
         if (!reply.IsSuccess) throw new ConnectorReplyException(reply);
 
         var job = reply.Object;
+        await RequireOpenJobAsync(userId, job, ct);
         var state = job.Text(ConnectorRelayEndpoints.StateField);
         var view = ViewOf(provider, job);
 

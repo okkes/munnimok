@@ -24,6 +24,9 @@ public sealed record AccessState
     public IReadOnlyList<SyncDeviceFact>? SyncDevices { get; init; }
     public IReadOnlyList<CipherFact>? Ciphers { get; init; }
     public IReadOnlyList<ConnectionFact>? Connections { get; init; }
+
+    /// <summary>The sessions that wait for their owner's word; null reads as none.</summary>
+    public IReadOnlySet<string>? HeldSessions { get; init; }
     public IReadOnlyList<AccountRefFact>? AccountRefs { get; init; }
     /// <summary>Every feed's owner by the feed's id.</summary>
     public IReadOnlyDictionary<string, Guid>? Feeds { get; init; }
@@ -108,6 +111,7 @@ public sealed record EndPush(Guid Id) : AccessAction(AccessKinds.Notifications);
 public sealed record EndSyncDevice(Guid Id) : AccessAction(AccessKinds.SyncedSignIns);
 public sealed record EndCipher(Guid Id) : AccessAction(AccessKinds.SyncedSignIns);
 public sealed record EndConnection(string SessionId) : AccessAction(AccessKinds.Connections);
+public sealed record HoldConnection(string SessionId) : AccessAction(AccessKinds.Connections);
 public sealed record ExcludeAccount(string AccountRefId) : AccessAction(AccessKinds.Connections);
 public sealed record EndHolding(string FeedSpaceId, Guid UserId) : AccessAction(AccessKinds.Holders);
 public sealed record CapHolding(string FeedSpaceId, Guid UserId, long Seq) : AccessAction(AccessKinds.Holders);
@@ -409,6 +413,10 @@ public sealed class RestoreAccessRule
             if (waiting.Contains((connection.UserId, connection.ConnectionId))) LeaveAlone(AccessKinds.Connections);
             else _actions.Add(new EndConnection(connection.SessionId));
         }
+        if (_before.HeldSessions is not { Count: > 0 } held) return;
+        _actions.AddRange(now
+            .Where(c => live.Contains((c.UserId, c.ConnectionId)) && held.Contains(c.SessionId) && _now.HeldSessions?.Contains(c.SessionId) != true)
+            .Select(c => new HoldConnection(c.SessionId)));
     }
 
     private void ExcludedAccounts(IReadOnlyList<AccountRefFact> refs)

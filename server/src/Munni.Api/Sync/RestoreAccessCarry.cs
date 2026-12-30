@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Accounts;
@@ -43,6 +44,14 @@ public sealed class RestoreAccessCarry(
 
     public async Task<AccessCarried?> RunOnceAsync(CancellationToken ct)
     {
+        var carried = await TryCarryAsync(ct);
+        // not caught: a start that answers without the hold would go on fetching for connections somebody removed
+        await HoldUnsureAsync(ct);
+        return carried;
+    }
+
+    private async Task<AccessCarried?> TryCarryAsync(CancellationToken ct)
+    {
         try
         {
             return await CarryAsync(ct);
@@ -73,6 +82,7 @@ public sealed class RestoreAccessCarry(
         // what the night does not hold is written with the closing row: nothing else of the pass comes after it
         foreach (var action in plan.Actions.Where(a => a is not KeepForOwners)) await ApplyAsync(action, ct);
         await NarrowAgainAsync(then, mode, restoredAt, ct);
+        if (!plan.Unread.Contains(AccessKinds.Connections)) await ReleaseProvenAsync(generation, then, ct);
         foreach (var action in plan.Actions.OfType<KeepForOwners>()) await ApplyAsync(action, ct);
 
         var carried = new AccessCarried(
@@ -82,6 +92,47 @@ public sealed class RestoreAccessCarry(
         await db.SaveChangesAsync(ct);
         Report(carried);
         return carried;
+    }
+
+    // which connections were removed since the backup is not known: every one it holds waits for its owner's word
+    private async Task HoldUnsureAsync(CancellationToken ct)
+    {
+        var generation = await RestoreGenerations.CurrentAsync(db, ct);
+        if (generation == RestoreGenerations.None || await SettingAsync(RestoreGenerations.HeldPrefix + generation, ct) is not null) return;
+        if (!await UnsureAsync(generation, ct)) return;
+        var now = time.GetUtcNow();
+        // whole seconds: the database keeps fewer digits than the clock gives, and a later pass compares this moment
+        now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerSecond));
+        var restoredAt = RestoreAccessRule.MomentOf(generation);
+        var sessions = await db.ConnectorSessions.Where(s => s.HeldAt == null).ToListAsync(ct);
+        var unsure = sessions.Where(s => restoredAt is not { } at || s.CreatedAt <= at).ToList();
+        // a connection made after the restore is told by its moment: none to hold now is none at any later start
+        if (unsure.Count == 0 && restoredAt is not null) return;
+        foreach (var session in unsure) ConnectorGate.Hold(session, now);
+        db.AppSettings.Add(new AppSetting { Key = RestoreGenerations.HeldPrefix + generation, Value = now.ToString("O", CultureInfo.InvariantCulture) });
+        await db.SaveChangesAsync(ct);
+        logger.LogWarning("restore access: {Count} bank and shop connection(s) are on hold until their owner confirms or removes them: nothing can say which were removed since the backup", unsure.Count);
+    }
+
+    private async Task<bool> UnsureAsync(string generation, CancellationToken ct)
+    {
+        if (await SettingAsync(RestoreGenerations.HoldPrefix + generation, ct) is not null) return true;
+        if (await SettingAsync(RestoreGenerations.CarriedPrefix + generation, ct) is { } carried)
+        {
+            return JsonSerializer.Deserialize<AccessCarried>(carried)!.Unread.Contains(AccessKinds.Connections);
+        }
+        return await SettingAsync(RestoreGenerations.BeforePrefix + generation, ct) is not null;
+    }
+
+    // the database from before could be read after all: what stood there unheld was not removed, so its hold has no reason left
+    private async Task ReleaseProvenAsync(string generation, AccessState then, CancellationToken ct)
+    {
+        if (await SettingAsync(RestoreGenerations.HeldPrefix + generation, ct) is not { } since) return;
+        var heldAt = DateTimeOffset.Parse(since, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        var stood = (then.Connections ?? []).Where(c => then.HeldSessions?.Contains(c.SessionId) != true).Select(c => (c.UserId, c.ConnectionId)).ToHashSet();
+        var held = await db.ConnectorSessions.Where(s => s.HeldAt == heldAt).ToListAsync(ct);
+        foreach (var session in held.Where(s => stood.Contains((s.UserId, s.ConnectionId)))) session.HeldAt = null;
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task<string?> SettingAsync(string key, CancellationToken ct) =>
@@ -128,7 +179,7 @@ public sealed class RestoreAccessCarry(
             EraseSpace or KeepErased or KeepForOwners => await SpaceAsync(action, ct),
             RevokeDevice or EndGrant or EndPush or EndSyncDevice or EndCipher => await DeviceAsync(action, ct),
             EndInvite or EmptyFriendRequest or EndFriendship => await PersonAsync(action, ct),
-            EndConnection or ExcludeAccount or EndHolding or CapHolding => await BankAsync(action, ct),
+            EndConnection or HoldConnection or ExcludeAccount or EndHolding or CapHolding => await BankAsync(action, ct),
             DetachAccount or ArchiveAccount or NarrowHistory or DetachShop or UnlinkEvent => await SharingAsync(action, ct),
             _ => await SplitAsync(action, ct),
         };
@@ -287,8 +338,16 @@ public sealed class RestoreAccessCarry(
         switch (action)
         {
             case EndConnection { SessionId: var session }:
-                if (connectors is not null) return await connectors.DisconnectSessionAsync(session, ct) is not null;
-                return await RemoveAsync(db.ConnectorSessions, session, ct);
+                // told in the background: this start waits for nobody
+                if (connectors is not null) return await connectors.ForgetSessionAsync(session, ct);
+                if (await db.ConnectorSessions.FindAsync([session], ct) is not { } unasked) return false;
+                await ConnectorEnds.OweAsync(db, unasked, time.GetUtcNow(), ct);
+                db.ConnectorSessions.Remove(unasked);
+                return true;
+            case HoldConnection { SessionId: var waiting }:
+                if (await db.ConnectorSessions.FindAsync([waiting], ct) is not { HeldAt: null } open) return false;
+                ConnectorGate.Hold(open, time.GetUtcNow());
+                return true;
             case ExcludeAccount { AccountRefId: var id }:
                 if (await db.ConnectorAccountRefs.FindAsync([id], ct) is not { Excluded: false } reference) return false;
                 reference.Excluded = true;
