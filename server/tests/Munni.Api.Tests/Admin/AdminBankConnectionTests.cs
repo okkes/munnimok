@@ -33,7 +33,7 @@ public class AdminBankConnectionTests(ConnectorApiFactory factory) : IClassFixtu
             db.ConnectorSessions.Add(new ConnectorSession
             {
                 Id = "ses_gc_dead", UserId = alice, Provider = "gocardless", ConnectionId = "conn-gc-2", State = "needs_reauth",
-                LastScheduleError = "session_expired", CreatedAt = Yesterday.AddDays(-30), LastSeenAt = Yesterday.AddDays(-3),
+                LastScheduleError = "session_expired", CreatedAt = Yesterday.AddDays(-30), LastSeenAt = Yesterday.AddDays(-3), HeldAt = Yesterday,
             });
             db.ConnectorSessions.Add(new ConnectorSession
             {
@@ -54,6 +54,8 @@ public class AdminBankConnectionTests(ConnectorApiFactory factory) : IClassFixtu
         var doc = JsonNode.Parse(raw)!.AsObject();
         Assert.False(doc["all"]!.GetValue<bool>());
         Assert.False(doc["capped"]!.GetValue<bool>());
+        // on hold after a restore: a count, whoever they are of
+        Assert.Equal(1, doc["held"]!.GetValue<int>());
         var rows = doc["connections"]!.AsArray().OfType<JsonObject>().ToList();
 
         var alive = rows.Single(r => r["sessionId"]!.GetValue<string>() == "ses_gc_alive");

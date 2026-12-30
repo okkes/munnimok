@@ -668,6 +668,21 @@ describe('AdminApp (bank connections)', () => {
     expect(screen.getByTestId('bank-connections-user-sub-bob')).toBeTruthy();
   });
 
+  it('counts the connections a restore put on hold, and says nothing of it where there are none', async () => {
+    let held = 0;
+    scriptFetch({ ...HAPPY_ROUTES(), 'GET /admin/bank-connections': () => ({ body: { all: false, total: 0, capped: false, held, connections: [] } }) });
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-bank-connections'));
+    await screen.findByTestId('bank-connections-empty');
+    expect(screen.getByTestId('bank-connections-tiles').textContent).not.toContain('On hold');
+
+    cleanup();
+    held = 4;
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-bank-connections'));
+    await waitFor(() => expect(screen.getByTestId('bank-connections-tiles').textContent).toContain('4On hold after a restore'));
+  });
+
   it('shows per shop how the runs over older receipts ended, and nothing where there were none', async () => {
     const figures = { provider: 'shop-one', started: 12, completed: 7, stoppedMunni: 2, stoppedShop: 1, stoppedSignIn: 1, stoppedLimit: 0, stoppedRemoved: 0, waiting: 3, deviceAway: 1 };
     let shopHistory: (typeof figures)[] = [];

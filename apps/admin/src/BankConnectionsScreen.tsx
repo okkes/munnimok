@@ -26,6 +26,8 @@ export interface BankConnectionsDoc {
   all: boolean;
   total: number;
   capped: boolean;
+  /** connections of any party on hold after a restore, until their owner keeps or removes them */
+  held?: number;
   connections: BankConnectionRow[];
   shopHistory?: ShopHistoryRow[];
 }
@@ -142,6 +144,7 @@ export function BankConnectionsScreen({
       <div className="tiles" data-testid="bank-connections-tiles">
         <Stat label="Connections" value={rows.length} />
         <Stat label="Stale" value={stale.length} warn={stale.length > 0} />
+        {(loaded?.held ?? 0) > 0 && <Stat label="On hold after a restore" value={loaded?.held ?? 0} warn />}
         <Stat label="Users" value={new Set(rows.map((row) => row.userSub)).size} />
       </div>
 

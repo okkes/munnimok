@@ -71,9 +71,9 @@ export function outcomeLine(outcome: DisconnectOutcome): string {
     case 'gone':
       return `${who} disconnected — the party no longer had it, ${forgotten}.`;
     case 'refused':
-      return `${who} forgotten here, but the party refused to end it (${outcome.partyError ?? 'no code'}) — ${forgotten}.`;
+      return `${who} forgotten here, but the party refused to end it (${outcome.partyError ?? 'no code'}) — ${forgotten}. It is asked again by itself.`;
     default:
-      return `${who} forgotten here, but the party could not be reached — ${forgotten}.`;
+      return `${who} forgotten here, but the party could not be reached — ${forgotten}. It is asked again by itself until it answers.`;
   }
 }
 

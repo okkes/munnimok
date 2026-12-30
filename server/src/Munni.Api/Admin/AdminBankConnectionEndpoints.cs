@@ -91,10 +91,12 @@ public static class AdminBankConnectionEndpoints
             .OrderBy(r => r.UserName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.CreatedAt)
             .ToList();
-        return Results.Ok(new { all, total, capped = total > Cap, connections = rows, shopHistory = await HistoryRunCounts.ReadAsync(db, time.GetUtcNow(), ct) });
+        // shops counted too: after a restore on a server made anew, how many people still have a word to give
+        var held = (await db.ConnectorSessions.AsNoTracking().Where(s => s.HeldAt != null).Select(s => new { s.UserId, s.ConnectionId }).ToListAsync(ct)).Distinct().Count();
+        return Results.Ok(new { all, total, capped = total > Cap, held, connections = rows, shopHistory = await HistoryRunCounts.ReadAsync(db, time.GetUtcNow(), ct) });
     }
 
-    // best effort at the control plane: an away party cannot keep a row the operator asked to be rid of.
+    // an away party cannot keep a row the operator asked to be rid of: it is told once it answers.
     // 503 without connectors
     private static async Task<IResult> Disconnect(string sessionId, HttpContext http, CancellationToken ct)
     {
