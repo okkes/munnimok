@@ -82,6 +82,7 @@ public static class OwedStepSetup
     public static IServiceCollection AddOwedSteps(this IServiceCollection services)
     {
         services.AddScoped<OwedSteps>();
+        services.AddScoped<IOwedStepHandler, Auth.SignInEnds>();
         services.AddHostedService<OwedStepService>();
         return services;
     }

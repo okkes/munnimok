@@ -106,8 +106,25 @@ public static class InvitationEndpoints
     /// <summary>The account a revoked invitation had already made, when nobody ever signed in to it.</summary>
     internal static async Task RemoveUnusedAsync(LogtoSession session, string email, CancellationToken ct)
     {
-        if (await AccountAsync(session, Address(email), ct) is not { OnlyInvited: true } account) return;
-        using var request = session.Request(HttpMethod.Delete, $"{UsersPath}/{Uri.EscapeDataString(account.Id)}");
+        if (await AccountAsync(session, Address(email), ct) is { OnlyInvited: true } account) await RemoveAsync(session, account.Id, ct);
+    }
+
+    /// <summary>The same for a person known by their id: true when it was such an account and is gone, or was not there.</summary>
+    internal static async Task<bool> RemoveUnusedPersonAsync(LogtoSession session, string sub, CancellationToken ct)
+    {
+        using var request = session.Request(HttpMethod.Get, $"{UsersPath}/{Uri.EscapeDataString(sub)}");
+        using var response = await session.Http.SendAsync(request, ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return true;
+        response.EnsureSuccessStatusCode();
+        using var person = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        if (!MadeByInvitation(person.RootElement) || SignedIn(person.RootElement)) return false;
+        await RemoveAsync(session, sub, ct);
+        return true;
+    }
+
+    private static async Task RemoveAsync(LogtoSession session, string sub, CancellationToken ct)
+    {
+        using var request = session.Request(HttpMethod.Delete, $"{UsersPath}/{Uri.EscapeDataString(sub)}");
         using var response = await session.Http.SendAsync(request, ct);
         if (response.StatusCode != HttpStatusCode.NotFound) response.EnsureSuccessStatusCode();
     }

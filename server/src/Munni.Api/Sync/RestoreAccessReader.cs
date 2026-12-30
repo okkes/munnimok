@@ -61,17 +61,51 @@ public sealed partial class PostgresAccessBefore(string connectionString) : IAcc
 {
     public async Task<AccessState> ReadAsync(string database, CancellationToken ct)
     {
-        var target = new NpgsqlConnectionStringBuilder(connectionString);
-        if (!IsBeforeOf(target.Database, database)) throw new InvalidOperationException("the name of the database from before is not one a restore gives");
-        target.Database = database;
-        // a pooled connection would stay behind and hold up whoever removes that database later
-        target.Pooling = false;
-        target.Timeout = 15;
-        target.CommandTimeout = 60;
-        target.Options = "-c default_transaction_read_only=on";
-        await using var connection = new NpgsqlConnection(target.ConnectionString);
-        await connection.OpenAsync(ct);
+        if (!IsBeforeOf(new NpgsqlConnectionStringBuilder(connectionString).Database, database)) throw new InvalidOperationException("the name of the database from before is not one a restore gives");
+        await using var connection = await OpenAsync(connectionString, database, ct);
         return await new Rows(connection, ct).StateAsync();
+    }
+
+    /// <summary>Opens another database of the same server, for reading alone.</summary>
+    internal static async Task<NpgsqlConnection> OpenAsync(string connectionString, string database, CancellationToken ct)
+    {
+        var target = new NpgsqlConnectionStringBuilder(connectionString)
+        {
+            Database = database,
+            // a pooled connection would stay behind and hold up whoever removes that database later
+            Pooling = false,
+            Timeout = 15,
+            CommandTimeout = 60,
+            Options = "-c default_transaction_read_only=on",
+        };
+        var connection = new NpgsqlConnection(target.ConnectionString);
+        try
+        {
+            await connection.OpenAsync(ct);
+            return connection;
+        }
+        catch
+        {
+            await connection.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>Null for a table or column of another migration, or one that holds something else by now.</summary>
+    internal static async Task<List<T>?> RowsAsync<T>(NpgsqlConnection connection, string sql, Func<DbDataReader, T> row, CancellationToken ct)
+    {
+        try
+        {
+            await using var command = new NpgsqlCommand(sql, connection);
+            await using var reader = await command.ExecuteReaderAsync(ct);
+            var rows = new List<T>();
+            while (await reader.ReadAsync(ct)) rows.Add(row(reader));
+            return rows;
+        }
+        catch (Exception ex) when (ex is PostgresException { SqlState: PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn } or InvalidCastException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The name comes from a row: only this very database's own, with what a restore puts behind it, is opened.</summary>
@@ -176,20 +210,9 @@ public sealed partial class PostgresAccessBefore(string connectionString) : IAcc
 
         private async Task<List<T>?> ReadAsync<T>(string? kind, string sql, Func<DbDataReader, T> row)
         {
-            try
-            {
-                await using var command = new NpgsqlCommand(sql, connection);
-                await using var reader = await command.ExecuteReaderAsync(ct);
-                var rows = new List<T>();
-                while (await reader.ReadAsync(ct)) rows.Add(row(reader));
-                return rows;
-            }
-            // a table or column of another migration, or one that holds something else by now
-            catch (Exception ex) when (ex is PostgresException { SqlState: PostgresErrorCodes.UndefinedTable or PostgresErrorCodes.UndefinedColumn } or InvalidCastException)
-            {
-                if (kind is not null) _unread.Add(kind);
-                return null;
-            }
+            var rows = await RowsAsync(connection, sql, row, ct);
+            if (rows is null && kind is not null) _unread.Add(kind);
+            return rows;
         }
     }
 }

@@ -39,6 +39,12 @@ public static class RestoreGenerations
     /// <summary>When the bank and shop connections of the backup were put on hold for that restore: once.</summary>
     public const string HeldPrefix = "restore-held:";
 
+    /// <summary>The sign-in service's database the same restore set aside; absent where that one was not put back.</summary>
+    public const string SignInsBeforePrefix = "restore-before-sign-in:";
+
+    /// <summary>What <see cref="RestoreSignInCarry"/> found there to take away again: written once.</summary>
+    public const string SignInsCarriedPrefix = "restore-carried-sign-in:";
+
     /// <summary>Everybody who lost access between the backup and the restore is without it again.</summary>
     public const string Carried = "carried";
 
@@ -74,12 +80,19 @@ public static class RestoreGenerations
         var newest = await Rows(db).OrderByDescending(s => s.Key).Take(Listed).ToListAsync(ct);
         newest.Reverse();
         var carried = await db.AppSettings.AsNoTracking().Where(s => s.Key.StartsWith(CarriedPrefix)).ToDictionaryAsync(s => s.Key[CarriedPrefix.Length..], s => s.Value, ct);
+        var signIns = await db.AppSettings.AsNoTracking()
+            .Where(s => s.Key.StartsWith(SignInsBeforePrefix) || s.Key.StartsWith(SignInsCarriedPrefix)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
         return newest.ConvertAll(s =>
         {
             var id = s.Key[KeyPrefix.Length..];
-            return new ServerRestore(id, ModeOf(s.Value), AccessOf(carried.GetValueOrDefault(id)));
+            return new ServerRestore(id, ModeOf(s.Value), SignInsStand(signIns, id) ? AsOfBackup : AccessOf(carried.GetValueOrDefault(id)));
         });
     }
+
+    /// <summary>The sign-in service was put back too, and what changed there since is not or not wholly known.</summary>
+    private static bool SignInsStand(Dictionary<string, string> rows, string id) =>
+        rows.ContainsKey(SignInsBeforePrefix + id)
+        && (!rows.TryGetValue(SignInsCarriedPrefix + id, out var carried) || JsonSerializer.Deserialize<SignInsCarried>(carried) is not { Whole: true });
 
     private static string AccessOf(string? carried) =>
         carried is not null && JsonSerializer.Deserialize<AccessCarried>(carried) is { Whole: true } ? Carried : AsOfBackup;

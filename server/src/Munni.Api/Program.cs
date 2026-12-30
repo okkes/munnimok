@@ -180,10 +180,10 @@ builder.Services.AddAuthorizationBuilder()
     .SetFallbackPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build())
     .AddPolicy(AdminScope.Policy, policy => policy
         .RequireAuthenticatedUser()
-        .RequireAssertion(context => AdminScope.HasAdminScope(context.User)))
+        .RequireAssertion(AdminScope.MayOperateAsync))
     .AddPolicy(LabReadScope.Policy, policy => policy
         .RequireAuthenticatedUser()
-        .RequireAssertion(context => LabReadScope.MayRead(context.User)));
+        .RequireAssertion(LabReadScope.MayReadAsync));
 
 var corsOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [];
 builder.Services.AddCors(o => o.AddDefaultPolicy(p =>
@@ -267,6 +267,8 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     // #829: who lost access since a backup was made stays without it once the backup is put back; once per restore, last,
     // when every row has the shape its own paths know, and before anybody is answered
     await RestoreAccessCarry.RunAsync(scope.ServiceProvider, app.Logger, CancellationToken.None);
+    // #878: the same for what only the sign-in service knows: roles, suspended sign-ins, sign-up invitations
+    await RestoreSignInCarry.RunAsync(scope.ServiceProvider, app.Logger, CancellationToken.None);
 }
 
 // the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it

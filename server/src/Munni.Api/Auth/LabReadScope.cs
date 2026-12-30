@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 
 namespace Munni.Api.Auth;
 
@@ -9,8 +10,11 @@ public static class LabReadScope
 
     public const string Policy = "lab-read";
 
-    public static bool MayRead(ClaimsPrincipal user) =>
-        AdminScope.HasScope(user, AdminScope.Scope) || AdminScope.HasScope(user, Scope);
+    public static async Task<bool> MayReadAsync(AuthorizationHandlerContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return AdminScope.HasScope(context.User, Scope) || await AdminScope.MayOperateAsync(context);
+    }
 }
 
 // a client-credentials token carries the application's own id as `sub` (Logto): it is nobody's account
