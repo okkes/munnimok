@@ -900,7 +900,7 @@ describe('Receipts (demo identity)', () => {
       expect(links.find((l) => l.receiptId === PART_2)?.txId).toBe('walk-x');
       const asked = links.find((l) => l.receiptId === ASKED);
       expect(asked?.proposedTxId ?? null).toBeNull();
-      expect(asked?.rejectedTxIds).toEqual(['walk-x']);
+      expect(asked?.['rejected/walk-x']).toBe(1);
     }, { timeout: 5000 });
     check.close();
   }, 30_000);
@@ -1335,7 +1335,7 @@ describe('Receipts (demo identity)', () => {
       expect(links.find((l) => l.receiptId === COOLBLUE)?.txId).toBe(txId);
       const amazon = links.find((l) => l.receiptId === AMAZON);
       expect(amazon?.txId ?? null).toBeNull();
-      expect(amazon?.rejectedTxIds).toEqual([txId]);
+      expect(amazon?.[`rejected/${txId}`]).toBe(1);
     }, { timeout: 5000 });
     db.close();
     fireEvent.click(screen.getByTestId('receipt-change'));
@@ -1392,7 +1392,7 @@ describe('Receipts (demo identity)', () => {
         const links = await db.receiptLinks.toArray();
         const amazon = links.find((l) => l.receiptId === AMAZON);
         expect(amazon?.txId ?? null).toBeNull();
-        expect(amazon?.rejectedTxIds).toEqual([txId]);
+        expect(amazon?.[`rejected/${txId}`]).toBe(1);
         expect(links.find((l) => l.receiptId === COOLBLUE)).toMatchObject({ txId, picks: { [txId]: kept } });
       }, { timeout: 5000 });
       db.close();
@@ -1406,7 +1406,7 @@ describe('Receipts (demo identity)', () => {
     await waitFor(async () => {
       const coolblue = (await db.receiptLinks.toArray()).find((l) => l.receiptId === COOLBLUE);
       expect(coolblue?.txId ?? null).toBeNull();
-      expect(coolblue?.rejectedTxIds).toEqual([txId]);
+      expect(coolblue?.[`rejected/${txId}`]).toBe(1);
     }, { timeout: 5000 });
     db.close();
   }, 30_000);

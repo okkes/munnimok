@@ -42,6 +42,8 @@ public static class ReceiptFeeds
 
     /// what a space decided about a receipt: the whole of a link from here on
     private static readonly string[] LinkState = ["txId", "alsoTxIds", "picks", "auto", "proposedTxId", "rejectedTxIds"];
+    /// and the answers kept member by member, on a row a device moved the lists of before this ran (MemberListsFold)
+    private static readonly string[] LinkSets = ["rejected/"];
     /// the fields that say a link is attached or asks to be
     private static readonly string[] Holds = ["txId", "proposedTxId"];
     /// what a link's copy said about the receipt itself; a newer value than the receipt's own (a read made on the copy) is kept
@@ -408,11 +410,14 @@ public static class ReceiptFeeds
         return Turn.Kept;
     }
 
+    private static bool IsLinkState(string field) =>
+        LinkState.Contains(field, StringComparer.Ordinal) || LinkSets.Any(set => field.StartsWith(set, StringComparison.Ordinal));
+
     /// what the space decided, under the id a link to that receipt has; the receipt it names is stamped as the copy was born
     private static List<SyncOpDto> LinkOps(string spaceId, string receiptId, string feedId, Dictionary<string, JsonElement> data, Dictionary<string, string> stamps, string born)
     {
-        var fields = LinkState.Where(data.ContainsKey).ToDictionary(field => field, field => data[field]);
-        var fieldStamps = LinkState.Where(stamps.ContainsKey).ToDictionary(field => field, field => stamps[field]);
+        var fields = data.Where(kv => IsLinkState(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
+        var fieldStamps = stamps.Where(kv => IsLinkState(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value);
         fields[ReceiptIdField] = JsonSerializer.SerializeToElement(receiptId);
         fields[FeedField] = JsonSerializer.SerializeToElement(feedId);
         fieldStamps[ReceiptIdField] = born;

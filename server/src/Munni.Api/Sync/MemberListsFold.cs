@@ -32,6 +32,7 @@ public static class MemberListsFold
     private const string TxDetailBlocks = "txDetailBlocks";
     private const string Transaction = "transaction";
     private const string NoBankTxIds = "noBankTxIds";
+    private const string RejectedTxIds = "rejectedTxIds";
     /// a row's fields in one change; the app cuts them at the same place
     private const int Piece = 150;
 
@@ -43,6 +44,7 @@ public static class MemberListsFold
     private static readonly string HomeBlocksMark = $"\"{HomeBlocks}\"";
     private static readonly string TxDetailBlocksMark = $"\"{TxDetailBlocks}\"";
     private static readonly string NoBankTxIdsMark = $"\"{NoBankTxIds}\"";
+    private static readonly string RejectedTxIdsMark = $"\"{RejectedTxIds}\"";
 
     /// <c>Word</c>: the new field that keeps the list's null, where null was somebody's word and not just nothing yet.
     /// <c>Fields</c>: the fields a list becomes; null for what is no list
@@ -59,6 +61,7 @@ public static class MemberListsFold
         // null there was the default order, taken over with the rest of a plan
         new(Plan, Segments, SegmentOrder, node => Arrangement(node, SegmentOrder, "segmentHidden", "kind") ?? [new(SegmentOrder, null)]),
         new(Transaction, NoBankTxIds, null, node => TickFields("notBank", node)),
+        new(ReceiptFeeds.LinkEntity, RejectedTxIds, null, node => TickFields("rejected", node)),
     ];
 
     private static readonly (string Entity, Expression<Func<EntityRow, bool>> HoldsOld)[] Kinds =
@@ -68,6 +71,7 @@ public static class MemberListsFold
         (Goal, r => r.DataJson.Contains(CashOutMark)),
         (RowFold.SpaceEntity, r => r.DataJson.Contains(CopyDeclinedMark) || r.DataJson.Contains(HomeBlocksMark) || r.DataJson.Contains(TxDetailBlocksMark)),
         (Transaction, r => r.DataJson.Contains(NoBankTxIdsMark)),
+        (ReceiptFeeds.LinkEntity, r => r.DataJson.Contains(RejectedTxIdsMark)),
     ];
 
     public static async Task<MemberListsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)

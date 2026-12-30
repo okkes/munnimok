@@ -918,10 +918,11 @@ export interface ReceiptLinkRow extends SyncEnvelope, MinorUnitMark {
   auto?: 0 | 1;
   /** #367: the matcher's best candidate was already reviewed, so it asks
    *  instead of attaching — "Matches to check" lists these until a human
-   *  accepts (txId) or rejects (rejectedTxIds) */
+   *  accepts (txId) or rejects it */
   proposedTxId?: string;
-  /** transactions a human said this receipt is NOT for — never proposed again */
-  rejectedTxIds?: string[];
+  /** transactions a human said this receipt is NOT for — never proposed again; a set synced member by member
+   *  (domain/tickSet, domain/receiptLink) */
+  [payment: `rejected/${string}`]: Tick | undefined;
 }
 
 /** What a space files a kind of receipt line under, once a person of it chose another category than munni suggested. The

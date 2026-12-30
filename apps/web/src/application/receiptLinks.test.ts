@@ -7,6 +7,8 @@ import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
 import { receiptLinkId, storeConnLinkId } from '@/domain/feedIds';
 import { lineMark } from '@/domain/receiptLineCats';
+import { REJECTED_SET } from '@/domain/receiptLink';
+import { tickedIn } from '@/domain/tickSet';
 import type { ReceiptItem, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 import { writeReceiptPhoto } from './receiptFiles';
 import {
@@ -110,7 +112,7 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     expect(await link()).toEqual(untouched);
 
     await detachReceiptFrom(repo, SPACE, await link(), 'pay-1');
-    expect(await link()).toMatchObject({ txId: 'pay-2', alsoTxIds: ['pay-3'], rejectedTxIds: ['pay-1'], deleted: 0 });
+    expect(await link()).toMatchObject({ txId: 'pay-2', alsoTxIds: ['pay-3'], 'rejected/pay-1': 1, deleted: 0 });
 
     await detachReceiptFrom(repo, SPACE, await link(), 'pay-3');
     expect((await link()).txId).toBe('pay-2');
@@ -120,8 +122,22 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     const left = await link();
     expect(left.deleted).toBe(0);
     expect(linkedTxIds(left)).toEqual([]);
-    expect(left.rejectedTxIds).toEqual(['pay-1', 'pay-3', 'pay-2']);
+    expect(tickedIn(left, REJECTED_SET)).toEqual(['pay-1', 'pay-2', 'pay-3']);
     expect((await backend.get('receipt', RECEIPT))?.deleted).toBe(0);
+  });
+
+  it('a turned-down payment is in the very change that takes the receipt off it: no other device sees the one without the other', async () => {
+    const receipt = await seedReceipt();
+    const queued = new Repo(backend, new HlcClock('queue'), { trackOutbox: true });
+    await writeProposedLink(repo, SPACE, receipt, 'pay-0');
+    await rejectProposal(queued, SPACE, await link());
+    await attachReceiptTo(repo, SPACE, receipt, 'pay-1');
+    await attachReceiptTo(repo, SPACE, receipt, 'pay-2');
+    await detachReceiptFrom(queued, SPACE, await link(), 'pay-1');
+    await detachReceiptFrom(queued, SPACE, await link(), 'pay-2');
+    const changes = (await backend.outboxAll()).map((op) => tickedIn(op.fields, REJECTED_SET));
+    expect(changes.sort()).toEqual([['pay-0'], ['pay-1'], ['pay-2']]);
+    expect((await backend.outboxAll()).every((op) => 'proposedTxId' in op.fields || 'txId' in op.fields)).toBe(true);
   });
 
   it('releasing a whole link (#496): a feed receipt stays unattached and turned down for each of its transactions; the space own photo goes, link and receipt', async () => {
@@ -131,7 +147,7 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     await attachReceiptTo(repo, SPACE, receipt, 'pay-1');
     await attachReceiptTo(repo, SPACE, receipt, 'pay-2');
     await releaseLink(repo, SPACE, await link(), ['pay-1', 'pay-2']);
-    expect(await link()).toMatchObject({ deleted: 0, rejectedTxIds: ['pay-0', 'pay-1', 'pay-2'] });
+    expect(await link()).toMatchObject({ deleted: 0, 'rejected/pay-0': 1, 'rejected/pay-1': 1, 'rejected/pay-2': 1 });
     expect((await link()).txId).toBeFalsy();
     expect((await link()).proposedTxId).toBeFalsy();
     expect((await backend.get('receipt', RECEIPT))?.deleted).toBe(0);
@@ -159,7 +175,7 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     await detachReceiptFrom(repo, SPACE, (await backend.get('receiptLink', photo.linkId))!, 'pay-2');
     const kept = await backend.get('receiptLink', photo.linkId);
     expect(kept).toMatchObject({ txId: 'pay-1', deleted: 0 });
-    expect(kept?.rejectedTxIds).toBeFalsy();
+    expect(tickedIn(kept!, REJECTED_SET)).toEqual([]);
     await detachReceiptFrom(repo, SPACE, kept!, 'pay-1');
     expect((await backend.get('receiptLink', photo.linkId))?.deleted).toBe(1);
     expect((await backend.get('receipt', photo.receiptId))?.deleted).toBe(1);

@@ -2483,7 +2483,7 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
       expect(links.find((l) => l.receiptId === COOLBLUE)?.txId).toBe('ra1');
       const amazon = links.find((l) => l.receiptId === AMAZON);
       expect(amazon?.txId ?? null).toBeNull();
-      expect(amazon?.rejectedTxIds).toEqual(['ra1']);
+      expect(amazon?.['rejected/ra1']).toBe(1);
     }, { timeout: 8000 });
     db.close();
   }, 25_000);
@@ -2564,7 +2564,7 @@ describe('the receipt on the review card (user 2026-10-06)', () => {
     await waitFor(async () => {
       const amazon = (await db.receiptLinks.toArray()).find((l) => l.receiptId === AMAZON);
       expect(amazon?.txId ?? null).toBeNull();
-      expect(amazon?.rejectedTxIds).toEqual(['ra1']);
+      expect(amazon?.['rejected/ra1']).toBe(1);
     }, { timeout: 8000 });
     db.close();
   }, 25_000);

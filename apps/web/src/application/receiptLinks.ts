@@ -1,6 +1,8 @@
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { receiptLinkId } from '@/domain/feedIds';
+import { REJECTED_SET } from '@/domain/receiptLink';
+import { tickFields } from '@/domain/tickSet';
 import { deleteReceipt } from './receiptFiles';
 import { isLinkedTo, isSpaceOwn, linkedReceipts, linkedTxIds, naming, proposedFor, shownReceipt } from './receiptLinkRows';
 import type { ReceiptRef } from './receiptLinkRows';
@@ -26,9 +28,8 @@ export type { ReceiptRef } from './receiptLinkRows';
 // #648: a receiptLink names a receipt and holds what the space decided about it; the receipt is read where it lives —
 // a feed the space includes, or the space itself — and a link whose receipt is not there shows nothing
 
-const withRejected = (link: Pick<ReceiptLinkRow, 'rejectedTxIds'>, txIds: readonly string[]): string[] => [
-  ...new Set([...(link.rejectedTxIds ?? []), ...txIds]),
-];
+/** in the same write as the link's own change: a receipt taken off a payment is never offered there again (#496) */
+const rejecting = (txIds: readonly string[]) => tickFields(REJECTED_SET, txIds);
 
 // the space's own receipt goes with its last payment; a receipt from a feed stays unattached and remembers the
 // rejected transactions, so neither the matcher nor a picker offers it there again (#496)
@@ -43,7 +44,7 @@ export async function releaseLink(repo: Repo, spaceId: string, link: ReceiptLink
     alsoTxIds: null as never,
     proposedTxId: null as never,
     auto: 0,
-    rejectedTxIds: withRejected(link, txIds),
+    ...rejecting(txIds),
   });
 }
 
@@ -60,7 +61,7 @@ export async function detachReceiptFrom(repo: Repo, spaceId: string, link: Recei
   await repo.upsert('receiptLink', spaceId, link.id, {
     txId: first,
     alsoTxIds: rest.length > 0 ? rest : (null as never),
-    ...(isSpaceOwn(link) ? {} : { rejectedTxIds: withRejected(link, [txId]) }),
+    ...(isSpaceOwn(link) ? {} : rejecting([txId])),
   });
 }
 
@@ -96,7 +97,7 @@ export async function acceptProposal(repo: Repo, spaceId: string, link: ReceiptL
 /** the human disagrees: that transaction is never proposed for this receipt again */
 export async function rejectProposal(repo: Repo, spaceId: string, link: ReceiptLinkRow): Promise<void> {
   if (!link.proposedTxId) return;
-  await repo.upsert('receiptLink', spaceId, link.id, { proposedTxId: null as never, rejectedTxIds: withRejected(link, [link.proposedTxId]) });
+  await repo.upsert('receiptLink', spaceId, link.id, { proposedTxId: null as never, ...rejecting([link.proposedTxId]) });
 }
 
 export function useProposedMatches(): LinkedReceipt[] | undefined {

@@ -1,6 +1,8 @@
 import { receiptLinkId } from '@/domain/feedIds';
 import { answeredItems } from '@/domain/receiptLineCats';
+import { REJECTED_SET } from '@/domain/receiptLink';
 import { offeredByItself } from '@/domain/storeReceipts';
+import { tickedIn } from '@/domain/tickSet';
 import type { Repo } from '@/db/repo';
 import type { StorageBackend } from '@/db/backend';
 import type { LinkedReceipt, ReceiptLinkRow, ReceiptRow, ShownReceipt, StoreConnLinkRow } from '@/db/types';
@@ -130,7 +132,8 @@ async function linkFacts(
     const held = linkedTxIds(link);
     for (const txId of held) heldTxIds.add(txId);
     if (held.length > 0) attachedTo.set(link.receiptId, held);
-    if (link.rejectedTxIds?.length) rejectedFor.set(link.receiptId, link.rejectedTxIds);
+    const rejected = tickedIn(link, REJECTED_SET);
+    if (rejected.length > 0) rejectedFor.set(link.receiptId, rejected);
   }
   return { attachedTo, rejectedFor, heldTxIds };
 }

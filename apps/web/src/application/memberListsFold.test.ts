@@ -7,7 +7,7 @@ import type { DexieBackend, StorageBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
-import type { EntityName, GoalRow, PlanRow, PlanSegmentKind, SpaceRow, TransactionRow } from '@/db/types';
+import type { EntityName, GoalRow, PlanRow, PlanSegmentKind, ReceiptLinkRow, SpaceRow, TransactionRow } from '@/db/types';
 import { HOME_HIDDEN_SET, TX_DETAIL_HIDDEN_SET } from '@/domain/blockOrder';
 import { autoLinks } from '@/domain/entryMatch';
 import { IGNORED_SET } from '@/domain/events';
@@ -15,6 +15,7 @@ import { cashOutOf } from '@/domain/goals';
 import { declinedField } from '@/domain/catalog';
 import { MEMBER_LISTS, memberListWrites } from '@/domain/memberListsFold';
 import { SEGMENT_ORDER, oneOffsOf } from '@/domain/planning';
+import { REJECTED_SET } from '@/domain/receiptLink';
 import type { FoldWrite, FoldedRow } from '@/domain/rowFold';
 import { tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
@@ -30,6 +31,7 @@ import { skipSuggestion } from '@/features/splits/splitEvents';
 import { cashOutGoal, nameGoalPurchases, undoGoalCashOut } from './goals';
 import { openBackup, writeBackup } from './backupFile';
 import { unlinkEntry } from './entryLink';
+import { rejectProposal } from './receiptLinks';
 import { flipSpaceTick } from './ticks';
 import { MOVED_KEY, foldMemberLists } from './memberListsFold';
 import { buildOps, segmentsOf } from './planning';
@@ -90,6 +92,9 @@ const arrangedSegments = (row: Row) => segmentsOf(row as unknown as PlanRow).map
 const switchSegment = async (device: Device, kind: string, hidden: boolean) =>
   oneOffs(device).setSegments(await planOf(device.store), { hidden: new Map([[kind as PlanSegmentKind, hidden]]) });
 const saidOf = (ids: readonly string[], hidden: readonly string[]) => ids.map((id) => ({ id, hidden: hidden.includes(id) ? 1 : 0 }));
+
+const LINK = VECTORS.cases.find((one) => one.entity === 'receiptLink')!;
+const linkOf = async (store: StorageBackend) => (await stored(store, 'receiptLink', LINK.entityId)) as unknown as ReceiptLinkRow;
 
 const LISTS: readonly ListUnderTest[] = [
   {
@@ -175,6 +180,18 @@ const LISTS: readonly ListUnderTest[] = [
     add: async ({ store, repo }, bankTxId) => {
       await repo.upsert('transaction', SPACE, 'tx-entry', { bankTxId });
       await unlinkEntry(repo, SPACE, (await stored(store, 'transaction', 'tx-entry')) as unknown as TransactionRow, undefined);
+    },
+    sample: { on: ['tx-a', 'tx-b'], off: 'tx-c' },
+  },
+  {
+    entity: 'receiptLink',
+    field: 'rejectedTxIds',
+    rest: LINK.row,
+    old: (members) => [...members],
+    now: (row) => tickedIn(row, REJECTED_SET),
+    add: async ({ store, repo }, proposedTxId) => {
+      await repo.upsert('receiptLink', SPACE, LINK.entityId, { proposedTxId });
+      await rejectProposal(repo, SPACE, await linkOf(store));
     },
     sample: { on: ['tx-a', 'tx-b'], off: 'tx-c' },
   },
@@ -398,7 +415,7 @@ describe.each(LISTS.map((list) => [`${list.entity}.${list.field}`, list] as cons
   });
 
   // a row of these is read once: such a change comes with the one that moves it, from the device that queued it
-  if (entity === 'transaction') return;
+  if (['transaction', 'receiptLink'].includes(entity)) return;
   it('a change an older build queued after the move leaves what was changed later as it is', async () => {
     const { a } = await inStep(sample.on);
     await drop(a, first);

@@ -46,7 +46,7 @@ describe('#802: the receipt operations on a set', () => {
     expect((await store.get('receiptLink', receiptLinkId(SPACE, 'r2')))?.txId).toBe('t1');
     const left = await store.get('receiptLink', receiptLinkId(SPACE, 'r1'));
     expect(left?.txId ?? null).toBeNull();
-    expect(left?.rejectedTxIds).toEqual(['t1']);
+    expect(left?.['rejected/t1']).toBe(1);
     // the history lines are the caller's to write once the set has landed
     expect(notes).toEqual([
       { kind: 'receiptRemove', txIds: ['t1'] },
@@ -87,7 +87,7 @@ describe('#802: the receipt operations on a set', () => {
     for (const id of ['r2', 'r3']) {
       const left = await store.get('receiptLink', receiptLinkId(SPACE, id));
       expect(left?.txId ?? null).toBeNull();
-      expect(left?.rejectedTxIds).toEqual(['t1']);
+      expect(left?.['rejected/t1']).toBe(1);
     }
     expect(notes).toEqual([
       { kind: 'receiptRemove', txIds: ['t1'] },

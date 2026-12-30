@@ -9,7 +9,7 @@ const FEW: readonly EntityName[] = ['plan', 'eventSplit', 'goal'];
 
 /** a store can hold tens of thousands of these. None in the old shape comes in once they moved: the server takes no
  *  change from a build that writes it, and its own rows come moved, or followed by the change that moves them */
-const MANY: readonly EntityName[] = ['transaction'];
+const MANY: readonly EntityName[] = ['transaction', 'receiptLink'];
 /** kept in the store itself, so a backup file an older build wrote opens without it, and its rows move like any other */
 export const MOVED_KEY = 'memberListsMoved';
 

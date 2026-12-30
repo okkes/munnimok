@@ -2,6 +2,9 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import type { EntityName, ReceiptDocument, ReceiptRow } from '@/db/types';
 import { importOpId, movedReceiptId, receiptFileId, receiptLinkId, spaceReceiptId } from '@/domain/feedIds';
+import { memberListWrites } from '@/domain/memberListsFold';
+import { REJECTED_SET } from '@/domain/receiptLink';
+import { tickField } from '@/domain/tickSet';
 import { compareHlc } from '@/sync/hlc';
 import { DELETED_FIELD } from '@/sync/merge';
 import type { SyncEnvelope } from '@/sync/merge';
@@ -19,8 +22,11 @@ type Stamped = Parameters<Repo['upsertStamped']>[1][number];
 type Held = Record<string, unknown> & SyncEnvelope & { id: string; spaceId: string };
 
 const ENVELOPE = new Set(['id', 'spaceId', 'fieldVersions', 'deleted']);
-/** what a space decided about a receipt: the whole of a link from here on */
-const LINK_STATE = ['txId', 'alsoTxIds', 'picks', 'auto', 'proposedTxId', 'rejectedTxIds'];
+/** what a space decided about a receipt: the whole of a link from here on, as the server's ReceiptFeeds names it */
+const LINK_STATE: ReadonlySet<string> = new Set(['txId', 'alsoTxIds', 'picks', 'auto', 'proposedTxId', 'rejectedTxIds']);
+/** …and the answers kept member by member, on a row whose lists moved before it did */
+const LINK_SETS = [tickField(REJECTED_SET, '')];
+const isLinkState = (name: string): boolean => LINK_STATE.has(name) || LINK_SETS.some((prefix) => name.startsWith(prefix));
 /** what a link's copy said about the receipt itself; a newer value than the receipt's own (a read made on the copy) is kept */
 const FACTS = ['date', 'totalCents', 'merchant', 'items', 'reconciled', 'currency', 'payment'];
 /** a copy that becomes the space's own receipt takes everything it held, its files (which stay where they are) included */
@@ -145,8 +151,9 @@ async function shareOwnConnections(store: StorageBackend, repo: Repo): Promise<n
 
 /** what the space decided, under the id a link to that receipt has; the receipt it names is stamped as the copy was born */
 function linkWrites(spaceId: string, receiptId: string, feedId: string, link: Held, born: string): Stamped[] {
-  const fields = { ...pick(link, LINK_STATE), receiptId, feedSpaceId: feedId };
-  const stamps = { ...pick(link.fieldVersions, LINK_STATE), receiptId: born, feedSpaceId: born } as Record<string, string>;
+  const state = Object.keys(link.fieldVersions).filter(isLinkState);
+  const fields = { ...pick(link, state), receiptId, feedSpaceId: feedId };
+  const stamps = { ...pick(link.fieldVersions, state), receiptId: born, feedSpaceId: born } as Record<string, string>;
   return moveWrites(spaceId, 'receiptLink', receiptLinkId(spaceId, receiptId), fields, stamps);
 }
 
@@ -160,6 +167,12 @@ function factsToKeep(receipt: ReceiptRow, link: Held): Stamped[] {
     return (!own || ordinal(stamp, own) > 0) && JSON.stringify(held[name]) !== JSON.stringify(link[name]);
   });
   return moveWrites(receipt.spaceId, 'receipt', receipt.id, pick(link, newer), link.fieldVersions);
+}
+
+/** the link a move just made, its lists member by member at once: the start's own pass over the links is behind it */
+async function moveLists(store: StorageBackend, repo: Repo, spaceId: string, receiptId: string): Promise<void> {
+  const made = await store.get('receiptLink', receiptLinkId(spaceId, receiptId));
+  if (made) await repo.upsertStamped(spaceId, memberListWrites('receiptLink', made));
 }
 
 const holdsPayment = (link: Held): boolean => !!link.txId || !!link.proposedTxId;
@@ -182,6 +195,7 @@ async function turnLink(store: StorageBackend, repo: Repo, link: Held, onlyBorn:
       const newer = factsToKeep(receipt, link);
       if (newer.length > 0) await repo.upsertStamped(receipt.spaceId, newer);
       await repo.upsertStamped(spaceId, [...linkWrites(spaceId, receipt.id, receipt.spaceId, link, born), gone]);
+      await moveLists(store, repo, spaceId, receipt.id);
       return 'reference';
     }
     // the receipt is its owner's and this space does not read it: only what the space shows on a payment is its to keep
@@ -196,6 +210,7 @@ async function turnLink(store: StorageBackend, repo: Repo, link: Held, onlyBorn:
     ...linkWrites(spaceId, own, spaceId, link, born),
     gone,
   ]);
+  await moveLists(store, repo, spaceId, own);
   return 'kept';
 }
 

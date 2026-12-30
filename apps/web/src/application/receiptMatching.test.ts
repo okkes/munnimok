@@ -104,7 +104,7 @@ describe('matchReceiptsIntoSpace (#367 §5.7)', () => {
     await repo.upsert('receiptLink', SPACE, id, { txId: null as never, proposedTxId: 'tx-reviewed' });
     await rejectProposal(repo, SPACE, (await backend.get('receiptLink', id))!);
     link = (await backend.get('receiptLink', id))!;
-    expect(link.rejectedTxIds).toEqual(['tx-reviewed']);
+    expect(link['rejected/tx-reviewed']).toBe(1);
     expect(await matchReceiptsIntoSpace(backend, repo, SPACE, await feedReceipts())).toEqual({ linked: 0, proposed: 0 });
     expect((await backend.get('receiptLink', id))!.proposedTxId).toBeFalsy();
   });

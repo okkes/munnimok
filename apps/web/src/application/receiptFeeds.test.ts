@@ -6,6 +6,7 @@ import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
 import { HlcClock } from '@/sync/hlc';
 import { movedReceiptId, receiptFeedId, receiptFileId, receiptLinkId, scansFeedId, spaceReceiptId, storeConnLinkId, storeFeedId } from '@/domain/feedIds';
+import { foldMemberLists } from './memberListsFold';
 import { goneWrite, moveReceiptFeeds, moveWrites } from './receiptFeeds';
 import { DEMO_SCANS_FEED_ID, DEMO_STORE_FEED_ID, demoReceiptFeedId } from './storeFeed';
 
@@ -138,7 +139,10 @@ describe('#648: receipts leave the one feed that held them all', () => {
     expect(queued).toEqual(['receiptFile', 'receipt']);
   });
 
-  it('a space that included my connection reads its feed, and the space’s link becomes a reference', async () => {
+  it.each([
+    ['its lists member by member already', true],
+    ['its lists still whole', false],
+  ])('a space that included my connection reads its feed, and the space’s link becomes a reference, %s', async (_name, listsFirst) => {
     await space(HOME);
     await connection();
     await fetched();
@@ -146,16 +150,19 @@ describe('#648: receipts leave the one feed that held them all', () => {
     await copy(HOME, FETCHED, { txId: 'pay-1', auto: 0, rejectedTxIds: ['pay-9'] });
     const old = receiptLinkId(HOME, FETCHED);
     await row(HOME, 'receiptLink', old, { alsoTxIds: ['pay-2'] }, T3);
+    if (listsFirst) await foldMemberLists(backend, repo.upkeep(), { confirmed: false });
 
     await moveReceiptFeeds(backend, repo.upkeep(), true);
 
     expect(calls.api).toContainEqual({ path: `/spaces/${HOME}/stores`, method: 'POST', body: JSON.stringify({ feedSpaceId: SHOP_FEED }) });
     expect((await backend.get('storeConnLink', storeConnLinkId(HOME, 'conn-1')))?.feedSpaceId).toBe(SHOP_FEED);
     const link = (await backend.get('receiptLink', receiptLinkId(HOME, NEW_FETCHED)))!;
-    expect(link).toMatchObject({ receiptId: NEW_FETCHED, feedSpaceId: SHOP_FEED, txId: 'pay-1', alsoTxIds: ['pay-2'], rejectedTxIds: ['pay-9'], deleted: 0 });
+    expect(link).toMatchObject({ receiptId: NEW_FETCHED, feedSpaceId: SHOP_FEED, txId: 'pay-1', alsoTxIds: ['pay-2'], rejectedTxIds: null, 'rejected/pay-9': 1, deleted: 0 });
     // nothing of the receipt is in the space any more
     expect(Object.keys(link)).not.toEqual(expect.arrayContaining(['source', 'date', 'totalCents']));
     expect(link.fieldVersions).toMatchObject({ txId: `${T2}~`, alsoTxIds: `${T3}~`, receiptId: `${T2}~` });
+    // whichever move came first, the row ends the same: as the server's two moves leave it
+    expect(link.fieldVersions).toMatchObject({ rejectedTxIds: `${T2}~~`, 'rejected/pay-9': `${T2}~~` });
     expect((await backend.get('receiptLink', old))?.deleted).toBe(1);
     expect(await backend.get('receipt', spaceReceiptId(old))).toBeUndefined();
   });

@@ -165,6 +165,31 @@ public class ReceiptFeedsTests
     }
 
     [Fact]
+    public async Task A_link_ends_the_same_whether_its_lists_moved_to_a_field_per_member_before_or_after_it()
+    {
+        var ends = new List<(string Data, string Stamps)>();
+        foreach (var listsFirst in new[] { true, false })
+        {
+            using var db = Db();
+            await PeopleAsync(db);
+            await FetchedAsync(db);
+            await IncludeShopAsync(db, Shared);
+            await CopyAsync(db, Shared, Fetched, new { txId = "pay-1", auto = 0, picks = new { }, rejectedTxIds = TurnedDown });
+            await RowAsync(db, Shared, ReceiptFeeds.LinkEntity, ImportIds.ReceiptLinkId(Shared, Fetched), new { alsoTxIds = Also }, T3);
+            if (listsFirst) await MemberListsFold.FoldAsync(db, CancellationToken.None);
+            await ReceiptFeeds.RepairAsync(db, CancellationToken.None);
+            await MemberListsFold.FoldAsync(db, CancellationToken.None);
+
+            var link = Row(db, Shared, ReceiptFeeds.LinkEntity, ImportIds.ReceiptLinkId(Shared, NewFetched))!;
+            Assert.Contains("\"rejected/pay-9\":1", link.DataJson, StringComparison.Ordinal);
+            ends.Add((Sorted(link.DataJson), Sorted(link.FieldVersionsJson)));
+        }
+        Assert.Equal(ends[0], ends[1]);
+    }
+
+    private static string Sorted(string json) => string.Join(',', JsonDocument.Parse(json).RootElement.EnumerateObject().OrderBy(p => p.Name, StringComparer.Ordinal).Select(p => p.ToString()));
+
+    [Fact]
     public async Task A_space_that_included_the_shop_reads_its_feed_and_its_links_become_references()
     {
         using var db = Db();

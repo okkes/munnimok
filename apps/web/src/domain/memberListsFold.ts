@@ -7,6 +7,7 @@ import { COPY_DECLINED_SET, declinedField } from './catalog';
 import { importOpId } from './feedIds';
 import { BOUGHT_SET, PAID_BY_SET, cashOutFields } from './goals';
 import { ONE_OFF_SET } from './planning';
+import { REJECTED_SET } from './receiptLink';
 import { behind, hasMoved, isFolded, leftTicks, listStamp, texts } from './rowFold';
 import type { FoldWrite, FoldedRow } from './rowFold';
 import { tickField, tickFields } from './tickSet';
@@ -79,6 +80,7 @@ export const MEMBER_LISTS: readonly MemberList[] = [
   // null there was the default order, taken over with the rest of a plan
   { entity: 'plan', field: 'segments', sets: [SEGMENT_HIDDEN_SET], word: 'segmentOrder', fields: (value) => arrangement(value, 'segmentOrder', SEGMENT_HIDDEN_SET, 'kind') ?? { segmentOrder: null } },
   { entity: 'transaction', field: 'noBankTxIds', sets: [NOT_BANK_SET], fields: (value) => ticksOf(NOT_BANK_SET, value) },
+  { entity: 'receiptLink', field: 'rejectedTxIds', sets: [REJECTED_SET], fields: (value) => ticksOf(REJECTED_SET, value) },
 ];
 
 const listsOf = (entity: EntityName): MemberList[] => MEMBER_LISTS.filter((list) => list.entity === entity);

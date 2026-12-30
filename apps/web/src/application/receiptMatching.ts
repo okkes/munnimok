@@ -7,6 +7,8 @@ import type { ReceiptLinkRow, ReceiptRow, TransactionRow } from '@/db/types';
 import { MATCH_DAYS, bestMatch, expensesByCost, foreignReceiptDays, knownTotal, offeredByItself } from '@/domain/storeReceipts';
 import type { AccountTailOf, ConvertOnDay } from '@/domain/storeReceipts';
 import { receiptLinkId } from '@/domain/feedIds';
+import { REJECTED_SET } from '@/domain/receiptLink';
+import { tickedIn } from '@/domain/tickSet';
 import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import { measure } from '@/lib/perf';
 import { reportError } from '@/lib/report';
@@ -137,7 +139,7 @@ export async function matchReceiptsIntoSpace(
 
   const proposals: { receipt: ReceiptRow; txId: string }[] = [];
   for (const receipt of waiting) {
-    const rejected = new Set(linkOf(receipt)?.rejectedTxIds ?? []);
+    const rejected = new Set(tickedIn(linkOf(receipt) ?? {}, REJECTED_SET));
     const candidates = near(receipt, convert);
     const txId = bestMatch(receipt, rejected.size ? candidates.filter((tx) => !rejected.has(tx.id)) : candidates, taken, tailOf, convert);
     if (!txId) continue;
