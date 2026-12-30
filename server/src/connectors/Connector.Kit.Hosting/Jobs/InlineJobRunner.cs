@@ -1,4 +1,5 @@
 #pragma warning disable S107 // minimal-API handlers and DI constructors take their collaborators as parameters
+using System.Collections.Concurrent;
 using Connector.Kit.Adapters;
 using Connector.Kit.AgentProtocol;
 using Connector.Kit.Errors;
@@ -255,6 +256,32 @@ public sealed class InlineJobPump(
         [JobKind.Login, JobKind.Fetch, JobKind.Refresh, JobKind.Logout];
 
     private readonly ConnectorOptions _options = options.Value;
+    private readonly ConcurrentDictionary<string, Task> _running = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _abort = new();
+
+    /// a run that has the party's answer holds the only copy of a sign-in the party renewed with it: one cut off there
+    /// costs the person a new sign-in, so the runs under way get a moment to end before they are
+    public override async Task StopAsync(CancellationToken cancellationToken)
+    {
+        await base.StopAsync(cancellationToken);
+        try
+        {
+            await Task.WhenAll(_running.Values).WaitAsync(TimeSpan.FromSeconds(Math.Max(0, _options.Timeouts.InlineDrainSeconds)), cancellationToken);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException)
+        {
+            logger.LogInformation(ex, "{Count} inline run(s) did not end in time: the queue takes them back", _running.Count);
+        }
+        // a host can be stopped again after it was disposed
+        if (!_abort.IsCancellationRequested) await _abort.CancelAsync();
+    }
+
+    public override void Dispose()
+    {
+        if (!_abort.IsCancellationRequested) _abort.Cancel();
+        _abort.Dispose();
+        base.Dispose();
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -279,24 +306,28 @@ public sealed class InlineJobPump(
                 continue;
             }
 
-            var leased = job;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await runner.RunAsync(leased, stoppingToken);
-                }
-                catch (Exception ex)
-                {
-                    // the lease runs out and the sweeper ends or re-runs the job
-                    if (!outage.Note(ex, InlineJobRunner.InlineWork)) logger.LogError(ex, "inline job {JobId} escaped its own error handling", leased.JobId);
-                }
-                finally
-                {
-                    slots.Release();
-                    signals.Signal(ConnectorSignals.Queue);
-                }
-            }, CancellationToken.None);
+            var abort = _abort.Token;
+            var run = Task.Run(() => RunAsync(job, slots, abort), CancellationToken.None);
+            _running[job.JobId] = run;
+            _ = run.ContinueWith(_ => _running.TryRemove(job.JobId, out Task? _), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+        }
+    }
+
+    private async Task RunAsync(LeasedJob job, SemaphoreSlim slots, CancellationToken abort)
+    {
+        try
+        {
+            await runner.RunAsync(job, abort);
+        }
+        catch (Exception ex)
+        {
+            // the lease runs out and the sweeper ends or re-runs the job
+            if (!outage.Note(ex, InlineJobRunner.InlineWork)) logger.LogError(ex, "inline job {JobId} escaped its own error handling", job.JobId);
+        }
+        finally
+        {
+            slots.Release();
+            signals.Signal(ConnectorSignals.Queue);
         }
     }
 

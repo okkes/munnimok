@@ -171,6 +171,9 @@ public sealed class ConnectorTimeouts
 
     public int JobTimeoutSeconds { get; set; } = 300;
 
+    /// how long a stopping control plane lets its own runs end; inside the ten seconds Docker gives a container to stop
+    public int InlineDrainSeconds { get; set; } = 7;
+
     /// how long a never-leased job may keep its credentials: every cleanup path keys on an expired lease, so an unleased
     /// job (pooled agent offline) held a plaintext password indefinitely
     public int AbandonedJobSeconds { get; set; } = 1800;
