@@ -36,9 +36,11 @@ public static class ApiProtocol
     // "All expenses"; the server moves the old lists once
     // v22 (#865): six picks of a space are fields of their own per member, moved once by the server; (#858) what a
     // space files a receipt line under is a row of its own kind
-    public const int Version = 22;
-    /// <summary>oldest client protocol this server still speaks — v22: a v21
-    /// client reads the lists the six picks replaced as never picked and, saving one,
-    /// writes a whole list again that nobody reads; it also skips a receipt line's preference for good</summary>
-    public const int MinClient = 22;
+    // v23 (#874): seven more answers of a row are fields of their own per member, and hiding a block or a segment is
+    // a field of its own beside the order, moved once by the server
+    public const int Version = 23;
+    /// <summary>oldest client protocol this server still speaks — v23: a v22
+    /// client reads what replaced those lists as empty and, saving one, writes a whole list again that nobody reads;
+    /// it also takes a shared event's payment out while it holds only half of it (#883)</summary>
+    public const int MinClient = 23;
 }

@@ -47,7 +47,12 @@
 // the balance band, the main categories switched off) are kept member by member — a v21 client reads the lists they
 // replaced as "never picked" and, saving one, writes a whole list again that nobody reads. (#858) what a space files
 // a receipt line under is a row of a kind a v21 client skips for good
-export const CLIENT_PROTOCOL = 22;
+// v23 (#874): seven more answers are kept member by member (a plan's money for unplanned rows, a Splitser link's
+// ignored payments, a goal's cash-out, declined copy offers, the bank rows an entry was taken apart from, the payments
+// a receipt is on and those it was turned down for), and hiding a block of Home, of a payment's page or of the plan
+// stands apart from its order — a v22 client reads what replaced them as empty and, saving one, writes a whole list
+// again that nobody reads. (#883) a v22 client also takes a shared event's payment out while it holds only half of it
+export const CLIENT_PROTOCOL = 23;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';
 /** the word of that 426 — and of the handshake's own verdict */
@@ -55,7 +60,7 @@ export const CLIENT_OUTDATED = 'client-outdated';
 /** oldest server protocol this client can safely talk to — its own: this app's rows are in the shape of its one-time
  *  moves (amounts in minor units, a receipt without a total), and a server put back to an older build, or one half-way
  *  a deploy, would hand them to apps that misread them. Raised with every step that changes what is stored */
-export const MIN_SERVER_PROTOCOL = 22;
+export const MIN_SERVER_PROTOCOL = 23;
 
 export type ProtocolIssue = typeof CLIENT_OUTDATED | 'server-outdated';
 
