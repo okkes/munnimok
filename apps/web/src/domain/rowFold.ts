@@ -1,4 +1,4 @@
-import type { EntityName, GraphRow, SpaceRow } from '@/db/types';
+import type { EntityName } from '@/db/types';
 import { tickField } from './tickSet';
 
 // what every fold of a list on a synced row shares: the list's own stamp with a "~" behind it, so the server and every
@@ -13,6 +13,12 @@ export interface FoldWrite {
   deleted?: boolean;
 }
 
+/** a synced row as a fold reads it: its old list, which its type no longer names, is among the fields */
+export interface FoldedRow {
+  id: string;
+  fieldVersions: Record<string, string>;
+}
+
 export const behind = (stamp: string): string => `${stamp}~`;
 /** the mark of a fold: nothing else ends a stamp this way */
 export const isFolded = (stamp: string | undefined): stamp is string => stamp?.endsWith('~') === true;
@@ -21,17 +27,20 @@ export const texts = (value: unknown): string[] | null =>
   Array.isArray(value) ? [...new Set(value.filter((entry): entry is string => typeof entry === 'string'))] : null;
 
 /** whether an old field that could be null by choice has moved: its stamps say so, not its value */
-export function hasMoved(row: SpaceRow, field: string, set: string): boolean {
+export function hasMoved(row: FoldedRow, field: string, set: string): boolean {
   const stamp = row.fieldVersions[field];
   const moved = row.fieldVersions[set];
   return isFolded(stamp) && moved !== undefined && moved >= stamp;
 }
 
-/** the ticks of one row that an older list left and the newest one no longer has */
-export function leftTicks(row: SpaceRow | GraphRow, sets: readonly string[], newest: string, tick: 0 | null = null): Record<string, 0 | null> {
+/** ticked, or a member's value */
+const isThere = (value: unknown): boolean => value !== 0 && value !== null && value !== undefined;
+
+/** the ticks (or values) of one row that an older list left and the newest one no longer has */
+export function leftTicks(row: FoldedRow, sets: readonly string[], newest: string, tick: 0 | null = null): Record<string, 0 | null> {
   const prefixes = sets.map((set) => tickField(set, ''));
   const left = Object.entries(row).filter(
-    ([field, value]) => value === 1 && prefixes.some((prefix) => field.startsWith(prefix)) && isFolded(row.fieldVersions[field]) && row.fieldVersions[field] < newest,
+    ([field, value]) => isThere(value) && prefixes.some((prefix) => field.startsWith(prefix)) && isFolded(row.fieldVersions[field]) && row.fieldVersions[field] < newest,
   );
   return Object.fromEntries(left.map(([field]) => [field, tick]));
 }

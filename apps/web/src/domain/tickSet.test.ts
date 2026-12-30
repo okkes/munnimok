@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FLOOR_STAMP, STAMP_ROOM } from '@/sync/hlc';
-import { countsIn, movedTicks, movedWords, newTicks, pickIn, ruledWrites, tickWrites, tickedIn } from './tickSet';
+import { countsIn, movedTicks, movedWords, newTicks, onlyTicks, onlyValues, pickIn, ruledWrites, tickFields, tickWrites, tickedIn, valuesIn } from './tickSet';
 
 const T1 = '000000100-0000-devA';
 const T2 = '000000200-0000-devB';
@@ -138,5 +138,28 @@ describe('a set that follows a rule until a person picks', () => {
     expect(movedWords({ pool: 'all', 'pool/a': 0 }, 'pool', moves)).toEqual({ 'pool/a': null, 'pool/c': 0 });
     expect(movedWords({ pool: 'some', 'pool/a': 0, 'pool/c': 1 }, 'pool', moves)).toEqual({ 'pool/a': null });
     expect(movedWords(newTicks('pool', null), 'pool', moves)).toEqual({});
+  });
+});
+
+describe('a set replaced as a whole, on the row as it stands', () => {
+  it('ticks: a member that is gone is cleared, one nobody ticked is not named', () => {
+    expect(tickFields('paid', ['a', 'b'])).toEqual({ 'paid/a': 1, 'paid/b': 1 });
+    expect(onlyTicks({ 'paid/a': 1, 'paid/b': 1, 'paid/c': 0, 'paid/d': null }, 'paid', ['b', 'e'])).toEqual({ 'paid/a': 0, 'paid/b': 1, 'paid/e': 1 });
+    expect(onlyTicks(undefined, 'paid', [])).toEqual({});
+  });
+});
+
+describe('a set whose members carry a value', () => {
+  const row = { 'given/b': 200, 'given/a': 100, 'given/c': null, 'given/d': undefined, 'givenup/e': 5 };
+
+  it('reads the members that are there, in one order on every device', () => {
+    expect([...valuesIn<number>(row, 'given')]).toEqual([['a', 100], ['b', 200]]);
+    expect(valuesIn(null, 'given').size).toBe(0);
+  });
+
+  it('replaced: what is no longer there is null, never left out', () => {
+    expect(onlyValues(row, 'given', new Map([['b', 300], ['f', 1]]))).toEqual({ 'given/a': null, 'given/b': 300, 'given/f': 1 });
+    expect(onlyValues(row, 'given', new Map())).toEqual({ 'given/a': null, 'given/b': null });
+    expect(onlyValues(undefined, 'given', new Map())).toEqual({});
   });
 });

@@ -7,7 +7,7 @@ import { PLAN_POOL_SET } from './planning';
 import { behind, hasMoved, isFolded, leftTicks, listStamp, texts } from './rowFold';
 import type { FoldWrite } from './rowFold';
 import { SET_ASIDES_SET, SPEND_ACCOUNTS_SET } from './safeToSpend';
-import { newTicks, tickField } from './tickSet';
+import { newTicks, tickFields } from './tickSet';
 
 // Builds before kept what a person picks for a space (the accounts of a pool, the main categories switched off) as one
 // list in one field. Each becomes a set of ticks on the same row. The server's TickSetsFold writes the very same
@@ -30,8 +30,6 @@ export const OLD_LISTS: readonly OldList[] = [
   { field: 'hiddenMains', set: MAINS_OFF_SET, ruled: false },
 ];
 
-const ticked = (set: string, picked: readonly string[]): Record<string, unknown> => Object.fromEntries(picked.map((member) => [tickField(set, member), 1]));
-
 function listWrites(space: SpaceRow, { field, set, ruled }: OldList): FoldWrite[] {
   const stamp = space.fieldVersions[field];
   const picked = texts((space as unknown as Record<string, unknown>)[field]);
@@ -41,7 +39,7 @@ function listWrites(space: SpaceRow, { field, set, ruled }: OldList): FoldWrite[
     {
       entity: 'space',
       entityId: space.id,
-      fields: { [field]: null, ...(ruled ? newTicks(set, picked) : ticked(set, picked ?? [])) },
+      fields: { [field]: null, ...(ruled ? newTicks(set, picked) : tickFields(set, picked ?? [])) },
       hlc,
       opId: importOpId(`fold:tick-sets:${space.id}:${field}:${hlc}`),
     },

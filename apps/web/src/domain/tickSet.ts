@@ -41,8 +41,18 @@ export function pickIn(row: object, set: string): string[] | null {
 /** a new row's set: null = everything */
 export function newTicks(set: string, picked: readonly string[] | null): Fields {
   if (picked === null) return { [set]: 'all' };
-  return { [set]: 'some', ...Object.fromEntries(picked.map((member) => [tickField(set, member), 1])) };
+  return { [set]: 'some', ...tickFields(set, picked) };
 }
+
+/** members ticked, whatever the set holds besides */
+export const tickFields = (set: string, members: readonly string[]): Record<string, Tick> =>
+  Object.fromEntries(members.map((member) => [tickField(set, member), 1 as const]));
+
+/** the set as exactly these members, on the row as it stands: what another device ticked meanwhile stays */
+export const onlyTicks = (row: object | null | undefined, set: string, members: readonly string[]): Record<string, Tick> => ({
+  ...Object.fromEntries(tickedIn(row ?? {}, set).map((member) => [tickField(set, member), 0 as const])),
+  ...tickFields(set, members),
+});
 
 /** what a person made of a set; null = everything */
 export interface PickChange {
@@ -138,6 +148,23 @@ export function movedTicks(row: object, set: string, moves: ReadonlyMap<string, 
     ...Object.fromEntries(moved.map((member) => [tickField(set, moves.get(member) as string), 1] as const)),
   };
 }
+
+// ── a set whose members carry a value ──────────────────────────────────────────────────────────────────────────────────
+// The member's field holds the value itself (an amount, a list of names); null = the member is not there
+
+/** the members that are there, each with its value */
+export function valuesIn<T>(row: object | null | undefined, set: string): Map<string, T> {
+  const prefix = tickField(set, '');
+  const held = Object.entries(row ?? {}).filter(([field, value]) => field.startsWith(prefix) && value !== null && value !== undefined);
+  held.sort(([a], [b]) => byCodeUnit(a, b));
+  return new Map(held.map(([field, value]) => [field.slice(prefix.length), value as T]));
+}
+
+/** the set as exactly `next`, on the row as it stands: what another device put in meanwhile stays */
+export const onlyValues = (row: object | null | undefined, set: string, next: ReadonlyMap<string, unknown>): Fields => ({
+  ...Object.fromEntries([...valuesIn(row, set).keys()].map((member) => [tickField(set, member), null])),
+  ...Object.fromEntries([...next].map(([member, value]) => [tickField(set, member), value])),
+});
 
 // ── a set that follows a rule until a person picks ─────────────────────────────────────────────────────────────────────
 // Its 'all' (or no word at all) is not everything on offer but what a rule takes, such as every savings account, later
