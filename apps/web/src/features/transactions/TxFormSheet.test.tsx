@@ -2291,6 +2291,7 @@ describe('a payment another space holds, edited from a space that shows its acco
   const DAY = localToday();
   const LEG = mintId('trip-pay', 'joint');
   let db: MunniDB;
+  let app: ReturnType<typeof renderAppAsUser>;
 
   beforeEach(() => {
     localStorage.clear();
@@ -2325,8 +2326,18 @@ describe('a payment another space holds, edited from a space that shows its acco
       await repo.upsert('transaction', HOME, LEG, { accountId: 'joint', date: DAY, amountCents: 2_000, currency: 'EUR', merchant: 'Put back', catId: 'savingDeposit', linkedAccountId: 'trip-cash', transferPeerId: 'trip-pay', mintedFor: TRIP, needsReview: 0 });
       await more(repo);
     });
-    renderAppAsUser(`/transactions/${txId}`, { spaces: SPACES.map((space) => ({ ...space, role: roles[space.id] })), roles });
+    app = renderAppAsUser(`/transactions/${txId}`, { spaces: SPACES.map((space) => ({ ...space, role: roles[space.id] })), roles });
     await screen.findByTestId('tx-detail-amount', {}, { timeout: 8000 });
+  };
+  /** the changes of one kind this device wrote, by the space they go to: sent already or still waiting, since a round
+   *  may come between a save and the look at it */
+  const writtenFor = async (entity: string): Promise<string[]> => {
+    const sent = app.fetchMock.mock.calls.flatMap(([input, init]) => {
+      const push = /^\/sync\/[^/]+\/push$/.test(new URL(String(input instanceof Request ? input.url : input), 'http://localhost').pathname);
+      return push && typeof init?.body === 'string' ? (JSON.parse(init.body) as { ops: { opId: string; entity: string; spaceId: string }[] }).ops : [];
+    });
+    const ops = new Map([...sent, ...(await db.outbox.toArray())].map((op) => [op.opId, op]));
+    return [...ops.values()].filter((op) => op.entity === entity).map((op) => op.spaceId);
   };
   const openEditor = async () => {
     fireEvent.click(await screen.findByTestId('tx-detail-edit'));
@@ -2356,8 +2367,7 @@ describe('a payment another space holds, edited from a space that shows its acco
     expect((await readIn(HOME, PAY)).map((row) => [row.amountCents, row.catId])).toEqual([[-12_500, 'groceries']]);
     expect((await readIn(TRIP, PAY)).map((row) => [row.amountCents, row.catId, row.feedSpaceId])).toEqual([[-12_500, 'transport', HOME]]);
     expect([await shownIn(HOME), await shownIn(TRIP)]).toEqual([89_500, 89_500]);
-    const queued = (await db.outbox.toArray()).filter((op) => op.entity === 'transaction');
-    expect(queued.map((op) => op.spaceId)).toEqual([HOME]);
+    expect(await writtenFor('transaction')).toEqual([HOME]);
   }, 30_000);
 
   it('the entry munni keeps for a payment stays in its account’s space when it is edited from the space of the payment', async () => {
