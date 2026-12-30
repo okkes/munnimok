@@ -8,7 +8,7 @@ import { drainPull } from './drain';
 import { heldGeneration, readAwaiting, readRecovery } from './generation';
 import { absentHeldIds, queuedToSend } from './held';
 import { evictedKey, pushChunks } from './push';
-import { scopesLast } from './scopes';
+import { scopesLast, wordsWait } from './scopes';
 import { readSpaceRoles } from './spaceAccess';
 import { kvGet } from '@/lib/swBridge';
 
@@ -157,7 +157,10 @@ async function flushSpace(store: DexieBackend, backend: SyncBackend, spaceId: st
     return 0;
   }
   let pushed = 0;
-  for (const chunk of pushChunks(await queuedToSend(store, spaceId))) {
+  const queued = await queuedToSend(store, spaceId);
+  // #883: a scope's claims stay behind while a space it links could not send its words
+  if (queued.length > 0 && (await wordsWait(store, spaceId))) return 0;
+  for (const chunk of pushChunks(queued)) {
     try {
       await backend.push(spaceId, 'sw-bgsync', chunk);
     } catch (err) {

@@ -27,6 +27,7 @@ vi.mock('@/lib/perf', () => ({
 import { DEFAULT_PAUSE_MS, SyncEngine } from './engine';
 import { PUSH_CHARS } from './push';
 import { cursorKey, drainPull } from './drain';
+import { openKey, scopeSettled } from './marks';
 import { READABLE_FROM_KEY } from './readableFrom';
 import { FEED_ATTENTION_KEY } from './feedAttention';
 import { MunniDB } from '@/db/schema';
@@ -1411,6 +1412,106 @@ describe('SyncEngine', () => {
       expect(server.headsCalls - before).toBe(2);
       expect((await a.db.eventInfos.get('trip'))?.name).toBe('Trip');
       expect(await a.db.eventSpaces.get(eventSpaceId('trip', 's1'))).toBeTruthy();
+    });
+
+    it('#883: rows laid into a scope are followed by one more look at the heads, and a pull only of a space that moved since', async () => {
+      let wa = 1_000_000;
+      const owner = device('settleOwner', () => ++wa, server);
+      dbs.push(owner.db);
+      await space(owner.repo, 's1');
+      await eventIn(owner.repo, 's1');
+      await owner.engine.syncAll();
+      let wb = 2_000_000;
+      const b = device('settleMember', () => ++wb, server);
+      dbs.push(b.db);
+      await b.engine.syncAll();
+      expect(await scopeSettled(b.storeBackend, SCOPE)).toBe(true);
+
+      // nothing moved: no second look, no pull
+      let heads = server.headsCalls;
+      const pulls = server.pullCalls;
+      await b.engine.syncAll();
+      expect(server.headsCalls - heads).toBe(1);
+      expect(server.pullCalls - pulls).toBe(0);
+
+      // the event moved, its space did not: one more look, and the space is not pulled
+      await owner.repo.upsert('eventInfo', SCOPE, 'trip', { name: 'Trip to the lake' });
+      await owner.engine.syncAll();
+      heads = server.headsCalls;
+      server.pulledSpaces.length = 0;
+      await b.engine.syncAll();
+      expect(server.headsCalls - heads).toBe(2);
+      expect(server.pulledSpaces).toEqual([SCOPE]);
+      expect(await scopeSettled(b.storeBackend, SCOPE)).toBe(true);
+
+      // the space moves while the device reads the event: the second look finds it, and its rows are here before the scope counts as read
+      await owner.repo.upsert('eventInfo', SCOPE, 'trip', { name: 'Trip' });
+      await owner.engine.syncAll();
+      const pull = server.pull.bind(server);
+      let moved = false;
+      const spy = vi.spyOn(server, 'pull').mockImplementation(async (spaceId, since) => {
+        if (spaceId === SCOPE && !moved) {
+          moved = true;
+          await owner.repo.upsert('category', 's1', 'cat-late', { name: 'Late' });
+          await owner.engine.syncSpace('s1');
+        }
+        return pull(spaceId, since);
+      });
+      heads = server.headsCalls;
+      await b.engine.syncAll();
+      spy.mockRestore();
+      expect(moved).toBe(true);
+      expect(server.headsCalls - heads).toBe(2);
+      expect((await b.db.categories.get('cat-late'))?.name).toBe('Late');
+      expect(await scopeSettled(b.storeBackend, SCOPE)).toBe(true);
+    });
+
+    it('#883: a scope’s changes wait while a space it links still has changes to send, and go with the round that sends those', async () => {
+      let w = 1_000_000;
+      let now = 0;
+      const a = device('devWords', () => ++w, server, () => now);
+      dbs.push(a.db);
+      await space(a.repo, 's1');
+      await eventIn(a.repo, 's1');
+      await a.engine.syncAll();
+      await a.repo.upsert('category', 's1', 'cat-word', { name: 'Word' });
+      await a.repo.upsert('eventInfo', SCOPE, 'trip', { name: 'Trip, renamed' });
+      // the space is told to come back later: its change stays queued, and the scope's with it
+      server.limits.set('s1', new SyncHttpError(429, 60_000, undefined, { code: 'spaces-per-day', max: 20, used: 20 }));
+      server.pushAttempts.length = 0;
+      await a.engine.syncAll();
+      expect(server.pushAttempts).toEqual(['s1']);
+      expect((await a.db.outbox.toArray()).map((op) => op.spaceId).sort()).toEqual([SCOPE, 's1']);
+
+      server.limits.clear();
+      now = 60_001;
+      await a.engine.syncAll();
+      expect(await a.db.outbox.count()).toBe(0);
+      expect((await server.pull(SCOPE, 0)).ops.some((op) => op.fields.name === 'Trip, renamed')).toBe(true);
+    });
+
+    it('#883: a pull from a space’s start marks it as a part until it reaches the end, and a space with nothing in it still gets a place', async () => {
+      let w = 1_000_000;
+      const a = device('devOpen', () => ++w, server);
+      dbs.push(a.db);
+      await drainPull(a.storeBackend, a.repo, server, 's-empty');
+      expect((await a.storeBackend.metaGet(cursorKey('s-empty')))?.value).toBe(0);
+      expect(await a.storeBackend.metaGet(openKey('s-empty'))).toBeUndefined();
+
+      // three rows, two to a page, and the wake's time is up after the first page
+      const owner = device('devOpenOwner', () => ++w, server);
+      dbs.push(owner.db);
+      await space(owner.repo, 's1');
+      await owner.repo.upsert('category', 's1', 'c1', { name: 'One' });
+      await owner.repo.upsert('category', 's1', 'c2', { name: 'Two' });
+      await owner.engine.syncAll();
+      server.pageSize = 2;
+      await drainPull(a.storeBackend, a.repo, server, 's1', { deadline: 0, now: () => 1 });
+      expect(await a.storeBackend.metaGet(openKey('s1'))).toBeTruthy();
+      expect(await a.db.categories.get('c2')).toBeUndefined();
+      await drainPull(a.storeBackend, a.repo, server, 's1');
+      expect(await a.storeBackend.metaGet(openKey('s1'))).toBeUndefined();
+      expect((await a.db.categories.get('c2'))?.name).toBe('Two');
     });
 
     it('a scope the heads stop naming leaves the device whole, with no notice: its event left every space this person reads', async () => {

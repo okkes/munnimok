@@ -23,7 +23,8 @@ import { parkedKey, purgeSpaceData, undoKey } from './purge';
 import { sendable } from './refused';
 import type { ParkedRow } from './refused';
 import { isScopeShaped } from '@/domain/eventIds';
-import { heldScopeIds, scopesLast } from './scopes';
+import { heldScopeIds, scopeReach, scopesLast, unsettledScopes, wholeHere, wordsWait } from './scopes';
+import { pulledOnce, settleScope } from './marks';
 import { reopenSkippedSpaces, retakeScopesOnce } from './skippedKinds';
 import {
   GENERATION_KEY,
@@ -306,6 +307,49 @@ export class SyncEngine {
     return firstError;
   }
 
+  // #883: rows were laid into an event's scope since the spaces it links were last read to their end: they are read
+  // again (one more look at the heads, and a pull only where a space moved), so that the pass which follows the round
+  // holds no claim without the word it was made from. Twice: another tab or the worker may lay rows down meanwhile
+  private async settleScopes(round: Span): Promise<unknown> {
+    for (let look = 0; look < 2; look++) {
+      // while the device is being settled against a put-back server its rows are not yet what the server holds
+      if (this.stopped || (await readRecovery(this.store))) return null;
+      const open = await unsettledScopes(this.store);
+      if (open.length === 0) return null;
+      const heads = new Map((await this.backend.heads()).map((h) => [h.spaceId, h.latestSeq]));
+      const listed = new Set(heads.keys());
+      this.listedLater = listed;
+      let laidMeanwhile = false;
+      for (const { scopeId, brought } of open) {
+        if (this.stopped) return null;
+        try {
+          if ((await this.readWhole(scopeId, heads, listed, round)) && !(await settleScope(this.store, scopeId, brought))) laidMeanwhile = true;
+        } catch (err) {
+          if (isTransient(err) || err instanceof GenerationMovedError) throw err;
+          return err;
+        }
+      }
+      if (!laidMeanwhile) return null;
+    }
+    return null;
+  }
+
+  /** what the heads named when the round looked at them once more, after its own pushes; null: it did not */
+  private listedLater: ReadonlySet<string> | null = null;
+
+  /** every space a scope links, and the feeds they show, read to the end the heads name; false while one is not whole */
+  private async readWhole(scopeId: string, heads: ReadonlyMap<string, number>, listed: ReadonlySet<string>, round: Span): Promise<boolean> {
+    // the scope's own first pull is still to finish: the round that finishes it settles it
+    if (listed.has(scopeId) && !(await wholeHere(this.store, scopeId, listed))) return false;
+    for (const spaceId of await scopeReach(this.store, scopeId)) {
+      // one the server lists no more has nothing on the way
+      if (!listed.has(spaceId) || this.awaiting.has(spaceId) || this.absent.has(spaceId)) continue;
+      if (!(await this.skipKnownEvicted(spaceId, listed))) await this.syncSpace(spaceId, round, heads.get(spaceId));
+      if (!(await wholeHere(this.store, spaceId, listed))) return false;
+    }
+    return true;
+  }
+
   private spacesDone = 0;
   private spacesTotal = 0;
 
@@ -372,12 +416,13 @@ export class SyncEngine {
     this.recovery = await readRecovery(this.store);
     this.awaiting = new Set((await readAwaiting(this.store)).map((held) => held.spaceId));
     this.absent = new Set(await absentHeldIds(this.store));
+    this.listedLater = null;
     await this.deleteAgain(heads);
     // a space that waits to be settled is in the round even when nothing else names it: unsettled, the recovery never ends
     const named = [...spaces.map((s) => s.id), ...outboxSpaces, ...serverSpaces, ...(this.recovery?.pending ?? [])];
     const spaceIds = scopesLast([...new Set(named)], spaceRows);
     round.setAttribute('sync.spaces', spaceIds.length);
-    const firstError = await this.syncEach(spaceIds, new Set(serverSpaces), headOf, round);
+    const firstError = (await this.syncEach(spaceIds, new Set(serverSpaces), headOf, round)) ?? (await this.settleScopes(round));
     if (this.stopped) return;
     // #829: while a space still waits to be settled against a put-back server, "the server does not list it" is no
     // reason to erase anything; and what the device keeps for the server to list again counts as listed
@@ -722,7 +767,7 @@ export class SyncEngine {
   }
 
   /** what leaves for a space before its pull; a 403 on the push means write access is gone */
-  private async pushPhase(spaceId: string, round?: Span): Promise<{ queued: number; writeDenied: boolean; unborn?: boolean }> {
+  private async pushPhase(spaceId: string, round?: Span): Promise<{ queued: number; writeDenied: boolean; unborn?: boolean; waits?: boolean }> {
     if (this.access?.isReadOnly(spaceId)) {
       // #505: no push leaves for a space this identity only reads; what is still queued can never land: undone here, said once
       await this.undoUnsaved(spaceId);
@@ -732,7 +777,8 @@ export class SyncEngine {
     if (this.heldFor(spaceId)) return { queued: 0, writeDenied: false };
     await this.retryParked(spaceId);
     try {
-      return { queued: await this.pushOutbox(spaceId, round), writeDenied: false };
+      const queued = await this.pushOutbox(spaceId, round);
+      return queued === null ? { queued: 0, writeDenied: false, waits: true } : { queued, writeDenied: false };
     } catch (err) {
       if (err instanceof SyncHttpError && err.status === 429 && err.limit) {
         this.hold(spaceId, err as SyncHttpError & { limit: { code: string } });
@@ -751,16 +797,18 @@ export class SyncEngine {
     try {
       // #306: a push-403 alone is AMBIGUOUS (a reader may pull but never push): the pull judges, success = read-only member,
       // a denied pull = true eviction; treating every push-403 as one looped: purge, then the pull resurrected the space
-      const { queued, writeDenied, unborn } = await this.pushPhase(spaceId, round);
+      const { queued, writeDenied, unborn, waits } = await this.pushPhase(spaceId, round);
       // a scope the server may not hold yet refuses its pull, and a refused pull would purge the queue that births it
-      if (unborn) return;
+      if (unborn || (waits && head === undefined)) return;
       // the same for a space the server would not create, or not yet: a refused pull would purge it and its changes
       if (head === undefined && (this.heldFor(spaceId) || (await this.refusedAtBirth(spaceId)))) return;
 
       // an undo waits for the server's values from the START, never the cursor: another tab or the worker may stamp it past them
       const undoing = !!(await this.store.metaGet(undoKey(spaceId)));
       const since = undoing ? 0 : (((await this.store.metaGet(cursorKey(spaceId)))?.value as number | undefined) ?? 0);
-      if (undoing || head === undefined || head > since || queued > 0 || writeDenied) await this.pullSpace(spaceId, since, round);
+      // #883: a space the server lists and this device never read to its end is read once, empty or not
+      const unread = head !== undefined && !(await pulledOnce(this.store, spaceId));
+      if (undoing || head === undefined || head > since || queued > 0 || writeDenied || unread) await this.pullSpace(spaceId, since, round);
       if (writeDenied) {
         // #505: the pull answered: still a member without write access (role changed after the heads, or a server naming no roles)
         await this.access?.note(spaceId, 'reader');
@@ -778,12 +826,13 @@ export class SyncEngine {
   }
 
   // ordered by HLC and CHUNKED: the server caps a push at 1000 ops and proxies cap body size; each chunk that lands is
-  // deleted at once so progress survives a failure
-  private async pushOutbox(spaceId: string, round?: Span): Promise<number> {
+  // deleted at once so progress survives a failure. null: a scope's changes wait for the words of a space it links (#883)
+  private async pushOutbox(spaceId: string, round?: Span): Promise<number | null> {
     return measure(
       'sync.push',
       async (push) => {
         const outbox = await queuedToSend(this.store, spaceId);
+        if (outbox.length > 0 && (await wordsWait(this.store, spaceId))) return null;
         push.setAttribute('sync.ops', outbox.length);
         for (const chunk of pushChunks(outbox)) {
           if (!(await this.pushChunk(spaceId, chunk))) break;
@@ -934,9 +983,9 @@ export class SyncEngine {
     const queued = new Set(await this.store.outboxSpaceIds());
     const candidates = (await heldScopeIds(this.store)).filter((id) => !named.has(id) && !queued.has(id));
     if (candidates.length === 0) return;
-    let again: Set<string>;
+    let again: ReadonlySet<string>;
     try {
-      again = new Set((await this.backend.heads()).map((h) => h.spaceId));
+      again = this.listedLater ?? new Set((await this.backend.heads()).map((h) => h.spaceId));
     } catch {
       return; // the next round asks again
     }

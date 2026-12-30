@@ -1,12 +1,21 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
+import { isScopeShaped } from '@/domain/eventIds';
 import type { SyncBackend } from './backend';
+import { cursorKey, markBrought, openKey, pulledOnce, snapshotKey } from './marks';
 import { snapshotOps } from './merge';
+import type { Op } from './merge';
 
-/** where a space's pull resumes: the seq of the last op applied, per space */
-export const cursorKey = (spaceId: string) => `syncCursor_${spaceId}`;
-/** a snapshot cut short: the head its first page named and the page it asks for next */
-export const snapshotKey = (spaceId: string) => `syncSnapshot_${spaceId}`;
+export { cursorKey, snapshotKey } from './marks';
+
+/** rows from the server into the device. #883: those of an event's scope are named before and after, so that whoever
+ *  reads them, in this tab, another or the worker, finds the scope's spaces not read since */
+export async function layDown(store: StorageBackend, repo: Repo, spaceId: string, ops: Op[]): Promise<void> {
+  if (ops.length === 0 || !isScopeShaped(spaceId)) return repo.applyRemoteOps(ops);
+  await markBrought(store, spaceId);
+  await repo.applyRemoteOps(ops);
+  await markBrought(store, spaceId);
+}
 
 interface SnapshotMark {
   seq: number;
@@ -33,13 +42,26 @@ export async function drainPull(
   options: DrainOptions = {},
 ): Promise<number> {
   const since = options.since ?? (((await store.metaGet(cursorKey(spaceId)))?.value as number | undefined) ?? 0);
-  if (since > 0) return pullFrom(store, repo, backend, spaceId, since, options);
+  if (since > 0) {
+    const { applied, whole } = await pullFrom(store, repo, backend, spaceId, since, options);
+    if (whole && (await store.metaGet(openKey(spaceId)))) await store.metaDelete(openKey(spaceId));
+    return applied;
+  }
+  // #883: read from its start, a space is a part of itself until the pull reaches the end, however it is cut short
+  await store.metaPut(openKey(spaceId), 1);
   const taken = await takeSnapshot(store, repo, backend, spaceId, options);
   if (taken.since === null) return taken.applied;
-  return taken.applied + (await pullFrom(store, repo, backend, spaceId, taken.since, options));
+  const rest = await pullFrom(store, repo, backend, spaceId, taken.since, options);
+  if (rest.whole) {
+    // a space with nothing in it was read to its end all the same: its place says so
+    if (!(await pulledOnce(store, spaceId))) await store.metaPut(cursorKey(spaceId), 0);
+    await store.metaDelete(openKey(spaceId));
+  }
+  return taken.applied + rest.applied;
 }
 
-async function pullFrom(store: StorageBackend, repo: Repo, backend: SyncBackend, spaceId: string, from: number, options: DrainOptions): Promise<number> {
+/** `whole`: the server had nothing more when this stopped */
+async function pullFrom(store: StorageBackend, repo: Repo, backend: SyncBackend, spaceId: string, from: number, options: DrainOptions): Promise<{ applied: number; whole: boolean }> {
   const now = options.now ?? Date.now;
   let since = from;
   let applied = 0;
@@ -47,17 +69,17 @@ async function pullFrom(store: StorageBackend, repo: Repo, backend: SyncBackend,
     const { ops, latestSeq, nextSince } = await backend.pull(spaceId, since);
     if (ops.length === 0) {
       if (latestSeq > since) await store.metaPut(cursorKey(spaceId), latestSeq);
-      return applied;
+      return { applied, whole: true };
     }
-    await repo.applyRemoteOps(ops);
+    await layDown(store, repo, spaceId, ops);
     applied += ops.length;
     options.onPage?.(ops.length);
     const next = nextSince ?? since + ops.length;
-    if (next <= since) return applied; // defensive: never spin without progress
+    if (next <= since) return { applied, whole: false }; // defensive: never spin without progress
     await store.metaPut(cursorKey(spaceId), next);
     since = next;
-    if (since >= latestSeq) return applied;
-    if (options.deadline !== undefined && now() >= options.deadline) return applied;
+    if (since >= latestSeq) return { applied, whole: true };
+    if (options.deadline !== undefined && now() >= options.deadline) return { applied, whole: false };
   }
 }
 
@@ -84,7 +106,7 @@ async function takeSnapshot(
       return { since: 0, applied };
     }
     seq ??= page.latestSeq;
-    await repo.applyRemoteOps(page.rows.flatMap((row) => snapshotOps(spaceId, row)));
+    await layDown(store, repo, spaceId, page.rows.flatMap((row) => snapshotOps(spaceId, row)));
     applied += page.rows.length;
     options.onPage?.(page.rows.length);
     if (!page.next) {

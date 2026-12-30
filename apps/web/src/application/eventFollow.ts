@@ -14,7 +14,10 @@ import { txMetaId } from '@/domain/feedIds';
 import { netAmountCents, partNetCents } from '@/domain/reimbursement';
 import { txTitle } from '@/lib/text';
 import { cursorKey } from '@/sync/drain';
+import { scopeSettled } from '@/sync/marks';
 import { DELETED_FIELD } from '@/sync/merge';
+import { feedsShown, wholeHere } from '@/sync/scopes';
+import { readSpaceRoles } from '@/sync/spaceAccess';
 import { logActivityAs } from './activity';
 import { buildEventTxCard, cardSource, stripRow } from './eventCard';
 import type { CardSource } from './eventCard';
@@ -22,6 +25,27 @@ import { claimFiles } from './eventStore';
 
 // every device of a space writes the same claims from the same synced rows: each write lands right behind the stamps
 // that call for it, under an op id those stamps decide, so a second device or a second run changes nothing
+
+const PULLED_KEY = 'eventFollowPulled';
+
+/** what one pass knows of the device's place in the sync */
+interface Seen {
+  /** the spaces and feeds a server listed for this identity */
+  listed: ReadonlySet<string>;
+  /** an event was left for a later pass */
+  deferred: boolean;
+}
+
+/** #883: whether the rows this device holds are whole next to the event's: the claims in its scope came with the words
+ *  they were made from, and (for a space) the space and the feeds it shows were read to their end. Where they are not,
+ *  the event is left as it is: a claim whose payment is still on the way is not one nothing backs. Asked AFTER the rows
+ *  were read, so rows laid down meanwhile are seen here */
+async function wholeFor(store: StorageBackend, seen: Seen, eventId: string, spaceId?: string): Promise<boolean> {
+  let whole = await scopeSettled(store, eventScopeId(eventId));
+  for (const id of whole && spaceId ? [spaceId, ...(await feedsShown(store, spaceId))] : []) whole &&= await wholeHere(store, id, seen.listed);
+  if (!whole) seen.deferred = true;
+  return whole;
+}
 
 interface EventsByLinks {
   /** the events in two or more spaces, with their live links */
@@ -214,15 +238,15 @@ async function applyScopeWrite(store: StorageBackend, repo: Repo, eventId: strin
 async function applyWrites(store: StorageBackend, repo: Repo, side: SpaceSide, eventId: string, writes: readonly FollowWrite[]): Promise<number> {
   let changed = 0;
   const units = new Map<string, Extract<FollowWrite, { kind: 'unit' }>[]>();
-  for (const write of writes) {
-    if (write.kind === 'unit') units.set(write.txId, [...(units.get(write.txId) ?? []), write]);
-    else changed += await applyScopeWrite(store, repo, eventId, write);
-  }
+  for (const write of writes) if (write.kind === 'unit') units.set(write.txId, [...(units.get(write.txId) ?? []), write]);
+  // #883: the space's word before the claim made from it, here as on the way to the server: a claim is never the
+  // only one of the two that is queued
   const txById = new Map(side.txs.map((tx) => [tx.id, tx]));
   for (const [txId, unitWrites] of units) {
     const tx = txById.get(txId);
     if (tx) changed += await writeUnits(repo, side, tx, unitWrites);
   }
+  for (const write of writes) if (write.kind !== 'unit') changed += await applyScopeWrite(store, repo, eventId, write);
   const eventName = (await store.get('eventInfo', eventId))?.name;
   for (const write of writes) {
     if (write.kind !== 'lost') continue;
@@ -246,14 +270,16 @@ async function endWithFiles(store: StorageBackend, repo: Repo, scope: string, cl
 }
 
 /** back in one space, an event's claims keep no card and no pictures: the other spaces that read them are gone */
-async function dropCards(store: StorageBackend, repo: Repo, single: ReadonlyMap<string, EventSpaceRow>, held: ReadonlySet<string>): Promise<number> {
+async function dropCards(store: StorageBackend, repo: Repo, single: ReadonlyMap<string, EventSpaceRow>, held: ReadonlySet<string>, seen: Seen): Promise<number> {
   // the index alone says which events hold claims at all: an event that never had one is not read
   const holding = new Set(await store.spaceIdsOf('eventTx'));
   let changed = 0;
   for (const [eventId, link] of single) {
     const scope = eventScopeId(eventId);
     if (!holding.has(scope) || !held.has(link.linkedSpaceId) || !repo.canWrite(link.linkedSpaceId)) continue;
-    for (const claim of await store.bySpace('eventTx', scope)) {
+    const claims = await store.bySpace('eventTx', scope);
+    if (!(await wholeFor(store, seen, eventId))) continue;
+    for (const claim of claims) {
       if (claim.deleted === 0 && claim.eventId === eventId && claim.claimSpaceId === link.linkedSpaceId && claim.card) changed += await dropCard(store, repo, scope, claim);
     }
   }
@@ -306,26 +332,34 @@ export interface FollowOptions {
 /** every space this identity may write keeps its stored attachments and its claims in each of its shared events in step
  *  with every space's word; `eventIds` narrows it to those events. Returns the rows it changed */
 export async function followEvents(store: StorageBackend, repo: Repo, eventIds?: readonly string[], options: FollowOptions = {}): Promise<number> {
-  let changed = 0;
-  for (let round = 0; round < ROUNDS; round++) {
-    const now = await followOnce(store, repo, eventIds ? new Set(eventIds) : undefined, round === 0 && options.checkFiles === true);
-    changed += now;
-    if (now === 0) break;
-  }
+  const { changed, deferred } = await followAll(store, repo, eventIds, options);
+  // an event left for later is taken up by the pass after the next round, whatever that round pulls
+  if (deferred) await store.metaDelete(PULLED_KEY);
   return changed;
 }
 
-async function followOnce(store: StorageBackend, repo: Repo, only: ReadonlySet<string> | undefined, checkFiles: boolean): Promise<number> {
+async function followAll(store: StorageBackend, repo: Repo, eventIds?: readonly string[], options: FollowOptions = {}): Promise<{ changed: number; deferred: boolean }> {
+  const seen: Seen = { listed: new Set(Object.keys(await readSpaceRoles(store))), deferred: false };
+  let changed = 0;
+  for (let round = 0; round < ROUNDS; round++) {
+    const now = await followOnce(store, repo, eventIds ? new Set(eventIds) : undefined, round === 0 && options.checkFiles === true, seen);
+    changed += now;
+    if (now === 0) break;
+  }
+  return { changed, deferred: seen.deferred };
+}
+
+async function followOnce(store: StorageBackend, repo: Repo, only: ReadonlySet<string> | undefined, checkFiles: boolean, seen: Seen): Promise<number> {
   const { shared, single } = await eventsByLinks(store, only);
   if (shared.size === 0 && single.size === 0) return 0;
   const spaces = (await store.allRows('space')).filter((space) => space.deleted === 0 && !!space.kind).sort((a, b) => a.id.localeCompare(b.id));
   const held = new Set(spaces.map((space) => space.id));
-  let changed = single.size > 0 ? await dropCards(store, repo, single, held) : 0;
+  let changed = single.size > 0 ? await dropCards(store, repo, single, held, seen) : 0;
   for (const space of shared.size > 0 ? spaces : []) {
     // a reader writes nothing: the space's writers do this work
     if (!repo.canWrite(space.id)) continue;
     const events = [...shared].filter(([, links]) => links.some((link) => link.linkedSpaceId === space.id));
-    if (events.length > 0) changed += await followSpace(store, repo, space, events, held, checkFiles);
+    if (events.length > 0) changed += await followSpace(store, repo, space, events, held, checkFiles, seen);
   }
   return changed;
 }
@@ -337,7 +371,7 @@ async function claimsOf(store: StorageBackend, events: readonly [string, EventSp
   return out;
 }
 
-async function followSpace(store: StorageBackend, repo: Repo, space: SpaceRow, events: readonly [string, EventSpaceRow[]][], held: ReadonlySet<string>, checkFiles: boolean): Promise<number> {
+async function followSpace(store: StorageBackend, repo: Repo, space: SpaceRow, events: readonly [string, EventSpaceRow[]][], held: ReadonlySet<string>, checkFiles: boolean, seen: Seen): Promise<number> {
   // the claims are read before the payments they are held against: a claim written meanwhile, by a screen's own pass or
   // another tab, from a payment read too early here, would look like one nothing backs and be ended
   let claimsBy = await claimsOf(store, events);
@@ -345,6 +379,7 @@ async function followSpace(store: StorageBackend, repo: Repo, space: SpaceRow, e
   let source = await cardSource(store, space.id, side.txs);
   let changed = 0;
   for (const [eventId, links] of events) {
+    if (!(await wholeFor(store, seen, eventId, space.id))) continue;
     const claims = claimsBy.get(eventId) ?? [];
     const endable = await enders(claims, space.id, claimEnder(store, repo, held, links));
     const view: EventView = { side, source, eventId, claims: new Map(claims.map((claim) => [claim.id, claim])), files: new Map(), checkFiles };
@@ -360,7 +395,6 @@ async function followSpace(store: StorageBackend, repo: Repo, space: SpaceRow, e
 }
 
 let running = false;
-const PULLED_KEY = 'eventFollowPulled';
 
 /** one pass at a time on a device: the passes after a write and after a sync round read what the other may be writing */
 async function alone<T>(busy: T, pass: () => Promise<T>): Promise<T> {
@@ -405,8 +439,10 @@ export function followEventsAfterSync(store: StorageBackend, repo: Repo): Promis
   return alone(0, async () => {
     const pulled = await pulledState(store);
     if (pulled === '' || (await store.metaGet(PULLED_KEY))?.value === pulled) return 0;
-    const changed = await followEvents(store, repo);
-    await store.metaPut(PULLED_KEY, pulled);
+    const { changed, deferred } = await followAll(store, repo);
+    // with an event left for later the next round's pass runs whatever that round pulls
+    if (deferred) await store.metaDelete(PULLED_KEY);
+    else await store.metaPut(PULLED_KEY, pulled);
     return changed;
   });
 }

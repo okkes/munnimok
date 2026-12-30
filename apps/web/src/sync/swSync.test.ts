@@ -311,6 +311,31 @@ describe('service-worker background sync', () => {
     reopened.close();
   });
 
+  it('#883: a scope’s changes stay behind while a space it links could not send its own', async () => {
+    const db = new MunniDB(identityDbName(SESSION.identityKey));
+    const { Repo } = await import('@/db/repo');
+    const { DexieBackend } = await import('@/db/backend');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('dev'), { trackOutbox: true });
+    await repo.upsert('space', 'sp1', 'sp1', { name: 'Home', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await repo.upsert('eventSpace', 'ev-trip', 'link-trip-sp1', { eventId: 'trip', linkedSpaceId: 'sp1', spaceName: 'Home' });
+    await repo.upsert('eventInfo', 'ev-trip', 'trip', { name: 'Trip' });
+    await repo.upsert('eventInfo', 'ev-fair', 'fair', { name: 'Fair' });
+    db.close();
+
+    const backend = new FakeBackend();
+    const push = backend.push.bind(backend);
+    backend.push = async (spaceId, clientId, ops) => {
+      if (spaceId === 'sp1') throw new SyncHttpError(400);
+      return push(spaceId, clientId, ops);
+    };
+    // the space's change is the app's to deal with; the event that links the space waits with it, another event goes
+    expect(await flushOutbox({ backend, session: SESSION })).toBe(1);
+    expect(backend.pushed.map((p) => p.spaceId)).toEqual(['ev-fair']);
+    const reopened = new MunniDB(identityDbName(SESSION.identityKey));
+    expect((await reopened.outbox.toArray()).map((o) => o.spaceId).sort()).toEqual(['ev-trip', 'ev-trip', 'sp1']);
+    reopened.close();
+  });
+
   it('a limit of the server that means later leaves the queue to the app and ends the flush without a failure', async () => {
     const db = new MunniDB(identityDbName(SESSION.identityKey));
     const { Repo } = await import('@/db/repo');

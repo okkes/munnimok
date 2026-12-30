@@ -20,6 +20,6 @@ const SYNC_STATE = new Set([
   'syncRecovery',
   'awaitingServer',
 ]);
-const SYNC_STATE_PREFIXES = ['syncCursor_', 'syncSnapshot_', 'undoPending_', 'evictedSpace_'];
+const SYNC_STATE_PREFIXES = ['syncCursor_', 'syncSnapshot_', 'syncOpen_', 'syncBrought_', 'syncSettled_', 'undoPending_', 'evictedSpace_'];
 
 export const isSyncState = (key: string): boolean => SYNC_STATE.has(key) || SYNC_STATE_PREFIXES.some((prefix) => key.startsWith(prefix));

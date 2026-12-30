@@ -8,7 +8,9 @@ import type { OutboxRow } from '@/db/types';
 import { heldElsewhere } from '@/domain/eventClaims';
 import { eventScopeId, eventSpaceId, eventTxId } from '@/domain/eventIds';
 import { accountLinkId, txMetaId } from '@/domain/feedIds';
-import { cursorKey } from '@/sync/drain';
+import { cursorKey, layDown } from '@/sync/drain';
+import { broughtOf, openKey, scopeSettled, settleScope } from '@/sync/marks';
+import { SPACE_ROLES_KEY } from '@/sync/spaceAccess';
 import { HlcClock } from '@/sync/hlc';
 import { setUnitEvent, setUnitsEvent } from './eventAttach';
 import { followEvents, followEventsAfterSync, followEventsNow } from './eventFollow';
@@ -92,6 +94,14 @@ async function relay(from: Device, to: Device, spaces: readonly string[]) {
 }
 
 const queued = async (d: Device): Promise<OutboxRow[]> => d.store.outboxAll();
+
+/** the event's rows as one device sent them, laid down on another the way a pull does */
+async function pullEvent(from: Device, to: Device) {
+  await layDown(to.store, to.repo, SCOPE, (await queued(from)).filter((op) => op.spaceId === SCOPE));
+}
+
+/** the round read the event's spaces to their end after the rows it laid down */
+const spacesRead = async (d: Device) => settleScope(d.store, SCOPE, await broughtOf(d.store, SCOPE));
 
 /** a clock for the trigger that moves only when the test fires it */
 function manualTimers() {
@@ -500,7 +510,91 @@ describe('the spaces of a shared event follow each other', () => {
     await attach(d, HOME, null);
     expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBe(0);
     await d.store.metaPut(cursorKey(SCOPE), 7);
+    await spacesRead(d);
     expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBeGreaterThan(0);
     expect((await meta(d, FAMILY))?.eventId).toBe('');
+  });
+
+  it('#883: a claim that arrives ahead of its word is left alone until the space was read after it; then the payment stays', async () => {
+    const a = await device([FAMILY]);
+    const b = await device([FAMILY]);
+    await attach(a, FAMILY, E);
+    await followEvents(a.store, a.repo.upkeep());
+
+    await pullEvent(a, b);
+    tick();
+    expect(await scopeSettled(b.store, SCOPE)).toBe(false);
+    expect(await followEvents(b.store, b.repo.upkeep())).toBe(0);
+    expect((await claimOf(b, FAMILY))?.deleted).toBe(0);
+    expect(await queued(b)).toEqual([]);
+
+    await relay(a, b, [FAMILY]);
+    await spacesRead(b);
+    tick();
+    expect(await followEvents(b.store, b.repo.upkeep())).toBe(0);
+    expect((await claimOf(b, FAMILY))?.deleted).toBe(0);
+    expect((await meta(b, FAMILY))?.eventId).toBe(E);
+    expect(await queued(b)).toEqual([]);
+  });
+
+  it('#883: an event left alone is taken up by the pass after the next round, whatever that round pulls', async () => {
+    const d = await device([HOME, FAMILY]);
+    const other = await device([HOME, FAMILY]);
+    await saveEvent(other.repo, HOME, E, { name: 'Lake days' });
+    expect((await queued(other)).some((op) => op.spaceId === SCOPE)).toBe(true);
+
+    await attach(d, HOME, E);
+    await pullEvent(other, d);
+    expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBe(0);
+    expect((await meta(d, FAMILY))?.eventId ?? '').toBe('');
+    // the cursors stand where they stood: the pass runs for the event it left
+    await spacesRead(d);
+    expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBeGreaterThan(0);
+    expect((await meta(d, FAMILY))?.eventId).toBe(E);
+
+    // the pass after a write of the person's own leaves it the same way
+    await attach(d, HOME, null);
+    await pullEvent(other, d);
+    expect(await followEvents(d.store, d.repo.upkeep())).toBe(0);
+    expect((await meta(d, FAMILY))?.eventId).toBe(E);
+    await spacesRead(d);
+    expect(await followEventsAfterSync(d.store, d.repo.upkeep())).toBeGreaterThan(0);
+    expect((await meta(d, FAMILY))?.eventId).toBe('');
+  });
+
+  it('#883: a space the server lists is left alone while its own first pull has not finished, and while a feed it shows is being read from its start', async () => {
+    const a = await device([FAMILY]);
+    const b = await device([FAMILY]);
+    await attach(a, FAMILY, E);
+    await followEvents(a.store, a.repo.upkeep());
+    await relay(a, b, [SCOPE]);
+    await b.store.metaPut(SPACE_ROLES_KEY, { [FAMILY]: 'owner', [FEED]: 'owner' });
+    tick();
+
+    // listed and never read to its end: the payment's word may still be on the way
+    await b.store.metaPut(cursorKey(FEED), 3);
+    expect(await followEvents(b.store, b.repo.upkeep())).toBe(0);
+    expect((await claimOf(b, FAMILY))?.deleted).toBe(0);
+
+    await b.store.metaPut(cursorKey(FAMILY), 5);
+    await b.store.metaPut(openKey(FEED), 1);
+    expect(await followEvents(b.store, b.repo.upkeep())).toBe(0);
+    expect((await claimOf(b, FAMILY))?.deleted).toBe(0);
+
+    // both read to their end and still no word: the claim is one nothing backs
+    await b.store.metaDelete(openKey(FEED));
+    expect(await followEvents(b.store, b.repo.upkeep())).toBeGreaterThan(0);
+    expect((await claimOf(b, FAMILY))?.deleted).toBe(1);
+  });
+
+  it('#883: the pass writes a space’s word before the claim made from it', async () => {
+    const d = await device([HOME, FAMILY]);
+    await attach(d, HOME, E);
+    await followEvents(d.store, d.repo.upkeep());
+    const written = (await queued(d)).sort((x, y) => x.hlc.localeCompare(y.hlc));
+    const word = written.findIndex((op) => op.entity === 'txMeta' && op.spaceId === FAMILY);
+    const claim = written.findIndex((op) => op.entity === 'eventTx' && op.entityId === eventTxId(E, BOAT, WHOLE, FAMILY));
+    expect(word).toBeGreaterThanOrEqual(0);
+    expect(claim).toBeGreaterThan(word);
   });
 });

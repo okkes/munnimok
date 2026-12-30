@@ -1,5 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import { cursorKey, snapshotKey } from './drain';
+import { broughtKey, openKey, settledKey } from './marks';
 
 /** ops the server refused (400), kept so a later server fix can take them */
 export const parkedKey = (spaceId: string) => `parkedOps_${spaceId}`;
@@ -27,6 +28,9 @@ export async function purgeSpaceData(store: StorageBackend, spaceId: string): Pr
     await tx.outboxDeleteBySpace(spaceId);
     await tx.metaDelete(cursorKey(spaceId));
     await tx.metaDelete(snapshotKey(spaceId));
+    await tx.metaDelete(openKey(spaceId));
+    await tx.metaDelete(broughtKey(spaceId));
+    await tx.metaDelete(settledKey(spaceId));
     // parked ops die with the space (re-offered, they cost a 403 POST per boot)
     await tx.metaDelete(parkedKey(spaceId));
     await tx.metaDelete(heldKey(spaceId));

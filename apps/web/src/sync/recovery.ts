@@ -4,7 +4,7 @@ import type { Repo } from '@/db/repo';
 import { ENTITY_NAMES } from '@/db/types';
 import type { EntityName, OutboxRow } from '@/db/types';
 import type { SyncBackend } from './backend';
-import { cursorKey, snapshotKey } from './drain';
+import { cursorKey, layDown, snapshotKey } from './drain';
 import type { RestoreMode } from './generation';
 import { compareHlc, decodeHlc } from './hlc';
 import { DELETED_FIELD, deriveDeleted, snapshotOps } from './merge';
@@ -281,7 +281,7 @@ async function settleListed(ctx: { repo: Repo; backend: SyncBackend }, walk: Wal
     if (page === null) return null;
     listed.head ??= page.latestSeq;
     if (page.readableFrom) listed.whole = false;
-    await repo.applyRemoteOps(page.rows.flatMap((row) => snapshotOps(walk.spaceId, row)));
+    await layDown(walk.store, repo, walk.spaceId, page.rows.flatMap((row) => snapshotOps(walk.spaceId, row)));
     for (const entity of new Set(page.rows.map((row) => row.entity))) {
       if (!KNOWN.has(entity)) continue;
       const ofKind = new Map(page.rows.filter((row) => row.entity === entity).map((row) => [row.entityId, row]));
