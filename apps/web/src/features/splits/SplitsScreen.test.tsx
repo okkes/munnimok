@@ -14,21 +14,23 @@ import { saveEvent } from '@/application/eventStore';
 import type { EventFields } from '@/application/eventStore';
 import type { EventSplitRow } from '@/db/types';
 import { eventScopeId, eventSpaceId, eventSplitId } from '@/domain/eventIds';
+import { IGNORED_SET } from '@/domain/events';
 import { accountLinkId, txMetaId } from '@/domain/feedIds';
+import { tickFields, tickedIn } from '@/domain/tickSet';
 import { resetDemoSplits } from './demoSplits';
-import { boundEvents, eventSuggestions, skipSuggestion } from './splitEvents';
+import { boundEvents, eventSuggestions, pickSplitEvent, skipSuggestion } from './splitEvents';
 
 /** a split's bond as whichever device linked it left it in the event's scope */
-const bond = (repo: Repo, eventId: string, splitId: string, more: Partial<Pick<EventSplitRow, 'name' | 'skips'>> = {}) =>
+const bond = (repo: Repo, eventId: string, splitId: string, more: Partial<EventSplitRow> = {}) =>
   repo.upsert('eventSplit', eventScopeId(eventId), eventSplitId(eventId, splitId), { eventId, splitId, ...more });
 
 /** the test user's events, written as their device writes them: each in its own scope, queued for the server */
 async function seedEvents(events: [string, EventFields, string?, string[]?][]): Promise<void> {
   const db = new MunniDB(USER_TEST_DB);
   const repo = new Repo(new DexieBackend(db), new HlcClock('seed-events'), { trackOutbox: true });
-  for (const [id, fields, splitId, skips] of events) {
+  for (const [id, fields, splitId, ignored] of events) {
     await saveEvent(repo, 's-user', id, fields);
-    if (splitId) await bond(repo, id, splitId, { name: 'Barcelona', ...(skips ? { skips } : {}) });
+    if (splitId) await bond(repo, id, splitId, { name: 'Barcelona', ...tickFields(IGNORED_SET, ignored ?? []) });
   }
   db.close();
 }
@@ -772,7 +774,7 @@ describe('Splits', () => {
     const check = new MunniDB(USER_TEST_DB);
     expect((await check.transactions.get('tx-hotel'))?.eventId).toBe('ev-rome');
     expect((await check.transactions.get('tx-taxi'))?.eventId).toBeUndefined();
-    expect((await bondOf(check, 'ev-rome'))?.skips).toEqual(['tx-skipped', 'tx-taxi']);
+    expect(tickedIn((await bondOf(check, 'ev-rome'))!, IGNORED_SET)).toEqual(['tx-skipped', 'tx-taxi']);
 
     // in the event, not in the split: money that came in and what was ignored before stay out
     const toSplit = screen.getByTestId('split-suggest-to-split');
@@ -1143,6 +1145,23 @@ describe('Splits: an event in two spaces', () => {
     await skipSuggestion(store, repo, 'ev-lake', ID, 'tx-dinner');
     found = await eventSuggestions(store, ID, [event], entries);
     expect(ids(found.toSplit)).toEqual(['tx-boat']);
+
+    // the split moves to another event and back: what was ignored goes along, also from the link that was taken away
+    await saveEvent(repo, HOME, 'ev-cabin', { name: 'Cabin' });
+    const split = { id: ID, name: 'Barcelona' };
+    const ignoredOn = async (eventId: string) => {
+      const held = await bondOf(db, eventId);
+      return held?.deleted === 0 ? tickedIn(held, IGNORED_SET) : null;
+    };
+    expect(await pickSplitEvent(store, repo, split, 'ev-cabin')).toEqual({ outcome: 'linked', movedFrom: ['Lake trip'] });
+    expect(await ignoredOn('ev-lake')).toBeNull();
+    expect(await ignoredOn('ev-cabin')).toEqual(['tx-dinner']);
+    await skipSuggestion(store, repo, 'ev-cabin', ID, 'tx-boat');
+    // an answer on a link that is gone is nobody's
+    await skipSuggestion(store, repo, 'ev-lake', ID, 'tx-taxi');
+    await pickSplitEvent(store, repo, split, 'ev-lake');
+    expect(await ignoredOn('ev-cabin')).toBeNull();
+    expect(await ignoredOn('ev-lake')).toEqual(['tx-boat', 'tx-dinner']);
     db.close();
   });
 

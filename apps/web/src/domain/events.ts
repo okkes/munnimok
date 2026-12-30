@@ -8,6 +8,10 @@ import type { InSpaceAt } from './trends';
 import { txSliceViews } from './txSlices';
 import type { TxSliceView } from './txSlices';
 
+/** the payments the person said to ignore when munni compares an event with a Splitser event: ticks on the row that links
+ *  the two (domain/tickSet) */
+export const IGNORED_SET = 'ignored';
+
 /** the views of ONE row stay in that row's currency: for a single payment's own figures, never for a sum of rows */
 export const OWN_CURRENCY: InSpaceAt = (cents) => cents;
 

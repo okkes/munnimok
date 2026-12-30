@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Munni.Api.Accounts;
 using Munni.Api.Data;
+using Munni.Api.Events;
 
 namespace Munni.Api.Sync;
 
@@ -20,10 +21,12 @@ public static class MemberListsFold
 
     private const string Plan = "plan";
     private const string OneOffs = "oneOffs";
+    private const string Skips = "skips";
     /// a row's fields in one change; the app cuts them at the same place
     private const int Piece = 150;
 
     private static readonly string OneOffsMark = $"\"{OneOffs}\"";
+    private static readonly string SkipsMark = $"\"{Skips}\"";
 
     /// <c>Word</c>: the new field that keeps the list's null, where null was somebody's word and not just nothing yet.
     /// <c>Fields</c>: the fields a list becomes; null for what is no list
@@ -32,11 +35,13 @@ public static class MemberListsFold
     private static readonly MemberList[] Lists =
     [
         new(Plan, OneOffs, null, OneOffFields),
+        new(EventScopes.SplitEntity, Skips, null, node => TickFields("ignored", node)),
     ];
 
     private static readonly (string Entity, Expression<Func<EntityRow, bool>> HoldsOld)[] Kinds =
     [
         (Plan, r => r.DataJson.Contains(OneOffsMark)),
+        (EventScopes.SplitEntity, r => r.DataJson.Contains(SkipsMark)),
     ];
 
     public static async Task<MemberListsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
@@ -107,6 +112,9 @@ public static class MemberListsFold
         }
         return named;
     }
+
+    private static List<KeyValuePair<string, object?>>? TickFields(string set, JsonNode? node) =>
+        RowFold.Texts(node) is { } members ? [.. RowFold.Members(set, members)] : null;
 
     /// money a plan gives an unplanned row: its amount
     private static List<KeyValuePair<string, object?>>? OneOffFields(JsonNode? node)

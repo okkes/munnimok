@@ -11,7 +11,6 @@ namespace Munni.Api.Tests;
 /// the vectors in server/tests/fixtures/member-lists-vectors.json are read by apps/web/src/application/memberListsFold.test.ts
 public class MemberListsFoldTests
 {
-    private const string Space = "space-1";
     private static readonly CancellationToken Ct = CancellationToken.None;
     private static readonly object[] OneGiven = [new { key = "recurring:rent", fundedCents = 900 }];
     private static readonly JsonObject Vectors = Load();
@@ -54,6 +53,8 @@ public class MemberListsFoldTests
         return db;
     }
 
+    private static string SpaceOf(JsonObject vector) => vector["spaceId"]!.GetValue<string>();
+
     private static Dictionary<string, string> Stamps(JsonObject vector) =>
         vector["fieldVersions"]!.AsObject().ToDictionary(p => p.Key, p => p.Value!.GetValue<string>(), StringComparer.Ordinal);
 
@@ -76,13 +77,13 @@ public class MemberListsFoldTests
         foreach (var group in Stamps(vector).GroupBy(s => s.Value, StringComparer.Ordinal))
         {
             var fields = group.Where(s => s.Key != LwwMerge.DeletedField).ToDictionary(s => s.Key, s => row[s.Key]);
-            await ApplyAsync(db, Space, Op(Space, entity, id, fields, group.Key, group.Any(s => s.Key == LwwMerge.DeletedField)));
+            await ApplyAsync(db, SpaceOf(vector), Op(SpaceOf(vector), entity, id, fields, group.Key, group.Any(s => s.Key == LwwMerge.DeletedField)));
         }
     }
 
     private static SyncOpDto[] Expected(JsonObject vector) =>
         [.. vector["ops"]!.AsArray().Select(op => new SyncOpDto(
-            op!["opId"]!.GetValue<string>(), Space, op["entity"]!.GetValue<string>(), op["entityId"]!.GetValue<string>(),
+            op!["opId"]!.GetValue<string>(), SpaceOf(vector), op["entity"]!.GetValue<string>(), op["entityId"]!.GetValue<string>(),
             op["fields"].Deserialize<Dictionary<string, JsonElement>>()!, op["hlc"]!.GetValue<string>()))];
 
     private static string Rows(AppDbContext db) => string.Join('\n', db.EntityRows.AsNoTracking().AsEnumerable()
@@ -98,7 +99,7 @@ public class MemberListsFoldTests
     {
         var vector = Case(name);
         var ops = MemberListsFold.OpsFor(
-            vector["entity"]!.GetValue<string>(), Space, vector["entityId"]!.GetValue<string>(), vector["deleted"] is not null, vector["row"]!.AsObject(), Stamps(vector));
+            vector["entity"]!.GetValue<string>(), SpaceOf(vector), vector["entityId"]!.GetValue<string>(), vector["deleted"] is not null, vector["row"]!.AsObject(), Stamps(vector));
 
         var expected = Expected(vector);
         Assert.Equal(expected.Select(op => (op.OpId, op.Entity, op.EntityId, op.Hlc)), ops.Select(op => (op.OpId, op.Entity, op.EntityId, op.Hlc)));
@@ -119,13 +120,13 @@ public class MemberListsFoldTests
         Assert.Equal(Expected(vector).Length, counts.Changes);
         var rows = Rows(server);
         // the device's own copies arrive afterwards
-        Assert.Equal(0, await ApplyAsync(server, Space, Expected(vector)));
+        Assert.Equal(0, await ApplyAsync(server, SpaceOf(vector), Expected(vector)));
         Assert.Equal(rows, Rows(server));
         Assert.Equal(vector["deleted"] is not null, (await server.EntityRows.AsNoTracking().SingleAsync(Ct)).Deleted);
 
         using var device = Db();
         await StoreAsync(device, vector);
-        await ApplyAsync(device, Space, Expected(vector));
+        await ApplyAsync(device, SpaceOf(vector), Expected(vector));
         Assert.Equal(new MemberListsFoldCounts(0, 0), await MemberListsFold.FoldAsync(device, Ct));
         Assert.Equal(rows, Rows(device));
 

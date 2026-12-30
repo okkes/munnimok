@@ -1,10 +1,11 @@
 import type { EntityName } from '@/db/types';
 import { DELETED_FIELD } from '@/sync/merge';
+import { IGNORED_SET } from './events';
 import { importOpId } from './feedIds';
 import { ONE_OFF_SET } from './planning';
-import { behind, hasMoved, isFolded, leftTicks, listStamp } from './rowFold';
+import { behind, hasMoved, isFolded, leftTicks, listStamp, texts } from './rowFold';
 import type { FoldWrite, FoldedRow } from './rowFold';
-import { tickField } from './tickSet';
+import { tickField, tickFields } from './tickSet';
 
 // Builds before kept several lists of independent answers whole in one field. Each becomes a field per member on the
 // same row. The server's MemberListsFold writes the very same changes, with the same ids and stamps (right behind the
@@ -35,8 +36,14 @@ function oneOffFields(value: unknown): Record<string, unknown> | null {
   return Object.fromEntries(given.map(({ key, fundedCents }) => [tickField(ONE_OFF_SET, key as string), fundedCents]));
 }
 
+function ticksOf(set: string, value: unknown): Record<string, unknown> | null {
+  const members = texts(value);
+  return members && tickFields(set, members);
+}
+
 export const MEMBER_LISTS: readonly MemberList[] = [
   { entity: 'plan', field: 'oneOffs', sets: [ONE_OFF_SET], fields: oneOffFields },
+  { entity: 'eventSplit', field: 'skips', sets: [IGNORED_SET], fields: (value) => ticksOf(IGNORED_SET, value) },
 ];
 
 const listsOf = (entity: EntityName): MemberList[] => MEMBER_LISTS.filter((list) => list.entity === entity);

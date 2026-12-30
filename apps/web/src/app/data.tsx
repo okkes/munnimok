@@ -285,7 +285,11 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
   // #692: this period's plan, if it was started over before the reset rule existed, begins with nothing too
   await markRestartedPlans(store, upkeep);
   // an old event row a confirmed copy still holds moves as at boot; a half-pulled copy would move a row it holds in part
-  if (confirmed) await moveOldEvents(store, upkeep);
+  if (confirmed) {
+    await moveOldEvents(store, upkeep);
+    // its Splitser link came along with the ignored payments still in one list
+    await foldLists(store, upkeep, true).catch((err: unknown) => reportError('memberListsFold', err));
+  }
   // a scope whose last held space is gone (left, deleted, dropped while going offline) leaves the device
   const { dropUnlinkedScopes } = await import('@/application/eventStore');
   if (confirmed) await dropUnlinkedScopes(store);

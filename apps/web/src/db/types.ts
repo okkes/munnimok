@@ -603,8 +603,9 @@ export interface EventSplitRow extends SyncEnvelope {
   /** the Splitser event's name, for a member who is not in it */
   name?: string;
   by?: string;
-  /** payments the person said to ignore when munni compares the event with this split */
-  skips?: string[];
+  /** payments the person said to ignore when munni compares the event with this split, a set synced member by member
+   *  (domain/tickSet) */
+  [payment: `ignored/${string}`]: Tick | undefined;
 }
 
 // a goal partitions the space's savings balance into named envelopes: no money moves, no transactions link;

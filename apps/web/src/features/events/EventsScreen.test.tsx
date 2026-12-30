@@ -679,7 +679,7 @@ describe('Events (demo identity)', () => {
     const check = new MunniDB('munni_demo');
     expect((await check.events.get('ev-dunes'))?.deleted).toBe(1);
     expect(await check.eventInfos.get('ev-dunes')).toMatchObject({ spaceId: eventScopeId('ev-dunes'), name: 'Dune walk', budgetCents: 20_000 });
-    expect(await check.eventSplits.get(eventSplitId('ev-dunes', 'split-dunes'))).toMatchObject({ eventId: 'ev-dunes', splitId: 'split-dunes', skips: ['tx-skip'], deleted: 0 });
+    expect(await check.eventSplits.get(eventSplitId('ev-dunes', 'split-dunes'))).toMatchObject({ eventId: 'ev-dunes', splitId: 'split-dunes', 'ignored/tx-skip': 1, deleted: 0 });
     check.close();
   }, 20_000);
 

@@ -5,7 +5,10 @@ import { visibleTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import type { EventRow, EventSplitRow } from '@/db/types';
+import { writeTicks } from '@/application/ticks';
 import { eventScopeId, eventSplitId } from '@/domain/eventIds';
+import { IGNORED_SET } from '@/domain/events';
+import { tickFields, tickedIn } from '@/domain/tickSet';
 
 // a bond is a row of the event's scope, shared by whoever reaches the event: an event carries any number of splits, a split
 // one of the events a PERSON sees (another person's may differ). Nothing moves by itself: a suggestion is added or ignored
@@ -58,15 +61,11 @@ export async function pickSplitEvent(store: StorageBackend, repo: Repo, split: S
 
   // the payments ignored for the split go along: an earlier link of this very event, and the link that moves
   const rows = await store.getMany('eventSplit', [target, ...bound].map((event) => eventSplitId(event.id, split.id)));
-  const skips = new Set(rows.flatMap((row) => row.skips ?? []));
-  await repo.batch(async () => {
-    await repo.upsert('eventSplit', eventScopeId(eventId), eventSplitId(eventId, split.id), {
-      eventId,
-      splitId: split.id,
-      name: split.name,
-      ...(skips.size > 0 ? { skips: [...skips] } : {}),
-    });
-    for (const event of bound) await repo.remove('eventSplit', eventScopeId(event.id), eventSplitId(event.id, split.id));
+  const ignored = tickFields(IGNORED_SET, rows.flatMap((row) => tickedIn(row, IGNORED_SET)));
+  await repo.atomic(async (set) => {
+    const now = { eventId, splitId: split.id, name: split.name, ...ignored };
+    await writeTicks(set, 'eventSplit', eventScopeId(eventId), eventSplitId(eventId, split.id), { now, held: new Map() });
+    for (const event of bound) await set.remove('eventSplit', eventScopeId(event.id), eventSplitId(event.id, split.id));
   });
   return { outcome: 'linked', movedFrom: bound.map((event) => event.name) };
 }
@@ -96,7 +95,7 @@ export interface EventSuggestions {
 
 async function skippedFor(store: StorageBackend, eventId: string, splitId: string): Promise<Set<string>> {
   const bond = await store.get('eventSplit', eventSplitId(eventId, splitId));
-  return new Set(bond?.deleted === 0 ? (bond.skips ?? []) : []);
+  return new Set(bond?.deleted === 0 ? tickedIn(bond, IGNORED_SET) : []);
 }
 
 /** the payments of the event's spaces by id: a bank payment two of them show is one payment, as each space has it */
@@ -150,5 +149,5 @@ export async function skipSuggestion(store: StorageBackend, repo: Repo, eventId:
   const id = eventSplitId(eventId, splitId);
   const bond = await store.get('eventSplit', id);
   if (bond?.deleted !== 0) return;
-  await repo.upsert('eventSplit', eventScopeId(eventId), id, { skips: [...new Set([...(bond.skips ?? []), txId])] });
+  await repo.upsert('eventSplit', eventScopeId(eventId), id, tickFields(IGNORED_SET, [txId]));
 }

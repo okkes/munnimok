@@ -8,20 +8,24 @@ import { Repo } from '@/db/repo';
 import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
 import type { EntityName, PlanRow } from '@/db/types';
+import { IGNORED_SET } from '@/domain/events';
 import { MEMBER_LISTS, memberListWrites } from '@/domain/memberListsFold';
 import { oneOffsOf } from '@/domain/planning';
 import type { FoldWrite, FoldedRow } from '@/domain/rowFold';
+import { tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
 import type { Op } from '@/sync/merge';
 import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 import { OpLog, newDevice } from '@/test/twoDevices';
 import type { Device } from '@/test/twoDevices';
+import { skipSuggestion } from '@/features/splits/splitEvents';
 import { foldMemberLists } from './memberListsFold';
 import { buildOps } from './planning';
 
 // the vectors the server's MemberListsFoldTests read too: the server and every device must write the identical changes
 interface Vector {
   name: string;
+  spaceId: string;
   entity: EntityName;
   entityId: string;
   field: string;
@@ -32,8 +36,8 @@ interface Vector {
   /** what the app reads once it moved */
   reads: string[];
 }
-const VECTORS = JSON.parse(readFileSync(path.resolve(__dirname, '../../../../server/tests/fixtures/member-lists-vectors.json'), 'utf8')) as { spaceId: string; cases: Vector[] };
-const SPACE = VECTORS.spaceId;
+const VECTORS = JSON.parse(readFileSync(path.resolve(__dirname, '../../../../server/tests/fixtures/member-lists-vectors.json'), 'utf8')) as { cases: Vector[] };
+const SPACE = 'space-1';
 const CASES = VECTORS.cases.map((vector) => [`${vector.entity}.${vector.field}: ${vector.name}`, vector] as const);
 
 const sorted = (ids: Iterable<string>): string[] => [...ids].sort((a, b) => (a < b ? -1 : Number(a > b)));
@@ -69,6 +73,15 @@ const LISTS: readonly ListUnderTest[] = [
     drop: async (device, key) => oneOffs(device).fundOneOff((await stored(device.store, 'plan', 'plan-1')) as unknown as PlanRow, key, 0),
     sample: { on: ['category:pet', 'recurring:rent'], off: 'goal:bike' },
   },
+  {
+    entity: 'eventSplit',
+    field: 'skips',
+    rest: { eventId: 'trip', splitId: 'split-1' },
+    old: (members) => [...members],
+    now: (row) => tickedIn(row, IGNORED_SET),
+    add: ({ store, repo }, txId) => skipSuggestion(store, repo, 'trip', 'split-1', txId),
+    sample: { on: ['tx-boat', 'tx-hotel'], off: 'tx-taxi' },
+  },
 ];
 const LIST_OF = new Map(LISTS.map((list) => [`${list.entity}.${list.field}`, list]));
 const listOf = (vector: Vector) => LIST_OF.get(`${vector.entity}.${vector.field}`)!;
@@ -93,9 +106,9 @@ async function phone(): Promise<Device> {
   return newDevice('fold', store);
 }
 
-const oldRow = (vector: Pick<Vector, 'entityId' | 'row' | 'fieldVersions' | 'deleted'>): Row & FoldedRow => ({
+const oldRow = (vector: Pick<Vector, 'entityId' | 'spaceId' | 'row' | 'fieldVersions' | 'deleted'>): Row & FoldedRow => ({
   id: vector.entityId,
-  spaceId: SPACE,
+  spaceId: vector.spaceId,
   deleted: vector.deleted ?? 0,
   ...structuredClone(vector.row),
   fieldVersions: { ...vector.fieldVersions },
@@ -103,7 +116,7 @@ const oldRow = (vector: Pick<Vector, 'entityId' | 'row' | 'fieldVersions' | 'del
 const stored = async (store: StorageBackend, entity: EntityName, id: string) => (await store.get(entity, id)) as unknown as Row;
 const put = (store: StorageBackend, vector: Vector) => store.put(vector.entity, oldRow(vector));
 const readOf = async (store: StorageBackend, vector: Vector) => sorted(listOf(vector).now(await stored(store, vector.entity, vector.entityId)));
-const serverOps = (writes: readonly FoldWrite[]): Op[] => writes.map((write) => ({ ...write, spaceId: SPACE, opId: write.opId as string }));
+const serverOps = (spaceId: string, writes: readonly FoldWrite[]): Op[] => writes.map((write) => ({ ...write, spaceId, opId: write.opId as string }));
 
 it('every list that moves is under test here, and has its vectors', () => {
   const names = sorted(MEMBER_LISTS.map((list) => `${list.entity}.${list.field}`));
@@ -141,7 +154,7 @@ describe('foldMemberLists', () => {
     for (const { store } of [own, fresh]) await put(store, vector);
     await foldMemberLists(own.store, own.repo, { confirmed: false });
     const log = new OpLog();
-    log.take(serverOps(vector.ops));
+    log.take(serverOps(vector.spaceId, vector.ops));
 
     await log.sync(own, fresh);
 
@@ -165,14 +178,15 @@ describe('foldMemberLists', () => {
 describe.each(LISTS.map((list) => [`${list.entity}.${list.field}`, list] as const))('%s on two devices', (_name, list) => {
   const { entity, field, rest, old, now, add, sample } = list;
   const [first, second] = sample.on;
-  const id = VECTORS.cases.find((one) => one.entity === entity)!.entityId;
+  const { entityId: id, spaceId } = VECTORS.cases.find((one) => one.entity === entity)!;
   // where the app never takes a member off, another build still could: the mechanism's own word for it
   const set = MEMBER_LISTS.find((one) => one.entity === entity && one.field === field)!.sets[0];
-  const drop = list.drop ?? ((device: Device, member: string) => device.repo.upsert(entity, SPACE, id, { [`${set}/${member}`]: 0 } as never));
+  const drop = list.drop ?? ((device: Device, member: string) => device.repo.upsert(entity, spaceId, id, { [`${set}/${member}`]: 0 } as never));
 
   const inOldShape = (members: readonly string[], stamp: string) =>
     oldRow({
       entityId: id,
+      spaceId,
       row: { ...rest, [field]: old(members) },
       fieldVersions: { ...Object.fromEntries(Object.keys(rest).map((name) => [name, '0mj4k2a00-0000-devA'])), [field]: stamp },
     });
@@ -236,7 +250,7 @@ describe.each(LISTS.map((list) => [`${list.entity}.${list.field}`, list] as cons
     const row = inOldShape([second], '0mj4k2b00-0000-devB');
     await other.store.put(entity, row);
     const log = new OpLog();
-    log.take(serverOps(memberListWrites(entity, row)));
+    log.take(serverOps(spaceId, memberListWrites(entity, row)));
 
     await foldMemberLists(behind.store, behind.repo, { confirmed: false });
     behind.at(Date.parse('2027-01-01'));
@@ -254,7 +268,7 @@ describe.each(LISTS.map((list) => [`${list.entity}.${list.field}`, list] as cons
   it('a change an older build queued after the move leaves what was changed later as it is', async () => {
     const { a } = await inStep(sample.on);
     await drop(a, first);
-    await a.repo.applyRemoteOps([{ opId: 'late', spaceId: SPACE, entity, entityId: id, fields: { [field]: old([first, second, sample.off]) }, hlc: '0mj4k2c00-0000-devC' }]);
+    await a.repo.applyRemoteOps([{ opId: 'late', spaceId, entity, entityId: id, fields: { [field]: old([first, second, sample.off]) }, hlc: '0mj4k2c00-0000-devC' }]);
 
     await foldMemberLists(a.store, a.repo, { confirmed: false });
 

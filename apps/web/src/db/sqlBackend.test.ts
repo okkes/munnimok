@@ -109,9 +109,9 @@ describe('SqlStorageBackend parity with DexieBackend', () => {
     for (const { name, store, repo } of await bothBackends()) {
       await repo.upsert('eventInfo', 'ev-trip', 'trip', { name: 'Trip' });
       await repo.upsert('eventSpace', 'ev-trip', 'link-1', { eventId: 'trip', linkedSpaceId: SPACE, spaceName: 'Home' });
-      await repo.upsert('eventSplit', 'ev-trip', 'bond-1', { eventId: 'trip', splitId: 'split-1', skips: ['t1'] });
+      await repo.upsert('eventSplit', 'ev-trip', 'bond-1', { eventId: 'trip', splitId: 'split-1', 'ignored/t1': 1 });
       await repo.upsert('eventFile', 'ev-fair', 'pic-1', { eventId: 'fair', claimId: 'claim-1', dataUrl: 'data:image/jpeg;base64,AAAA' });
-      expect((await store.get('eventSplit', 'bond-1'))?.skips, name).toEqual(['t1']);
+      expect((await store.get('eventSplit', 'bond-1'))?.['ignored/t1'], name).toBe(1);
       expect(await store.spaceIdsOf('eventInfo'), name).toEqual(['ev-trip']);
       expect(await store.spaceIdsOf('eventFile'), name).toEqual(['ev-fair']);
       expect(await store.spaceIdsOf('eventTx'), name).toEqual([]);

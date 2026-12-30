@@ -1,9 +1,9 @@
 {
   "about": "Made-up rows whose lists of independent answers are still whole, the changes the server’s MemberListsFold and every device’s memberListsFold write for each, and what the app reads after. Read by server/tests/Munni.Api.Tests/MemberListsFoldTests.cs and apps/web/src/application/memberListsFold.test.ts.",
-  "spaceId": "space-1",
   "cases": [
     {
       "name": "never given",
+      "spaceId": "space-1",
       "entity": "plan",
       "entityId": "plan-1",
       "field": "oneOffs",
@@ -20,6 +20,7 @@
     },
     {
       "name": "an empty list",
+      "spaceId": "space-1",
       "entity": "plan",
       "entityId": "plan-1",
       "field": "oneOffs",
@@ -48,6 +49,7 @@
     },
     {
       "name": "two rows given an amount",
+      "spaceId": "space-1",
       "entity": "plan",
       "entityId": "plan-1",
       "field": "oneOffs",
@@ -90,6 +92,7 @@
     },
     {
       "name": "a row that is gone, one named twice, one emptied, and what is no amount",
+      "spaceId": "space-1",
       "entity": "plan",
       "entityId": "plan-1",
       "field": "oneOffs",
@@ -154,6 +157,7 @@
     },
     {
       "name": "moved already",
+      "spaceId": "space-1",
       "entity": "plan",
       "entityId": "plan-1",
       "field": "oneOffs",
@@ -176,6 +180,7 @@
     },
     {
       "name": "moved by another device, and changed since",
+      "spaceId": "space-1",
       "entity": "plan",
       "entityId": "plan-1",
       "field": "oneOffs",
@@ -200,6 +205,7 @@
     },
     {
       "name": "an older build saved its list after the move: an amount given since stands",
+      "spaceId": "space-1",
       "entity": "plan",
       "entityId": "plan-1",
       "field": "oneOffs",
@@ -246,6 +252,7 @@
     },
     {
       "name": "a plan that was removed keeps what it held and stays removed",
+      "spaceId": "space-1",
       "entity": "plan",
       "entityId": "plan-1",
       "field": "oneOffs",
@@ -284,6 +291,7 @@
     },
     {
       "name": "more rows than one change carries",
+      "spaceId": "space-1",
       "entity": "plan",
       "entityId": "plan-1",
       "field": "oneOffs",
@@ -1277,6 +1285,257 @@
           },
           "hlc": "0mj4k2b00-0000-devB~",
           "opId": "c1e0f634-b34d-531e-af17-e1c270fb9f6a"
+        }
+      ]
+    },
+    {
+      "name": "no ignored payment yet",
+      "spaceId": "ev-trip",
+      "entity": "eventSplit",
+      "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+      "field": "skips",
+      "row": {
+        "eventId": "trip",
+        "splitId": "split-1"
+      },
+      "fieldVersions": {
+        "eventId": "0mj4k2a00-0000-devA",
+        "splitId": "0mj4k2a00-0000-devA"
+      },
+      "reads": [],
+      "ops": []
+    },
+    {
+      "name": "an empty list",
+      "spaceId": "ev-trip",
+      "entity": "eventSplit",
+      "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+      "field": "skips",
+      "row": {
+        "eventId": "trip",
+        "splitId": "split-1",
+        "skips": []
+      },
+      "fieldVersions": {
+        "eventId": "0mj4k2a00-0000-devA",
+        "splitId": "0mj4k2a00-0000-devA",
+        "skips": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "eventSplit",
+          "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+          "fields": {
+            "skips": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "7e0f587a-30af-5810-a5da-eca304881f68"
+        }
+      ]
+    },
+    {
+      "name": "two ignored payments",
+      "spaceId": "ev-trip",
+      "entity": "eventSplit",
+      "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+      "field": "skips",
+      "row": {
+        "eventId": "trip",
+        "splitId": "split-1",
+        "skips": [
+          "tx-b",
+          "tx-a"
+        ]
+      },
+      "fieldVersions": {
+        "eventId": "0mj4k2a00-0000-devA",
+        "splitId": "0mj4k2a00-0000-devA",
+        "skips": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "tx-a",
+        "tx-b"
+      ],
+      "ops": [
+        {
+          "entity": "eventSplit",
+          "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+          "fields": {
+            "skips": null,
+            "ignored/tx-b": 1,
+            "ignored/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "7e0f587a-30af-5810-a5da-eca304881f68"
+        }
+      ]
+    },
+    {
+      "name": "a member that is gone, one named twice, and what is no id",
+      "spaceId": "ev-trip",
+      "entity": "eventSplit",
+      "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+      "field": "skips",
+      "row": {
+        "eventId": "trip",
+        "splitId": "split-1",
+        "skips": [
+          "tx-gone",
+          "tx-a",
+          "tx-gone",
+          7,
+          null
+        ]
+      },
+      "fieldVersions": {
+        "eventId": "0mj4k2a00-0000-devA",
+        "splitId": "0mj4k2a00-0000-devA",
+        "skips": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "tx-a",
+        "tx-gone"
+      ],
+      "ops": [
+        {
+          "entity": "eventSplit",
+          "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+          "fields": {
+            "skips": null,
+            "ignored/tx-gone": 1,
+            "ignored/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "7e0f587a-30af-5810-a5da-eca304881f68"
+        }
+      ]
+    },
+    {
+      "name": "moved already",
+      "spaceId": "ev-trip",
+      "entity": "eventSplit",
+      "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+      "field": "skips",
+      "row": {
+        "eventId": "trip",
+        "splitId": "split-1",
+        "skips": null,
+        "ignored/tx-a": 1
+      },
+      "fieldVersions": {
+        "eventId": "0mj4k2a00-0000-devA",
+        "splitId": "0mj4k2a00-0000-devA",
+        "skips": "0mj4k2b00-0000-devB~",
+        "ignored/tx-a": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "tx-a"
+      ],
+      "ops": []
+    },
+    {
+      "name": "moved by another device, and changed since",
+      "spaceId": "ev-trip",
+      "entity": "eventSplit",
+      "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+      "field": "skips",
+      "row": {
+        "eventId": "trip",
+        "splitId": "split-1",
+        "skips": null,
+        "ignored/tx-a": 0,
+        "ignored/tx-b": 1,
+        "ignored/tx-c": 1
+      },
+      "fieldVersions": {
+        "eventId": "0mj4k2a00-0000-devA",
+        "splitId": "0mj4k2a00-0000-devA",
+        "skips": "0mj4k2b00-0000-devB~",
+        "ignored/tx-a": "0mj4k3000-0000-devA",
+        "ignored/tx-b": "0mj4k2b00-0000-devB~",
+        "ignored/tx-c": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "tx-b",
+        "tx-c"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an older build saved its list after the move: what was changed since stands",
+      "spaceId": "ev-trip",
+      "entity": "eventSplit",
+      "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+      "field": "skips",
+      "row": {
+        "eventId": "trip",
+        "splitId": "split-1",
+        "skips": [
+          "tx-a",
+          "tx-b"
+        ],
+        "ignored/tx-a": 0,
+        "ignored/tx-c": 1
+      },
+      "fieldVersions": {
+        "eventId": "0mj4k2a00-0000-devA",
+        "splitId": "0mj4k2a00-0000-devA",
+        "skips": "0mj4k2c00-0000-devC",
+        "ignored/tx-a": "0mj4k3000-0000-devA",
+        "ignored/tx-c": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "tx-b",
+        "tx-c"
+      ],
+      "ops": [
+        {
+          "entity": "eventSplit",
+          "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+          "fields": {
+            "skips": null,
+            "ignored/tx-a": 1,
+            "ignored/tx-b": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "d4e6fc5e-a8a9-5cf4-a11f-743dbe18be34"
+        }
+      ]
+    },
+    {
+      "name": "a removed row keeps what it held and stays removed",
+      "spaceId": "ev-trip",
+      "entity": "eventSplit",
+      "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+      "field": "skips",
+      "row": {
+        "eventId": "trip",
+        "splitId": "split-1",
+        "skips": [
+          "tx-a"
+        ]
+      },
+      "fieldVersions": {
+        "eventId": "0mj4k2a00-0000-devA",
+        "splitId": "0mj4k2a00-0000-devA",
+        "skips": "0mj4k2b00-0000-devB",
+        "$deleted": "0mj4k2c00-0000-devC"
+      },
+      "deleted": 1,
+      "reads": [
+        "tx-a"
+      ],
+      "ops": [
+        {
+          "entity": "eventSplit",
+          "entityId": "4a346cdd-b06f-5a28-bc37-41202ba6cff7",
+          "fields": {
+            "skips": null,
+            "ignored/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "7e0f587a-30af-5810-a5da-eca304881f68"
         }
       ]
     }
