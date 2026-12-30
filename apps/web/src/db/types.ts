@@ -658,6 +658,8 @@ export interface ReceiptItem {
   name: string;
   qty?: number;
   unitCents?: number;
+  /** the price per unit in whole units of the currency, "1.859", only where `unitCents` cannot hold it (domain/unitPrice) */
+  unitExact?: string;
   /** null = the price is not on the receipt (the line is kept for its name) */
   totalCents: number | null;
   /** present = `totalCents` is estimated */

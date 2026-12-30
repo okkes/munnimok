@@ -33,6 +33,7 @@ async function profile(clock = new HlcClock('old-phone')): Promise<DexieBackend>
   for (const n of [1, 2, 3]) await repo.upsert('account', SPACE, `a${n}`, { name: `Account ${n}`, type: 'checking', balanceCents: n });
   await repo.remove('account', SPACE, 'a3');
   await from.putMany('receiptFile', Array.from({ length: 9 }, (_, n) => ({ id: `p${n}`, spaceId: SPACE, receiptId: 'r', dataUrl: `data:image/png;base64,${n}`, fieldVersions: {}, deleted: 0 })));
+  await repo.upsert('receipt', SPACE, 'r', { source: 'photo', date: '2026-11-12', totalCents: 7666, items: [{ name: 'Made-up fuel', qty: 41.237, unit: 'l', unitCents: 186, unitExact: '1.859', totalCents: 7666, sure: 'est' }] });
   await from.metaPut('activeSpaceId', SPACE);
   await from.metaPut('connectionSyncCsk', 'a key of this phone');
   await from.connectorConnPut({ id: 'shop-1', provider: 'shop', state: 'active', refreshedAt: '2026-01-01T00:00:00Z' });
@@ -62,12 +63,14 @@ describe('the backup file of a profile on one device (#739)', () => {
     expect(steps.at(-1)).toBe(1);
 
     const backup = await openBackup(file, PASSWORD);
-    expect(backup.head).toMatchObject({ name: 'Sam', picture: 'leaf|mint', build: 7, total: 14 });
+    expect(backup.head).toMatchObject({ name: 'Sam', picture: 'leaf|mint', build: 7, total: 15 });
     const to = store();
     await backup.fill(to);
 
     for (const id of ['a1', 'a2', 'a3']) expect(await to.get('account', id)).toEqual(await from.get('account', id));
     expect((await to.get('account', 'a3'))?.deleted).toBe(1);
+    expect((await to.get('receipt', 'r'))?.items?.[0].unitExact).toBe('1.859');
+    expect(await to.get('receipt', 'r')).toEqual(await from.get('receipt', 'r'));
     expect(await to.allRows('receiptFile')).toEqual(await from.allRows('receiptFile'));
     expect((await to.metaGet('activeSpaceId'))?.value).toBe(SPACE);
     expect((await to.metaGet(BACKUP_AT_KEY))?.value).toBe(backup.head.at);

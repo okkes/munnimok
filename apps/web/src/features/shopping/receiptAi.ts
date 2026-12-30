@@ -17,6 +17,8 @@ export interface ReadLine extends LineSaid {
   /** what the quantity measures; null = a count of pieces */
   unit?: NonNullable<ReceiptItem['unit']> | null;
   unitCents?: number | null;
+  /** the price per unit as printed, only where `unitCents` cannot hold it */
+  unitExact?: string | null;
   /** null or absent: the reader could not read the line's price */
   totalCents?: number | null;
   /** the price was worked out (quantity times unit price), not printed */
@@ -117,10 +119,15 @@ function priceOf(line: ReadLine): Pick<ReceiptItem, 'totalCents' | 'sure'> {
   return cents !== null && line.sure === 'est' ? { totalCents: cents, sure: 'est' } : { totalCents: cents };
 }
 
+const unitPriceOf = (line: ReadLine): Pick<ReceiptItem, 'unitCents' | 'unitExact'> => ({
+  ...(typeof line.unitCents === 'number' ? { unitCents: line.unitCents } : {}),
+  ...(line.unitExact ? { unitExact: line.unitExact } : {}),
+});
+
 /** a plain product carries no kind, a single piece no quantity; a weight or a volume keeps its amount */
 const itemOf = (line: ReadLine): ReceiptItem => ({
   name: line.name,
-  ...(line.quantity === 1 && !line.unit ? {} : { qty: line.quantity, ...(typeof line.unitCents === 'number' ? { unitCents: line.unitCents } : {}) }),
+  ...(line.quantity === 1 && !line.unit ? {} : { qty: line.quantity, ...unitPriceOf(line) }),
   ...(line.unit ? { unit: line.unit } : {}),
   ...priceOf(line),
   ...(line.kind === 'item' ? {} : { kind: line.kind }),

@@ -115,6 +115,7 @@ describe('reading a receipt photo', () => {
     const lines = [
       { name: 'Made-up plums', quantity: 1, unitCents: 0, totalCents: null, kind: 'item' as const, result: 'none' as const, key: null },
       { name: 'Made-up pears', quantity: 2, unitCents: 150, totalCents: 300, sure: 'est' as const, kind: 'item' as const, result: 'none' as const, key: null },
+      { name: 'Made-up fuel', quantity: 41.237, unit: 'l' as const, unitCents: 186, unitExact: '1.859', totalCents: 7666, sure: 'est' as const, kind: 'item' as const, result: 'none' as const, key: null },
     ];
     read.mockResolvedValueOnce(reply({ receipt: receipt({ totalCents: 300, totalSure: 'est', reconciled: null, lines }) }));
     fireEvent.click(await screen.findByTestId('receipt-ai-read'));
@@ -126,6 +127,8 @@ describe('reading a receipt photo', () => {
         items: [
           { name: 'Made-up plums', totalCents: null },
           { name: 'Made-up pears', qty: 2, unitCents: 150, totalCents: 300, sure: 'est' },
+          // a price finer than a cent keeps its digits, and the quantity every one it was printed with
+          { name: 'Made-up fuel', qty: 41.237, unit: 'l', unitCents: 186, unitExact: '1.859', totalCents: 7666, sure: 'est' },
         ],
       }),
     ]);
