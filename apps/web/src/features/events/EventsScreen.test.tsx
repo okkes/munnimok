@@ -284,7 +284,13 @@ describe('Events (demo identity)', () => {
 
     await screen.findByTestId('eventpick-evsplit-part-0');
     expect(screen.queryByTestId('eventpick-evsplit')).toBeNull();
-    fireEvent.click(screen.getByTestId('eventpick-evsplit-part-1'));
+    // the list ticks what it holds when it opens; a payment that reaches it a moment later is listed unticked, so the
+    // test sets both ticks itself instead of counting on which of the two it got
+    const ticked = (part: number) => screen.getByTestId(`eventpick-evsplit-part-${part}`).getAttribute('aria-pressed') === 'true';
+    if (!ticked(0)) fireEvent.click(screen.getByTestId('eventpick-evsplit-part-0'));
+    await waitFor(() => expect(ticked(0)).toBe(true));
+    if (ticked(1)) fireEvent.click(screen.getByTestId('eventpick-evsplit-part-1'));
+    await waitFor(() => expect(ticked(1)).toBe(false));
     await waitFor(() => expect((screen.getByTestId('eventpick-attach') as HTMLButtonElement).disabled).toBe(false), { timeout: 8000 });
     fireEvent.click(screen.getByTestId('eventpick-attach'));
     await waitFor(async () => {
