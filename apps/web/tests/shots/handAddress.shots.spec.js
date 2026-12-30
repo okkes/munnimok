@@ -31,10 +31,12 @@ for (const V of VARIANTS) {
   for (const size of SIZES) {
     for (const by of ['the arrow', 'the browser']) {
       test(`shots-hand-address a step back by ${by} is held [${V.id}, ${size.name}]`, async ({ browser }) => {
-        const { page, ctx } = await createPage(browser, { ...V, vp: size.vp });
+        const { page, ctx } = await createPage(browser, V);
         await base(page, V, { demo: true });
         await page.click('[data-testid="tab-transactions"]');
         await page.waitForSelector('[data-testid="tx-list"]');
+        // the helper comes in by the phone's tab bar: the window takes its size once the list is open
+        await page.setViewportSize(size.vp);
         const before = await page.evaluate(() => ({ url: window.location.href, length: window.history.length, number: window.history.state.__TSR_index }));
 
         await page.evaluate((id) => {
