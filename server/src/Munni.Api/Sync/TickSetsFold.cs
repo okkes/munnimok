@@ -63,11 +63,11 @@ public static class TickSetsFold
     public static async Task<TickSetsFoldCounts> FoldAsync(AppDbContext db, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
-        var (spaces, changes) = await SpaceRowFold.FoldAsync(
+        var (spaces, changes) = await RowFold.FoldSpacesAsync(
             db,
             r => r.DataJson.Contains(SetAsidesMark) || r.DataJson.Contains(BandAccountsMark) || r.DataJson.Contains(GoalPoolMark)
                 || r.DataJson.Contains(PlanPoolMark) || r.DataJson.Contains(SpendAccountsMark) || r.DataJson.Contains(HiddenMainsMark),
-            OpsFor,
+            row => OpsFor(row.SpaceId, row.Data, row.Stamps),
             ct);
         return new TickSetsFoldCounts(spaces, changes);
     }
@@ -84,11 +84,11 @@ public static class TickSetsFold
     {
         var (field, set, ruled) = list;
         if (!stamps.TryGetValue(field, out var stamp) || stamp.Length == 0) return null;
-        var picked = SpaceRowFold.Texts(data[field]);
-        if (picked is null && (!ruled || SpaceRowFold.HasMoved(stamps, field, set))) return null;
-        var ticks = ruled ? SpaceRowFold.Ticks(set, picked) : SpaceRowFold.Members(set, picked ?? []);
+        var picked = RowFold.Texts(data[field]);
+        if (picked is null && (!ruled || RowFold.HasMoved(stamps, field, set))) return null;
+        var ticks = ruled ? RowFold.Ticks(set, picked) : RowFold.Members(set, picked ?? []);
         var hlc = ReceiptFeeds.Behind(stamp);
         return new SyncOpDto(
-            ImportIds.OpId($"fold:tick-sets:{spaceId}:{field}:{hlc}"), spaceId, SpaceRowFold.SpaceEntity, spaceId, SpaceRowFold.Fields([new(field, null), .. ticks]), hlc);
+            ImportIds.OpId($"fold:tick-sets:{spaceId}:{field}:{hlc}"), spaceId, RowFold.SpaceEntity, spaceId, RowFold.Fields([new(field, null), .. ticks]), hlc);
     }
 }

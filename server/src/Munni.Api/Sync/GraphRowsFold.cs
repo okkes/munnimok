@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Munni.Api.Accounts;
 using Munni.Api.Data;
-using static Munni.Api.Sync.SpaceRowFold;
+using static Munni.Api.Sync.RowFold;
 
 namespace Munni.Api.Sync;
 
@@ -59,10 +59,10 @@ public static class GraphRowsFold
     public static async Task<GraphRowsFoldCounts> FoldAsync(AppDbContext db, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
-        var (spaces, changes) = await SpaceRowFold.FoldAsync(
+        var (spaces, changes) = await FoldSpacesAsync(
             db,
             r => r.DataJson.Contains(SpendingMark) || r.DataJson.Contains(CashflowMark) || r.DataJson.Contains(RecurringMark) || r.DataJson.Contains(AllExpensesMark),
-            OpsFor,
+            row => OpsFor(row.SpaceId, row.Data, row.Stamps),
             ct);
         return new GraphRowsFoldCounts(spaces, changes);
     }
@@ -105,7 +105,7 @@ public static class GraphRowsFold
     private static SyncOpDto? AllExpensesOp(string spaceId, JsonObject data, IReadOnlyDictionary<string, string> stamps)
     {
         if (!stamps.TryGetValue(OldAllExpenses, out var stamp) || stamp.Length == 0) return null;
-        if (SpaceRowFold.HasMoved(stamps, OldAllExpenses, AllExpenses)) return null;
+        if (RowFold.HasMoved(stamps, OldAllExpenses, AllExpenses)) return null;
         return SpaceOp(spaceId, OldAllExpenses, Ticks(AllExpenses, Texts(data[OldAllExpenses])), ReceiptFeeds.Behind(stamp));
     }
 
