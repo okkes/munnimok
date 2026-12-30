@@ -2,7 +2,9 @@ import type { StorageBackend } from '@/db/backend';
 import { FOLD_DEPTH, spaceAccountLinks } from '@/db/joined';
 import type { Repo } from '@/db/repo';
 import type { AccountRow, TransactionRow } from '@/db/types';
+import { NOT_BANK_SET } from '@/domain/entryMatch';
 import { isKeptEntry } from '@/domain/feedIds';
+import { tickFields } from '@/domain/tickSet';
 
 // The rows of an account merged into the one its bank or a statement fills, which that source has no record of: they
 // move to the staying account as rows of the person's own that wait for the source's, the state every row typed on such
@@ -68,7 +70,7 @@ export async function sendAfterMerge(store: StorageBackend, repo: Repo, rowId: s
   if (!row || !old || !stay || !goesAlong(row, old.id) || stay.source === 'manual') return;
   const { spaces, shows } = await showing(store, stay);
   if (!spaces.has(row.spaceId) || !shows.has(row.spaceId)) return;
-  await repo.upsert('transaction', row.spaceId, row.id, { ...onStaying(row, stay), noBankTxIds: [...new Set([...(row.noBankTxIds ?? []), apartFrom])] });
+  await repo.upsert('transaction', row.spaceId, row.id, { ...onStaying(row, stay), ...tickFields(NOT_BANK_SET, [apartFrom]) });
 }
 
 /** merges made before rows went along left them on the old account: each start finishes those, the same on every device */

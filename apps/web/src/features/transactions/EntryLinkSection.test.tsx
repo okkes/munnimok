@@ -71,7 +71,7 @@ describe('your entry on the transaction page', () => {
 
     fireEvent.click(screen.getByTestId('tx-entry-unlink'));
     await waitFor(() => expect(screen.queryByTestId('tx-entry')).toBeNull(), { timeout: 5000 });
-    await waitFor(async () => expect(await entryRow()).toMatchObject({ bankTxId: null, noBankTxIds: ['dm102'], catId: 'coffee' }));
+    await waitFor(async () => expect(await entryRow()).toMatchObject({ bankTxId: null, 'notBank/dm102': 1, catId: 'coffee' }));
   }, 20_000);
 
   it('picking another bank row moves the link whole: the new link failing leaves the old one standing', async () => {

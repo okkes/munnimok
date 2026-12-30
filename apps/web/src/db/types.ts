@@ -356,8 +356,8 @@ export interface TransactionRow extends SyncEnvelope, MinorUnitMark {
   bankTxId?: string | null;
   /** #547: what the bank's row held before the link — put back when the two are taken apart */
   bankBefore?: EntryBankBefore | null;
-  /** #547: bank rows this entry was taken apart from: never linked to it again without asking */
-  noBankTxIds?: string[];
+  // #547: the bank rows this entry was taken apart from (never linked to it again without asking) are ticks beside these
+  // fields, `notBank/<id>` (domain/entryMatch NOT_BANK_SET, domain/tickSet)
   /** the row that takes this one's place (another source's record of the same payment). Written once on the raw
    *  row in its feed; every reader hides the row while it is set, and clearing it takes the pair apart */
   replacedBy?: string | null;

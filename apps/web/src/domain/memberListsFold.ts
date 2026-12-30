@@ -1,5 +1,6 @@
 import type { EntityName } from '@/db/types';
 import { DELETED_FIELD } from '@/sync/merge';
+import { NOT_BANK_SET } from './entryMatch';
 import { IGNORED_SET } from './events';
 import { COPY_DECLINED_SET, declinedField } from './catalog';
 import { importOpId } from './feedIds';
@@ -61,6 +62,7 @@ export const MEMBER_LISTS: readonly MemberList[] = [
   { entity: 'eventSplit', field: 'skips', sets: [IGNORED_SET], fields: (value) => ticksOf(IGNORED_SET, value) },
   { entity: 'goal', field: 'cashOut', sets: [PAID_BY_SET, BOUGHT_SET], word: 'cashedOut', fields: cashOutMembers },
   { entity: 'space', field: 'copyDeclined', sets: [COPY_DECLINED_SET], fields: declinedFields },
+  { entity: 'transaction', field: 'noBankTxIds', sets: [NOT_BANK_SET], fields: (value) => ticksOf(NOT_BANK_SET, value) },
 ];
 
 const listsOf = (entity: EntityName): MemberList[] => MEMBER_LISTS.filter((list) => list.entity === entity);

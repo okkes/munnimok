@@ -26,6 +26,8 @@ public static class MemberListsFold
     private const string CashOut = "cashOut";
     private const string CashedOut = "cashedOut";
     private const string CopyDeclined = "copyDeclined";
+    private const string Transaction = "transaction";
+    private const string NoBankTxIds = "noBankTxIds";
     /// a row's fields in one change; the app cuts them at the same place
     private const int Piece = 150;
 
@@ -33,6 +35,7 @@ public static class MemberListsFold
     private static readonly string SkipsMark = $"\"{Skips}\"";
     private static readonly string CashOutMark = $"\"{CashOut}\"";
     private static readonly string CopyDeclinedMark = $"\"{CopyDeclined}\"";
+    private static readonly string NoBankTxIdsMark = $"\"{NoBankTxIds}\"";
 
     /// <c>Word</c>: the new field that keeps the list's null, where null was somebody's word and not just nothing yet.
     /// <c>Fields</c>: the fields a list becomes; null for what is no list
@@ -44,6 +47,7 @@ public static class MemberListsFold
         new(EventScopes.SplitEntity, Skips, null, node => TickFields("ignored", node)),
         new(Goal, CashOut, CashedOut, CashOutFields),
         new(RowFold.SpaceEntity, CopyDeclined, null, DeclinedFields),
+        new(Transaction, NoBankTxIds, null, node => TickFields("notBank", node)),
     ];
 
     private static readonly (string Entity, Expression<Func<EntityRow, bool>> HoldsOld)[] Kinds =
@@ -52,6 +56,7 @@ public static class MemberListsFold
         (EventScopes.SplitEntity, r => r.DataJson.Contains(SkipsMark)),
         (Goal, r => r.DataJson.Contains(CashOutMark)),
         (RowFold.SpaceEntity, r => r.DataJson.Contains(CopyDeclinedMark)),
+        (Transaction, r => r.DataJson.Contains(NoBankTxIdsMark)),
     ];
 
     public static async Task<MemberListsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)

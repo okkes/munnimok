@@ -114,7 +114,7 @@ describe('your entry and the bank’s transaction read as one', () => {
     expect(bank.notes ?? null).toBeNull();
     expect(bank.entry).toBeUndefined();
     expect(mine).toMatchObject({ id: 'e1', amountCents: -1250, date: '2026-11-10', merchant: 'Lunch', catId: 'coffee', notes: 'on the way' });
-    expect(await rowOf('e1')).toMatchObject({ bankTxId: null, noBankTxIds: ['b1'] });
+    expect(await rowOf('e1')).toMatchObject({ bankTxId: null, 'notBank/b1': 1 });
     expect(await linkEntries(store, repo)).toBe(0);
   });
 

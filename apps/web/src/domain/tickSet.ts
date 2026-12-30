@@ -32,6 +32,8 @@ function membersAt(row: object, set: string, value: Tick): string[] {
 /** the members ticked one by one */
 export const tickedIn = (row: object, set: string): string[] => membersAt(row, set, 1);
 
+export const isTicked = (row: object, set: string, member: string): boolean => (row as Fields)[tickField(set, member)] === 1;
+
 /** the ticked members, or null for everything. Everything with a member somebody cleared meanwhile is a list again */
 export function pickIn(row: object, set: string): string[] | null {
   const some = (row as Fields)[set] === 'some' || membersAt(row, set, 0).length > 0;

@@ -1169,7 +1169,7 @@ describe('TxFormSheet (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('txform-link-no', {}, { timeout: 5000 }));
     await waitFor(async () => {
       const entry = (await db.transactions.toArray()).find((r) => r.merchant === 'Second coffee');
-      expect(entry).toMatchObject({ noBankTxIds: ['dm102'] });
+      expect(entry).toMatchObject({ 'notBank/dm102': 1 });
       expect(entry?.bankTxId ?? null).toBeNull();
     });
     db.close();

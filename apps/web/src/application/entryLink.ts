@@ -2,9 +2,10 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { spaceAccountLinks, spaceReadRows, visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { AccountRow, EntryBankBefore, TransactionRow } from '@/db/types';
-import { autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
+import { NOT_BANK_SET, autoLinks, countsInBalance, isEntry } from '@/domain/entryMatch';
 import { inAccountCurrency } from '@/domain/manualBalance';
 import { isIngCardRow } from '@/domain/rowMatch';
+import { tickFields } from '@/domain/tickSet';
 import { GIVE_UP_MS, tombstoneMs } from './reservedCarry';
 import { carry, storyIn, uncarry } from './rowCarry';
 import type { StoryState } from './rowCarry';
@@ -64,7 +65,7 @@ export async function unlinkEntry(repo: Repo, spaceId: string, entry: Transactio
     await set.upsert('transaction', spaceId, entry.id, {
       bankTxId: null,
       bankBefore: null,
-      noBankTxIds: [...new Set([...(entry.noBankTxIds ?? []), bankId])],
+      ...tickFields(NOT_BANK_SET, [bankId]),
     });
   });
 }

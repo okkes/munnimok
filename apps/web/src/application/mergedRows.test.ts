@@ -166,7 +166,7 @@ describe('a hand-kept account merged into the bank’s takes every row without a
   it('a pair taken apart later sends its row after the others, and the two are not joined again by themselves', async () => {
     await merge();
     await takePairApart(store, repo, 'twin');
-    expect(await row('twin')).toMatchObject({ accountId: 'bank', replacedBy: null, noBankTxIds: ['b1'], enteredAt: expect.any(String) });
+    expect(await row('twin')).toMatchObject({ accountId: 'bank', replacedBy: null, 'notBank/b1': 1, enteredAt: expect.any(String) });
     expect(await linkEntries(store, repo)).toBe(0);
   });
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { TransactionRow } from '@/db/types';
-import { autoLinks, canCountInBalance, countsInBalance, fitsExactly, fitsLoosely, linkCandidates } from './entryMatch';
+import { NOT_BANK_SET, autoLinks, canCountInBalance, countsInBalance, fitsExactly, fitsLoosely, linkCandidates } from './entryMatch';
+import { tickFields } from './tickSet';
 
 const row = (over: Partial<TransactionRow>): TransactionRow =>
   ({ id: 'x', spaceId: 's1', accountId: 'bank', date: '2026-11-10', amountCents: -1250, currency: 'EUR', merchant: 'Lunch', needsReview: 0, deleted: 0, hlc: '', fieldVersions: {}, ...over }) as TransactionRow;
@@ -74,9 +75,9 @@ describe('your entry and the bank’s transaction', () => {
     expect(autoLinks([row({ id: 'e1', deleted: 1 })], [bank], new Set()).size).toBe(0);
     expect(autoLinks([entry], [{ ...bank, deleted: 1 }], new Set()).size).toBe(0);
     expect(autoLinks([entry], [bank], new Set(['b1'])).size).toBe(0);
-    expect(autoLinks([row({ id: 'e1', noBankTxIds: ['b1'] })], [bank], new Set()).size).toBe(0);
+    expect(autoLinks([{ ...row({ id: 'e1' }), ...tickFields(NOT_BANK_SET, ['b1']) }], [bank], new Set()).size).toBe(0);
     // …but a person may still pick that very row by hand
-    expect(linkCandidates(row({ id: 'e1', noBankTxIds: ['b1'] }), [bank], new Set()).map((b) => b.id)).toEqual(['b1']);
+    expect(linkCandidates({ ...row({ id: 'e1' }), ...tickFields(NOT_BANK_SET, ['b1']) }, [bank], new Set()).map((b) => b.id)).toEqual(['b1']);
   });
 
   it('the rows offered for a link by hand: the exact fits first, then the wider ones, nearest first', () => {

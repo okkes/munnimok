@@ -2,12 +2,13 @@
 import 'fake-indexeddb/auto';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DexieBackend, StorageBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
-import type { EntityName, GoalRow, PlanRow } from '@/db/types';
+import type { EntityName, GoalRow, PlanRow, TransactionRow } from '@/db/types';
+import { autoLinks } from '@/domain/entryMatch';
 import { IGNORED_SET } from '@/domain/events';
 import { cashOutOf } from '@/domain/goals';
 import { declinedField } from '@/domain/catalog';
@@ -24,7 +25,9 @@ import { copyDeclineKey, declineCopyGroup, restoreCopyOffers, withoutDeclined } 
 import type { CopyGroup } from '@/features/categories/categoryOps';
 import { skipSuggestion } from '@/features/splits/splitEvents';
 import { cashOutGoal, nameGoalPurchases, undoGoalCashOut } from './goals';
-import { foldMemberLists } from './memberListsFold';
+import { openBackup, writeBackup } from './backupFile';
+import { unlinkEntry } from './entryLink';
+import { MOVED_KEY, foldMemberLists } from './memberListsFold';
 import { buildOps } from './planning';
 
 // the vectors the server's MemberListsFoldTests read too: the server and every device must write the identical changes
@@ -74,6 +77,9 @@ const boughtOf = async (store: StorageBackend) => cashOutOf(await goalOf(store))
 const OFFERS = ['Padel', 'Garden', 'Sailing'].map((name) => ({ main: { name }, subs: [{ name: 'Lessons' }] }) as unknown as CopyGroup);
 const offerOf = (key: string) => OFFERS.find((group) => copyDeclineKey(group) === key)!;
 
+const ENTRY = { accountId: 'acc-main', date: '2026-10-12', amountCents: -1_250, currency: 'EUR', merchant: 'Lunch', enteredAt: '2026-10-12T12:00:00.000Z' };
+const BANK_ROWS = ['tx-a', 'tx-b', 'tx-c', 'tx-gone'].map((id) => ({ ...ENTRY, id, deleted: 0 }) as unknown as TransactionRow);
+
 const LISTS: readonly ListUnderTest[] = [
   {
     entity: 'plan',
@@ -117,6 +123,19 @@ const LISTS: readonly ListUnderTest[] = [
     // the app takes them all back at once; one alone is the mechanism's own word
     drop: ({ repo }, key) => repo.upsert('space', SPACE, SPACE, { [declinedField(key)]: null }),
     sample: { on: ['main:garden', 'main:padel'], off: 'main:sailing' },
+  },
+  {
+    entity: 'transaction',
+    field: 'noBankTxIds',
+    rest: ENTRY,
+    old: (members) => [...members],
+    // the bank rows the matcher would not pair with the entry any more
+    now: (row) => BANK_ROWS.filter((bank) => autoLinks([{ ...row, deleted: 0 } as unknown as TransactionRow], [bank], new Set()).size === 0).map((bank) => bank.id),
+    add: async ({ store, repo }, bankTxId) => {
+      await repo.upsert('transaction', SPACE, 'tx-entry', { bankTxId });
+      await unlinkEntry(repo, SPACE, (await stored(store, 'transaction', 'tx-entry')) as unknown as TransactionRow, undefined);
+    },
+    sample: { on: ['tx-a', 'tx-b'], off: 'tx-c' },
   },
 ];
 const LIST_OF = new Map(LISTS.map((list) => [`${list.entity}.${list.field}`, list]));
@@ -214,6 +233,40 @@ describe('foldMemberLists', () => {
   });
 });
 
+describe('the kinds of row a store holds many of', () => {
+  const vector = VECTORS.cases.find((one) => one.entity === 'transaction' && one.reads.length > 1)!;
+
+  it('are read at the first start, once more on the first copy the server confirmed, and never again', async () => {
+    const { store, repo } = browser();
+    await put(store, vector);
+    const read = vi.spyOn(store, 'allRows');
+    const readMany = () => read.mock.calls.filter(([entity]) => entity === 'transaction').length;
+
+    expect(await foldMemberLists(store, repo, { confirmed: false })).toBe(1);
+    await foldMemberLists(store, repo, { confirmed: false });
+    expect(readMany()).toBe(1);
+    await foldMemberLists(store, repo, { confirmed: true });
+    expect(readMany()).toBe(2);
+    await foldMemberLists(store, repo, { confirmed: false });
+    await foldMemberLists(store, repo, { confirmed: true });
+    expect(readMany()).toBe(2);
+  });
+
+  it('move in a backup file an older build wrote, at the first start it is opened on', async () => {
+    const old = browser('old');
+    await put(old.store, vector);
+    const pieces: Uint8Array[] = [];
+    await writeBackup(old.store, { name: 'Sam' }, 'a long password', 1, async (bytes) => void pieces.push(bytes));
+
+    const { store, repo } = browser('new');
+    await (await openBackup(new Blob(pieces as BlobPart[]), 'a long password')).fill(store);
+    expect(await store.metaGet(MOVED_KEY)).toBeUndefined();
+    await foldMemberLists(store, repo, { confirmed: false });
+
+    expect(await readOf(store, vector)).toEqual(vector.reads);
+  });
+});
+
 describe.each(LISTS.map((list) => [`${list.entity}.${list.field}`, list] as const))('%s on two devices', (_name, list) => {
   const { entity, field, rest, old, now, add, sample } = list;
   const [first, second] = sample.on;
@@ -303,7 +356,8 @@ describe.each(LISTS.map((list) => [`${list.entity}.${list.field}`, list] as cons
     expect(await foldMemberLists(other.store, other.repo, { confirmed: true })).toBe(0);
   });
 
-  if (['transaction', 'receiptLink'].includes(entity)) return;
+  // a row of these is read once: such a change comes with the one that moves it, from the device that queued it
+  if (entity === 'transaction') return;
   it('a change an older build queued after the move leaves what was changed later as it is', async () => {
     const { a } = await inStep(sample.on);
     await drop(a, first);

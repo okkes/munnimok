@@ -2175,6 +2175,321 @@
           "opId": "77725b28-3c3a-557a-b5f9-a2011e1c69ae"
         }
       ]
+    },
+    {
+      "name": "no bank row turned down yet",
+      "spaceId": "space-1",
+      "entity": "transaction",
+      "entityId": "tx-entry",
+      "field": "noBankTxIds",
+      "row": {
+        "accountId": "acc-main",
+        "date": "2026-10-12",
+        "amountCents": -1250,
+        "currency": "EUR",
+        "merchant": "Lunch",
+        "enteredAt": "2026-10-12T12:00:00.000Z"
+      },
+      "fieldVersions": {
+        "accountId": "0mj4k2a00-0000-devA",
+        "date": "0mj4k2a00-0000-devA",
+        "amountCents": "0mj4k2a00-0000-devA",
+        "currency": "0mj4k2a00-0000-devA",
+        "merchant": "0mj4k2a00-0000-devA",
+        "enteredAt": "0mj4k2a00-0000-devA"
+      },
+      "reads": [],
+      "ops": []
+    },
+    {
+      "name": "an empty list",
+      "spaceId": "space-1",
+      "entity": "transaction",
+      "entityId": "tx-entry",
+      "field": "noBankTxIds",
+      "row": {
+        "accountId": "acc-main",
+        "date": "2026-10-12",
+        "amountCents": -1250,
+        "currency": "EUR",
+        "merchant": "Lunch",
+        "enteredAt": "2026-10-12T12:00:00.000Z",
+        "noBankTxIds": []
+      },
+      "fieldVersions": {
+        "accountId": "0mj4k2a00-0000-devA",
+        "date": "0mj4k2a00-0000-devA",
+        "amountCents": "0mj4k2a00-0000-devA",
+        "currency": "0mj4k2a00-0000-devA",
+        "merchant": "0mj4k2a00-0000-devA",
+        "enteredAt": "0mj4k2a00-0000-devA",
+        "noBankTxIds": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "transaction",
+          "entityId": "tx-entry",
+          "fields": {
+            "noBankTxIds": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "37d4c193-c8dc-5fed-a074-6c10bcaba6fc"
+        }
+      ]
+    },
+    {
+      "name": "two bank row turned downs",
+      "spaceId": "space-1",
+      "entity": "transaction",
+      "entityId": "tx-entry",
+      "field": "noBankTxIds",
+      "row": {
+        "accountId": "acc-main",
+        "date": "2026-10-12",
+        "amountCents": -1250,
+        "currency": "EUR",
+        "merchant": "Lunch",
+        "enteredAt": "2026-10-12T12:00:00.000Z",
+        "noBankTxIds": [
+          "tx-b",
+          "tx-a"
+        ]
+      },
+      "fieldVersions": {
+        "accountId": "0mj4k2a00-0000-devA",
+        "date": "0mj4k2a00-0000-devA",
+        "amountCents": "0mj4k2a00-0000-devA",
+        "currency": "0mj4k2a00-0000-devA",
+        "merchant": "0mj4k2a00-0000-devA",
+        "enteredAt": "0mj4k2a00-0000-devA",
+        "noBankTxIds": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "tx-a",
+        "tx-b"
+      ],
+      "ops": [
+        {
+          "entity": "transaction",
+          "entityId": "tx-entry",
+          "fields": {
+            "noBankTxIds": null,
+            "notBank/tx-b": 1,
+            "notBank/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "37d4c193-c8dc-5fed-a074-6c10bcaba6fc"
+        }
+      ]
+    },
+    {
+      "name": "a member that is gone, one named twice, and what is no id",
+      "spaceId": "space-1",
+      "entity": "transaction",
+      "entityId": "tx-entry",
+      "field": "noBankTxIds",
+      "row": {
+        "accountId": "acc-main",
+        "date": "2026-10-12",
+        "amountCents": -1250,
+        "currency": "EUR",
+        "merchant": "Lunch",
+        "enteredAt": "2026-10-12T12:00:00.000Z",
+        "noBankTxIds": [
+          "tx-gone",
+          "tx-a",
+          "tx-gone",
+          7,
+          null
+        ]
+      },
+      "fieldVersions": {
+        "accountId": "0mj4k2a00-0000-devA",
+        "date": "0mj4k2a00-0000-devA",
+        "amountCents": "0mj4k2a00-0000-devA",
+        "currency": "0mj4k2a00-0000-devA",
+        "merchant": "0mj4k2a00-0000-devA",
+        "enteredAt": "0mj4k2a00-0000-devA",
+        "noBankTxIds": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "tx-a",
+        "tx-gone"
+      ],
+      "ops": [
+        {
+          "entity": "transaction",
+          "entityId": "tx-entry",
+          "fields": {
+            "noBankTxIds": null,
+            "notBank/tx-gone": 1,
+            "notBank/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "37d4c193-c8dc-5fed-a074-6c10bcaba6fc"
+        }
+      ]
+    },
+    {
+      "name": "moved already",
+      "spaceId": "space-1",
+      "entity": "transaction",
+      "entityId": "tx-entry",
+      "field": "noBankTxIds",
+      "row": {
+        "accountId": "acc-main",
+        "date": "2026-10-12",
+        "amountCents": -1250,
+        "currency": "EUR",
+        "merchant": "Lunch",
+        "enteredAt": "2026-10-12T12:00:00.000Z",
+        "noBankTxIds": null,
+        "notBank/tx-a": 1
+      },
+      "fieldVersions": {
+        "accountId": "0mj4k2a00-0000-devA",
+        "date": "0mj4k2a00-0000-devA",
+        "amountCents": "0mj4k2a00-0000-devA",
+        "currency": "0mj4k2a00-0000-devA",
+        "merchant": "0mj4k2a00-0000-devA",
+        "enteredAt": "0mj4k2a00-0000-devA",
+        "noBankTxIds": "0mj4k2b00-0000-devB~",
+        "notBank/tx-a": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "tx-a"
+      ],
+      "ops": []
+    },
+    {
+      "name": "moved by another device, and changed since",
+      "spaceId": "space-1",
+      "entity": "transaction",
+      "entityId": "tx-entry",
+      "field": "noBankTxIds",
+      "row": {
+        "accountId": "acc-main",
+        "date": "2026-10-12",
+        "amountCents": -1250,
+        "currency": "EUR",
+        "merchant": "Lunch",
+        "enteredAt": "2026-10-12T12:00:00.000Z",
+        "noBankTxIds": null,
+        "notBank/tx-a": 0,
+        "notBank/tx-b": 1,
+        "notBank/tx-c": 1
+      },
+      "fieldVersions": {
+        "accountId": "0mj4k2a00-0000-devA",
+        "date": "0mj4k2a00-0000-devA",
+        "amountCents": "0mj4k2a00-0000-devA",
+        "currency": "0mj4k2a00-0000-devA",
+        "merchant": "0mj4k2a00-0000-devA",
+        "enteredAt": "0mj4k2a00-0000-devA",
+        "noBankTxIds": "0mj4k2b00-0000-devB~",
+        "notBank/tx-a": "0mj4k3000-0000-devA",
+        "notBank/tx-b": "0mj4k2b00-0000-devB~",
+        "notBank/tx-c": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "tx-b",
+        "tx-c"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an older build saved its list after the move: what was changed since stands",
+      "spaceId": "space-1",
+      "entity": "transaction",
+      "entityId": "tx-entry",
+      "field": "noBankTxIds",
+      "row": {
+        "accountId": "acc-main",
+        "date": "2026-10-12",
+        "amountCents": -1250,
+        "currency": "EUR",
+        "merchant": "Lunch",
+        "enteredAt": "2026-10-12T12:00:00.000Z",
+        "noBankTxIds": [
+          "tx-a",
+          "tx-b"
+        ],
+        "notBank/tx-a": 0,
+        "notBank/tx-c": 1
+      },
+      "fieldVersions": {
+        "accountId": "0mj4k2a00-0000-devA",
+        "date": "0mj4k2a00-0000-devA",
+        "amountCents": "0mj4k2a00-0000-devA",
+        "currency": "0mj4k2a00-0000-devA",
+        "merchant": "0mj4k2a00-0000-devA",
+        "enteredAt": "0mj4k2a00-0000-devA",
+        "noBankTxIds": "0mj4k2c00-0000-devC",
+        "notBank/tx-a": "0mj4k3000-0000-devA",
+        "notBank/tx-c": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "tx-b",
+        "tx-c"
+      ],
+      "ops": [
+        {
+          "entity": "transaction",
+          "entityId": "tx-entry",
+          "fields": {
+            "noBankTxIds": null,
+            "notBank/tx-a": 1,
+            "notBank/tx-b": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "261f9f90-16a1-58b0-8519-dc0d3d0bf9fd"
+        }
+      ]
+    },
+    {
+      "name": "a removed row keeps what it held and stays removed",
+      "spaceId": "space-1",
+      "entity": "transaction",
+      "entityId": "tx-entry",
+      "field": "noBankTxIds",
+      "row": {
+        "accountId": "acc-main",
+        "date": "2026-10-12",
+        "amountCents": -1250,
+        "currency": "EUR",
+        "merchant": "Lunch",
+        "enteredAt": "2026-10-12T12:00:00.000Z",
+        "noBankTxIds": [
+          "tx-a"
+        ]
+      },
+      "fieldVersions": {
+        "accountId": "0mj4k2a00-0000-devA",
+        "date": "0mj4k2a00-0000-devA",
+        "amountCents": "0mj4k2a00-0000-devA",
+        "currency": "0mj4k2a00-0000-devA",
+        "merchant": "0mj4k2a00-0000-devA",
+        "enteredAt": "0mj4k2a00-0000-devA",
+        "noBankTxIds": "0mj4k2b00-0000-devB",
+        "$deleted": "0mj4k2c00-0000-devC"
+      },
+      "deleted": 1,
+      "reads": [
+        "tx-a"
+      ],
+      "ops": [
+        {
+          "entity": "transaction",
+          "entityId": "tx-entry",
+          "fields": {
+            "noBankTxIds": null,
+            "notBank/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "37d4c193-c8dc-5fed-a074-6c10bcaba6fc"
+        }
+      ]
     }
   ]
 }

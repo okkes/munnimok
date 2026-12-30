@@ -1,12 +1,16 @@
 import type { AccountRow, TransactionRow } from '@/db/types';
 import { CARD_MATCH_DAYS, daysApart, fitsMatch, matchRows, titleLikeness } from './rowMatch';
+import { isTicked } from './tickSet';
 
 export { titleLikeness } from './rowMatch';
 
 // #547: "your entry" is a hand-typed transaction on an account the bank or a statement fills: it counts until the bank's own
 // transaction arrives, then links to it; nothing here reads or writes storage
 
-type Entry = Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'merchant' | 'titleOverride' | 'bankTxId' | 'noBankTxIds' | 'deleted'>;
+/** on an entry: the bank rows it was taken apart from, a tick each (domain/tickSet) */
+export const NOT_BANK_SET = 'notBank';
+
+type Entry = Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'merchant' | 'titleOverride' | 'bankTxId' | 'deleted'>;
 type BankTx = Pick<TransactionRow, 'id' | 'accountId' | 'date' | 'amountCents' | 'merchant' | 'description' | 'deleted'>;
 
 /** the bank's date may lie this many days from the entry's for the pair to be offered */
@@ -22,7 +26,7 @@ const daysAfter = (later: string, earlier: string): number => Math.round((Date.p
 const titleOf = (entry: Entry): string => entry.titleOverride || entry.merchant;
 const bankTitle = (bank: BankTx): string => `${bank.merchant} ${bank.description ?? ''}`;
 const sameWay = (a: number, b: number): boolean => a < 0 === b < 0;
-const refused = (entry: Entry, bank: BankTx): boolean => entry.noBankTxIds?.includes(bank.id) === true;
+const refused = (entry: Entry, bank: BankTx): boolean => isTicked(entry, NOT_BANK_SET, bank.id);
 
 /** what the shared matcher would take for one payment: linked without asking when nothing else fits as well */
 export const fitsExactly = (entry: Entry, bank: BankTx, wide = false): boolean => entry.accountId === bank.accountId && fitsMatch(entry, bank, wide);
