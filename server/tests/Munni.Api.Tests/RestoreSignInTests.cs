@@ -31,28 +31,34 @@ public class RestoreSignInRuleTests
 
     private static SignInState Invited(params InvitationFact[] invitations) => State(new() { ["ada"] = false }, [], invitations);
 
-    public static readonly TheoryData<string, SignInState, SignInState, SignInAction[]> Cases = new()
+    private sealed record Case(SignInState Night, SignInState Before, SignInAction[] Expected);
+
+    private static readonly Dictionary<string, Case> Cases = new()
     {
-        { "nothing changed", Roles("ada"), Roles("ada"), [] },
-        { "a role taken away", Roles("ada", "bo"), Roles("ada"), [new TakeRole("bo", "admin")] },
-        { "a role given", Roles("ada"), Roles("ada", "bo"), [] },
-        { "a sign-in suspended", People(("ada", false), ("bo", false)), People(("ada", false), ("bo", true)), [new EndSignIn("bo", false)] },
-        { "a suspension lifted", People(("ada", false), ("bo", true)), People(("ada", false), ("bo", false)), [] },
-        { "suspended both times", People(("ada", false), ("bo", true)), People(("ada", false), ("bo", true)), [] },
-        { "a sign-in deleted", People(("ada", false), ("bo", false)), People(("ada", false)), [new EndSignIn("bo", true)] },
-        { "a person added", People(("ada", false)), People(("ada", false), ("bo", false)), [] },
-        { "an invitation withdrawn", Invited(new InvitationFact("i1", "active", Night)), Invited(new InvitationFact("i1", "revoked", Night)), [new EndInvitation("i1", "revoked")] },
-        { "an invitation used", Invited(new InvitationFact("i1", "active", Night)), Invited(new InvitationFact("i1", "consumed", Night)), [new EndInvitation("i1", "consumed")] },
-        { "an invitation run out", Invited(new InvitationFact("i1", "active", Night)), Invited(new InvitationFact("i1", "expired", Night)), [] },
-        { "an invitation deleted", Invited(new InvitationFact("i1", "active", Night)), Invited(), [new EndInvitation("i1", "revoked")] },
-        { "an open invitation", Invited(new InvitationFact("i1", "active", Night)), Invited(new InvitationFact("i1", "active", Night)), [] },
-        { "an invitation made since", Invited(), Invited(new InvitationFact("i1", "active", Night)), [] },
-        { "an invitation made after the restore", Invited(new InvitationFact("i1", "active", Restored.AddHours(1))), Invited(), [] },
+        ["nothing changed"] = new(Roles("ada"), Roles("ada"), []),
+        ["a role taken away"] = new(Roles("ada", "bo"), Roles("ada"), [new TakeRole("bo", "admin")]),
+        ["a role given"] = new(Roles("ada"), Roles("ada", "bo"), []),
+        ["a sign-in suspended"] = new(People(("ada", false), ("bo", false)), People(("ada", false), ("bo", true)), [new EndSignIn("bo", false)]),
+        ["a suspension lifted"] = new(People(("ada", false), ("bo", true)), People(("ada", false), ("bo", false)), []),
+        ["suspended both times"] = new(People(("ada", false), ("bo", true)), People(("ada", false), ("bo", true)), []),
+        ["a sign-in deleted"] = new(People(("ada", false), ("bo", false)), People(("ada", false)), [new EndSignIn("bo", true)]),
+        ["a person added"] = new(People(("ada", false)), People(("ada", false), ("bo", false)), []),
+        ["an invitation withdrawn"] = new(Invited(new InvitationFact("i1", "active", Night)), Invited(new InvitationFact("i1", "revoked", Night)), [new EndInvitation("i1", "revoked")]),
+        ["an invitation used"] = new(Invited(new InvitationFact("i1", "active", Night)), Invited(new InvitationFact("i1", "consumed", Night)), [new EndInvitation("i1", "consumed")]),
+        ["an invitation run out"] = new(Invited(new InvitationFact("i1", "active", Night)), Invited(new InvitationFact("i1", "expired", Night)), []),
+        ["an invitation deleted"] = new(Invited(new InvitationFact("i1", "active", Night)), Invited(), [new EndInvitation("i1", "revoked")]),
+        ["an open invitation"] = new(Invited(new InvitationFact("i1", "active", Night)), Invited(new InvitationFact("i1", "active", Night)), []),
+        ["an invitation made since"] = new(Invited(), Invited(new InvitationFact("i1", "active", Night)), []),
+        ["an invitation made after the restore"] = new(Invited(new InvitationFact("i1", "active", Restored.AddHours(1))), Invited(), []),
     };
 
-    [Theory, MemberData(nameof(Cases))]
-    public void Only_what_narrows_is_done_again(string what, SignInState night, SignInState before, SignInAction[] expected)
+    // a row goes to the runner by its name: the states themselves are nothing a runner can keep
+    public static TheoryData<string> CaseNames => new(Cases.Keys);
+
+    [Theory, MemberData(nameof(CaseNames))]
+    public void Only_what_narrows_is_done_again(string what)
     {
+        var (night, before, expected) = Cases[what];
         var plan = RestoreSignInRule.Plan(night, before, Restored);
         Assert.True(expected.SequenceEqual(plan.Actions), what);
         Assert.Empty(plan.Unread);

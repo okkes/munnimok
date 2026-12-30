@@ -325,8 +325,8 @@ public sealed class ConnectionEndTests(ConnectionEndFactory factory) : IClassFix
             time.Now += TimeSpan.FromHours(20);
             await service.RunOnceAsync(Ct);
         }
-        Assert.Single(log.Lines);
-        Assert.DoesNotContain(bank.SessionId, log.Lines[0], StringComparison.Ordinal);
+        var line = Assert.Single(log.Lines);
+        Assert.DoesNotContain(bank.SessionId, line, StringComparison.Ordinal);
     }
 
     private sealed class HandTime : TimeProvider
