@@ -336,6 +336,29 @@ describe('the spaces of a shared event follow each other', () => {
     expect((await claimOf(d, FAMILY))?.deleted).toBe(1);
   });
 
+  it('attached while another pass is under way, the payment keeps its claim and stays in the event', async () => {
+    const d = await device([HOME, FAMILY]);
+    // only Family shows the payment: no other space's claim of it can stand in for Family's own
+    await d.repo.remove('accountLink', HOME, accountLinkId(HOME, FEED));
+    const tx = (await visibleTransactions(d.store, FAMILY)).find((row) => row.id === BOAT)!;
+    const read = d.store.bySpace.bind(d.store);
+    let attached: Promise<number> | undefined;
+    vi.spyOn(d.store, 'bySpace').mockImplementation((async (entity: string, spaceId: string) => {
+      // the pass under way has read Family's payments by now; the screen attaches one, with its own pass, before it goes on
+      if (entity === 'receiptLink' && spaceId === FAMILY && !attached) {
+        tick();
+        attached = setUnitEvent(d.repo, tx, WHOLE, E);
+        await attached;
+      }
+      return read(entity as never, spaceId);
+    }) as typeof d.store.bySpace);
+
+    await followEvents(d.store, d.repo.upkeep());
+    expect(await attached).toBe(1);
+    expect((await claimOf(d, FAMILY))?.deleted).toBe(0);
+    expect((await meta(d, FAMILY))?.eventId).toBe(E);
+  });
+
   it.each([
     ['no decimals', { amountCents: -1_234, currency: 'JPY' }, '123400#0'],
     ['three decimals', { amountCents: -1_234, currency: 'KWD' }, '123#0'],

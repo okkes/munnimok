@@ -330,18 +330,29 @@ async function followOnce(store: StorageBackend, repo: Repo, only: ReadonlySet<s
   return changed;
 }
 
+/** every claim row of each of the events, ended ones too */
+async function claimsOf(store: StorageBackend, events: readonly [string, EventSpaceRow[]][]): Promise<Map<string, EventTxRow[]>> {
+  const out = new Map<string, EventTxRow[]>();
+  for (const [eventId] of events) out.set(eventId, (await store.bySpace('eventTx', eventScopeId(eventId))).filter((claim) => claim.eventId === eventId));
+  return out;
+}
+
 async function followSpace(store: StorageBackend, repo: Repo, space: SpaceRow, events: readonly [string, EventSpaceRow[]][], held: ReadonlySet<string>, checkFiles: boolean): Promise<number> {
+  // the claims are read before the payments they are held against: a claim written meanwhile, by a screen's own pass or
+  // another tab, from a payment read too early here, would look like one nothing backs and be ended
+  let claimsBy = await claimsOf(store, events);
   let side = await sideOf(store, space);
   let source = await cardSource(store, space.id, side.txs);
   let changed = 0;
   for (const [eventId, links] of events) {
-    const claims = (await store.bySpace('eventTx', eventScopeId(eventId))).filter((claim) => claim.eventId === eventId);
+    const claims = claimsBy.get(eventId) ?? [];
     const endable = await enders(claims, space.id, claimEnder(store, repo, held, links));
     const view: EventView = { side, source, eventId, claims: new Map(claims.map((claim) => [claim.id, claim])), files: new Map(), checkFiles };
     const writes = await planEvent(store, view, { spaceId: space.id, spaceName: space.name, eventId, claims, links, mayEnd: (claim) => endable.has(claim.id) });
     if (writes.length === 0) continue;
     changed += await applyWrites(store, repo, side, eventId, writes);
-    // the next event of the space reads its payments as this one left them
+    // the next event of the space reads the claims and its payments as this one left them, in that order again
+    claimsBy = await claimsOf(store, events);
     side = await sideOf(store, space);
     source = { ...source, txs: side.txs };
   }
