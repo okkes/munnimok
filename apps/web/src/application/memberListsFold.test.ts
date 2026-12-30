@@ -7,14 +7,14 @@ import type { DexieBackend, StorageBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
-import type { EntityName, GoalRow, PlanRow, SpaceRow, TransactionRow } from '@/db/types';
+import type { EntityName, GoalRow, PlanRow, PlanSegmentKind, SpaceRow, TransactionRow } from '@/db/types';
 import { HOME_HIDDEN_SET, TX_DETAIL_HIDDEN_SET } from '@/domain/blockOrder';
 import { autoLinks } from '@/domain/entryMatch';
 import { IGNORED_SET } from '@/domain/events';
 import { cashOutOf } from '@/domain/goals';
 import { declinedField } from '@/domain/catalog';
 import { MEMBER_LISTS, memberListWrites } from '@/domain/memberListsFold';
-import { oneOffsOf } from '@/domain/planning';
+import { SEGMENT_ORDER, oneOffsOf } from '@/domain/planning';
 import type { FoldWrite, FoldedRow } from '@/domain/rowFold';
 import { tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
@@ -32,7 +32,7 @@ import { openBackup, writeBackup } from './backupFile';
 import { unlinkEntry } from './entryLink';
 import { flipSpaceTick } from './ticks';
 import { MOVED_KEY, foldMemberLists } from './memberListsFold';
-import { buildOps } from './planning';
+import { buildOps, segmentsOf } from './planning';
 
 // the vectors the server's MemberListsFoldTests read too: the server and every device must write the identical changes
 interface Vector {
@@ -85,6 +85,10 @@ const ENTRY = { accountId: 'acc-main', date: '2026-10-12', amountCents: -1_250, 
 const BANK_ROWS = ['tx-a', 'tx-b', 'tx-c', 'tx-gone'].map((id) => ({ ...ENTRY, id, deleted: 0 }) as unknown as TransactionRow);
 
 const hiddenOf = (blocks: readonly { id: string; hidden: boolean }[]) => blocks.filter((block) => block.hidden).map((block) => block.id);
+const planOf = async (store: StorageBackend) => (await stored(store, 'plan', 'plan-1')) as unknown as PlanRow;
+const arrangedSegments = (row: Row) => segmentsOf(row as unknown as PlanRow).map(({ kind, hidden }) => ({ id: kind, hidden: hidden === 1 }));
+const switchSegment = async (device: Device, kind: string, hidden: boolean) =>
+  oneOffs(device).setSegments(await planOf(device.store), { hidden: new Map([[kind as PlanSegmentKind, hidden]]) });
 const saidOf = (ids: readonly string[], hidden: readonly string[]) => ids.map((id) => ({ id, hidden: hidden.includes(id) ? 1 : 0 }));
 
 const LISTS: readonly ListUnderTest[] = [
@@ -130,6 +134,16 @@ const LISTS: readonly ListUnderTest[] = [
     // the app takes them all back at once; one alone is the mechanism's own word
     drop: ({ repo }, key) => repo.upsert('space', SPACE, SPACE, { [declinedField(key)]: null }),
     sample: { on: ['main:garden', 'main:padel'], off: 'main:sailing' },
+  },
+  {
+    entity: 'plan',
+    field: 'segments',
+    rest: { kind: 'actual', periodStart: '2026-03-01' },
+    old: (members) => SEGMENT_ORDER.map((kind) => ({ kind, hidden: members.includes(kind) ? 1 : 0 })),
+    now: (row) => hiddenOf(arrangedSegments(row)),
+    add: (device, kind) => switchSegment(device, kind, true),
+    drop: (device, kind) => switchSegment(device, kind, false),
+    sample: { on: ['budgets', 'goals'], off: 'events' },
   },
   {
     entity: 'space',
@@ -424,6 +438,22 @@ it.each(ORDERS.flatMap((one) => (['the one that hid', 'the one that reordered'] 
     for (const device of [a, b]) expect(await layout(device)).toEqual(reversed.map((id) => ({ id, hidden: id === ids[0] || id === ids[2] })));
   },
 );
+
+it('plan.segments: hidden on one device, reordered on the other: hidden, in the new order, and what the plan held under it is let go', async () => {
+  const a = browser('devA');
+  const b = browser('devB');
+  const log = new OpLog();
+  await a.repo.upsert('plan', SPACE, 'plan-1', { kind: 'actual', periodStart: '2026-03-01' });
+  await a.repo.upsert('planSubject', SPACE, 'sub-goal', { planId: 'plan-1', segment: 'goals', order: 0, name: 'Bike', sourceId: 'bike', fundedCents: 5_000 });
+  await log.sync(a, b);
+  await switchSegment(a, 'goals', true);
+  await oneOffs(b).setSegments(await planOf(b.store), { order: [...SEGMENT_ORDER].reverse(), hidden: new Map() });
+  await log.sync(b, a);
+  for (const { store } of [a, b]) {
+    expect(arrangedSegments(await stored(store, 'plan', 'plan-1'))).toEqual([...SEGMENT_ORDER].reverse().map((id) => ({ id, hidden: id === 'goals' })));
+    expect((await store.get('planSubject', 'sub-goal'))?.deleted).toBe(1);
+  }
+});
 
 it('every suggested copy offered again on one device, another declined on the other meanwhile: that one answer stands', async () => {
   const a = browser('devA');

@@ -6,7 +6,8 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { byBirth, mirroredSubjectId, oneOffsOf, planId } from '@/domain/planning';
-import { buildOps } from './planning';
+import type { PlanRow } from '@/db/types';
+import { buildOps, segmentsOf } from './planning';
 import { buildPlanning, loadPlanningData } from './planningModel';
 import { saveEvent } from '@/application/eventStore';
 import { NO_RATES } from '@/test/rateBooks';
@@ -416,7 +417,7 @@ describe('planning ops (#128)', () => {
     const { store, repo, ops } = await fixture();
     stores.push(store);
     const feb = planId(SPACE, 'actual', '2026-02-01');
-    await repo.upsert('plan', SPACE, feb, { kind: 'actual', periodStart: '2026-02-01', segments: [{ kind: 'goals' }] });
+    await repo.upsert('plan', SPACE, feb, { kind: 'actual', periodStart: '2026-02-01', segmentOrder: ['goals'], 'segmentHidden/events': 1, 'segmentHidden/debts': 0 });
     await repo.upsert('planSubject', SPACE, 'gro', { planId: feb, segment: 'expenses', order: 0, name: 'Groceries', catIds: ['groceries'], targetCents: 15_000, fundedCents: 9_000 });
     await repo.upsert('planSubject', SPACE, mirroredSubjectId(feb, 'recurring', 'rent'), { planId: feb, segment: 'recurring', order: 0, name: 'Rent', sourceId: 'rent', fundedCents: 100_000 });
     await saveEvent(repo, SPACE, 'party', { name: 'Party', from: '2026-02-10', to: '2026-02-11', budgetCents: 5_000 });
@@ -425,7 +426,7 @@ describe('planning ops (#128)', () => {
     expect(await ops.continuePlan()).toBe(true);
     const model = await modelOf(store);
     expect(model.plan?.id).toBe(march);
-    expect(model.plan?.segments).toEqual([{ kind: 'goals' }]);
+    expect(model.plan).toMatchObject({ segmentOrder: ['goals'], 'segmentHidden/events': 1, 'segmentHidden/debts': 0 });
     const carried = model.subjectsOf(model.plan!);
     expect(carried.map((s) => s.name).sort((a, b) => a.localeCompare(b))).toEqual(['Groceries', 'Rent']);
     expect(carried.every((s) => s.fundedCents === 0)).toBe(true);
@@ -472,6 +473,25 @@ describe('planning ops (#128)', () => {
     model = await modelOf(store);
     expect(oneOffsOf(model.plan).size).toBe(0);
     expect(model.subjectsOf(model.plan!)).toEqual([]);
+  });
+
+  it('the sandbox and a blueprint take the segments as the plan has them, and hand back exactly theirs', async () => {
+    const { store, ops } = await fixture();
+    stores.push(store);
+    await ops.startPlan(MARCH, { kind: 'empty' });
+    const plan = async () => (await modelOf(store)).plan!;
+    const seen = (row: PlanRow) => segmentsOf(row).slice(0, 3).map((s) => (s.hidden === 1 ? `${s.kind} hidden` : s.kind));
+    await ops.setSegments(await plan(), { order: ['goals', 'events', 'budgets'], hidden: new Map([['events', true]]) });
+    const saved = (await ops.saveBlueprint(await plan(), 'Normal')) as { id: string };
+    await ops.createSandbox();
+    expect(seen((await modelOf(store)).sandbox!)).toEqual(['goals', 'events hidden', 'budgets']);
+
+    await ops.setSegments((await modelOf(store)).sandbox!, { order: ['budgets', 'goals', 'events'], hidden: new Map([['events', false], ['goals', true]]) });
+    await ops.finalizeSandbox();
+    expect(seen(await plan())).toEqual(['budgets', 'goals hidden', 'events']);
+
+    await ops.applyBlueprint(saved.id, await plan(), false);
+    expect(seen(await plan())).toEqual(['goals', 'events hidden', 'budgets']);
   });
 
   it('a one-off is whole cents above nothing; the sandbox holds exactly the plan’s, and the plan exactly the sandbox’s once it is made the plan', async () => {

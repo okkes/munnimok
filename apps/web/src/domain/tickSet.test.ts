@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FLOOR_STAMP, STAMP_ROOM } from '@/sync/hlc';
-import { countsIn, movedTicks, movedWords, newTicks, onlyTicks, onlyValues, pickIn, ruledWrites, tickFields, tickWrites, tickedIn, valuesIn } from './tickSet';
+import { copiedWords, countsIn, movedTicks, movedWords, newTicks, onlyTicks, onlyValues, pickIn, ruledWrites, tickFields, tickWrites, tickedIn, valuesIn } from './tickSet';
 
 const T1 = '000000100-0000-devA';
 const T2 = '000000200-0000-devB';
@@ -147,6 +147,13 @@ describe('a set replaced as a whole, on the row as it stands', () => {
     expect(onlyTicks({ 'paid/a': 1, 'paid/b': 1, 'paid/c': 0, 'paid/d': null }, 'paid', ['b', 'e'])).toEqual({ 'paid/a': 0, 'paid/b': 1, 'paid/e': 1 });
     expect(onlyTicks(undefined, 'paid', [])).toEqual({});
   });
+});
+
+it('another row’s words are copied as they stand, and nothing the row said besides is left', () => {
+  const from = { 'off/a': 1, 'off/b': 0, 'off/c': null };
+  expect(copiedWords(from, { 'off/b': 1, 'off/d': 1, 'off/e': null }, 'off')).toEqual({ 'off/a': 1, 'off/b': 0, 'off/d': null });
+  expect(copiedWords(from, undefined, 'off')).toEqual({ 'off/a': 1, 'off/b': 0 });
+  expect(copiedWords(undefined, { 'off/d': 1 }, 'off')).toEqual({ 'off/d': null });
 });
 
 describe('a set whose members carry a value', () => {

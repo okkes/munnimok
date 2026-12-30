@@ -887,14 +887,16 @@ describe('a change made elsewhere while a plan’s sheet is open', () => {
     const eventsShown = toggle('events').outerHTML;
     fireEvent.click(toggle('goals'));
     await elsewhere(async (repo) => {
-      await repo.upsert('plan', DEMO_SPACE_ID, PLAN, { segments: [{ kind: 'events', hidden: 1 }] });
+      await repo.upsert('plan', DEMO_SPACE_ID, PLAN, { 'segmentHidden/events': 1, segmentOrder: ['goals', 'events'] });
     });
     await waitFor(() => expect(toggle('events').outerHTML).not.toBe(eventsShown));
 
     fireEvent.click(screen.getByTestId('plan-segments-save'));
     await waitFor(async () => {
-      const hidden = ((await stored((db) => db.plans.get(PLAN)))?.segments ?? []).filter((s) => s.hidden === 1).map((s) => s.kind);
-      expect([...hidden].sort()).toEqual(['events', 'goals']);
+      const plan = (await stored((db) => db.plans.get(PLAN)))!;
+      expect(tickedIn(plan, 'segmentHidden')).toEqual(['events', 'goals']);
+      // the order was not touched here: the other device's stands
+      expect(plan.segmentOrder).toEqual(['goals', 'events']);
     });
   }, 20_000);
 

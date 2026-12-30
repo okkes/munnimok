@@ -1289,6 +1289,347 @@
       ]
     },
     {
+      "name": "never arranged",
+      "spaceId": "space-1",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "segments",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01"
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA"
+      },
+      "reads": [],
+      "ops": []
+    },
+    {
+      "name": "an empty list",
+      "spaceId": "space-1",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "segments",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "segments": []
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "segments": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "segments": null,
+            "segmentOrder": []
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "f2989ca9-558d-5a32-b93a-f8055c17acdc"
+        }
+      ]
+    },
+    {
+      "name": "one hidden, one shown",
+      "spaceId": "space-1",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "segments",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "segments": [
+          {
+            "kind": "goals",
+            "hidden": 1
+          },
+          {
+            "kind": "debts",
+            "hidden": 0
+          }
+        ]
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "segments": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "goals"
+      ],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "segments": null,
+            "segmentOrder": [
+              "goals",
+              "debts"
+            ],
+            "segmentHidden/goals": 1,
+            "segmentHidden/debts": 0
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "f2989ca9-558d-5a32-b93a-f8055c17acdc"
+        }
+      ]
+    },
+    {
+      "name": "a block that is gone, one listed twice, one nobody switched, and what is no block",
+      "spaceId": "space-1",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "segments",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "segments": [
+          {
+            "kind": "gone",
+            "hidden": 1
+          },
+          {
+            "kind": "goals",
+            "hidden": 1
+          },
+          {
+            "kind": "goals",
+            "hidden": 0
+          },
+          {
+            "kind": "debts"
+          },
+          {
+            "hidden": 1
+          },
+          null,
+          "text",
+          {
+            "kind": "budgets",
+            "hidden": true
+          }
+        ]
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "segments": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "goals"
+      ],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "segments": null,
+            "segmentOrder": [
+              "gone",
+              "goals",
+              "debts",
+              "budgets"
+            ],
+            "segmentHidden/gone": 1,
+            "segmentHidden/goals": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "f2989ca9-558d-5a32-b93a-f8055c17acdc"
+        }
+      ]
+    },
+    {
+      "name": "moved already",
+      "spaceId": "space-1",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "segments",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "segments": null,
+        "segmentOrder": [
+          "goals",
+          "debts"
+        ],
+        "segmentHidden/goals": 1,
+        "segmentHidden/debts": 0
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "segments": "0mj4k2b00-0000-devB~",
+        "segmentOrder": "0mj4k2b00-0000-devB~",
+        "segmentHidden/goals": "0mj4k2b00-0000-devB~",
+        "segmentHidden/debts": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "goals"
+      ],
+      "ops": []
+    },
+    {
+      "name": "moved by another device, and changed since",
+      "spaceId": "space-1",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "segments",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "segments": null,
+        "segmentOrder": [
+          "debts",
+          "goals"
+        ],
+        "segmentHidden/goals": 0,
+        "segmentHidden/budgets": 1
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "segments": "0mj4k2b00-0000-devB~",
+        "segmentOrder": "0mj4k3000-0000-devA",
+        "segmentHidden/goals": "0mj4k3000-0000-devA",
+        "segmentHidden/budgets": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "budgets"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an older build saved it after the move: a switch and an order changed since stand",
+      "spaceId": "space-1",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "segments",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "segments": [
+          {
+            "kind": "goals",
+            "hidden": 1
+          },
+          {
+            "kind": "debts",
+            "hidden": 1
+          }
+        ],
+        "segmentOrder": [
+          "debts",
+          "goals"
+        ],
+        "segmentHidden/goals": 0,
+        "segmentHidden/budgets": 1
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "segments": "0mj4k2c00-0000-devC",
+        "segmentOrder": "0mj4k3000-0000-devA",
+        "segmentHidden/goals": "0mj4k3000-0000-devA",
+        "segmentHidden/budgets": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "budgets",
+        "debts"
+      ],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "segments": null,
+            "segmentOrder": [
+              "goals",
+              "debts"
+            ],
+            "segmentHidden/goals": 1,
+            "segmentHidden/debts": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "a6076dda-7a98-59e7-a5e7-aae542e7dfff"
+        }
+      ]
+    },
+    {
+      "name": "the default order",
+      "spaceId": "space-1",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "segments",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "segments": null
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "segments": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "segments": null,
+            "segmentOrder": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "f2989ca9-558d-5a32-b93a-f8055c17acdc"
+        }
+      ]
+    },
+    {
+      "name": "an older build took the default order over after the move",
+      "spaceId": "space-1",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "segments",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "segments": null,
+        "segmentOrder": [
+          "goals"
+        ],
+        "segmentHidden/goals": 1
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "segments": "0mj4k2c00-0000-devC",
+        "segmentOrder": "0mj4k3000-0000-devA",
+        "segmentHidden/goals": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "goals"
+      ],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "segments": null,
+            "segmentOrder": null
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "a6076dda-7a98-59e7-a5e7-aae542e7dfff"
+        }
+      ]
+    },
+    {
       "name": "no ignored payment yet",
       "spaceId": "ev-trip",
       "entity": "eventSplit",

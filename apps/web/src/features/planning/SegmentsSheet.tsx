@@ -23,9 +23,14 @@ export function SegmentsSheet({
   const stored = model.segmentsOf(plan);
   // which segments are hidden and where they stand are two things a person sets: one changed elsewhere meanwhile stays
   const [hidden, toggleHidden] = useFormTicks(fill, new Set(stored.filter((s) => s.hidden === 1).map((s) => s.kind)));
-  const [order, setOrder] = useFormField(fill, stored.map((s) => s.kind));
+  const [order, setOrder, moved] = useFormField(fill, stored.map((s) => s.kind));
   const placed = [...order.flatMap((kind) => stored.find((s) => s.kind === kind) ?? []), ...stored.filter((s) => !order.includes(s.kind))];
   const rows = placed.map((s): PlanSegmentConfig => ((s.hidden === 1) === hidden.has(s.kind) ? s : { ...s, hidden: hidden.has(s.kind) ? 1 : 0 }));
+  // only what the person changed: the order and each switch are kept apart, so what another device changes meanwhile stands
+  const change = () => ({
+    ...(moved ? { order: rows.map((s) => s.kind) } : {}),
+    hidden: new Map(stored.filter((s) => (s.hidden === 1) !== hidden.has(s.kind)).map((s) => [s.kind, s.hidden !== 1] as const)),
+  });
   const { failed, save } = useFormSave('plan-segments', open);
   return (
     <Sheet
@@ -36,7 +41,7 @@ export function SegmentsSheet({
       footer={
         <>
           <WriteFailedNote show={failed} testId="plan-segments-failed" className="pb-2" />
-          <Button className="w-full" data-testid="plan-segments-save" onClick={() => void save(() => ops.setSegments(plan, rows), () => onOpenChange(false))}>
+          <Button className="w-full" data-testid="plan-segments-save" onClick={() => void save(() => ops.setSegments(plan, change()), () => onOpenChange(false))}>
             {t('action.save')}
           </Button>
         </>

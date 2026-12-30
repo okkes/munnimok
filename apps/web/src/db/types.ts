@@ -1006,8 +1006,10 @@ export interface PlanRow extends SyncEnvelope {
   kind: PlanKind;
   periodStart?: string;
   name?: string;
-  /** segment order and visibility; absent = the default order, every segment shown */
-  segments?: PlanSegmentConfig[];
+  /** the order of the segments; absent or null = the default order. Which are hidden is a set of ticks beside it, synced
+   *  member by member (domain/blockOrder) */
+  segmentOrder?: PlanSegmentKind[] | null;
+  [segment: `segmentHidden/${string}`]: Tick | undefined;
   savedAt?: string;
   /** #494: money given to an Unplanned row for this period only (actual and sandbox plans), an amount per row synced
    *  one by one (domain/tickSet, read with `oneOffsOf`); null = none. It never becomes a subject, so no copy (the next

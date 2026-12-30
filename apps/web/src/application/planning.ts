@@ -2,8 +2,9 @@ import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { PlanKind, PlanRow, PlanSegmentConfig, PlanSegmentKind, PlanSubjectRow } from '@/db/types';
+import type { PlanKind, PlanRow, PlanSegmentKind, PlanSubjectRow } from '@/db/types';
 import { useQuery } from '@/db/useQuery';
+import { SEGMENT_HIDDEN_SET } from '@/domain/blockOrder';
 import { isDebtTracked } from '@/domain/debts';
 import type { Period } from '@/domain/periods';
 import {
@@ -24,7 +25,7 @@ import {
   subjectView,
 } from '@/domain/planning';
 import type { PlanPace, SubjectShape, SubjectView } from '@/domain/planning';
-import { onlyValues, tickField } from '@/domain/tickSet';
+import { copiedWords, onlyValues, tickField } from '@/domain/tickSet';
 import type { RuledChange } from '@/domain/tickSet';
 import { measure } from '@/lib/perf';
 import { logActivity } from './activity';
@@ -100,6 +101,12 @@ export interface MirroredSource {
 
 export type BlueprintSave = { ok: true; id: string } | { ok: false; sameAs: string; sameId: string };
 
+/** what a person changed of a plan's segments: where they stand, and which of them they hid or showed */
+export interface SegmentChange {
+  order?: PlanSegmentKind[];
+  hidden: ReadonlyMap<PlanSegmentKind, boolean>;
+}
+
 export interface PlanningOps {
   startPlan: (period: Period, from: PlanStart) => Promise<string>;
   /** #557: a new period with an empty plan takes the previous subjects that still matter, unfunded; never after Start over */
@@ -124,7 +131,7 @@ export interface PlanningOps {
   withdrawAll: (plan: PlanRow) => Promise<void>;
   cover: (fromId: string, toId: string, cents: number) => Promise<void>;
   reorderSubjects: (orderedIds: string[]) => Promise<void>;
-  setSegments: (plan: PlanRow, segments: PlanSegmentConfig[]) => Promise<void>;
+  setSegments: (plan: PlanRow, change: SegmentChange) => Promise<void>;
   snooze: (subjectId: string, on: boolean) => Promise<void>;
   /** #692: how a subject whose money leaves in a later period is set aside; the plan's own choice, kept on the subject */
   setPace: (subjectId: string, pace: PlanPace) => Promise<void>;
@@ -183,10 +190,17 @@ const idForShape = (repo: Repo, planId: string, shape: SubjectShape): string =>
 const carriedIdFor = (planId: string, shape: SubjectShape, sourceSubjectId: string): string =>
   shape.sourceId ? mirroredSubjectId(planId, shape.segment, shape.sourceId) : `psub:${planId}:expenses:${sourceSubjectId.slice(sourceSubjectId.lastIndexOf(':') + 1)}`;
 
-const planFields = (kind: PlanKind, periodStart: string, segments: PlanSegmentConfig[] | undefined) => ({
+/** a plan's segments on a copy of it: their order and each one's hide switch, as the plan has them; `onto`: the row the
+ *  copy is written on, where it exists */
+const segmentFields = (from: Partial<PlanRow> | undefined, onto?: PlanRow): Partial<PlanRow> => ({
+  segmentOrder: from?.segmentOrder ?? null,
+  ...(copiedWords(from, onto, SEGMENT_HIDDEN_SET) as object),
+});
+
+const planFields = (kind: PlanKind, periodStart: string, segmentsFrom: Partial<PlanRow> | undefined, onto?: PlanRow) => ({
   kind,
   periodStart,
-  segments: orNull(segments),
+  ...segmentFields(segmentsFrom, onto),
   fresh: 0 as 0 | 1,
 });
 
@@ -297,12 +311,12 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
     model: PlanningModel,
     period: Period,
     rows: readonly LaidRow[],
-    from: Pick<PlanRow, 'segments' | 'fieldVersions'> | undefined,
+    from: PlanRow | undefined,
     fresh = false,
   ): Promise<number> => {
     const id = planId(spaceId, 'actual', period.start);
-    const plan = { ...planFields('actual', period.start, from?.segments), fresh: fresh ? (1 as const) : (0 as const) };
     const known = await store.get('plan', id);
+    const plan = { ...planFields('actual', period.start, from, known), fresh: fresh ? (1 as const) : (0 as const) };
     if (!known) {
       // the subjects before the plan: a push cut short leaves no plan standing, and whoever opens the period next finishes it
       const written = await repo.upsertStamped(spaceId, [
@@ -545,7 +559,7 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       const model = await fresh();
       const target = planIn(model, plan);
       const amount = Math.max(0, Math.round(cents));
-      await repo.upsert('plan', spaceId, target.id, { [tickField(ONE_OFF_SET, key)]: amount > 0 ? amount : null });
+      await repo.upsert('plan', spaceId, target.id, { [tickField(ONE_OFF_SET, key)]: amount > 0 ? amount : null } as never);
       actSet(name, amount, oneOffsOf(target).get(key) ?? 0);
     },
 
@@ -592,11 +606,13 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       for (const [index, id] of orderedIds.entries()) await write(id, { order: index });
     },
 
-    setSegments: async (plan, segments) => {
+    setSegments: async (plan, { order, hidden }) => {
       const model = await fresh();
-      const hidden = new Set(segments.filter((s) => s.hidden === 1).map((s) => s.kind));
-      await removeSubjects(model.subjectsOf(planIn(model, plan)).filter((s) => hidden.has(s.segment)));
-      await repo.upsert('plan', spaceId, plan.id, { segments });
+      const target = planIn(model, plan);
+      const switched = Object.fromEntries([...hidden].map(([kind, off]) => [tickField(SEGMENT_HIDDEN_SET, kind), off ? 1 : 0] as const));
+      const off = new Set(model.segmentsOf({ ...target, ...switched }).filter((s) => s.hidden === 1).map((s) => s.kind));
+      await removeSubjects(model.subjectsOf(target).filter((s) => off.has(s.segment)));
+      await repo.upsert('plan', spaceId, plan.id, { ...(order ? { segmentOrder: order } : {}), ...(switched as object) });
       act('planSegments');
     },
 
@@ -660,7 +676,7 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       const subjects = model.subjectsOf(planIn(model, plan));
       for (const ahead of model.ahead) {
         await replaceSubjects(model, ahead.plan, relevantShapes(model, subjects, ahead.period), true);
-        await repo.upsert('plan', spaceId, ahead.plan.id, { segments: model.segmentsOf(plan) });
+        await repo.upsert('plan', spaceId, ahead.plan.id, segmentFields(planIn(model, plan), ahead.plan));
       }
       act('planToAhead');
     },
@@ -671,7 +687,7 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       const twin = model.blueprints.find((b) => b.id !== overrideId && sameSubjects(model.subjectsOf(b), subjects));
       if (twin) return { ok: false, sameAs: twin.name ?? '', sameId: twin.id };
       const id = overrideId ?? repo.newId();
-      await repo.upsert('plan', spaceId, id, { kind: 'blueprint', name, segments: model.segmentsOf(plan), savedAt: new Date().toISOString() });
+      await repo.upsert('plan', spaceId, id, { kind: 'blueprint', name, ...segmentFields(planIn(model, plan), await store.get('plan', id)), savedAt: new Date().toISOString() });
       const previous = overrideId ? model.blueprints.find((b) => b.id === overrideId) : undefined;
       if (previous) await removeSubjects(model.subjectsOf(previous));
       await copyShapes(id, byBirth(subjects).map(subjectShape));
@@ -686,11 +702,11 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       const rows = model.subjectsOf(blueprint);
       const into = planIn(model, target);
       await replaceSubjects(model, into, relevantShapes(model, rows, model.periodOf(into)), true);
-      await repo.upsert('plan', spaceId, target.id, { segments: blueprint.segments });
+      await repo.upsert('plan', spaceId, target.id, segmentFields(blueprint, into));
       if (alsoAhead) {
         for (const ahead of model.ahead) {
           await replaceSubjects(model, ahead.plan, relevantShapes(model, rows, ahead.period), false);
-          await repo.upsert('plan', spaceId, ahead.plan.id, { segments: blueprint.segments });
+          await repo.upsert('plan', spaceId, ahead.plan.id, segmentFields(blueprint, ahead.plan));
         }
       }
       act('planBlueprint');
@@ -732,11 +748,11 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       // the id is the period's: `rolled` and the one-offs are written either way, or a sandbox made again would keep the last one's
       const before = await store.get('plan', id);
       if (last) {
-        await repo.upsert('plan', spaceId, id, { ...planFields('sandbox', model.period.start, model.segmentsOf(last)), ...oneOffFields(before, NO_ONE_OFFS), rolled: 1 });
+        await repo.upsert('plan', spaceId, id, { ...planFields('sandbox', model.period.start, last, before), ...oneOffFields(before, NO_ONE_OFFS), rolled: 1 });
         for (const row of carriedRows(model, last, model.period, id)) await write(row.id, row.fields);
       } else {
         await repo.upsert('plan', spaceId, id, {
-          ...planFields('sandbox', model.period.start, model.segmentsOf(model.plan)),
+          ...planFields('sandbox', model.period.start, model.plan, before),
           ...oneOffFields(before, oneOffsOf(model.plan)),
           rolled: 0,
         });
@@ -751,7 +767,7 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       if (!model.plan || !model.sandbox) return;
       await removeSubjects(model.subjectsOf(model.sandbox));
       await copyWithFunding(model.sandbox.id, model.subjectsOf(model.plan));
-      await repo.upsert('plan', spaceId, model.sandbox.id, { segments: model.segmentsOf(model.plan), ...oneOffFields(model.sandbox, oneOffsOf(model.plan)), rolled: 0 });
+      await repo.upsert('plan', spaceId, model.sandbox.id, { ...segmentFields(model.plan, model.sandbox), ...oneOffFields(model.sandbox, oneOffsOf(model.plan)), rolled: 0 });
       act('planSandbox');
     },
 
@@ -762,7 +778,7 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       await removeSubjects(model.subjectsOf(model.plan));
       await copyWithFunding(model.plan.id, sandboxSubjects);
       await repo.upsert('plan', spaceId, model.plan.id, {
-        segments: model.segmentsOf(model.sandbox),
+        ...segmentFields(model.sandbox, model.plan),
         ...oneOffFields(model.plan, oneOffsOf(model.sandbox)),
         // a sandbox laid out as the carry-over makes the plan one: its figures counted what rolled over
         ...(model.sandbox.rolled === 1 ? { fresh: 0 as const } : {}),

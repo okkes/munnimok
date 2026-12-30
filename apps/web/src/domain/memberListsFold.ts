@@ -2,7 +2,7 @@ import type { EntityName } from '@/db/types';
 import { DELETED_FIELD } from '@/sync/merge';
 import { NOT_BANK_SET } from './entryMatch';
 import { IGNORED_SET } from './events';
-import { HOME_HIDDEN_SET, TX_DETAIL_HIDDEN_SET } from './blockOrder';
+import { HOME_HIDDEN_SET, SEGMENT_HIDDEN_SET, TX_DETAIL_HIDDEN_SET } from './blockOrder';
 import { COPY_DECLINED_SET, declinedField } from './catalog';
 import { importOpId } from './feedIds';
 import { BOUGHT_SET, PAID_BY_SET, cashOutFields } from './goals';
@@ -76,6 +76,8 @@ export const MEMBER_LISTS: readonly MemberList[] = [
   { entity: 'space', field: 'copyDeclined', sets: [COPY_DECLINED_SET], fields: declinedFields },
   { entity: 'space', field: 'homeBlocks', sets: [HOME_HIDDEN_SET], fields: (value) => arrangement(value, 'homeOrder', HOME_HIDDEN_SET, 'id') },
   { entity: 'space', field: 'txDetailBlocks', sets: [TX_DETAIL_HIDDEN_SET], fields: (value) => arrangement(value, 'txDetailOrder', TX_DETAIL_HIDDEN_SET, 'id') },
+  // null there was the default order, taken over with the rest of a plan
+  { entity: 'plan', field: 'segments', sets: [SEGMENT_HIDDEN_SET], word: 'segmentOrder', fields: (value) => arrangement(value, 'segmentOrder', SEGMENT_HIDDEN_SET, 'kind') ?? { segmentOrder: null } },
   { entity: 'transaction', field: 'noBankTxIds', sets: [NOT_BANK_SET], fields: (value) => ticksOf(NOT_BANK_SET, value) },
 ];
 

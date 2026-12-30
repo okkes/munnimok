@@ -7,6 +7,7 @@ import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { OWN_CURRENCY, eventTotals } from '@/domain/events';
 import { cashOutFields } from '@/domain/goals';
+import type { PlanRow } from '@/db/types';
 import { PLAN_POOL_SET, mirroredSubjectId, planId, unplannedKey } from '@/domain/planning';
 import type { SubjectView } from '@/domain/planning';
 import { reimbSettleFields } from '@/domain/reimbursement';
@@ -337,7 +338,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
     let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const [coffee] = model.unplannedOf(model.plan!);
-    await repo.upsert('plan', SPACE, march, { [`oneOff/${unplannedKey(coffee)}`]: 100_000, 'oneOff/recurring:rent': 5_000 });
+    await repo.upsert('plan', SPACE, march, { [`oneOff/${unplannedKey(coffee)}`]: 100_000, 'oneOff/recurring:rent': 5_000 } as never);
     model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const rows = model.unplannedOf(model.plan!);
     expect(rows[0]).toMatchObject({ kind: 'category', cents: 100_000, fundedCents: 100_000 });
@@ -474,11 +475,14 @@ describe('planning model (#128)', () => {
   it('segments keep their saved order with the rest appended; the picker reads the subject behind a category', async () => {
     const { store, repo } = await fixture();
     stores.push(store);
-    await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01', segments: [{ kind: 'goals' }, { kind: 'expenses' }, { kind: 'budgets', hidden: 1 }] });
+    await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01', segmentOrder: ['goals', 'expenses', 'budgets'], 'segmentHidden/budgets': 1 });
     await repo.upsert('planSubject', SPACE, 'gro', { planId: march, segment: 'expenses', order: 1, name: 'Groceries', catIds: ['grocery'], excludeCatIds: ['groceryCoffee'], targetCents: 15_000, fundedCents: 20_000 });
     await repo.upsert('planSubject', SPACE, 'r', { planId: march, segment: 'recurring', order: 0, name: 'Rent', sourceId: 'rent', fundedCents: 0 });
 
-    expect(segmentsOf({ segments: [{ kind: 'goals' }, { kind: 'expenses' }, { kind: 'budgets', hidden: 1 }] }).map((s) => s.kind)).toEqual(['goals', 'expenses', 'budgets', 'recurring', 'debts', 'events']);
+    const arranged = segmentsOf({ segmentOrder: ['goals', 'expenses', 'budgets'], 'segmentHidden/budgets': 1, 'segmentHidden/events': 1, 'segmentHidden/goals': 0 } as Partial<PlanRow>);
+    expect(arranged.map((s) => s.kind)).toEqual(['goals', 'expenses', 'budgets', 'recurring', 'debts', 'events']);
+    // hidden where the order names it and where it does not
+    expect(arranged.filter((s) => s.hidden === 1).map((s) => s.kind)).toEqual(['budgets', 'events']);
     const model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(sortSubjects(model.subjectsOf(model.plan!), model.segmentsOf(model.plan!)).map((s) => s.id)).toEqual(['gro', 'r']);
     const availability = availabilityByCat(model);

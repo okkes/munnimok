@@ -14,6 +14,7 @@ import type {
   RecurringRow,
   SpaceRow,
 } from '@/db/types';
+import { SEGMENT_HIDDEN_SET, arrangedBlocks, blockOn } from '@/domain/blockOrder';
 import { budgetOptsFor } from '@/domain/budgets';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
 import type { Catalog } from '@/domain/catalog';
@@ -195,10 +196,11 @@ const segmentIndex = (segments: readonly PlanSegmentConfig[], kind: PlanSegmentK
   return index === -1 ? SEGMENT_ORDER.indexOf(kind) + segments.length : index;
 };
 
-export function segmentsOf(plan: Pick<PlanRow, 'segments'> | null | undefined): PlanSegmentConfig[] {
-  const saved = (plan?.segments ?? []).filter((s) => SEGMENT_ORDER.includes(s.kind));
-  const present = new Set(saved.map((s) => s.kind));
-  return [...saved, ...SEGMENT_ORDER.filter((kind) => !present.has(kind)).map((kind) => ({ kind }))];
+export function segmentsOf(plan: Pick<PlanRow, 'segmentOrder'> | null | undefined): PlanSegmentConfig[] {
+  const saved = arrangedBlocks(plan, plan?.segmentOrder, SEGMENT_ORDER, SEGMENT_HIDDEN_SET);
+  const present = new Set(saved.map((s) => s.id));
+  const rest = SEGMENT_ORDER.filter((kind) => !present.has(kind)).map((kind) => blockOn(plan, kind, SEGMENT_HIDDEN_SET));
+  return [...saved, ...rest].map(({ id, hidden }) => (hidden ? { kind: id, hidden: 1 } : { kind: id }));
 }
 
 export const sortSubjects = (rows: readonly PlanSubjectRow[], segments: readonly PlanSegmentConfig[]): PlanSubjectRow[] =>

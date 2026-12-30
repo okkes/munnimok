@@ -21,6 +21,8 @@ public static class MemberListsFold
 
     private const string Plan = "plan";
     private const string OneOffs = "oneOffs";
+    private const string Segments = "segments";
+    private const string SegmentOrder = "segmentOrder";
     private const string Skips = "skips";
     private const string Goal = "goal";
     private const string CashOut = "cashOut";
@@ -34,6 +36,7 @@ public static class MemberListsFold
     private const int Piece = 150;
 
     private static readonly string OneOffsMark = $"\"{OneOffs}\"";
+    private static readonly string SegmentsMark = $"\"{Segments}\"";
     private static readonly string SkipsMark = $"\"{Skips}\"";
     private static readonly string CashOutMark = $"\"{CashOut}\"";
     private static readonly string CopyDeclinedMark = $"\"{CopyDeclined}\"";
@@ -53,12 +56,14 @@ public static class MemberListsFold
         new(RowFold.SpaceEntity, CopyDeclined, null, DeclinedFields),
         new(RowFold.SpaceEntity, HomeBlocks, null, node => Arrangement(node, "homeOrder", "homeHidden", "id")),
         new(RowFold.SpaceEntity, TxDetailBlocks, null, node => Arrangement(node, "txDetailOrder", "txDetailHidden", "id")),
+        // null there was the default order, taken over with the rest of a plan
+        new(Plan, Segments, SegmentOrder, node => Arrangement(node, SegmentOrder, "segmentHidden", "kind") ?? [new(SegmentOrder, null)]),
         new(Transaction, NoBankTxIds, null, node => TickFields("notBank", node)),
     ];
 
     private static readonly (string Entity, Expression<Func<EntityRow, bool>> HoldsOld)[] Kinds =
     [
-        (Plan, r => r.DataJson.Contains(OneOffsMark)),
+        (Plan, r => r.DataJson.Contains(OneOffsMark) || r.DataJson.Contains(SegmentsMark)),
         (EventScopes.SplitEntity, r => r.DataJson.Contains(SkipsMark)),
         (Goal, r => r.DataJson.Contains(CashOutMark)),
         (RowFold.SpaceEntity, r => r.DataJson.Contains(CopyDeclinedMark) || r.DataJson.Contains(HomeBlocksMark) || r.DataJson.Contains(TxDetailBlocksMark)),

@@ -195,14 +195,14 @@ describe('the carry-over between devices (#557)', () => {
     a.wall.now = NOON + HOUR;
     await a.ops.fund(rent, 100_000);
     await a.ops.fundOneOff((await modelOf(a)).plan!, 'category:housing', 4_000);
-    await a.ops.setSegments((await modelOf(a)).plan!, [{ kind: 'goals' }]);
+    await a.ops.setSegments((await modelOf(a)).plan!, { order: ['goals'], hidden: new Map([['events', true]]) });
 
     b.wall.now = NOON + 6 * HOUR;
     await b.ops.startPlan(MARCH, { kind: 'empty' });
     await ship(b, a);
     await ship(a, b);
     for (const d of [a, b]) {
-      expect(await rowOf(d, 'plan', march)).toMatchObject({ 'oneOff/category:housing': 4_000, segments: [{ kind: 'goals' }], deleted: 0 });
+      expect(await rowOf(d, 'plan', march)).toMatchObject({ 'oneOff/category:housing': 4_000, segmentOrder: ['goals'], 'segmentHidden/events': 1, deleted: 0 });
       expect(await rowOf(d, 'planSubject', rent)).toMatchObject({ fundedCents: 100_000, deleted: 0 });
     }
   });

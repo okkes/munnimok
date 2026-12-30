@@ -142,6 +142,12 @@ export function tickWrites(row: Stamped, set: string, change: PickChange): TickW
   return betweenLists(row, set, new Set(base), new Set(draft), change.partsOf);
 }
 
+/** another row's words on a set, as that row has them, on `onto`: what only `onto` said is nobody's word any more */
+export function copiedWords(from: object | null | undefined, onto: object | null | undefined, set: string): Record<string, Tick> {
+  const words = (row: object | null | undefined): [string, Tick][] => [...valuesIn<Tick>(row, set)].map(([member, word]) => [tickField(set, member), word]);
+  return { ...Object.fromEntries(words(onto).map(([field]) => [field, null])), ...Object.fromEntries(words(from)) };
+}
+
 /** ids that became other ids: a tick goes along, and the old id is left without a word */
 export function movedTicks(row: object, set: string, moves: ReadonlyMap<string, string>): Record<string, Tick> {
   const moved = tickedIn(row, set).filter((member) => moves.has(member));
