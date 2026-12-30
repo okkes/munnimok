@@ -2059,6 +2059,42 @@ describe('a hand-entered payment edited here while another device writes it', ()
     expect(await shownBalance(db, 'demo_main')).toBe(15_000);
   }, 30_000);
 
+  describe('a correction on the day the loan was added', () => {
+    const LOAN = 'car-loan';
+    const TOMORROW = new Date(Date.parse(`${localToday()}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    const addLoan = async (repo: Repo) =>
+      void (await repo.upsert('account', 'demo_space', LOAN, { name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -50_000, openingCents: -50_000, openingDate: TOMORROW }));
+    const CORRECTION = { accountId: LOAN, amountCents: 5_000, adjustment: 1 as const, catId: 'balanceAdjustment' };
+
+    it('one that never counted starts from the balance the loan shows, and the balance typed is what the loan owes', async () => {
+      await openEditor(CORRECTION, addLoan);
+      expect(await shownBalance(db, LOAN)).toBe(-50_000);
+      fireEvent.click(await screen.findByTestId('txform-adjust-mode-target'));
+      fireEvent.click(screen.getByTestId('txform-expense'));
+      type('txform-amount', '120,00');
+      await waitFor(() => expect(screen.getByTestId('txform-adjust-impact').textContent).toContain('+€380.00'));
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await closed();
+      expect(await shownBalance(db, LOAN)).toBe(-12_000);
+    }, 30_000);
+
+    it('its name alone changed, it keeps counting as it did', async () => {
+      await openEditor(CORRECTION, addLoan);
+      type('txform-merchant', 'Renamed');
+      expect(await savedFields()).toEqual(['merchant']);
+      expect(await shownBalance(db, LOAN)).toBe(-50_000);
+    }, 30_000);
+
+    it('made an ordinary payment again, it is one of that day: inside the amount the loan was added with', async () => {
+      await openEditor({ ...CORRECTION, loanCounted: 1 }, addLoan);
+      expect(await shownBalance(db, LOAN)).toBe(-45_000);
+      fireEvent.click(screen.getByTestId('txform-adjustment'));
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await waitFor(async () => expect((await stored()).adjustment).toBe(0), { timeout: 8000 });
+      expect(await shownBalance(db, LOAN)).toBe(-50_000);
+    }, 30_000);
+  });
+
   it('a figure typed for a counterparty in another currency goes to its entry and leaves the payment as it is', async () => {
     const leg = mintId(ID, 'usd-pot');
     await openEditor({ catId: 'savingDeposit', linkedAccountId: 'usd-pot', transferPeerId: leg }, async (repo) => {
@@ -2304,6 +2340,22 @@ describe('a payment another space holds, edited from a space that shows its acco
     await save();
     expect(await stored(PAY)).toMatchObject({ spaceId: HOME, adjustment: 1, catId: 'balanceAdjustment', amountCents: -10_000 });
     expect((await readIn(TRIP, PAY)).map((row) => [row.txType, row.catId])).toEqual([['adjustment', 'balanceAdjustment']]);
+  }, 30_000);
+
+  it('a balance correction marked here from before the account’s opening counts in both spaces, and no longer once it is a payment again', async () => {
+    const later = new Date(Date.parse(`${DAY}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+    await openFromTrip(PAY, { more: async (repo) => void (await repo.upsert('account', HOME, 'joint', { openingDate: later })) });
+    expect([await shownIn(HOME), await shownIn(TRIP)]).toEqual([100_000, 100_000]);
+    await openEditor();
+    fireEvent.click(screen.getByTestId('txform-adjustment'));
+    await save();
+    expect([await shownIn(HOME), await shownIn(TRIP)]).toEqual([90_000, 90_000]);
+    await waitFor(() => expect(hasOpenSheet()).toBe(false), { timeout: 5000 });
+
+    await openEditor();
+    fireEvent.click(screen.getByTestId('txform-adjustment'));
+    await save();
+    expect([await shownIn(HOME), await shownIn(TRIP)]).toEqual([100_000, 100_000]);
   }, 30_000);
 
   it('only the accounts of the owner’s space are offered: on another one no space would read the record', async () => {

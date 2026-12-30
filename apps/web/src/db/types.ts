@@ -337,7 +337,8 @@ export interface TransactionRow extends SyncEnvelope, MinorUnitMark {
   /** #538: the split the payment was added to — a mark for everyone in the space, so the same payment is not
    *  added twice; the split's members never learn which space it came from */
   splitRef?: SplitRef | null;
-  /** pre-anchor row deliberately counted into the linked manual loan's balance (one-shot marker) */
+  /** a row from before its account's opening that counts all the same: a payment counted into a loan by hand, or a
+   *  correction of the balance */
   loanCounted?: 1;
   /** on a leg kept in another currency than its payment: present = its amount is an estimate from a rate; absent = the
    *  same currency, or the amount the person typed for this side */

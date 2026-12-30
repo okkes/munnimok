@@ -18,6 +18,7 @@ import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { matchCounterAccount } from '@/domain/counterClue';
 import type { ClueAccount } from '@/domain/counterClue';
 import { movementCatFor } from '@/domain/txType';
+import { writeCorrection } from '@/application/balanceCorrection';
 import { settleSpaceReimbursements } from '@/application/catalogMaintenance';
 import { walletForAutoLink } from '@/application/defaultAccounts';
 import { visibleAccounts, writeTxTransform } from '@/db/joined';
@@ -103,18 +104,8 @@ async function settleStatedBalance(
   const delta = stmt.closingBalanceCents! - manualBalanceAt(opening, rows, day);
   await repo.atomic(async (tx) => {
     if (delta !== 0) {
-      await tx.upsert('transaction', account.spaceId, tx.newId(), {
-        accountId: account.id,
-        // a row before the opening day would not count
-        date: opening.openingDate && day < opening.openingDate ? opening.openingDate : day,
-        amountCents: delta,
-        currency: account.currency,
-        merchant: CORRECTION_LABELS[getCurrentLang()]['cat.balanceAdjustment'],
-        adjustment: 1,
-        catId: 'balanceAdjustment',
-        needsReview: 0,
-        importBatchId: batchId,
-      });
+      const label = CORRECTION_LABELS[getCurrentLang()]['cat.balanceAdjustment'] ?? en['cat.balanceAdjustment'];
+      await writeCorrection(tx, account, { deltaCents: delta, date: day, currency: account.currency, label, importBatchId: batchId });
     }
     if (stmt.balanceAsOf) await tx.upsert('account', account.spaceId, account.id, { balanceAsOf: stmt.balanceAsOf });
   });

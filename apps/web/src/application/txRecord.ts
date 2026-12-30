@@ -30,7 +30,9 @@ const WORD: ReadonlySet<string> = new Set(WORD_KEYS);
 function underWord(raw: TransactionRow, spaceId: string, word: TxMetaRow | undefined): SpaceTx {
   const live = word?.deleted === 0 ? word : undefined;
   const said = Object.fromEntries(WORD_KEYS.map((key) => [key, live?.[key]]));
-  return { ...raw, ...said, needsReview: live?.needsReview ?? 1, spaceId, feedSpaceId: raw.spaceId } as SpaceTx;
+  // on a correction the mark is the record's own: the account's balance reads it there
+  const mark = raw.adjustment === 1 ? { loanCounted: raw.loanCounted } : {};
+  return { ...raw, ...said, ...mark, needsReview: live?.needsReview ?? 1, spaceId, feedSpaceId: raw.spaceId } as SpaceTx;
 }
 
 /** the payment as it is stored now, read as this space reads it; the type a view derives is left out */
@@ -63,10 +65,12 @@ function ownersSpread(before: TransactionRow, facts: TxFields): TxFields {
  *  stands is no change of the record */
 function halves(before: TransactionRow, fields: TxFields): { facts: TxFields; word: TxFields } {
   const entries = Object.entries(fields);
+  const corrects = before.adjustment === 1 || fields.adjustment === 1;
+  const isWord = (key: string): boolean => WORD.has(key) && !(corrects && key === 'loanCounted');
   const stands = (key: string, value: unknown): boolean => key === 'adjustment' && value === (before.adjustment ?? 0);
   return {
-    facts: Object.fromEntries(entries.filter(([key, value]) => !WORD.has(key) && !stands(key, value))),
-    word: Object.fromEntries(entries.filter(([key]) => WORD.has(key))),
+    facts: Object.fromEntries(entries.filter(([key, value]) => !isWord(key) && !stands(key, value))),
+    word: Object.fromEntries(entries.filter(([key]) => isWord(key))),
   };
 }
 

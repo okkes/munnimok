@@ -425,6 +425,16 @@ describe('importCamtStatements', () => {
       expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(300_000);
     });
 
+    it('a loan added on the statement’s day holds what the statement states, on that very day, and the same file again changes nothing', async () => {
+      await handKept();
+      await repo.upsert('account', 's1', 'acct-hand', { type: 'loan', openingCents: -500_000, balanceAsOf: '2026-07-05', openingDate: '2026-07-06' });
+      for (let run = 0; run < 2; run++) {
+        await importCamtStatements(repo, new DexieBackend(db), 's1', [stated(-300_000)]);
+        expect(await shownBalanceIn(new DexieBackend(db), 'acct-hand')).toBe(-300_000);
+        expect((await corrections()).map((row) => [row.date, row.amountCents])).toEqual([['2026-07-05', 200_000]]);
+      }
+    });
+
     it('a balance the person typed after the statement’s day keeps the last word', async () => {
       await handKept();
       await repo.upsert('transaction', 's1', 'typed', {

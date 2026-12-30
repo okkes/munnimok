@@ -1063,6 +1063,34 @@ describe('AccountsScreen (demo identity)', () => {
     db.close();
   }, 25_000);
 
+  it.each(['checking', 'savings', 'cash', 'brokerage', 'credit', 'mortgage', 'loan', 'funding'])(
+    'a %s account corrected on the day it was added holds each balance typed, the last one standing, zero among them',
+    async (kind) => {
+      renderApp('/spaces/demo_space/accounts');
+      fireEvent.click(await screen.findByTestId('space-accounts-add'));
+      fireEvent.click(await screen.findByTestId('chooser-manual'));
+      fireEvent.click(await screen.findByTestId(`chooser-accttype-${kind}`));
+      fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Kept today' } });
+      const field = screen.queryByTestId('chooser-acctform-balance');
+      if (field) fireEvent.change(field, { target: { value: '500' } });
+      fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+
+      const db = new MunniDB('munni_demo');
+      const owes = ['credit', 'mortgage', 'loan'].includes(kind);
+      for (const euros of [120, 0, 80]) {
+        fireEvent.click(await screen.findByText('Kept today'));
+        fireEvent.change(await screen.findByTestId('acctedit-balance'), { target: { value: String(euros) } });
+        fireEvent.click(screen.getByTestId('acctedit-save'));
+        const account = await db.accounts.filter((a) => a.name === 'Kept today').first();
+        await waitFor(async () => expect(Math.abs((await shownBalance(db, account!.id))!)).toBe(euros * 100));
+        expect((await shownBalance(db, account!.id))! < 0).toBe(owes && euros > 0);
+        await waitFor(() => expect(screen.queryByTestId('acctedit-balance')).toBeNull());
+      }
+      db.close();
+    },
+    25_000,
+  );
+
   it('a new account names the currency of its balance, and another currency picked keeps the typed balance as typed', async () => {
     renderApp('/accounts');
     await screen.findByTestId('accounts-space-head-demo_space');

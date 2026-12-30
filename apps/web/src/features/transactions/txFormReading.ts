@@ -3,6 +3,7 @@ import type { AccountRow, TransactionRow, TxSplitCat, TxType } from '@/db/types'
 import type { Catalog } from '@/domain/catalog';
 import { UNCATEGORIZED_ID, isMovementCat, specialCatType } from '@/domain/categories';
 import { canCountInBalance } from '@/domain/entryMatch';
+import { countsOnAccount } from '@/domain/manualBalance';
 import { turnedFiling } from '@/domain/turnedFiling';
 import type { TurnedFiling } from '@/domain/turnedFiling';
 import { accountStamp, counterGoesWith, familyForCounter, movementCatOn } from '@/domain/txType';
@@ -133,8 +134,12 @@ const blockingStartDate = (historyStartDate: string | undefined, date: string): 
   historyStartDate && date && date < historyStartDate ? historyStartDate : undefined;
 
 /** an edited row's own amount is taken back out: it is replaced, so the balance it changes is the one without it */
-const balanceWithout = (account: { id: string; balanceCents?: number | null } | undefined, row: TransactionRow | undefined): number =>
-  (account?.balanceCents ?? 0) - (row && row.accountId === account?.id ? row.amountCents : 0);
+function balanceWithout(account: AccountRow | undefined, row: TransactionRow | undefined): number {
+  const held = account?.balanceCents ?? 0;
+  if (!account || row?.accountId !== account.id) return held;
+  // a row from before a hand-kept account's opening is no part of its balance: there is nothing to take out
+  return account.source === 'manual' && !countsOnAccount({ ...account, openingDate: account.openingDate ?? undefined }, row) ? held : held - row.amountCents;
+}
 
 /** #619: a correction that names the balance to land on is the one amount that may be 0 */
 const landsOnBalance = (adjustment: boolean, adjustTarget: boolean): boolean => adjustment && adjustTarget;

@@ -6,6 +6,7 @@ import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useQuery } from '@/db/useQuery';
 import { logActivity } from '@/application/activity';
 import { removeManualAccount } from '@/application/accountPurge';
+import { writeCorrection } from '@/application/balanceCorrection';
 import { settlePristineLoan } from '@/application/loanBalance';
 import { newestTxDate } from '@/application/accounts';
 import { currencyOfRows, nameRowCurrencies, namesNoCurrency } from '@/application/accountCurrency';
@@ -180,16 +181,7 @@ export function EditAccountSheet({ account, onClose }: Readonly<{ account: Accou
       // a hand-kept balance is its opening plus its rows: a typed balance is reached by an adjustment row, nothing else
       const delta = balanceDelta(now, edits, rowCurrency, lang);
       if (delta !== null) {
-        await tx.upsert('transaction', now.spaceId, tx.newId(), {
-          accountId: now.id,
-          date: manualBalanceDate(),
-          amountCents: delta,
-          currency: rowCurrency,
-          merchant: t('cat.balanceAdjustment'),
-          adjustment: 1,
-          catId: 'balanceAdjustment',
-          needsReview: 0,
-        });
+        await writeCorrection(tx, now, { deltaCents: delta, date: manualBalanceDate(), currency: rowCurrency, label: t('cat.balanceAdjustment') });
       }
       const changed = Object.keys(changes).length > 0;
       if (changed) await tx.upsert('account', now.spaceId, now.id, changes);

@@ -32,9 +32,19 @@ const counts = (account: Pick<ManualOpening, 'id' | 'openingDate'>, row: Balance
   row.accountId === account.id &&
   (row.loanCounted === 1 || !account.openingDate || row.date >= account.openingDate);
 
+/** whether a row is part of what the account holds */
+export const countsOnAccount = (account: Pick<ManualOpening, 'id' | 'openingDate' | 'currency'>, row: BalanceRow): boolean =>
+  counts(account, row) && inAccountCurrency(account, row);
+
+/** A correction is said of the balance that stands, so it counts after the opening whatever its day: a loan opens the
+ *  day after its amount was stated, and a device in another time zone may be a day behind. It wears the mark of a row
+ *  counted in by hand, so a row written before keeps the meaning it had. */
+export const correctionMark = (account: { openingDate?: string | null }, date: string): { loanCounted?: 1 } =>
+  account.openingDate && date < account.openingDate ? { loanCounted: 1 } : {};
+
 // the move to an opening counts by this rule too, exactly as the server's fold does
 const countedCents = (account: Pick<ManualOpening, 'id' | 'openingDate' | 'currency'>, rows: readonly BalanceRow[]): number =>
-  rows.reduce((sum, row) => (counts(account, row) && inAccountCurrency(account, row) ? sum + knownCents(row.amountCents) : sum), 0);
+  rows.reduce((sum, row) => (countsOnAccount(account, row) ? sum + knownCents(row.amountCents) : sum), 0);
 
 /** the balance of a hand-kept account; `rows` may hold any account's rows */
 export function manualBalanceCents(account: ManualOpening, rows: readonly BalanceRow[]): number {
@@ -96,7 +106,7 @@ export function openingMove(account: StoredManual, liability: boolean, rows: rea
   const openingDate = openingDateOf(account, liability);
   const kept = { id: account.id, openingDate, currency: account.currency ?? undefined };
   const counted = rows
-    .filter((row) => counts(kept, row) && inAccountCurrency(kept, row))
+    .filter((row) => countsOnAccount(kept, row))
     .map((row) => row.id)
     .sort((a, b) => (a < b ? -1 : Number(a > b)));
   const digest = importOpId(`opening-rows:${counted.join(',')}`).slice(0, 8);

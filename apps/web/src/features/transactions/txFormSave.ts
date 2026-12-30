@@ -1,5 +1,6 @@
 import type { TransactionRow, TxSplitCat } from '@/db/types';
 import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isValueStory, stampMovementSub } from '@/domain/categories';
+import { correctionMark } from '@/domain/manualBalance';
 import { catsAtAmount } from '@/domain/txSlices';
 import { centsToInput } from '@/lib/money';
 import type { Lang } from '@/i18n';
@@ -156,6 +157,9 @@ const counterOf = ({ filing, linkedAccountId }: TxFormValues): string | null => 
 const recurringOf = ({ filing, isExpense, recurringId }: TxFormValues): string | null => (filing.adjustment || !isExpense ? null : recurringId);
 const eventOf = ({ filing, eventId }: TxFormValues): string | null => (filing.adjustment ? null : eventId);
 
+const handMark = (values: TxFormValues, { account }: TxFormReading): TxFields =>
+  values.filing.adjustment && account?.source === 'manual' ? correctionMark(account, values.date) : {};
+
 /** a new payment: every field the form holds */
 export function newTxFields(values: TxFormValues, reading: TxFormReading & { accountId: string }): TxFields {
   return {
@@ -171,6 +175,7 @@ export function newTxFields(values: TxFormValues, reading: TxFormReading & { acc
     ...clearable('notes', values.notes.trim(), undefined),
     ...clearable('eventId', eventOf(values), undefined),
     ...bankEntryFields(reading, values.countIn, undefined),
+    ...handMark(values, reading),
   };
 }
 
@@ -218,7 +223,8 @@ export function editedTxFields(
   /** the typed number is the balance to land on */
   adjustTarget: boolean,
 ): TxFields {
-  const money = moneyEdit(touched, reading, row, adjustTarget && values.filing.adjustment);
+  const lands = adjustTarget && values.filing.adjustment;
+  const money = moneyEdit(touched, reading, row, lands);
   return {
     ...(touched.accountId ? { accountId: reading.accountId } : {}),
     ...(touched.date ? { date: values.date } : {}),
@@ -226,8 +232,18 @@ export function editedTxFields(
     ...money,
     ...filingEdit(values, touched, reading, row, money.amountCents ?? row.amountCents),
     ...linkEdits(values, touched, row),
+    ...markEdit(values, touched, reading, row, lands),
     ...(touched.accountId || touched.date || touched.countIn ? bankEntryFields(reading, values.countIn, row.enteredAt) : {}),
   };
+}
+
+/** a correction counts whatever its day; the mark goes when the row is an ordinary payment again. One whose money nobody
+ *  touched keeps counting as it did */
+function markEdit(values: TxFormValues, touched: TxFormTouched, reading: TxFormReading, row: TransactionRow, lands: boolean): TxFields {
+  const money = touched.filing || touched.amount || touched.isExpense || touched.accountId || touched.date || lands;
+  if (!money) return {};
+  if (values.filing.adjustment) return row.loanCounted === 1 ? {} : handMark(values, reading);
+  return row.adjustment === 1 && row.loanCounted === 1 ? { loanCounted: null as never } : {};
 }
 
 const ON_THE_LEG = ['accountId', 'amountCents', 'currency', 'date', 'merchant', 'linkedAccountId'] as const;
