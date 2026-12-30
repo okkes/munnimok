@@ -9,22 +9,51 @@ import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
+import { ChangeNote, useServerChange } from '@/ui/serverChange';
 import { useFormField, useFormFill } from '@/ui/formFill';
 import { FieldSaveNote, WriteFailedNote, useFieldSave, useWriteFailure } from '@/ui/WriteFailedNote';
+import { connectorApi } from './api';
 import { impactLine, useFeedSharing } from './FeedSharing';
 import { ReceiptsChoice } from './EndedConnections';
 import { kindIcon } from './logos';
-import type { ProviderKind } from './types';
+import type { BindingView, ProviderKind } from './types';
+
+/** a connection a restore put on hold: its owner keeps it here, or removes it with the sheet's own button */
+function HeldNote({ binding, onKept }: Readonly<{ binding: BindingView; onKept: () => void }>) {
+  const { t } = useLang();
+  const change = useServerChange();
+  const keep = () =>
+    change.run({
+      intent: `keep:${binding.sessionId}`,
+      send: (key) => connectorApi.confirmHeld(binding.provider, binding.sessionId, key),
+      landed: onKept,
+    });
+  return (
+    <div className="flex flex-col gap-2 rounded-card border border-line bg-warning-soft px-4 py-3" data-testid="conn-held">
+      <span className="text-[13px] font-semibold text-ink">{t('conn.held.title')}</span>
+      <p className="text-[12px] leading-relaxed text-ink-2">{t('conn.held.body')}</p>
+      <ChangeNote said={change.said} testId="conn-held-failed" />
+      <Button data-testid="conn-held-keep" disabled={change.busy} onClick={() => void keep()}>
+        {t('conn.held.keep')}
+      </Button>
+    </div>
+  );
+}
 
 export function ConnectionSheet({
   view,
+  held,
   kind,
   allSpaces,
   includedSpaceIds,
   onSignInAgain,
+  onKept,
   onClose,
 }: Readonly<{
   view: ConnectionView;
+  /** the relay's word on a connection that is on hold; undefined for any other */
+  held: BindingView | undefined;
+  onKept: () => void;
   kind: ProviderKind | undefined;
   allSpaces: readonly { id: string; name: string }[];
   includedSpaceIds: readonly string[];
@@ -84,6 +113,16 @@ export function ConnectionSheet({
     <>
     <Sheet open={nameSave.open} onOpenChange={(open) => !open && nameSave.leave()} title={view.meta.displayName} size="tall" dirty={nameSave.failed}>
       <div className="flex flex-col gap-3 pt-1">
+        {held && (
+          <HeldNote
+            binding={held}
+            onKept={() => {
+              ops.noteKept(view.meta.displayName);
+              onKept();
+              nameSave.leave();
+            }}
+          />
+        )}
         <label className="flex items-center gap-3 text-[13px] text-ink-2">
           {t('acct.displayName')}
           <input

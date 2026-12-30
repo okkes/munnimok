@@ -831,6 +831,16 @@ describe('a bank the relay alone fetches', () => {
     expect(row?.lastSyncAt).toBeUndefined();
   });
 
+  it('a connection on hold after a restore is no failure: no bell, and the sign-in on the device stays as it is', async () => {
+    vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(409, envelope('connection_held')));
+    expect((await syncConnection(backend, repo, EB)).status).toBe('held');
+    const row = await backend.connectorConnGet(EB);
+    expect(row?.state).toBe('active');
+    expect(row?.lastError).toBeUndefined();
+    expect(await readBundle(backend, EB)).toBe('sb_v1.eb');
+    expect(await readInbox(backend)).toEqual([]);
+  });
+
   it('a device that never read the catalogue takes the relay at its word: no failure, no bell, the consent stays', async () => {
     vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(409, envelope('fetched_by_server')));
     expect((await syncConnection(backend, repo, EB)).status).toBe('server');

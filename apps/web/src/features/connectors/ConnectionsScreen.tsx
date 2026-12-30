@@ -123,6 +123,9 @@ function attentionLine(binding: BindingView | undefined, t: Translate): StateLin
   return null;
 }
 
+/** before anything else that is known of it: nothing is fetched until its owner has spoken */
+const heldLine = (binding: BindingView | undefined, t: Translate): StateLine | null => (binding?.held ? { text: t('conn.state.held'), warn: true } : null);
+
 /** what the relay heard last, where it knows more than this device; null where it does not */
 function relayLine(binding: BindingView | undefined, t: Translate, lang: Lang): StateLine | null {
   const attention = attentionLine(binding, t);
@@ -206,7 +209,9 @@ export function ConnectionHub({
   const catalogue = useCatalogue();
   // asked again once the set of connections changes: a fresh one is never read as dropped by the relay
   const connectionKey = (connections ?? []).map((view) => view.meta.id).join(',');
-  const bindingsRead = useRelayBindingsRead(connectionKey);
+  // a hold that was lifted is only known to the relay
+  const [kept, noteKept] = useReducer((n: number) => n + 1, 0);
+  const bindingsRead = useRelayBindingsRead(`${connectionKey}#${kept}`);
   const bindings = useMemo(() => bindingsRead ?? new Map<string, BindingView>(), [bindingsRead]);
   /** #528: the session ended and only a new sign-in or consent revives it — the relay's word first (this device cannot see a consent end) */
   const ended = (view: ConnectionView): boolean =>
@@ -380,7 +385,7 @@ export function ConnectionHub({
     }
     // what the relay heard last wins where it knows more than this device (a question the scheduler left, a dead session)
     const binding = bindings.get(view.meta.id);
-    const line = nightly(view) ? serverLine(view, binding) : (relayLine(binding, t, lang) ?? goneLine(view, binding) ?? deviceLine(view, t, lang));
+    const line = heldLine(binding, t) ?? (nightly(view) ? serverLine(view, binding) : (relayLine(binding, t, lang) ?? goneLine(view, binding) ?? deviceLine(view, t, lang)));
     return (
       <span className={`block text-[11px] ${line.warn ? 'text-warning' : 'text-ink-3'}`} data-testid={`conn-state-${view.meta.id}`}>
         {line.text}
@@ -404,7 +409,7 @@ export function ConnectionHub({
 
   const historyOf = (view: ConnectionView) => {
     const history = histories.get(view.meta.id);
-    if (!history) return null;
+    if (!history || bindings.get(view.meta.id)?.held) return null;
     return (
       <span className="block text-[11px] text-ink-3" data-testid={`conn-history-${view.meta.id}`}>
         {historyLine(history, t, lang)}
@@ -426,6 +431,13 @@ export function ConnectionHub({
       return (
         <Button size="sm" variant="outline" data-testid={`conn-continue-${view.meta.id}`} onClick={() => continueLogin(inFlight)}>
           {t('conn.pending.continue')}
+        </Button>
+      );
+    }
+    if (bindings.get(view.meta.id)?.held) {
+      return (
+        <Button size="sm" variant="outline" data-testid={`conn-held-check-${view.meta.id}`} onClick={() => setManageId(view.meta.id)}>
+          {t('conn.held.check')}
         </Button>
       );
     }
@@ -582,7 +594,7 @@ export function ConnectionHub({
     const manifest = catalogue.byId.get(view.meta.store);
     const kind = kindOf(view);
     const logo = view.meta.icon ?? partyLogo(manifest?.logoRef);
-    const healthy = view.device?.state === 'active' && view.hasBundle;
+    const healthy = view.device?.state === 'active' && view.hasBundle && !bindings.get(view.meta.id)?.held;
     return (
       <div key={view.meta.id} id={`conn-row-${view.meta.id}`} className="border-b border-line-2 px-4 py-3.5 last:border-0" data-testid={`conn-card-${view.meta.id}`}>
         <div className="flex items-center gap-3">
@@ -816,6 +828,8 @@ export function ConnectionHub({
       {managed && (
         <ConnectionSheet
           view={managed}
+          held={bindings.get(managed.meta.id)?.held ? bindings.get(managed.meta.id) : undefined}
+          onKept={noteKept}
           kind={kindOf(managed)}
           allSpaces={allSpaces ?? []}
           includedSpaceIds={(links ?? []).filter((l) => l.instanceId === managed.meta.id).map((l) => l.spaceId)}

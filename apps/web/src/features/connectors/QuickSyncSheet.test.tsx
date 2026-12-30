@@ -94,6 +94,18 @@ describe('the quick sync on Home (#548)', () => {
     expect(screen.getByTestId('quick-sync-others').textContent).toContain('Your other connections sync by themselves');
   }, 15_000);
 
+  it('a connection on hold after a restore is listed as that and leads to where it is kept or removed', async () => {
+    await seed([{ id: 'c-ing', manifest: ING, device: {} }, { id: 'c-shop', manifest: SHOP, device: {} }]);
+    const binding = { sessionId: 'ses-c-shop', provider: SHOP.id, connectionId: 'c-shop', state: 'active', createdAt: '2026-09-01T00:00:00Z', lastSeenAt: '2026-09-01T00:00:00Z', scheduled: false, held: true };
+    renderAppAsUser('/', { api: { ...catalogue(ING, SHOP), 'GET /connectors/sessions': () => [binding] } });
+    fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
+    const go = await screen.findByTestId('quick-sync-held-c-shop', {}, { timeout: 5000 });
+    expect(screen.getByTestId('quick-sync-state-c-shop').textContent).toBe('On hold after a restore — keep it or remove it');
+    expect(screen.queryByTestId('quick-sync-go-c-shop')).toBeNull();
+    fireEvent.click(go);
+    expect(await screen.findByTestId('conn-held-check-c-shop', {}, { timeout: 5000 })).toBeTruthy();
+  }, 15_000);
+
   it('Sync on a kept month-long session past its estimated lifetime tries it — and only the shop saying it ended brings the sign-in', async () => {
     await seed([
       { id: 'c-ing', manifest: ING, device: {} },

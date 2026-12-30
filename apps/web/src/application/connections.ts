@@ -274,6 +274,8 @@ export interface ConnectionOps {
   /** #648: its receipts go with it, from every payment they were on; with `keepReceipts` (#795) the connection only
    *  ends and stops importing, its receipts stay where they are */
   remove: (connectionId: string, options?: { keepReceipts?: boolean }) => Promise<void>;
+  /** the change log's line for a connection on hold its owner still wants */
+  noteKept: (displayName: string) => void;
   syncNow: (connectionId: string, options?: Pick<SyncOptions, 'onChallenge' | 'onProgress'>) => Promise<SyncReport>;
   /** server first: its grant is what lets a space's members read the connection's receipts — so it needs a network */
   setIncludedSpaces: (connectionId: string, spaceIds: string[]) => Promise<void>;
@@ -459,6 +461,7 @@ export function useConnectionOps(): ConnectionOps {
       void removeConnectionCipher(storage, connectionId).catch(() => undefined);
       void logActivity(storage, repo, spaceId, (meta?.kind ?? 'store') === 'store' ? 'storeDelete' : 'storeRemove', meta?.displayName);
     },
+    noteKept: (displayName) => void logActivity(storage, repo, spaceId, 'storeKeep', displayName),
     syncNow: (connectionId, options) => syncConnection(storage, repo, connectionId, { engine, ...options }),
     answerReport: async (connectionId, jobId, share) => {
       const row = await storage.connectorConnGet(connectionId);

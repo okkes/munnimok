@@ -1,7 +1,8 @@
 import { config } from '@/app/config';
 import { apiCapabilitiesKnown, apiFetch, getApiCapabilities } from '@/lib/api';
 import { isNativeApp } from '@/lib/platform';
-import { KEY_HEADER } from '@/lib/serverChange';
+import { KEY_HEADER, sendChange } from '@/lib/serverChange';
+import type { ChangeOutcome } from '@/lib/serverChange';
 import { isUnreachable } from '@/lib/unreachable';
 import type { DeviceClass } from './manifestForm';
 import type {
@@ -289,6 +290,11 @@ export const connectorApi = {
         body: JSON.stringify({ ...(bundle ? { bundle } : {}), ...(connectionId ? { connectionId } : {}) }),
       })
     ).body;
+  },
+
+  /** the owner's word that a connection on hold is still wanted: it is fetched again */
+  async confirmHeld(provider: string, sessionId: string, key: string): Promise<ChangeOutcome> {
+    return (await sendChange(`${BASE}/${provider}/sessions/${sessionId}/confirm`, { method: 'POST' }, key)).outcome;
   },
 
   async agents(): Promise<AgentView[]> {

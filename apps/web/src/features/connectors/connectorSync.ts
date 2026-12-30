@@ -18,8 +18,8 @@ import type { ErrorEnvelope, IngestedCounts, JobView } from './types';
 // a fetch that outran its window is a job, followed to its end
 
 export interface SyncReport {
-  /** 'server': a party the relay's schedule alone fetches — nothing was asked */
-  status: 'ok' | 'signin' | 'blocked' | 'wait' | 'error' | 'asking' | 'server';
+  /** 'server': a party the relay's schedule alone fetches — nothing was asked; 'held': it waits for its owner's word */
+  status: 'ok' | 'signin' | 'blocked' | 'wait' | 'error' | 'asking' | 'server' | 'held';
   /** receipts the relay filed this pass */
   added: number;
   accounts: number;
@@ -50,6 +50,7 @@ export const syncTuning = { pollMs: 2_000, pollMisses: 15 };
 const JOB_CEILING_MS = 45 * 60 * 1_000;
 const SIGN_IN_CODES = new Set(['session_expired', 'invalid_credentials', 'mfa_failed', 'consent_expired', 'unsupported_resource']);
 const FETCHED_BY_SERVER = 'fetched_by_server';
+const CONNECTION_HELD = 'connection_held';
 const TERMINAL_JOB = new Set(['succeeded', 'failed', 'expired']);
 // #460: cap on older passes per sync; they run attended, and the cap spares the relay's hourly budget
 // (the rest follows on the next sync)
@@ -250,6 +251,8 @@ async function refused(storage: StorageBackend, connectionId: string, err: Conne
   const envelope = err.envelope;
   // a device that never read the catalogue asked the relay anyway: its word on who fetches, not a failure
   if (envelope.code === FETCHED_BY_SERVER) return { ...empty(), status: 'server' };
+  // no failure either, and nothing of the sign-in changed: the card asks for the owner's word
+  if (envelope.code === CONNECTION_HELD) return { ...empty(), status: 'held' };
   const report: SyncReport = { ...empty(), error: envelope, retryAfterSeconds: envelope.retryAfterSeconds ?? undefined };
   let state: ConnectorSessionState | undefined;
   if (SIGN_IN_CODES.has(envelope.code)) {

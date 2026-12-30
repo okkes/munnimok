@@ -2395,3 +2395,64 @@ describe('All accounts — an account nobody fetches any more is anyone’s to r
     expect(screen.queryByTestId('connect-form')).toBeNull();
   }, 25_000);
 });
+
+describe('a connection on hold after the server was put back from a backup (#877)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    usePendingLogins.setState({ logins: {} });
+    useSyncActivity.setState({ activity: {} });
+  });
+  afterEach(cleanup);
+
+  const bound = (connectionId: string, held: boolean) => ({
+    sessionId: 'ses_1', provider: PROVIDER, connectionId, state: 'active', createdAt: '2026-09-01T00:00:00Z', lastSeenAt: '2026-10-06T00:00:00Z', scheduled: false, held,
+  });
+
+  it('says so in the place of Sync now, and the owner keeps it from its sheet', async () => {
+    await seedConnection('c-held', { lastSyncAt: new Date().toISOString() });
+    let held = true;
+    const answers = [envelope(503, 'munni_unavailable'), new Response(null, { status: 204 })];
+    let asked = 0;
+    renderAppAsUser('/connections', {
+      api: {
+        ...catalogue,
+        'GET /connectors/sessions': () => [bound('c-held', held)],
+        [`POST /connectors/${PROVIDER}/sessions/ses_1/confirm`]: () => {
+          const answer = answers[asked++];
+          if (answer.ok) held = false;
+          return answer;
+        },
+      },
+    });
+    const check = await screen.findByTestId('conn-held-check-c-held', {}, { timeout: 5000 });
+    expect(screen.getByTestId('conn-state-c-held').textContent).toBe('On hold after a restore — keep it or remove it');
+    expect(screen.queryByTestId('conn-sync-c-held')).toBeNull();
+
+    fireEvent.click(check);
+    expect((await screen.findByTestId('conn-held')).textContent).toContain('munni was put back from a backup');
+    expect(screen.getByTestId('conn-remove')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('conn-held-keep'));
+    // no answer that says it is done: it stays on hold and says so
+    await screen.findByTestId('conn-held-failed');
+    expect(screen.getByTestId('conn-state-c-held').textContent).toContain('On hold');
+
+    fireEvent.click(screen.getByTestId('conn-held-keep'));
+    await screen.findByTestId('conn-sync-c-held', {}, { timeout: 5000 });
+    expect(screen.getByTestId('conn-state-c-held').textContent).toContain('Synced');
+    expect(screen.queryByTestId('conn-held')).toBeNull();
+    const db = await userDb();
+    await waitFor(async () => expect((await db.activities.toArray()).map((a) => a.kind)).toContain('storeKeep'));
+    db.close();
+  }, 20_000);
+
+  it('a connection that is not on hold asks nothing', async () => {
+    await seedConnection('c-free', { lastSyncAt: new Date().toISOString() });
+    renderAppAsUser('/connections', { api: { ...catalogue, 'GET /connectors/sessions': () => [bound('c-free', false)] } });
+    fireEvent.click(await screen.findByTestId('conn-manage-c-free', {}, { timeout: 5000 }));
+    await screen.findByTestId('conn-remove');
+    expect(screen.queryByTestId('conn-held')).toBeNull();
+    expect(screen.queryByTestId('conn-held-check-c-free')).toBeNull();
+  }, 20_000);
+});

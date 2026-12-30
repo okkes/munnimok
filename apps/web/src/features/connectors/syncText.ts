@@ -58,6 +58,7 @@ const REFUSAL_KEYS: Partial<Record<SyncReport['status'], TranslationKey>> = {
   blocked: 'conn.state.blocked',
   wait: 'conn.state.wait',
   asking: 'conn.state.asking',
+  held: 'conn.state.held',
 };
 
 export const resultLine = (report: SyncReport, t: Translate, lang: Lang): string =>

@@ -285,6 +285,8 @@ export interface BindingView {
   /** #441 L1: a scheduled run failed and left a picture that waits on the person's word — the hub asks */
   artifactsJobId?: string | null;
   history?: HistoryView | null;
+  /** the server was put back from a backup and cannot tell whether this was removed since: nothing is fetched until its owner says so */
+  held?: boolean;
 }
 
 export interface ConnectionAccountLink {

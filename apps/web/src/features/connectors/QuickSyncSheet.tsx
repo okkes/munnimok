@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useData } from '@/app/data';
@@ -16,7 +17,7 @@ import { readBundle } from './bundles';
 import { ChallengeCard } from './ChallengeCard';
 import { ConnectSteps } from './ConnectSteps';
 import type { FlowRequest } from './ConnectSteps';
-import { latestOf, personNeed, sessionOver } from './connectionRules';
+import { latestOf, manageRouteFor, personNeed, sessionOver } from './connectionRules';
 import type { PersonNeed } from './connectionRules';
 import { kindIcon, partyLogo, partyName } from './logos';
 import { resultStillFresh, useSyncActivity } from './syncActivity';
@@ -103,10 +104,13 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
   const reachedBy = useRelayAccountLinks();
   const [flow, setFlow] = useState<FlowRequest | null>(null);
   const [ask, setAsk] = useState<JobAsk | null>(null);
-  const needOf = (view: ConnectionView) => personNeed(view, catalogue.byId.get(view.meta.store), bindings?.get(view.meta.id));
+  const navigate = useNavigate();
+  const isHeld = (view: ConnectionView) => bindings?.get(view.meta.id)?.held === true;
+  // on hold after a restore: no sync and no sign-in is asked for before its owner said it is still wanted
+  const needOf = (view: ConnectionView) => (isHeld(view) ? null : personNeed(view, catalogue.byId.get(view.meta.store), bindings?.get(view.meta.id)));
   const kindOf = (view: ConnectionView) => view.meta.kind ?? catalogue.byId.get(view.meta.store)?.kind;
   // a row being synced stays until its outcome was read, even when the sync took its need away
-  const rows = (connections ?? []).filter((view) => needOf(view) !== null || activity[view.meta.id]?.phase === 'fetching' || resultStillFresh(activity[view.meta.id]));
+  const rows = (connections ?? []).filter((view) => isHeld(view) || needOf(view) !== null || activity[view.meta.id]?.phase === 'fetching' || resultStillFresh(activity[view.meta.id]));
 
   const signIn = (view: ConnectionView) => {
     const manifest = catalogue.byId.get(view.meta.store);
@@ -127,6 +131,7 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
   };
 
   const line = (view: ConnectionView, need: PersonNeed | null): { text: string; warn: boolean } => {
+    if (isHeld(view)) return { text: t('conn.state.held'), warn: true };
     const running = activity[view.meta.id];
     if (running?.phase === 'fetching') return { text: busyLine(running, t, lang, kindOf(view)), warn: false };
     if (resultStillFresh(running)) return { text: resultLine(running.report, t, lang), warn: running.report.status !== 'ok' };
@@ -185,9 +190,20 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
           ) : (
             <span className="min-w-0 flex-1">{told}</span>
           )}
-          <Button size="sm" variant="outline" disabled={busy || !manifest} data-testid={`quick-sync-go-${view.meta.id}`} onClick={() => void sync(view)}>
-            {t(need === 'renew' ? 'conn.signIn' : 'quicksync.sync')}
-          </Button>
+          {isHeld(view) ? (
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid={`quick-sync-held-${view.meta.id}`}
+              onClick={() => void navigate({ to: manageRouteFor(kindOf(view)), search: { connection: view.meta.id } })}
+            >
+              {t('conn.held.check')}
+            </Button>
+          ) : (
+            <Button size="sm" variant="outline" disabled={busy || !manifest} data-testid={`quick-sync-go-${view.meta.id}`} onClick={() => void sync(view)}>
+              {t(need === 'renew' ? 'conn.signIn' : 'quicksync.sync')}
+            </Button>
+          )}
         </div>
         <SyncLog activity={running} name={view.meta.displayName} kind={kindOf(view)} open={steps} onOpenChange={showSteps} className="mt-1.5 pl-9" />
       </div>
