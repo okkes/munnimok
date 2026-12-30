@@ -1,7 +1,11 @@
 using Connector.Kit.Hosting;
 using Connector.Kit.Hosting.Data;
+using Connector.Kit.Hosting.Jobs;
+using Connector.Kit.Hosting.Sessions;
 using Connector.Kit.Jobs;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Connector.Api.Tests;
 
@@ -94,5 +98,25 @@ public sealed class PostgresMigrationTests
         db.ChangeTracker.Clear();
         db.Jobs.Add(new JobRow { Id = "job-step-4", SessionId = "session-1", ProviderId = "mock-store", CreatedAt = now, UpdatedAt = now });
         await db.SaveChangesAsync(Ct);
+    }
+
+    [Fact]
+    public async Task A_run_is_found_by_its_id_from_its_first_step_and_a_waiting_bundle_is_handed_over_once()
+    {
+        await using var db = Db();
+        await db.EnsureCreatedOrMigrateAsync(Ct);
+        var now = DateTimeOffset.UtcNow;
+        db.Sessions.Add(new SessionRow { Id = "session-1", ProviderId = "mock-store", Subject = "u_1", PendingBundle = "sealed", ExpiresAt = now.AddDays(1), CreatedAt = now, UpdatedAt = now });
+        db.Jobs.Add(new JobRow { Id = "job-1", SessionId = "session-1", ProviderId = "mock-store", HistoryRunId = "hr_1", NextJobId = "job-2", CreatedAt = now, UpdatedAt = now });
+        db.Jobs.Add(new JobRow { Id = "job-2", SessionId = "session-1", ProviderId = "mock-store", HistoryStep = 1, CreatedAt = now, UpdatedAt = now });
+        await db.SaveChangesAsync(Ct);
+        var runs = new HistoryRunService(db, null!, TimeProvider.System, NullLogger<HistoryRunService>.Instance);
+        var sessions = new SessionService(db, null!, null!, null!, null!, Options.Create(new ConnectorOptions()), TimeProvider.System);
+
+        Assert.Equal("job-1", (await runs.FindAsync("mock-store", "u_1", "hr_1", Ct))?.Id);
+        Assert.Null(await runs.FindAsync("mock-store", "u_2", "hr_1", Ct));
+        Assert.Equal("job-1", (await runs.FirstStepAsync(await db.Jobs.SingleAsync(j => j.Id == "job-2", Ct), Ct)).Id);
+        Assert.Equal("sealed", await sessions.TakeBundleAsync("session-1", Ct));
+        Assert.Null(await sessions.TakeBundleAsync("session-1", Ct));
     }
 }
