@@ -566,12 +566,15 @@ export function HomeScreen() {
                   <div className="mt-2 flex flex-col gap-1" data-testid="home-balance-accounts">
                     {(accounts ?? []).map((a) => {
                       const included = bandIncludes(bandMode, a, space);
+                      const picking = canEdit && bandEditable(bandMode);
+                      // #856: the row is its box's label, so a finger meets the whole row and never the 16 px box alone
+                      const Row = picking && bandEligible(bandMode, a) ? 'label' : 'div';
                       return (
-                        <div
+                        <Row
                           key={a.id}
                           data-testid={`band-row-${a.id}`}
                           data-included={included ? '1' : '0'}
-                          className="flex items-center gap-2 text-[13px]"
+                          className={`flex items-center gap-2 text-[13px] ${picking ? 'min-h-11' : ''}`}
                         >
                           {/* #541: the accounts the figure sums wear a check where the rows carry no box of their own */}
                           {marksIncluded && (
@@ -579,7 +582,7 @@ export function HomeScreen() {
                               {included && <Icon name="check" size={16} color="currentColor" />}
                             </span>
                           )}
-                          {canEdit && bandEditable(bandMode) && bandEligible(bandMode, a) && (
+                          {Row === 'label' && (
                             <input
                               data-testid={`band-acct-${a.id}`}
                               type="checkbox"
@@ -597,7 +600,7 @@ export function HomeScreen() {
                             )}
                           </span>
                           <span className="m-num">{fmtSensitive(a.balanceCents, a.currency)}</span>
-                        </div>
+                        </Row>
                       );
                     })}
                   </div>
