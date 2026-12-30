@@ -2464,20 +2464,25 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
     await keepFiledPicks(ops, spaceId, tx.id, filed, held.map((one) => ({ receiptId: one.data.id, linkId: one.linkId })));
   };
 
-  // one 'review.confirm' span carries every write, so a slow Confirm shows in GlitchTip's Performance view with its waterfall
-  const runConfirm = async () => {
+  /** what stops a Confirm before anything is written; where something is missing the card points at it */
+  const confirmStopped = (): boolean => {
     // a held deck accepts no further confirms (#268), nor a space read-only to this identity (#505)
-    if (walk.held || walk.confirming.current || !canEdit) return;
+    if (walk.held || walk.confirming.current || !canEdit) return true;
     if (!draftReady(draft)) {
       pointAtBlocker(draft);
-      return;
+      return true;
     }
     // a movement category REQUIRES its counterparty, a debt payment its loan: no silent default (#309, #555)
     if (isMovementCat(draft.catId) && !draft.linkedAccountId && !draft.cats?.length && !draft.splits?.length) {
       setCounterRequired(true);
-      return;
+      return true;
     }
-    if (costHeld) return;
+    return !!costHeld;
+  };
+
+  // one 'review.confirm' span carries every write, so a slow Confirm shows in GlitchTip's Performance view with its waterfall
+  const runConfirm = async () => {
+    if (confirmStopped()) return;
     // a split container carries no recurring/event of its own: the parts do
     const container = !multiPartSplits(draft);
     // a pick on any PART is specific to this transaction: bulk stands down; a ROW-level pick keeps bulk (#237, #268)
