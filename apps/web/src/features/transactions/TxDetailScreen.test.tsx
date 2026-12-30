@@ -13,6 +13,8 @@ import { normalizeReimbursements } from '@/application/catalogMaintenance';
 import { shownBalance } from '@/test/balances';
 import { fromAnotherDevice } from '@/test/lateData';
 import { hasOpenSheet } from '@/ui/Sheet';
+import { numberedHistory } from '@/app/entryNumbers';
+import { browserTab } from '@/test/browserTab';
 import { personHistory } from '@/test/personHistory';
 import { holdWrites, refuseWrites } from '@/test/refusedWrites';
 import { offeredIn, seedEveryKind } from '@/test/ledgers';
@@ -3978,6 +3980,50 @@ describe('a note typed and left by going straight back', () => {
     await screen.findByTestId('screen-budgets');
     expect(await note.stored()).toBe(note.before);
   }, 20_000);
+
+  describe('on a page opened by editing the address by hand', () => {
+    const openTyped = async () => {
+      const tab = browserTab([
+        { path: '/home', state: { __TSR_index: 0, key: 'k0', __TSR_key: 'k0' } },
+        { path: '/budgets', state: { __TSR_index: 1, key: 'k1', __TSR_key: 'k1' } },
+      ]);
+      const { router } = renderApp('/budgets', { history: numberedHistory(tab.win) });
+      await screen.findByTestId('screen-budgets');
+      act(() => tab.typeAddress(`/transactions/${IDS.payment}`));
+      const field = (await screen.findByTestId('tx-detail-notes')) as HTMLTextAreaElement;
+      fireEvent.change(field, { target: { value: 'typed on the way out' } });
+      return { tab, router, field };
+    };
+
+    it.each([
+      ['the page’s arrow', () => void fireEvent.click(screen.getByTestId('tx-detail-back'))],
+      ['the browser’s back', (tab: ReturnType<typeof browserTab>) => tab.personBack()],
+    ])('a note the device cannot store holds the step back by %s; let go, the page goes one step and the history is as it was', async (_by, back) => {
+      const { tab, router, field } = await openTyped();
+      refuseWrites('transaction');
+      for (let time = 0; time < 2; time++) {
+        back(tab);
+        await screen.findByTestId('tx-detail-notes-failed');
+        await waitFor(() => expect(tab.at()).toBe(2));
+        expect(router.history.location.pathname).toBe(`/transactions/${IDS.payment}`);
+        expect(field.value).toBe('typed on the way out');
+      }
+      fireEvent.click(screen.getByTestId('tx-detail-notes-failed-discard'));
+      await screen.findByTestId('screen-budgets');
+      await waitFor(() => expect(tab.at()).toBe(1));
+      expect(tab.entries.map((entry) => entry.path)).toEqual(['/home', '/budgets', `/transactions/${IDS.payment}`]);
+    }, 20_000);
+
+    it('a note the device stores is written and the step back is taken', async () => {
+      const { tab } = await openTyped();
+      tab.personBack();
+      await screen.findByTestId('screen-budgets');
+      expect(tab.at()).toBe(1);
+      const db = new MunniDB('munni_demo');
+      expect((await db.transactions.get(IDS.payment))?.notes).toBe('typed on the way out');
+      db.close();
+    }, 20_000);
+  });
 
   it('a tab of the bottom bar waits for the note too', async () => {
     const note = await openNote('payment');

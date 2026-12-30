@@ -1,7 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import {
   Outlet,
-  createHashHistory,
   createRootRoute,
   createRoute,
   createRouter,
@@ -13,6 +12,7 @@ import type { RouterHistory } from '@tanstack/react-router';
 import { MasterDetailLayout } from '@/ui/SplitPane';
 import { sheetHistory } from '@/ui/sheetHistory';
 import { AppLayout } from './AppLayout';
+import { numberedHistory } from './entryNumbers';
 import { readSessionIdentity } from './session';
 import { rememberAfterLogin } from './afterLogin';
 import { ScreenPending, lazyScreen, withScreens } from './lazyScreen';
@@ -548,7 +548,7 @@ export function createAppRouter(history: RouterHistory) {
 
 // Hash history: works on any static host (GitHub Pages, nginx) without
 // rewrite rules. Swap for createBrowserHistory once nginx hosting lands.
-export const router = createAppRouter(createHashHistory());
+export const router = createAppRouter(numberedHistory());
 
 declare module '@tanstack/react-router' {
   interface Register {
