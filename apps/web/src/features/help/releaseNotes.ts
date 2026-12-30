@@ -12,6 +12,17 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.48.1',
+    date: '2026-12-30',
+    items: [
+      {
+        en: 'A payment you add to an event that two spaces share stays in the event. In a rare moment, while munni was already going over that event in the background, the payment could drop out of it again right after you added it.',
+        nl: 'Een betaling die je toevoegt aan een evenement dat twee spaces delen, blijft in het evenement. Op een zeldzaam moment, terwijl munni dat evenement op de achtergrond al naliep, kon de betaling er meteen na het toevoegen weer uit vallen.',
+        tr: 'İki alanın paylaştığı bir etkinliğe eklediğin ödeme etkinlikte kalır. Nadir bir anda, munni o etkinliği arka planda zaten gözden geçirirken, ödeme eklendikten hemen sonra etkinlikten yeniden düşebiliyordu.',
+      },
+    ],
+  },
+  {
     version: '5.48.0',
     date: '2026-12-30',
     items: [
