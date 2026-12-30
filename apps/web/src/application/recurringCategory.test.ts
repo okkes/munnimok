@@ -5,7 +5,7 @@ import { HlcClock } from '@/sync/hlc';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
-import { propagateRecurringCategory, realignRecurringCategories, unlinkIncomeFromRecurrings } from './recurring';
+import { propagateRecurringCategory, realignRecurringCategories } from './recurring';
 import { readInbox } from './notifications';
 
 const SPACE = 'sp1';
@@ -69,15 +69,14 @@ describe('recurring category propagation (the recurring owns the category)', () 
     expect(await readInbox(store)).toEqual([]);
   });
 
-  it('#649: money that came in lets go of its recurring cost and keeps its category; what went out stays linked', async () => {
+  it('money that came in and still names a recurring cost keeps its link and its own category', async () => {
     const { store, repo } = await seed();
     const refund = { accountId: 'a', currency: 'EUR', txType: 'expense' as const, needsReview: 0 as const, merchant: 'Gym' };
-    await repo.upsert('transaction', SPACE, 'refund', { ...refund, date: '2026-07-12', amountCents: 2_500, recurringId: 'rec1', catId: 'sport' });
-    expect(await unlinkIncomeFromRecurrings(store, repo)).toBe(1);
-    expect((await store.get('transaction', 'refund'))?.recurringId).toBe('');
-    expect((await store.get('transaction', 'refund'))?.catId).toBe('sport');
-    expect((await store.get('transaction', 'linked1'))?.recurringId).toBe('rec1');
-    expect(await unlinkIncomeFromRecurrings(store, repo)).toBe(0);
+    await repo.upsert('transaction', SPACE, 'refund', { ...refund, date: '2026-07-12', amountCents: 2_500, recurringId: 'rec1', catId: 'refunds-kept' });
+    await realignRecurringCategories(store, repo);
+    await propagateRecurringCategory(store, repo, SPACE, 'rec1', 'groceries');
+    expect(await store.get('transaction', 'refund')).toMatchObject({ recurringId: 'rec1', catId: 'refunds-kept' });
+    expect(await store.get('transaction', 'linked1')).toMatchObject({ recurringId: 'rec1', catId: 'groceries' });
   });
 
   it('a cleared recurring category files linked rows as uncategorized', async () => {

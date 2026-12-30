@@ -1602,6 +1602,109 @@ describe('a hand-entered payment edited here while another device writes it', ()
     expect(await stored()).toMatchObject({ recurringId: null, date: '2026-01-05' });
   }, 30_000);
 
+  describe('counted by a recurring cost', () => {
+    const COST = 'rec-a';
+    const counted = { recurringId: COST };
+    const seedCosts = async (repo: Repo) => {
+      await recurring(repo, COST, 'Plants monthly');
+      await repo.upsert('transaction', 'demo_space', 'other-pay', { ...FIELDS, merchant: 'Another month', date: '2026-01-05', recurringId: COST });
+    };
+    const says = async () => (await screen.findByTestId('txform-recurring-held-says', {}, { timeout: 5000 })).textContent;
+    const lines = async (kind: string) => (await db.activities.toArray()).filter((line) => line.kind === kind).length;
+
+    it('it is not turned into money in: the form names the cost, and left like that nothing changed', async () => {
+      await openEditor(counted, seedCosts);
+      const before = await stored();
+      fireEvent.click(screen.getByTestId('txform-income'));
+      expect(await says()).toContain('“Plants monthly”');
+      fireEvent.click(screen.getByTestId('txform-save'));
+      expect(hasOpenSheet()).toBe(true);
+      expect(await stored()).toEqual(before);
+
+      fireEvent.click(screen.getByTestId('txform-expense'));
+      await waitFor(() => expect(screen.queryByTestId('txform-recurring-held')).toBeNull());
+      expect(screen.getByTestId('txform-recurring').textContent).toContain('Plants monthly');
+    }, 30_000);
+
+    it('taken out of it from the form, it turns; the cost, its schedule and its other payment stay as they are', async () => {
+      await openEditor(counted, seedCosts);
+      const cost = await db.recurrings.get(COST);
+      const other = await stored('other-pay');
+      const links = await lines('txLink');
+      fireEvent.click(screen.getByTestId('txform-income'));
+      fireEvent.click(await screen.findByTestId('txform-recurring-take-out', {}, { timeout: 5000 }));
+      await waitFor(() => expect(screen.queryByTestId('txform-recurring-held')).toBeNull());
+      // the form is only left once it is saved: until then the payment counts for the cost
+      expect((await stored()).recurringId).toBe(COST);
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await closed();
+      const saved = await stored();
+      expect([saved.amountCents, saved.recurringId || null]).toEqual([10_000, null]);
+      expect(await db.recurrings.get(COST)).toEqual(cost);
+      expect(await stored('other-pay')).toEqual(other);
+      expect(await lines('txLink')).toBe(links + 1);
+    }, 30_000);
+
+    it('a balance correction is held the same way', async () => {
+      await openEditor(counted, seedCosts);
+      fireEvent.click(screen.getByTestId('txform-adjustment'));
+      expect(await says()).toContain('A balance correction cannot belong');
+      fireEvent.click(await screen.findByTestId('txform-recurring-take-out'));
+      await waitFor(() => expect(screen.queryByTestId('txform-recurring-held')).toBeNull());
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await closed();
+      expect(await stored()).toMatchObject({ adjustment: 1, amountCents: -10_000 });
+      expect((await stored()).recurringId || null).toBeNull();
+    }, 30_000);
+
+    it('a cost linked on another device while the form is open and turned holds the save', async () => {
+      await openEditor({}, seedCosts);
+      fireEvent.click(screen.getByTestId('txform-income'));
+      expect(screen.queryByTestId('txform-recurring-held')).toBeNull();
+      await elsewhere(counted);
+      fireEvent.click(screen.getByTestId('txform-save'));
+      expect(await says()).toContain('Plants monthly');
+      expect(await stored()).toMatchObject({ amountCents: -10_000, recurringId: COST });
+    }, 30_000);
+
+    it('a part of a split one is taken out, and keeps its amount and category', async () => {
+      await openEditor(
+        { splits: [{ id: 'p1', catId: 'groceries', amountCents: 6_000, recurringId: COST }, { id: 'p2', catId: 'transport', amountCents: 4_000 }] },
+        seedCosts,
+      );
+      fireEvent.click(screen.getByTestId('txform-income'));
+      fireEvent.click(await screen.findByTestId('txform-recurring-take-out', {}, { timeout: 5000 }));
+      await waitFor(() => expect(screen.queryByTestId('txform-recurring-held')).toBeNull());
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await closed();
+      const saved = await stored();
+      expect(saved.amountCents).toBe(10_000);
+      expect(saved.splits?.map((part) => [part.id, part.catId, part.amountCents, part.recurringId ?? null])).toEqual([['p1', 'groceries', 6_000, null], ['p2', 'transport', 4_000, null]]);
+    }, 30_000);
+
+    it('with reimbursements linked as well both are named, and both hold it', async () => {
+      await openEditor({ ...counted, reimbursements: [{ txId: 'dm102', amountCents: 1_000 }], cats: [{ catId: 'groceries', amountCents: 9_000 }, { catId: 'reimbursed', amountCents: 1_000 }] }, seedCosts);
+      fireEvent.click(screen.getByTestId('txform-income'));
+      expect(await says()).toContain('Plants monthly');
+      expect(await screen.findByTestId('txform-turn-held')).toBeTruthy();
+      fireEvent.click(screen.getByTestId('txform-recurring-take-out'));
+      await waitFor(() => expect(screen.queryByTestId('txform-recurring-held')).toBeNull());
+      fireEvent.click(screen.getByTestId('txform-save'));
+      expect(hasOpenSheet()).toBe(true);
+      expect(await stored()).toMatchObject({ amountCents: -10_000, recurringId: COST });
+    }, 30_000);
+
+    it('filed as an expected reimbursement it stays with the cost, whose schedule does not change', async () => {
+      await openEditor(counted, seedCosts);
+      const cost = await db.recurrings.get(COST);
+      await pickCategory('expenseReimburse');
+      fireEvent.click(screen.getByTestId('txform-save'));
+      await closed();
+      expect(await stored()).toMatchObject({ catId: 'expenseReimburse', recurringId: COST });
+      expect(await db.recurrings.get(COST)).toEqual(cost);
+    }, 30_000);
+  });
+
   const LEG = mintId(ID, 'demo_save');
   const MOVED = { catId: 'savingDeposit', linkedAccountId: 'demo_save', transferPeerId: LEG };
   const withLeg = (repo: Repo) =>
@@ -2331,6 +2434,23 @@ describe('a payment another space holds, edited from a space that shows its acco
     fireEvent.click(screen.getByTestId('txform-expense'));
     await save();
     expect(await stored(PAY)).toMatchObject({ amountCents: -10_000, catId: 'uncategorized', needsReview: 1 });
+  }, 30_000);
+
+  it('a recurring cost of the owner’s space holds the direction here, and says where to take the payment out', async () => {
+    await openFromTrip(PAY, {
+      more: async (repo) => {
+        await repo.upsert('recurring', HOME, 'rec-home', { name: 'Plants at home', kind: 'subscription', amountCents: 10_000, every: 'month', dueDay: 1, active: 1 });
+        await repo.upsert('transaction', HOME, PAY, { recurringId: 'rec-home' });
+      },
+    });
+    await openEditor();
+    fireEvent.click(screen.getByTestId('txform-income'));
+    const says = (await screen.findByTestId('txform-recurring-held-says', {}, { timeout: 5000 })).textContent;
+    expect(says).toContain('another of your spaces');
+    expect(says).toContain('Plants at home');
+    expect(screen.queryByTestId('txform-recurring-take-out')).toBeNull();
+    fireEvent.click(screen.getByTestId('txform-save'));
+    expect(await stored(PAY)).toMatchObject({ amountCents: -10_000, recurringId: 'rec-home' });
   }, 30_000);
 
   it('a balance correction marked here is one in the owner’s space as well', async () => {

@@ -635,7 +635,8 @@ function DetailActionsCard({
 }>) {
   const { t } = useLang();
   // funding is recurring-shaped money too (#264); a refund files under an expense category and is no cost (#649)
-  const recurringRow = (tx.txType === 'expense' || tx.txType === 'funding') && canBeRecurringCost(tx.amountCents) && !multiPart;
+  // money that came in takes no recurring cost, yet one it still names is shown so the person can take it out
+  const recurringRow = !multiPart && (canBeRecurringCost(tx.amountCents) ? tx.txType === 'expense' || tx.txType === 'funding' : !!tx.recurringId);
   // received money joins an event too; only a movement between own accounts has none (#448)
   const eventRow = isEventMoney(tx.txType) && !multiPart;
   if (splitDoorMode === 'none' && !recurringRow && !eventRow) return null;
@@ -2948,7 +2949,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
             {!tx.recurringId && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
           </button>
           {(recurrings ?? [])
-            .filter((r) => r.active === 1)
+            .filter((r) => (canBeRecurringCost(tx.amountCents) ? r.active === 1 : r.id === tx.recurringId))
             .map((r) => (
               <button
                 key={r.id}
@@ -2965,17 +2966,19 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
                 {tx.recurringId === r.id && <Icon name="check" size={17} color="var(--m-accent-deep)" />}
               </button>
             ))}
-          <button
-            data-testid="tx-recurring-create"
-            onClick={() => {
-              setRecCreating(true);
-              setRecurringOpen(false);
-            }}
-            className="m-tap flex w-full items-center gap-3 border-t border-line-2 px-1 py-3 text-left text-[14px] font-medium text-accent-deep"
-          >
-            <Icon name="plus" size={18} />
-            {t('recurring.add')}
-          </button>
+          {canBeRecurringCost(tx.amountCents) && (
+            <button
+              data-testid="tx-recurring-create"
+              onClick={() => {
+                setRecCreating(true);
+                setRecurringOpen(false);
+              }}
+              className="m-tap flex w-full items-center gap-3 border-t border-line-2 px-1 py-3 text-left text-[14px] font-medium text-accent-deep"
+            >
+              <Icon name="plus" size={18} />
+              {t('recurring.add')}
+            </button>
+          )}
         </div>
       </Sheet>
       {recCreating && (

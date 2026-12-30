@@ -6,6 +6,7 @@ import type { TransactionRow, TxMetaRow } from '@/db/types';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { txMetaId } from '@/domain/feedIds';
 import type { RateBook } from '@/domain/fx';
+import { costIdsOf } from '@/domain/recurring';
 import { catsAtAmount, resizeSplits } from '@/domain/txSlices';
 import { settleCounterEntry } from './counterEntry';
 import { turnHeldBy } from './reimbursementHold';
@@ -74,11 +75,17 @@ function halves(before: TransactionRow, fields: TxFields): { facts: TxFields; wo
   };
 }
 
+const countedByCost = async (store: StorageBackend, tx: Pick<TransactionRow, 'recurringId' | 'splits'>): Promise<boolean> =>
+  (await store.getMany('recurring', costIdsOf(tx))).some((cost) => cost.deleted === 0);
+
 /** Writes an edit of a stored payment: its facts onto the record, in the space that keeps it, and the rest as this
  *  space's word. `seen` is the payment as this space reads it at the save. */
 export async function writeTxEdit(set: Repo, seen: SpaceTx, before: TransactionRow, fields: TxFields): Promise<void> {
   // every caller explains it first; whoever does not is stopped here
   if (hasTurned(before, fields.amountCents) && (await turnHeldBy(set.store, seen))) throw new Error('a payment with reimbursements linked to it is not turned around');
+  if (hasTurned(before, fields.amountCents) && before.amountCents < 0 && (await countedByCost(set.store, { ...seen, ...fields }))) {
+    throw new Error('a payment a recurring cost counts is not turned around');
+  }
   if (!seen.feedSpaceId) {
     await set.upsert('transaction', seen.spaceId, seen.id, fields);
     return;

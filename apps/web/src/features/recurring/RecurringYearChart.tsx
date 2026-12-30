@@ -5,7 +5,7 @@ import { useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import type { RecurringRow } from '@/db/types';
 import { majorValue, minorOfMajor } from '@/domain/currency';
-import { computeRange, monthlyRecurringSeries } from '@/domain/recurring';
+import { canBeRecurringCost, computeRange, monthlyRecurringSeries } from '@/domain/recurring';
 import { useRateBook } from '@/application/fxBook';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { markEstimated } from '@/features/currency/NotCountedNote';
@@ -32,7 +32,7 @@ interface Dot {
 export function linkedPayments(txs: readonly Pick<SpaceTx, 'id' | 'date' | 'amountCents' | 'currency' | 'recurringId'>[]): Map<string, ChartTx[]> {
   const map = new Map<string, ChartTx[]>();
   for (const tx of txs) {
-    if (!tx.recurringId) continue;
+    if (!tx.recurringId || !canBeRecurringCost(tx.amountCents)) continue;
     const list = map.get(tx.recurringId) ?? [];
     list.push({ id: tx.id, date: tx.date, amountCents: tx.amountCents, currency: tx.currency });
     map.set(tx.recurringId, list);

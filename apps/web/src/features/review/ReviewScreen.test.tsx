@@ -800,6 +800,34 @@ describe('ReviewScreen (demo identity)', () => {
     db.close();
   }, 15_000);
 
+  it('a payment a recurring cost counts is not confirmed as a debt payment until it is taken out of the cost', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('rec-debt'), { trackOutbox: false });
+    await repo.upsert('account', DEMO_SPACE_ID, 'car', { name: 'Car loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: -50_000, openingCents: -50_000 });
+    await repo.upsert('recurring', DEMO_SPACE_ID, 'rec-car', { name: 'Car monthly', kind: 'subscription', amountCents: 2_500, every: 'month', dueDay: 7, active: 1 });
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'car-pay', {
+      accountId: 'demo_main', date: '2020-03-01', amountCents: -2_500, currency: 'EUR', merchant: 'Car people', catId: 'uncategorized', recurringId: 'rec-car', needsReview: 1,
+    });
+    cleanup();
+    renderApp('/review');
+    await waitFor(() => expect(screen.getByTestId('review-recurring-row').textContent).toContain('Car monthly'), { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('review-counter-row'));
+    fireEvent.click(await screen.findByTestId('counter-pick-car'));
+    expect((await screen.findByTestId('review-recurring-held-says')).textContent).toContain('Car monthly');
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    expect(await db.transactions.get('car-pay')).toMatchObject({ recurringId: 'rec-car', needsReview: 1 });
+
+    fireEvent.click(screen.getByTestId('review-recurring-take-out'));
+    await waitFor(() => expect(screen.queryByTestId('review-recurring-held')).toBeNull());
+    fireEvent.click(screen.getByTestId('review-confirm-btn'));
+    await waitFor(async () => expect((await db.transactions.get('car-pay'))?.needsReview).toBe(0), { timeout: 5000 });
+    expect((await db.transactions.get('car-pay'))?.recurringId ?? null).toBeNull();
+    db.close();
+  }, 25_000);
+
   it('a matching recurring cost offers itself and confirm links the payment', async () => {
     renderApp('/review');
     await screen.findByTestId('review-card');

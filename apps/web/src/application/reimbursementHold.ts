@@ -37,12 +37,17 @@ export interface TurnHeld {
   hold: ReimbursementHold;
 }
 
+/** the other sides of a payment, and of its parts, that run the other way as soon as it does */
+export async function rowsTurningAlong(store: StorageBackend, tx: Pick<SpaceTx, 'id' | 'transferPeerId' | 'splits'>): Promise<TransactionRow[]> {
+  const peers = [tx.transferPeerId, ...(tx.splits ?? []).map((part) => part.transferPeerId)].filter((id): id is string => !!id);
+  const along = await store.getMany('transaction', peers);
+  return along.filter((peer) => peer.deleted === 0 && (isKeptEntry(peer) || peer.transferPeerId === tx.id));
+}
+
 export async function turnHeldBy(store: StorageBackend, tx: SpaceTx): Promise<TurnHeld | null> {
   const spaces = await linksBySpace(store);
   if (spaces.size === 0) return null;
-  const peers = [tx.transferPeerId, ...(tx.splits ?? []).map((part) => part.transferPeerId)].filter((id): id is string => !!id);
-  const along = await store.getMany('transaction', peers);
-  for (const row of [tx, ...along.filter((peer) => peer.deleted === 0 && (isKeptEntry(peer) || peer.transferPeerId === tx.id))]) {
+  for (const row of [tx, ...(await rowsTurningAlong(store, tx))]) {
     const hold = holdOf(row, spaces);
     if (hold.links > 0) return { txId: row.id, hold };
   }

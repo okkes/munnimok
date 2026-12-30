@@ -156,6 +156,11 @@ export const recurringCurrency = (rec: Pick<RecurringRow, 'currency'>, spaceCurr
 /** #649: a recurring COST is money going out — money coming in is never one, however alike the party and the amount */
 export const canBeRecurringCost = (txAmountCents: number): boolean => txAmountCents < 0;
 
+/** the recurring costs a payment is linked to, as a whole or by its parts */
+export const costIdsOf = (tx: { recurringId?: string | null; splits?: readonly { recurringId?: string | null }[] | null }): string[] => [
+  ...new Set([tx.recurringId, ...(tx.splits ?? []).map((part) => part.recurringId)].filter((id): id is string => !!id)),
+];
+
 /** a cost's estimate in its own currency (`recurringCurrency`) */
 export interface CostAmount {
   amountCents: number;

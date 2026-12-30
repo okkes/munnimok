@@ -605,6 +605,28 @@ describe('TxDetailScreen (demo identity)', () => {
     await waitFor(() => expect(document.body.textContent).not.toBe(''));
   });
 
+  it('money that came in and still names a recurring cost shows it, to be taken out and nothing else', async () => {
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('rec-in'), { trackOutbox: false });
+    for (const [id, name] of [['rec-in', 'Gym'], ['rec-out', 'Phone']]) {
+      await repo.upsert('recurring', DEMO_SPACE_ID, id, { name, kind: 'subscription', amountCents: 2_500, every: 'month', dueDay: 1, active: 1 });
+    }
+    await repo.upsert('transaction', DEMO_SPACE_ID, 'came-in', {
+      accountId: 'demo_main', date: '2026-01-05', amountCents: 2_500, currency: 'EUR', merchant: 'Gym', catId: 'sport', recurringId: 'rec-in', needsReview: 0,
+    });
+    cleanup();
+    renderApp('/transactions/came-in');
+    fireEvent.click(await screen.findByTestId('tx-detail-recurring-row', {}, { timeout: 5000 }));
+    await screen.findByTestId('tx-recurring-rec-in');
+    expect(screen.queryByTestId('tx-recurring-rec-out')).toBeNull();
+    expect(screen.queryByTestId('tx-recurring-create')).toBeNull();
+    fireEvent.click(screen.getByTestId('tx-recurring-none'));
+    await waitFor(async () => expect((await db.transactions.get('came-in'))?.recurringId).toBeFalsy(), { timeout: 5000 });
+    db.close();
+  }, 20_000);
+
   it('an expense attaches to a recurring cost and detaches again', async () => {
     renderApp('/transactions/dm6'); // dm6 is a demo expense
     await screen.findByTestId('screen-tx-detail');

@@ -8,7 +8,7 @@ import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useSpaceTransactions } from '@/application/transactions';
 import { localToday, useRecurringOps } from '@/application/recurring';
-import { nextDueDate, recurringCurrency } from '@/domain/recurring';
+import { canBeRecurringCost, nextDueDate, recurringCurrency } from '@/domain/recurring';
 import { tallyRows } from '@/domain/spaceLens';
 import type { SpaceLens } from '@/domain/spaceLens';
 import { useRateBook } from '@/application/fxBook';
@@ -82,7 +82,7 @@ export function RecurringDetailScreen() {
     // slice-aware (#126): a split's PART may carry the link, the whole row then counts as a payment
     () =>
       (txs ?? [])
-        .filter((tx) => txSliceViews(tx).some((view) => view.recurringId === recId))
+        .filter((tx) => canBeRecurringCost(tx.amountCents) && txSliceViews(tx).some((view) => view.recurringId === recId))
         .sort((a, b) => b.date.localeCompare(a.date)),
     [txs, recId],
   );

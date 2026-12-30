@@ -52,7 +52,7 @@ export async function propagateRecurringCategory(
 ): Promise<number> {
   let touched = 0;
   for (const tx of await visibleTransactions(store, spaceId)) {
-    if (tx.deleted !== 0 || tx.recurringId !== recurringId) continue;
+    if (tx.deleted !== 0 || tx.recurringId !== recurringId || !canBeRecurringCost(tx.amountCents)) continue;
     if (tx.catId === 'reimbursed' || tx.catId === 'expenseReimburse') continue;
     // #274: the recurring's counterparty rides to its rows; the choke mints the manual counter leg per row
     const linkField =
@@ -88,28 +88,14 @@ async function realignSpace(store: StorageBackend, repo: Repo, spaceId: string, 
   const refiled = new Map<RecurringRow, number>();
   for (const tx of await visibleTransactions(store, spaceId)) {
     const rec = tx.recurringId ? byId.get(tx.recurringId) : undefined;
-    if (!rec?.catId || tx.deleted !== 0 || tx.splits?.length || tx.cats?.length) continue;
+    // money that came in keeps its link and its own category: a refund is not filed as the cost
+    if (!rec?.catId || tx.deleted !== 0 || !canBeRecurringCost(tx.amountCents) || tx.splits?.length || tx.cats?.length) continue;
     if (tx.catId === rec.catId || tx.catId === 'reimbursed' || tx.catId === 'expenseReimburse') continue;
     // an automatic heal never takes a row out of the review
     await writeTxTransform(repo, tx, { catId: rec.catId });
     refiled.set(rec, (refiled.get(rec) ?? 0) + 1);
   }
   return refiled;
-}
-
-/** every boot (#649): money that came in lets go of the recurring cost it was linked to — the review offered one for a
- *  refund of the same party and size; its category stays the person's to set */
-export async function unlinkIncomeFromRecurrings(store: StorageBackend, repo: Repo): Promise<number> {
-  let touched = 0;
-  for (const space of (await store.allRows('space')).filter((s) => s.deleted === 0)) {
-    if (!repo.canWrite(space.id)) continue;
-    for (const tx of await visibleTransactions(store, space.id)) {
-      if (tx.deleted !== 0 || !tx.recurringId || canBeRecurringCost(tx.amountCents)) continue;
-      await writeTxTransform(repo, tx, { recurringId: '' });
-      touched++;
-    }
-  }
-  return touched;
 }
 
 export function useDismissedKeys(): ReadonlySet<string> | undefined {
@@ -184,7 +170,7 @@ const reconcilableRow = (tx: SpaceTx): boolean =>
 function linkedCyclesOf(txs: readonly SpaceTx[], recs: readonly RecurringRow[]): Map<string, Set<string>> {
   const cycles = new Map<string, Set<string>>();
   for (const tx of txs) {
-    if (!tx.recurringId) continue;
+    if (!tx.recurringId || !canBeRecurringCost(tx.amountCents)) continue;
     const rec = recs.find((r) => r.id === tx.recurringId);
     if (!rec) continue;
     const set = cycles.get(rec.id) ?? new Set<string>();

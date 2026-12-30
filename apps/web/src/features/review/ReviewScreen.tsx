@@ -96,6 +96,7 @@ import { Chip } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { EntryReviewRow } from '@/features/transactions/EntryLinkSection';
 import { SplitEditorSheet } from '@/features/transactions/SplitEditorSheet';
+import { HeldNote } from '@/features/transactions/TurnHeldNote';
 import { CatsSheet, catsAroundSingle, partCatsApplyPatch } from '@/features/transactions/PartCatsSheet';
 import { TitleSearchButton } from '@/features/transactions/TitleSearch';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
@@ -621,7 +622,7 @@ function bulkFieldsFor(item: SpaceTx, draft: ReviewDraft, recurringId: string | 
     ...(splits ? { splits, cats: null as never } : {}),
     ...(catEntries ? { cats: catEntries, ...(item.splits?.length ? { splits: null as never } : {}) } : {}),
     ...(linkedId ? { linkedAccountId: linkedId } : {}),
-    ...(recurringId ? { recurringId } : {}),
+    ...(recurringId && canBeRecurringCost(item.amountCents) ? { recurringId } : {}),
     ...(eventId ? { eventId } : {}),
     // an untouched or emptied note never blanks a sibling's own note
     ...(note ? { notes: note } : {}),
@@ -1631,6 +1632,14 @@ function recurringRowLabel(
   return linked?.name ?? t('recurring.linkTitle');
 }
 
+/** what a Confirm writes as the payment's recurring cost: a link it has stays where the card cannot offer another, for
+ *  money that came in and while the costs are still being read */
+function confirmedRecurringId(card: { container: boolean; open: boolean; moneyIn: boolean; loaded: boolean; stored: string | undefined; chosen: string | undefined }): string | undefined {
+  if (!card.container) return undefined;
+  if (card.stored && (card.moneyIn || !card.loaded)) return card.stored;
+  return card.open ? card.chosen : undefined;
+}
+
 function chosenRecurringId(recMatch: RecurringRow | undefined, linkRecurring: boolean, manualRecId: string | null): string | undefined {
   if (recMatch) return linkRecurring ? recMatch.id : undefined;
   return manualRecId ?? undefined;
@@ -2338,6 +2347,8 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
   const recurringAllowedCats = chosenRec?.catId ? [chosenRec.catId, EXPECTED_REIMBURSE_ID] : undefined;
 
   const catChosen = !!draft.catId && draft.catId !== UNCATEGORIZED_ID;
+  // #875: a debt payment or a correction carries no recurring cost, and the one it has goes by the person's word only
+  const costHeld = !!tx.recurringId && recMatch?.id === tx.recurringId && linkRecurring && !moneyIn && !multiPartSplits(draft) ? recMatch : undefined;
   const gates = cardRowGates(draft, { recurringOwnsCategory: !!recurringAllowedCats, loanCounter: isLoanCounter, moneyIn });
   const counterRowDoors = buildCounterRowDoors({
     draft,
@@ -2443,13 +2454,16 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       setCounterRequired(true);
       return;
     }
+    if (costHeld && !gates.recurring) return;
     // a split container carries no recurring/event of its own: the parts do
     const container = !multiPartSplits(draft);
     // a pick on any PART is specific to this transaction: bulk stands down; a ROW-level pick keeps bulk (#237, #268)
     const partPeers = (draft.splits ?? []).filter((s) => s.transferPeerId && s.catId !== REIMBURSED_ID);
     const bulk = partPeers.length > 0 ? [] : similar.filter((s) => bulkSelected.has(s.id));
     // a disabled row writes nothing (#565)
-    const recurringId = container && gates.recurring ? chosenRecurringId(recMatch, linkRecurring, manualRecId) : undefined;
+    const recurringId = confirmedRecurringId({
+      container, open: gates.recurring, moneyIn, loaded: !!recurrings, stored: tx.recurringId || undefined, chosen: chosenRecurringId(recMatch, linkRecurring, manualRecId),
+    });
     const eventId = container && gates.event ? (eventPick ?? undefined) : undefined;
     const note = stagedNoteFor(noteDraft, container, tx.notes);
     const queued = queuedCounterBulk(pickedPeer, bulk, draft, spaceAccounts, recurringId, eventId, note);
@@ -2508,6 +2522,7 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
       if ((queue?.length ?? 0) > 1) requestReviewSuggestions(spaceId);
       logConfirmActivity({ store, repo, spaceId }, tx, !!pickedPeer, bulk.length);
       logReceiptNotes(store, repo, spaceId, receiptNotes);
+      if (tx.recurringId && container && !recurringId) void logActivity(store, repo, spaceId, 'txLink', txTitle(tx));
       hapticNotify('SUCCESS');
     } finally {
       walk.confirming.current = false;
@@ -2656,6 +2671,19 @@ function ReviewCard({ tx, walk, deck }: Readonly<{ tx: SpaceTx; walk: CardWalk; 
                     currency={tx.currency}
                     onEdit={() => setRecPickOpen(true)}
                   />
+                  {costHeld && !gates.recurring && (
+                    <div className="px-4 pb-2">
+                      <HeldNote
+                        testId="review-recurring-held"
+                        text={t(draft.txType === 'adjustment' ? 'txform.recurringCorrection' : 'txform.recurringDebt', { name: costHeld.name })}
+                        action={
+                          <Button size="sm" variant="outline" data-testid="review-recurring-take-out" onClick={() => setLinkRecurring(false)}>
+                            {t('txform.recurringTakeOut')}
+                          </Button>
+                        }
+                      />
+                    </div>
+                  )}
                   <button
                     data-testid="review-event-row"
                     onClick={() => setEventPickOpen(true)}

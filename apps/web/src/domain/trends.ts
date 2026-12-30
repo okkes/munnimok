@@ -4,7 +4,7 @@ import { LIQUID_TYPES } from './balanceBand';
 import type { PaydayInfo } from './cashflow';
 import { REIMBURSED_ID, mainCatOf } from './categories';
 import { minorOfMajor, namedCurrency } from './currency';
-import { addDays, occurrencesBetween } from './recurring';
+import { addDays, canBeRecurringCost, occurrencesBetween } from './recurring';
 import { netAmountCents } from './reimbursement';
 import { txSliceViews } from './txSlices';
 import { localDate } from './periods';
@@ -443,7 +443,7 @@ export const projectionNotCounted = (recurrings: readonly RecurringRow[], today:
 export function recurringsOnAccounts(recurrings: readonly RecurringRow[], txs: readonly TxView[], accountIds: readonly string[]): RecurringRow[] {
   const latest = new Map<string, TxView>();
   for (const tx of txs) {
-    if (tx.deleted !== 0 || !tx.recurringId) continue;
+    if (tx.deleted !== 0 || !tx.recurringId || !canBeRecurringCost(tx.amountCents)) continue;
     const prev = latest.get(tx.recurringId);
     if (!prev || tx.date > prev.date) latest.set(tx.recurringId, tx);
   }

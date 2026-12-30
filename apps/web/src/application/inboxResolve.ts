@@ -1,6 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import { visibleTransactions } from '@/db/joined';
-import { cycleKeyOf } from '@/domain/recurring';
+import { canBeRecurringCost, cycleKeyOf } from '@/domain/recurring';
 import { debtsMissingRate } from './debts';
 import { closeShownWhere } from './deliveredNotifications';
 import { readInbox, reviseInbox, WHATS_NEW_SEEN_KEY } from './notifications';
@@ -34,7 +34,7 @@ async function dueVerdict(store: StorageBackend, entry: InboxEntry, today: strin
   const rec = await store.get('recurring', recId);
   if (!rec || rec.deleted === 1 || rec.active !== 1 || due < today) return 'drop';
   const cycle = cycleKeyOf(rec, due);
-  const paid = (await visibleTransactions(store, rec.spaceId)).some((tx) => tx.recurringId === rec.id && cycleKeyOf(rec, tx.date) === cycle);
+  const paid = (await visibleTransactions(store, rec.spaceId)).some((tx) => tx.recurringId === rec.id && canBeRecurringCost(tx.amountCents) && cycleKeyOf(rec, tx.date) === cycle);
   return paid ? 'drop' : 'keep';
 }
 
