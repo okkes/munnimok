@@ -297,6 +297,14 @@ public class ConnectorChangeDetectionTests(ConnectorApiFactory factory) : IClass
     {
         var (userId, feedId) = await ReceiptFeedAsync("rcp-exact-stored");
         await IngestAsync(userId, "shop", "conn-shop", "receipt", Fuel(exact: false));
+        var receiptId = factory.Read(db => db.EntityRows.Single(r => r.SpaceId == feedId && r.Entity == "receipt").EntityId);
+        // the payment it is on, the lines filed under it and the reader's answers all name the receipt and its lines as they are
+        var filed = ServerHlc.Encode(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1, 0).Replace("-server", "-phone1", StringComparison.Ordinal);
+        await PersonWritesAsync(feedId, userId, new SyncOpDto("person-files-1", feedId, "receipt", receiptId,
+            new() { ["lineCats"] = JsonSerializer.SerializeToElement(new Dictionary<string, object> { ["0"] = new { of = "mark", s = "cat", k = "fuel", v = "1" } }) }, filed));
+        await PersonWritesAsync(feedId, userId, new SyncOpDto("person-files-2", feedId, "receiptLink", "link-fuel",
+            new() { ["receiptId"] = JsonSerializer.SerializeToElement(receiptId), ["txId"] = JsonSerializer.SerializeToElement("tx-fuel"), ["picks"] = JsonSerializer.SerializeToElement(new[] { new { line = 0, catId = "fuel", amountCents = 7670 } }) }, filed));
+        var link = RowData(feedId, "receiptLink").GetRawText();
         var before = RowData(feedId, "receipt").GetRawText();
         Assert.Equal(7670, RowData(feedId, "receipt").GetProperty("totalCents").GetInt64());
         var ops = OpCount(feedId);
@@ -305,6 +313,7 @@ public class ConnectorChangeDetectionTests(ConnectorApiFactory factory) : IClass
 
         Assert.Equal((0, ops), (again.Counts.Receipts, OpCount(feedId)));
         Assert.Equal(before, RowData(feedId, "receipt").GetRawText());
+        Assert.Equal(link, RowData(feedId, "receiptLink").GetRawText());
         Assert.Single(factory.Read(db => db.EntityRows.Where(r => r.SpaceId == feedId && r.Entity == "receipt").ToList()));
     }
 
