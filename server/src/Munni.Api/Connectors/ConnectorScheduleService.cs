@@ -348,6 +348,12 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
             throw;
         }
 
+        // removed while it ran: there is no row left to write the run down on
+        if (!await cycle.Relay.Db.ConnectorSessions.AsNoTracking().AnyAsync(s => s.Id == row.Id, ct))
+        {
+            cycle.Relay.Db.Entry(row).State = EntityState.Detached;
+            return;
+        }
         if (brokenOff) TryAgain(row, before, retries);
         // only what may have reached the bank costs one of its fetches of the day
         if (day is { } counted && (!brokenOff || cycle.Sync.PartyAsked))

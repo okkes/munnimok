@@ -24,11 +24,15 @@ public sealed class ConnectionEndFactory : ConnectorApiFactory
 
     public bool Away { get; set; }
 
+    /// <summary>Runs while the control plane is asked for something, before it answers.</summary>
+    public Action<HttpRequestMessage>? OnAsk { get; set; }
+
     /// <summary>The sessions the control plane was asked to end, in order, those it did not answer included.</summary>
     public IReadOnlyList<string> Asked => [.. _asked];
 
     public ConnectionEndFactory() => Between = request =>
     {
+        OnAsk?.Invoke(request);
         if (request.Method != HttpMethod.Delete) return null;
         _asked.Enqueue(request.RequestUri!.Segments[^1]);
         return Away ? throw new HttpRequestException("connection refused") : null;
@@ -69,6 +73,7 @@ public sealed class ConnectionEndTests(ConnectionEndFactory factory) : IClassFix
     public void Dispose()
     {
         factory.Away = false;
+        factory.OnAsk = null;
         factory.Write(db =>
         {
             // the next test counts what is due, owed and restored in the same database
@@ -178,6 +183,32 @@ public sealed class ConnectionEndTests(ConnectionEndFactory factory) : IClassFix
         Assert.Equal("unsupported_resource", refused.Reply.Error!.Code);
         Assert.Empty(factory.SessionsOf(bank.UserId));
         Assert.Null(await bank.ListedAsync());
+    }
+
+    [Fact]
+    public async Task A_connection_removed_in_the_middle_of_its_scheduled_fetch_is_asked_for_nothing_more_and_the_rest_goes_on()
+    {
+        var bank = await ConnectAsync("end-midway", "conn-midway", kept: true);
+        var next = await ConnectAsync("end-midway-next", "conn-midway-next", kept: true);
+        factory.Write(db => db.ConnectorSessions.Single(s => s.Id == next.SessionId).LastScheduledSyncAt = DateTimeOffset.UtcNow.AddDays(-2));
+        var asked = new List<string>();
+        factory.OnAsk = request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (request.Method != HttpMethod.Get || !path.StartsWith($"/v1/{Bank}/", StringComparison.Ordinal)) return;
+            asked.Add(path);
+            if (asked.Count > 1) return;
+            using var scope = factory.Services.CreateScope();
+            Assert.True(scope.ServiceProvider.GetRequiredService<ConnectorDisconnector>().ForgetSessionAsync(bank.SessionId, Ct).GetAwaiter().GetResult());
+        };
+
+        await ScheduleAsync();
+
+        // the first connection's accounts, then nothing more of it: the second one's accounts and payments
+        Assert.Equal([$"/v1/{Bank}/accounts", $"/v1/{Bank}/accounts", $"/v1/{Bank}/transactions"], asked);
+        Assert.Empty(factory.SessionsOf(bank.UserId));
+        Assert.Null(factory.Read(db => db.ConnectorSessions.Single(s => s.Id == next.SessionId)).LastScheduleError);
+        Assert.Equal([bank.SessionId], factory.Owed());
     }
 
     [Fact]
