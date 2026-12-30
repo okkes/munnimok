@@ -6,7 +6,7 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import type { EntityName } from '@/db/types';
 import { HlcClock, encodeHlc } from '@/sync/hlc';
-import { byBirth, mirroredSubjectId, planId } from '@/domain/planning';
+import { byBirth, mirroredSubjectId, oneOffsOf, planId } from '@/domain/planning';
 import { buildOps } from './planning';
 import { carriedStamp, carriedWrites, orderStamp } from './planningCarry';
 import { buildPlanning, loadPlanningData } from './planningModel';
@@ -89,7 +89,7 @@ describe('the carry-over between devices (#557)', () => {
 
     for (const d of [a, b]) {
       expect(await rowOf(d, 'planSubject', gro)).toMatchObject({ fundedCents: 15_000, targetCents: 20_000, deleted: 0 });
-      expect((await rowOf(d, 'plan', march))?.oneOffs).toEqual([{ key: 'category:housing', fundedCents: 4_000 }]);
+      expect([...oneOffsOf(await rowOf(d, 'plan', march))]).toEqual([['category:housing', 4_000]]);
     }
   });
 
@@ -202,7 +202,7 @@ describe('the carry-over between devices (#557)', () => {
     await ship(b, a);
     await ship(a, b);
     for (const d of [a, b]) {
-      expect(await rowOf(d, 'plan', march)).toMatchObject({ oneOffs: [{ key: 'category:housing', fundedCents: 4_000 }], segments: [{ kind: 'goals' }], deleted: 0 });
+      expect(await rowOf(d, 'plan', march)).toMatchObject({ 'oneOff/category:housing': 4_000, segments: [{ kind: 'goals' }], deleted: 0 });
       expect(await rowOf(d, 'planSubject', rent)).toMatchObject({ fundedCents: 100_000, deleted: 0 });
     }
   });

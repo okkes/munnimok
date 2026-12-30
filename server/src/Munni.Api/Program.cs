@@ -260,6 +260,9 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     // #865: a space's other picks leave their whole lists for a tick per member, once per database; after the category
     // moves above, which read the switched-off mains as a list
     await TickSetsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #874: the other lists of independent answers leave their one field for a field per member, once per database; after
+    // the folds above that make or move such rows with the list still whole (event scopes, receipt feeds)
+    await MemberListsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #734: invoices that came after their receipt were filed, but the receipt never named them, once per database
     await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // a reader model chosen by name moves to its successor, once per database

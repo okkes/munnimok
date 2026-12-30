@@ -23,7 +23,7 @@ import { nextPeriod, periodHistory } from './periods';
 import type { Period } from './periods';
 import { sumIn } from './fx';
 import type { Money } from './fx';
-import { countsIn } from './tickSet';
+import { countsIn, valuesIn } from './tickSet';
 import { inLens } from './spaceLens';
 import type { SpaceLens } from './spaceLens';
 import { txSliceViews } from './txSlices';
@@ -41,6 +41,12 @@ export const SEGMENT_ORDER: readonly PlanSegmentKind[] = ['recurring', 'debts', 
 
 /** a mirrored segment's subjects have no funding obligation of their own: budgets are a ceiling, not a wish */
 export const OPTIONAL_SEGMENTS: ReadonlySet<PlanSegmentKind> = new Set(['budgets']);
+
+/** #494: the money a plan gives Unplanned rows for its period only, an amount per row (domain/tickSet) */
+export const ONE_OFF_SET = 'oneOff';
+
+/** by the row's key (`category:<mainId>`, `recurring:<id>`, `debt:<id>`, `goal:<id>` or `event:<id>`), its amount */
+export const oneOffsOf = (plan: object | null | undefined): Map<string, number> => valuesIn<number>(plan, ONE_OFF_SET);
 
 export type PeriodSpace = Pick<SpaceRow, 'periodType' | 'periodDay'>;
 

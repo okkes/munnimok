@@ -1,0 +1,123 @@
+using System.Globalization;
+using System.Linq.Expressions;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Munni.Api.Accounts;
+using Munni.Api.Data;
+
+namespace Munni.Api.Sync;
+
+/// <summary><c>Rows</c>: rows that still held such a list whole; <c>Changes</c>: what was written for them.</summary>
+public sealed record MemberListsFoldCounts(int Rows, int Changes);
+
+/// lists of independent answers were kept whole in one field, so of two devices that each changed one apart one lost its
+/// change. Each becomes a field per member on the same row. Once per database. Every device writes the very same ops for
+/// what it holds (apps/web/src/domain/memberListsFold.ts). Both sides read the same vectors in
+/// server/tests/fixtures/member-lists-vectors.json
+public static class MemberListsFold
+{
+    public const string SettingKey = "fold:member-lists:2026-12-30";
+
+    private const string Plan = "plan";
+    private const string OneOffs = "oneOffs";
+    /// a row's fields in one change; the app cuts them at the same place
+    private const int Piece = 150;
+
+    private static readonly string OneOffsMark = $"\"{OneOffs}\"";
+
+    /// <c>Word</c>: the new field that keeps the list's null, where null was somebody's word and not just nothing yet.
+    /// <c>Fields</c>: the fields a list becomes; null for what is no list
+    private sealed record MemberList(string Entity, string Field, string? Word, Func<JsonNode?, List<KeyValuePair<string, object?>>?> Fields);
+
+    private static readonly MemberList[] Lists =
+    [
+        new(Plan, OneOffs, null, OneOffFields),
+    ];
+
+    private static readonly (string Entity, Expression<Func<EntityRow, bool>> HoldsOld)[] Kinds =
+    [
+        (Plan, r => r.DataJson.Contains(OneOffsMark)),
+    ];
+
+    public static async Task<MemberListsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(logger);
+        if (await db.AppSettings.FindAsync([SettingKey], ct) is not null) return null;
+        var counts = await FoldAsync(db, ct);
+        db.AppSettings.Add(new AppSetting { Key = SettingKey, Value = $"{counts} at {DateTimeOffset.UtcNow:O}" });
+        await db.SaveChangesAsync(ct);
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            logger.LogInformation("lists of answers: {Rows} row(s) moved them to a field per member in {Changes} change(s)", counts.Rows, counts.Changes);
+        }
+        return counts;
+    }
+
+    /// safe to run again, also after a start cut short: every op is known by its id
+    public static async Task<MemberListsFoldCounts> FoldAsync(AppDbContext db, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(db);
+        var (rows, changes) = (0, 0);
+        foreach (var (entity, holdsOld) in Kinds)
+        {
+            var folded = await RowFold.FoldAsync(db, entity, holdsOld, row => OpsFor(entity, row.SpaceId, row.EntityId, row.Deleted, row.Data, row.Stamps), ct);
+            rows += folded.Rows;
+            changes += folded.Changes;
+        }
+        return new MemberListsFoldCounts(rows, changes);
+    }
+
+    // ── the shapes both writers agree on ───────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>What a row in the old shape writes; nothing for one in the new shape.</summary>
+    public static List<SyncOpDto> OpsFor(string entity, string spaceId, string entityId, bool deleted, JsonObject data, IReadOnlyDictionary<string, string> stamps)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        ArgumentNullException.ThrowIfNull(stamps);
+        var row = new RowFold.Held(spaceId, entityId, deleted, data, stamps);
+        return [.. Lists.Where(list => list.Entity == entity).SelectMany(list => ListOps(row, list))];
+    }
+
+    private static IEnumerable<SyncOpDto> ListOps(RowFold.Held row, MemberList list)
+    {
+        var (entity, field, word, fieldsOf) = list;
+        if (!row.Stamps.TryGetValue(field, out var stamp) || stamp.Length == 0) return [];
+        if (word is not null && RowFold.HasMoved(row.Stamps, field, word)) return [];
+        var hlc = ReceiptFeeds.Behind(stamp);
+        // a removed row may come back with what it held, but never by its move
+        if (row.Deleted && row.Stamps.TryGetValue(LwwMerge.DeletedField, out var removed) && string.CompareOrdinal(hlc, removed) > 0) return [];
+        if (fieldsOf(row.Data[field]) is not { } members) return [];
+        // a member that needs a longer name than a change may carry is none the app ever wrote
+        var all = members.Prepend(new(field, null)).Where(f => f.Key.Length <= Validation.SyncOpDtoValidator.MaxFieldNameLength);
+        return all.Chunk(Piece).Select((piece, part) => new SyncOpDto(
+            ImportIds.OpId(string.Create(CultureInfo.InvariantCulture, $"fold:member-lists:{row.SpaceId}:{entity}:{row.EntityId}:{field}:{part}:{hlc}")),
+            row.SpaceId, entity, row.EntityId, RowFold.Fields(piece), hlc));
+    }
+
+    /// a field per member, the last word on one that is named twice, in its first place: as the app builds its object
+    private static List<KeyValuePair<string, object?>> Named(IEnumerable<KeyValuePair<string, object?>> fields)
+    {
+        var named = new List<KeyValuePair<string, object?>>();
+        var places = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var field in fields)
+        {
+            if (places.TryAdd(field.Key, named.Count)) named.Add(field);
+            else named[places[field.Key]] = field;
+        }
+        return named;
+    }
+
+    /// money a plan gives an unplanned row: its amount
+    private static List<KeyValuePair<string, object?>>? OneOffFields(JsonNode? node)
+    {
+        if (node is not JsonArray list) return null;
+        return Named(list.OfType<JsonObject>()
+            .Select(given => (Key: RowFold.Text(given["key"]), Cents: Whole(given["fundedCents"])))
+            .Where(given => given.Key is not null && given.Cents is not null and not 0)
+            .Select(given => new KeyValuePair<string, object?>($"oneOff/{given.Key}", given.Cents)));
+    }
+
+    private static long? Whole(JsonNode? node) =>
+        node is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue<long>(out var whole) ? whole : null;
+}

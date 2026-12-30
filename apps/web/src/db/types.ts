@@ -990,17 +990,6 @@ export interface InsightDismissRow extends SyncEnvelope {
 
 export type PlanSegmentKind = 'recurring' | 'debts' | 'expenses' | 'budgets' | 'events' | 'goals';
 
-/**
- * #494: money given to an Unplanned row for this period only — it never
- * becomes a subject, so no copy (the next period, a blueprint, the periods
- * ahead) ever carries it. `key` names the row: `category:<mainId>`,
- * `recurring:<id>`, `debt:<id>`, `goal:<id>` or `event:<id>`.
- */
-export interface PlanOneOff {
-  key: string;
-  fundedCents: number;
-}
-
 export type PlanKind = 'actual' | 'sandbox' | 'blueprint';
 
 export interface PlanSegmentConfig {
@@ -1020,8 +1009,10 @@ export interface PlanRow extends SyncEnvelope {
   /** segment order and visibility; absent = the default order, every segment shown */
   segments?: PlanSegmentConfig[];
   savedAt?: string;
-  /** #494: the Unplanned rows this period funds without planning them (actual and sandbox plans only) */
-  oneOffs?: PlanOneOff[];
+  /** #494: money given to an Unplanned row for this period only (actual and sandbox plans), an amount per row synced
+   *  one by one (domain/tickSet, read with `oneOffsOf`); null = none. It never becomes a subject, so no copy (the next
+   *  period, a blueprint, the periods ahead) carries it */
+  [key: `oneOff/${string}`]: number | null | undefined;
   /** #692: started by hand on its own period (the first plan, or after Start over): nothing set aside in earlier
    *  periods rolls into it — only a plan a new period carried over by itself keeps that money */
   fresh?: 0 | 1;

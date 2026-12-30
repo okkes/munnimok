@@ -5,7 +5,7 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
-import { byBirth, mirroredSubjectId, planId } from '@/domain/planning';
+import { byBirth, mirroredSubjectId, oneOffsOf, planId } from '@/domain/planning';
 import { buildOps } from './planning';
 import { buildPlanning, loadPlanningData } from './planningModel';
 import { saveEvent } from '@/application/eventStore';
@@ -460,7 +460,7 @@ describe('planning ops (#128)', () => {
     await ops.fundOneOff(model.plan!, 'recurring:rent', 50_000);
     await ops.createSandbox();
     model = await modelOf(store);
-    expect(model.sandbox?.oneOffs).toEqual([{ key: 'recurring:rent', fundedCents: 50_000 }]);
+    expect([...oneOffsOf(model.sandbox)]).toEqual([['recurring:rent', 50_000]]);
 
     await ops.clearPlan(model.plan!);
     model = await modelOf(store);
@@ -470,8 +470,34 @@ describe('planning ops (#128)', () => {
     expect(await ops.continuePlan()).toBe(false);
     await ops.startPlan(MARCH, { kind: 'empty' });
     model = await modelOf(store);
-    expect(model.plan?.oneOffs).toEqual([]);
+    expect(oneOffsOf(model.plan).size).toBe(0);
     expect(model.subjectsOf(model.plan!)).toEqual([]);
+  });
+
+  it('a one-off is whole cents above nothing; the sandbox holds exactly the plan’s, and the plan exactly the sandbox’s once it is made the plan', async () => {
+    const { store, ops } = await fixture();
+    stores.push(store);
+    await ops.startPlan(MARCH, { kind: 'empty' });
+    const plan = async () => (await modelOf(store)).plan!;
+    const sandbox = async () => (await modelOf(store)).sandbox!;
+    await ops.fundOneOff(await plan(), 'goal:bike', 1_000.4);
+    await ops.fundOneOff(await plan(), 'debt:car', -500);
+    expect([...oneOffsOf(await plan())]).toEqual([['goal:bike', 1_000]]);
+
+    await ops.createSandbox();
+    await ops.fundOneOff(await sandbox(), 'event:trip', 700);
+    await ops.resetSandbox();
+    expect([...oneOffsOf(await sandbox())]).toEqual([['goal:bike', 1_000]]);
+    await ops.fundOneOff(await sandbox(), 'event:trip', 700);
+    await ops.deleteSandbox();
+    // the period's sandbox is one row: made again it starts from the plan, not from what the last one held
+    await ops.createSandbox();
+    expect([...oneOffsOf(await sandbox())]).toEqual([['goal:bike', 1_000]]);
+
+    await ops.fundOneOff(await sandbox(), 'goal:bike', 0);
+    await ops.fundOneOff(await sandbox(), 'event:trip', 900);
+    await ops.finalizeSandbox();
+    expect([...oneOffsOf(await plan())]).toEqual([['event:trip', 900]]);
   });
 
   it('a one-off funds an Unplanned row for this period only; planning the row takes the money along, Take all back clears it, no copy carries it (#494)', async () => {
@@ -488,18 +514,18 @@ describe('planning ops (#128)', () => {
     await ops.fundAhead(model.nextAheadPeriod);
     const saved = await ops.saveBlueprint(model.plan!, 'Normal');
     model = await modelOf(store);
-    expect(model.ahead[0].plan.oneOffs).toEqual([]);
-    expect(model.blueprints.find((b) => b.id === (saved as { id: string }).id)?.oneOffs).toBeUndefined();
+    expect(oneOffsOf(model.ahead[0].plan).size).toBe(0);
+    expect(oneOffsOf(model.blueprints.find((b) => b.id === (saved as { id: string }).id)).size).toBe(0);
 
     const id = await ops.addMirrored(march, 'recurring', { id: 'rent', name: 'Rent' });
     model = await modelOf(store);
-    expect(model.plan?.oneOffs).toEqual([]);
+    expect(oneOffsOf(model.plan).size).toBe(0);
     expect(model.viewsOf(model.plan!).find((v) => v.subject.id === id)).toMatchObject({ fundedCents: 100_000, status: 'funded' });
     expect(model.toAllocateOf(model.plan!)).toBe(started - 100_000);
 
     await ops.fundOneOff(model.plan!, 'goal:x', 3_000);
     await ops.withdrawAll((await modelOf(store)).plan!);
-    expect((await modelOf(store)).plan?.oneOffs).toEqual([]);
+    expect(oneOffsOf((await modelOf(store)).plan).size).toBe(0);
   });
 
   it('applying this plan to the periods ahead keeps what a subject already holds there, an expense subject’s too', async () => {

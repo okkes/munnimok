@@ -7,11 +7,13 @@ import { useQuery } from '@/db/useQuery';
 import { isDebtTracked } from '@/domain/debts';
 import type { Period } from '@/domain/periods';
 import {
+  ONE_OFF_SET,
   PLAN_POOL_SET,
   brokenSubjects,
   byBirth,
   fillInOrder,
   mirroredSubjectId,
+  oneOffsOf,
   planId,
   recommendSubjects,
   sameSubjects,
@@ -22,6 +24,7 @@ import {
   subjectView,
 } from '@/domain/planning';
 import type { PlanPace, SubjectShape, SubjectView } from '@/domain/planning';
+import { onlyValues, tickField } from '@/domain/tickSet';
 import type { RuledChange } from '@/domain/tickSet';
 import { measure } from '@/lib/perf';
 import { logActivity } from './activity';
@@ -184,7 +187,6 @@ const planFields = (kind: PlanKind, periodStart: string, segments: PlanSegmentCo
   kind,
   periodStart,
   segments: orNull(segments),
-  oneOffs: [],
   fresh: 0 as 0 | 1,
 });
 
@@ -196,7 +198,9 @@ interface LaidRow {
 
 // what a copy sets itself instead of taking from its source: these ride with the row's first write
 const OWN_SUBJECT_FIELDS = ['planId', 'fundedCents', 'snoozed'] as const;
-const OWN_PLAN_FIELDS = ['periodStart', 'oneOffs', 'fresh'] as const;
+const OWN_PLAN_FIELDS = ['periodStart', 'fresh'] as const;
+
+const NO_ONE_OFFS: ReadonlyMap<string, number> = new Map();
 
 const ONE_OFF_KIND: Partial<Record<PlanSegmentKind, string>> = { recurring: 'recurring', debts: 'debt', events: 'event', goals: 'goal' };
 
@@ -311,18 +315,20 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
     }
     // started over: the new rows must outrank the tombstones, and nothing of before comes back with them
     if (known.deleted === 1) await removeSubjects(model.data.subjects.filter((s) => s.planId === id));
-    await repo.upsert('plan', spaceId, id, plan);
+    await repo.upsert('plan', spaceId, id, { ...plan, ...oneOffFields(known, NO_ONE_OFFS) });
     for (const row of rows) await write(row.id, row.fields);
     return rows.length + 1;
   };
 
+  /** the plan's one-offs as exactly `next`, on the row as it stands */
+  const oneOffFields = (plan: PlanRow | undefined, next: ReadonlyMap<string, number>) => onlyValues(plan, ONE_OFF_SET, next) as Partial<PlanRow>;
+
   const absorbOneOffs = async (model: PlanningModel, planIdOf: string, keys: readonly string[]): Promise<number> => {
     const row = model.data.plans.find((p) => p.id === planIdOf);
-    const all = row?.oneOffs ?? [];
-    const taken = all.filter((o) => keys.includes(o.key));
+    const taken = [...oneOffsOf(row)].filter(([key]) => keys.includes(key));
     if (!row || taken.length === 0) return 0;
-    await repo.upsert('plan', spaceId, row.id, { oneOffs: all.filter((o) => !keys.includes(o.key)) });
-    return taken.reduce((sum, o) => sum + o.fundedCents, 0);
+    await repo.upsert('plan', spaceId, row.id, Object.fromEntries(taken.map(([key]) => [tickField(ONE_OFF_SET, key), null])));
+    return taken.reduce((sum, [, cents]) => sum + cents, 0);
   };
 
   // a subject is born unfunded: what the period already paid for it is not funded by itself, the person assigns it
@@ -502,8 +508,8 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
             await repo.remove('plan', spaceId, model.sandbox.id);
           }
           await repo.remove('plan', spaceId, target.id);
-        } else if (target.oneOffs?.length) {
-          await repo.upsert('plan', spaceId, target.id, { oneOffs: [] });
+        } else if (oneOffsOf(target).size > 0) {
+          await repo.upsert('plan', spaceId, target.id, oneOffFields(target, NO_ONE_OFFS));
         }
       });
       act('planClear');
@@ -538,11 +544,9 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
     fundOneOff: async (plan, key, cents, name) => {
       const model = await fresh();
       const target = planIn(model, plan);
-      const all = target.oneOffs ?? [];
-      const rest = all.filter((o) => o.key !== key);
       const amount = Math.max(0, Math.round(cents));
-      await repo.upsert('plan', spaceId, target.id, { oneOffs: amount > 0 ? [...rest, { key, fundedCents: amount }] : rest });
-      actSet(name, amount, all.find((o) => o.key === key)?.fundedCents ?? 0);
+      await repo.upsert('plan', spaceId, target.id, { [tickField(ONE_OFF_SET, key)]: amount > 0 ? amount : null });
+      actSet(name, amount, oneOffsOf(target).get(key) ?? 0);
     },
 
     fillSubject: (plan, subjectId) => fillViews(plan, (views) => views.filter((v) => v.subject.id === subjectId)),
@@ -566,9 +570,10 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
 
     withdrawAll: async (plan) => {
       const freed = await zeroAll(plan, true);
-      const oneOffs = planIn(await fresh(), plan).oneOffs ?? [];
-      if (oneOffs.length > 0) await repo.upsert('plan', spaceId, plan.id, { oneOffs: [] });
-      act('planWithdraw', undefined, { amountCents: freed + oneOffs.reduce((sum, o) => sum + o.fundedCents, 0) });
+      const target = planIn(await fresh(), plan);
+      const oneOffs = [...oneOffsOf(target).values()];
+      if (oneOffs.length > 0) await repo.upsert('plan', spaceId, plan.id, oneOffFields(target, NO_ONE_OFFS));
+      act('planWithdraw', undefined, { amountCents: freed + oneOffs.reduce((sum, given) => sum + given, 0) });
     },
 
     cover: async (fromId, toId, cents) => {
@@ -724,14 +729,15 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       if (!model.plan) throw new Error('no plan');
       const id = planId(spaceId, 'sandbox', model.period.start);
       const last = from === 'rollover' && model.rollable ? model.pastPlans[0] : null;
-      // the id is the period's: `rolled` is written either way, or a sandbox made again would keep the last one's
+      // the id is the period's: `rolled` and the one-offs are written either way, or a sandbox made again would keep the last one's
+      const before = await store.get('plan', id);
       if (last) {
-        await repo.upsert('plan', spaceId, id, { ...planFields('sandbox', model.period.start, model.segmentsOf(last)), rolled: 1 });
+        await repo.upsert('plan', spaceId, id, { ...planFields('sandbox', model.period.start, model.segmentsOf(last)), ...oneOffFields(before, NO_ONE_OFFS), rolled: 1 });
         for (const row of carriedRows(model, last, model.period, id)) await write(row.id, row.fields);
       } else {
         await repo.upsert('plan', spaceId, id, {
           ...planFields('sandbox', model.period.start, model.segmentsOf(model.plan)),
-          oneOffs: model.plan.oneOffs ?? [],
+          ...oneOffFields(before, oneOffsOf(model.plan)),
           rolled: 0,
         });
         await copyWithFunding(id, model.subjectsOf(model.plan));
@@ -745,7 +751,7 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       if (!model.plan || !model.sandbox) return;
       await removeSubjects(model.subjectsOf(model.sandbox));
       await copyWithFunding(model.sandbox.id, model.subjectsOf(model.plan));
-      await repo.upsert('plan', spaceId, model.sandbox.id, { segments: model.segmentsOf(model.plan), oneOffs: model.plan.oneOffs ?? [], rolled: 0 });
+      await repo.upsert('plan', spaceId, model.sandbox.id, { segments: model.segmentsOf(model.plan), ...oneOffFields(model.sandbox, oneOffsOf(model.plan)), rolled: 0 });
       act('planSandbox');
     },
 
@@ -757,7 +763,7 @@ function opsOn(store: StorageBackend, repo: Repo, spaceId: string, today: string
       await copyWithFunding(model.plan.id, sandboxSubjects);
       await repo.upsert('plan', spaceId, model.plan.id, {
         segments: model.segmentsOf(model.sandbox),
-        oneOffs: model.sandbox.oneOffs ?? [],
+        ...oneOffFields(model.plan, oneOffsOf(model.sandbox)),
         // a sandbox laid out as the carry-over makes the plan one: its figures counted what rolled over
         ...(model.sandbox.rolled === 1 ? { fresh: 0 as const } : {}),
       });

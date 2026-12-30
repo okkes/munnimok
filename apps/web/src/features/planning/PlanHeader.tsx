@@ -5,6 +5,7 @@ import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNot
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import type { PlanRow } from '@/db/types';
 import type { PlanningModel } from '@/application/planning';
+import { oneOffsOf } from '@/domain/planning';
 import { Button } from '@/ui/Button';
 import { AheadCircle } from './AheadCircle';
 
@@ -41,7 +42,7 @@ export function PlanHeader({
     color = 'var(--m-negative)';
     line = t('plan.overGiven');
   }
-  const hasFunding = model.viewsOf(plan).some((v) => v.fundedCents > 0) || (plan.oneOffs ?? []).some((o) => o.fundedCents > 0);
+  const hasFunding = model.viewsOf(plan).some((v) => v.fundedCents > 0) || [...oneOffsOf(plan).values()].some((cents) => cents > 0);
   const started = model.startedWithOf(plan);
   const spent = started - model.poolCents;
   // what is left and what the period started with are built from the pool and its payments: either converted marks them;

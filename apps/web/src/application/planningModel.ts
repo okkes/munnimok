@@ -35,6 +35,7 @@ import { slackCents,
   goalRealizedCents,
   debtDueLater,
   isLongCadence,
+  oneOffsOf,
   periodLedger,
   periodsAhead,
   planFundedFraction,
@@ -266,8 +267,6 @@ const UNPLANNED_SEGMENT: Record<UnplannedRow['kind'], PlanSegmentKind> = {
   goal: 'goals',
 };
 
-const oneOffMap = (plan: PlanRow): Map<string, number> => new Map((plan.oneOffs ?? []).filter((o) => o.fundedCents !== 0).map((o) => [o.key, o.fundedCents]));
-
 /** a one-off whose row spent nothing this period still shows — the face comes from its source */
 function fundedOnlyRow(key: string, data: PlanningData, loansById: ReadonlyMap<string, SpaceAccount>): UnplannedRow | null {
   const [kind, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
@@ -488,7 +487,7 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
     for (const subject of subjects) for (const id of familyOf(subject, data, budgetsById)) covered.add(id);
     const forPeriod = periodOf(p);
     const rows = unplannedRows(subjects, sources, ledgerFor(forPeriod), forPeriod, covered, data.catalog);
-    const funding = oneOffMap(p);
+    const funding = oneOffsOf(p);
     const list: UnplannedRow[] = rows.map((row) => {
       const funded = funding.get(unplannedKey(row));
       return funded ? { ...row, fundedCents: funded } : row;
@@ -508,7 +507,7 @@ export function buildPlanning(data: PlanningData, lens: SpaceLens, today = local
         return goal && cents > 0 ? [{ goal, cents }] : [];
       })
       .sort((a, b) => b.cents - a.cents);
-  const oneOffsFunded = (p: PlanRow): number => [...oneOffMap(p).values()].reduce((sum, cents) => sum + cents, 0);
+  const oneOffsFunded = (p: PlanRow): number => [...oneOffsOf(p).values()].reduce((sum, cents) => sum + cents, 0);
 
   // THE POOL RULE: the pool reads as what the period STARTED with (balance now + what it spent, in and outside subjects);
   // funding and the OTHER periods ahead come off UNCLAMPED (an overspend is handed back as money to assign)

@@ -336,7 +336,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
     let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const [coffee] = model.unplannedOf(model.plan!);
-    await repo.upsert('plan', SPACE, march, { oneOffs: [{ key: unplannedKey(coffee), fundedCents: 100_000 }, { key: 'recurring:rent', fundedCents: 5_000 }] });
+    await repo.upsert('plan', SPACE, march, { [`oneOff/${unplannedKey(coffee)}`]: 100_000, 'oneOff/recurring:rent': 5_000 });
     model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     const rows = model.unplannedOf(model.plan!);
     expect(rows[0]).toMatchObject({ kind: 'category', cents: 100_000, fundedCents: 100_000 });

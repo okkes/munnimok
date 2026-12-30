@@ -1,0 +1,72 @@
+import type { EntityName } from '@/db/types';
+import { DELETED_FIELD } from '@/sync/merge';
+import { importOpId } from './feedIds';
+import { ONE_OFF_SET } from './planning';
+import { behind, hasMoved, isFolded, leftTicks, listStamp } from './rowFold';
+import type { FoldWrite, FoldedRow } from './rowFold';
+import { tickField } from './tickSet';
+
+// Builds before kept several lists of independent answers whole in one field. Each becomes a field per member on the
+// same row. The server's MemberListsFold writes the very same changes, with the same ids and stamps (right behind the
+// list they replace), so whichever comes second changes nothing and a later write wins over both
+
+interface MemberList {
+  entity: EntityName;
+  /** the list as it was kept */
+  field: string;
+  /** the sets its members are in now */
+  sets: readonly string[];
+  /** the new field that keeps the list's null, where null was somebody's word and not just nothing yet */
+  word?: string;
+  /** the fields a list becomes; null for what is no list */
+  fields: (value: unknown) => Record<string, unknown> | null;
+}
+
+/** a row's fields in one change; the server cuts them at the same place */
+const PIECE = 150;
+/** the longest field name the server takes: a member that needs more is none the app ever wrote */
+const NAME_ROOM = 128;
+
+const objects = (value: unknown[]): Record<string, unknown>[] => value.filter((entry): entry is Record<string, unknown> => typeof entry === 'object' && entry !== null);
+
+function oneOffFields(value: unknown): Record<string, unknown> | null {
+  if (!Array.isArray(value)) return null;
+  const given = objects(value).filter(({ key, fundedCents }) => typeof key === 'string' && Number.isSafeInteger(fundedCents) && fundedCents !== 0);
+  return Object.fromEntries(given.map(({ key, fundedCents }) => [tickField(ONE_OFF_SET, key as string), fundedCents]));
+}
+
+export const MEMBER_LISTS: readonly MemberList[] = [
+  { entity: 'plan', field: 'oneOffs', sets: [ONE_OFF_SET], fields: oneOffFields },
+];
+
+const listsOf = (entity: EntityName): MemberList[] => MEMBER_LISTS.filter((list) => list.entity === entity);
+
+function listWrites(row: FoldedRow & { spaceId?: string }, { entity, field, word, fields }: MemberList): FoldWrite[] {
+  const stamp = row.fieldVersions[field];
+  if (!stamp || (word && hasMoved(row, field, word))) return [];
+  const members = fields((row as unknown as Record<string, unknown>)[field]);
+  const hlc = behind(stamp);
+  const removed = row.fieldVersions[DELETED_FIELD];
+  // a removed row may come back with what it held, but never by its move
+  if (!members || ((row as { deleted?: 0 | 1 }).deleted === 1 && hlc > removed)) return [];
+  const all = Object.entries({ [field]: null, ...members }).filter(([name]) => name.length <= NAME_ROOM);
+  const writes: FoldWrite[] = [];
+  for (let at = 0; at < all.length; at += PIECE) {
+    const opId = importOpId(`fold:member-lists:${row.spaceId ?? row.id}:${entity}:${row.id}:${field}:${writes.length}:${hlc}`);
+    writes.push({ entity, entityId: row.id, fields: Object.fromEntries(all.slice(at, at + PIECE)), hlc, opId });
+  }
+  return writes;
+}
+
+/** what a row in the old shape writes; nothing for one in the new shape */
+export const memberListWrites = (entity: EntityName, row: FoldedRow): FoldWrite[] => listsOf(entity).flatMap((list) => listWrites(row, list));
+
+/** a device that was behind moved an older list: what that one alone held goes again, what a person did since stands.
+ *  Only for a copy that holds everything the server does */
+export const settleMemberLists = (entity: EntityName, row: FoldedRow): FoldWrite[] =>
+  listsOf(entity).flatMap(({ field, sets }) => {
+    const newest = row.fieldVersions[field];
+    if (!isFolded(newest)) return [];
+    const fields = leftTicks(row, sets, newest);
+    return Object.keys(fields).length > 0 ? [{ entity, entityId: row.id, fields, hlc: listStamp(newest) }] : [];
+  });

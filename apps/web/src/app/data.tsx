@@ -191,6 +191,11 @@ async function foldPicks(store: StorageBackend, repo: Repo, confirmed: boolean):
   return foldTickSets(store, repo, { confirmed });
 }
 
+async function foldLists(store: StorageBackend, repo: Repo, confirmed: boolean): Promise<number> {
+  const { foldMemberLists } = await loadCode(() => import('@/application/memberListsFold'), 'memberListsFold');
+  return foldMemberLists(store, repo, { confirmed });
+}
+
 async function moveOpenings(store: StorageBackend, repo: Repo, unseen: 'wait' | 'write'): Promise<number> {
   const { moveManualOpenings } = await loadCode(() => import('@/application/manualOpenings'), 'manualOpenings');
   return moveManualOpenings(store, repo, { unseen });
@@ -209,6 +214,7 @@ async function bootHeals(store: StorageBackend, upkeep: Repo, confirmed: boolean
     await moveOpenings(store, upkeep, 'write').catch((err: unknown) => reportError('manualOpenings', err));
     await foldGraphs(store, upkeep, true).catch((err: unknown) => reportError('graphRowsFold', err));
     await foldPicks(store, upkeep, true).catch((err: unknown) => reportError('tickSetsFold', err));
+    await foldLists(store, upkeep, true).catch((err: unknown) => reportError('memberListsFold', err));
   }
   // #820: a counter entry its payment no longer names ends, and an old one that lives on beside the entry that took
   // its place; a half-pulled copy would judge an entry by a word that is still on its way
@@ -484,6 +490,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       await measure('app.boot.graphs', () => foldGraphs(store, upkeep, false), undefined, { parent: boot }).catch((err: unknown) => reportError('graphRowsFold', err));
       // #865: the space's other picks, for the same reasons
       await measure('app.boot.picks', () => foldPicks(store, upkeep, false), undefined, { parent: boot }).catch((err: unknown) => reportError('tickSetsFold', err));
+      // #874: the other lists of independent answers, on whatever row they sit, for the same reasons
+      await measure('app.boot.lists', () => foldLists(store, upkeep, false), undefined, { parent: boot }).catch((err: unknown) => reportError('memberListsFold', err));
       // before the first round, the first screen and every heal, on any copy: a row added to a hand-kept account before
       // its opening is written would vanish into the old total
       // where a server writes the openings too, an account with an entry this copy does not hold waits for the server's

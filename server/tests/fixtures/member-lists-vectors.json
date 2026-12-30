@@ -1,0 +1,1284 @@
+{
+  "about": "Made-up rows whose lists of independent answers are still whole, the changes the server’s MemberListsFold and every device’s memberListsFold write for each, and what the app reads after. Read by server/tests/Munni.Api.Tests/MemberListsFoldTests.cs and apps/web/src/application/memberListsFold.test.ts.",
+  "spaceId": "space-1",
+  "cases": [
+    {
+      "name": "never given",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "oneOffs",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01"
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA"
+      },
+      "reads": [],
+      "ops": []
+    },
+    {
+      "name": "an empty list",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "oneOffs",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "oneOffs": []
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "oneOffs": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "oneOffs": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "0b5b2b88-f270-5072-b308-06691394748a"
+        }
+      ]
+    },
+    {
+      "name": "two rows given an amount",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "oneOffs",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "oneOffs": [
+          {
+            "key": "recurring:rent",
+            "fundedCents": 90000
+          },
+          {
+            "key": "category:pet",
+            "fundedCents": 4050
+          }
+        ]
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "oneOffs": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "category:pet 4050",
+        "recurring:rent 90000"
+      ],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "oneOffs": null,
+            "oneOff/recurring:rent": 90000,
+            "oneOff/category:pet": 4050
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "0b5b2b88-f270-5072-b308-06691394748a"
+        }
+      ]
+    },
+    {
+      "name": "a row that is gone, one named twice, one emptied, and what is no amount",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "oneOffs",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "oneOffs": [
+          {
+            "key": "goal:gone",
+            "fundedCents": 1000
+          },
+          {
+            "key": "event:trip",
+            "fundedCents": 500
+          },
+          {
+            "key": "event:trip",
+            "fundedCents": 700
+          },
+          {
+            "key": "debt:car",
+            "fundedCents": 0
+          },
+          {
+            "key": "debt:van",
+            "fundedCents": "12"
+          },
+          {
+            "key": "debt:bus",
+            "fundedCents": 1.5
+          },
+          {
+            "key": 7,
+            "fundedCents": 9
+          },
+          null,
+          "text"
+        ]
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "oneOffs": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "event:trip 700",
+        "goal:gone 1000"
+      ],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "oneOffs": null,
+            "oneOff/goal:gone": 1000,
+            "oneOff/event:trip": 700
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "0b5b2b88-f270-5072-b308-06691394748a"
+        }
+      ]
+    },
+    {
+      "name": "moved already",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "oneOffs",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "oneOffs": null,
+        "oneOff/recurring:rent": 90000
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "oneOffs": "0mj4k2b00-0000-devB~",
+        "oneOff/recurring:rent": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "recurring:rent 90000"
+      ],
+      "ops": []
+    },
+    {
+      "name": "moved by another device, and changed since",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "oneOffs",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "oneOffs": null,
+        "oneOff/recurring:rent": 80000,
+        "oneOff/category:pet": null
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "oneOffs": "0mj4k2b00-0000-devB~",
+        "oneOff/recurring:rent": "0mj4k3000-0000-devA",
+        "oneOff/category:pet": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "recurring:rent 80000"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an older build saved its list after the move: an amount given since stands",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "oneOffs",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "oneOffs": [
+          {
+            "key": "recurring:rent",
+            "fundedCents": 90000
+          },
+          {
+            "key": "category:pet",
+            "fundedCents": 4000
+          }
+        ],
+        "oneOff/recurring:rent": 80000,
+        "oneOff/category:pet": 1000
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "oneOffs": "0mj4k2c00-0000-devC",
+        "oneOff/recurring:rent": "0mj4k3000-0000-devA",
+        "oneOff/category:pet": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "category:pet 4000",
+        "recurring:rent 80000"
+      ],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "oneOffs": null,
+            "oneOff/recurring:rent": 90000,
+            "oneOff/category:pet": 4000
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "5aaa8ffd-b98a-54ac-8f6e-6daa13072f2a"
+        }
+      ]
+    },
+    {
+      "name": "a plan that was removed keeps what it held and stays removed",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "oneOffs",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "oneOffs": [
+          {
+            "key": "recurring:rent",
+            "fundedCents": 90000
+          }
+        ]
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "oneOffs": "0mj4k2b00-0000-devB",
+        "$deleted": "0mj4k2c00-0000-devC"
+      },
+      "deleted": 1,
+      "reads": [
+        "recurring:rent 90000"
+      ],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "oneOffs": null,
+            "oneOff/recurring:rent": 90000
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "0b5b2b88-f270-5072-b308-06691394748a"
+        }
+      ]
+    },
+    {
+      "name": "more rows than one change carries",
+      "entity": "plan",
+      "entityId": "plan-1",
+      "field": "oneOffs",
+      "row": {
+        "kind": "actual",
+        "periodStart": "2026-03-01",
+        "oneOffs": [
+          {
+            "key": "recurring:r-000",
+            "fundedCents": 1
+          },
+          {
+            "key": "recurring:r-001",
+            "fundedCents": 2
+          },
+          {
+            "key": "recurring:r-002",
+            "fundedCents": 3
+          },
+          {
+            "key": "recurring:r-003",
+            "fundedCents": 4
+          },
+          {
+            "key": "recurring:r-004",
+            "fundedCents": 5
+          },
+          {
+            "key": "recurring:r-005",
+            "fundedCents": 6
+          },
+          {
+            "key": "recurring:r-006",
+            "fundedCents": 7
+          },
+          {
+            "key": "recurring:r-007",
+            "fundedCents": 8
+          },
+          {
+            "key": "recurring:r-008",
+            "fundedCents": 9
+          },
+          {
+            "key": "recurring:r-009",
+            "fundedCents": 10
+          },
+          {
+            "key": "recurring:r-010",
+            "fundedCents": 11
+          },
+          {
+            "key": "recurring:r-011",
+            "fundedCents": 12
+          },
+          {
+            "key": "recurring:r-012",
+            "fundedCents": 13
+          },
+          {
+            "key": "recurring:r-013",
+            "fundedCents": 14
+          },
+          {
+            "key": "recurring:r-014",
+            "fundedCents": 15
+          },
+          {
+            "key": "recurring:r-015",
+            "fundedCents": 16
+          },
+          {
+            "key": "recurring:r-016",
+            "fundedCents": 17
+          },
+          {
+            "key": "recurring:r-017",
+            "fundedCents": 18
+          },
+          {
+            "key": "recurring:r-018",
+            "fundedCents": 19
+          },
+          {
+            "key": "recurring:r-019",
+            "fundedCents": 20
+          },
+          {
+            "key": "recurring:r-020",
+            "fundedCents": 21
+          },
+          {
+            "key": "recurring:r-021",
+            "fundedCents": 22
+          },
+          {
+            "key": "recurring:r-022",
+            "fundedCents": 23
+          },
+          {
+            "key": "recurring:r-023",
+            "fundedCents": 24
+          },
+          {
+            "key": "recurring:r-024",
+            "fundedCents": 25
+          },
+          {
+            "key": "recurring:r-025",
+            "fundedCents": 26
+          },
+          {
+            "key": "recurring:r-026",
+            "fundedCents": 27
+          },
+          {
+            "key": "recurring:r-027",
+            "fundedCents": 28
+          },
+          {
+            "key": "recurring:r-028",
+            "fundedCents": 29
+          },
+          {
+            "key": "recurring:r-029",
+            "fundedCents": 30
+          },
+          {
+            "key": "recurring:r-030",
+            "fundedCents": 31
+          },
+          {
+            "key": "recurring:r-031",
+            "fundedCents": 32
+          },
+          {
+            "key": "recurring:r-032",
+            "fundedCents": 33
+          },
+          {
+            "key": "recurring:r-033",
+            "fundedCents": 34
+          },
+          {
+            "key": "recurring:r-034",
+            "fundedCents": 35
+          },
+          {
+            "key": "recurring:r-035",
+            "fundedCents": 36
+          },
+          {
+            "key": "recurring:r-036",
+            "fundedCents": 37
+          },
+          {
+            "key": "recurring:r-037",
+            "fundedCents": 38
+          },
+          {
+            "key": "recurring:r-038",
+            "fundedCents": 39
+          },
+          {
+            "key": "recurring:r-039",
+            "fundedCents": 40
+          },
+          {
+            "key": "recurring:r-040",
+            "fundedCents": 41
+          },
+          {
+            "key": "recurring:r-041",
+            "fundedCents": 42
+          },
+          {
+            "key": "recurring:r-042",
+            "fundedCents": 43
+          },
+          {
+            "key": "recurring:r-043",
+            "fundedCents": 44
+          },
+          {
+            "key": "recurring:r-044",
+            "fundedCents": 45
+          },
+          {
+            "key": "recurring:r-045",
+            "fundedCents": 46
+          },
+          {
+            "key": "recurring:r-046",
+            "fundedCents": 47
+          },
+          {
+            "key": "recurring:r-047",
+            "fundedCents": 48
+          },
+          {
+            "key": "recurring:r-048",
+            "fundedCents": 49
+          },
+          {
+            "key": "recurring:r-049",
+            "fundedCents": 50
+          },
+          {
+            "key": "recurring:r-050",
+            "fundedCents": 51
+          },
+          {
+            "key": "recurring:r-051",
+            "fundedCents": 52
+          },
+          {
+            "key": "recurring:r-052",
+            "fundedCents": 53
+          },
+          {
+            "key": "recurring:r-053",
+            "fundedCents": 54
+          },
+          {
+            "key": "recurring:r-054",
+            "fundedCents": 55
+          },
+          {
+            "key": "recurring:r-055",
+            "fundedCents": 56
+          },
+          {
+            "key": "recurring:r-056",
+            "fundedCents": 57
+          },
+          {
+            "key": "recurring:r-057",
+            "fundedCents": 58
+          },
+          {
+            "key": "recurring:r-058",
+            "fundedCents": 59
+          },
+          {
+            "key": "recurring:r-059",
+            "fundedCents": 60
+          },
+          {
+            "key": "recurring:r-060",
+            "fundedCents": 61
+          },
+          {
+            "key": "recurring:r-061",
+            "fundedCents": 62
+          },
+          {
+            "key": "recurring:r-062",
+            "fundedCents": 63
+          },
+          {
+            "key": "recurring:r-063",
+            "fundedCents": 64
+          },
+          {
+            "key": "recurring:r-064",
+            "fundedCents": 65
+          },
+          {
+            "key": "recurring:r-065",
+            "fundedCents": 66
+          },
+          {
+            "key": "recurring:r-066",
+            "fundedCents": 67
+          },
+          {
+            "key": "recurring:r-067",
+            "fundedCents": 68
+          },
+          {
+            "key": "recurring:r-068",
+            "fundedCents": 69
+          },
+          {
+            "key": "recurring:r-069",
+            "fundedCents": 70
+          },
+          {
+            "key": "recurring:r-070",
+            "fundedCents": 71
+          },
+          {
+            "key": "recurring:r-071",
+            "fundedCents": 72
+          },
+          {
+            "key": "recurring:r-072",
+            "fundedCents": 73
+          },
+          {
+            "key": "recurring:r-073",
+            "fundedCents": 74
+          },
+          {
+            "key": "recurring:r-074",
+            "fundedCents": 75
+          },
+          {
+            "key": "recurring:r-075",
+            "fundedCents": 76
+          },
+          {
+            "key": "recurring:r-076",
+            "fundedCents": 77
+          },
+          {
+            "key": "recurring:r-077",
+            "fundedCents": 78
+          },
+          {
+            "key": "recurring:r-078",
+            "fundedCents": 79
+          },
+          {
+            "key": "recurring:r-079",
+            "fundedCents": 80
+          },
+          {
+            "key": "recurring:r-080",
+            "fundedCents": 81
+          },
+          {
+            "key": "recurring:r-081",
+            "fundedCents": 82
+          },
+          {
+            "key": "recurring:r-082",
+            "fundedCents": 83
+          },
+          {
+            "key": "recurring:r-083",
+            "fundedCents": 84
+          },
+          {
+            "key": "recurring:r-084",
+            "fundedCents": 85
+          },
+          {
+            "key": "recurring:r-085",
+            "fundedCents": 86
+          },
+          {
+            "key": "recurring:r-086",
+            "fundedCents": 87
+          },
+          {
+            "key": "recurring:r-087",
+            "fundedCents": 88
+          },
+          {
+            "key": "recurring:r-088",
+            "fundedCents": 89
+          },
+          {
+            "key": "recurring:r-089",
+            "fundedCents": 90
+          },
+          {
+            "key": "recurring:r-090",
+            "fundedCents": 91
+          },
+          {
+            "key": "recurring:r-091",
+            "fundedCents": 92
+          },
+          {
+            "key": "recurring:r-092",
+            "fundedCents": 93
+          },
+          {
+            "key": "recurring:r-093",
+            "fundedCents": 94
+          },
+          {
+            "key": "recurring:r-094",
+            "fundedCents": 95
+          },
+          {
+            "key": "recurring:r-095",
+            "fundedCents": 96
+          },
+          {
+            "key": "recurring:r-096",
+            "fundedCents": 97
+          },
+          {
+            "key": "recurring:r-097",
+            "fundedCents": 98
+          },
+          {
+            "key": "recurring:r-098",
+            "fundedCents": 99
+          },
+          {
+            "key": "recurring:r-099",
+            "fundedCents": 100
+          },
+          {
+            "key": "recurring:r-100",
+            "fundedCents": 101
+          },
+          {
+            "key": "recurring:r-101",
+            "fundedCents": 102
+          },
+          {
+            "key": "recurring:r-102",
+            "fundedCents": 103
+          },
+          {
+            "key": "recurring:r-103",
+            "fundedCents": 104
+          },
+          {
+            "key": "recurring:r-104",
+            "fundedCents": 105
+          },
+          {
+            "key": "recurring:r-105",
+            "fundedCents": 106
+          },
+          {
+            "key": "recurring:r-106",
+            "fundedCents": 107
+          },
+          {
+            "key": "recurring:r-107",
+            "fundedCents": 108
+          },
+          {
+            "key": "recurring:r-108",
+            "fundedCents": 109
+          },
+          {
+            "key": "recurring:r-109",
+            "fundedCents": 110
+          },
+          {
+            "key": "recurring:r-110",
+            "fundedCents": 111
+          },
+          {
+            "key": "recurring:r-111",
+            "fundedCents": 112
+          },
+          {
+            "key": "recurring:r-112",
+            "fundedCents": 113
+          },
+          {
+            "key": "recurring:r-113",
+            "fundedCents": 114
+          },
+          {
+            "key": "recurring:r-114",
+            "fundedCents": 115
+          },
+          {
+            "key": "recurring:r-115",
+            "fundedCents": 116
+          },
+          {
+            "key": "recurring:r-116",
+            "fundedCents": 117
+          },
+          {
+            "key": "recurring:r-117",
+            "fundedCents": 118
+          },
+          {
+            "key": "recurring:r-118",
+            "fundedCents": 119
+          },
+          {
+            "key": "recurring:r-119",
+            "fundedCents": 120
+          },
+          {
+            "key": "recurring:r-120",
+            "fundedCents": 121
+          },
+          {
+            "key": "recurring:r-121",
+            "fundedCents": 122
+          },
+          {
+            "key": "recurring:r-122",
+            "fundedCents": 123
+          },
+          {
+            "key": "recurring:r-123",
+            "fundedCents": 124
+          },
+          {
+            "key": "recurring:r-124",
+            "fundedCents": 125
+          },
+          {
+            "key": "recurring:r-125",
+            "fundedCents": 126
+          },
+          {
+            "key": "recurring:r-126",
+            "fundedCents": 127
+          },
+          {
+            "key": "recurring:r-127",
+            "fundedCents": 128
+          },
+          {
+            "key": "recurring:r-128",
+            "fundedCents": 129
+          },
+          {
+            "key": "recurring:r-129",
+            "fundedCents": 130
+          },
+          {
+            "key": "recurring:r-130",
+            "fundedCents": 131
+          },
+          {
+            "key": "recurring:r-131",
+            "fundedCents": 132
+          },
+          {
+            "key": "recurring:r-132",
+            "fundedCents": 133
+          },
+          {
+            "key": "recurring:r-133",
+            "fundedCents": 134
+          },
+          {
+            "key": "recurring:r-134",
+            "fundedCents": 135
+          },
+          {
+            "key": "recurring:r-135",
+            "fundedCents": 136
+          },
+          {
+            "key": "recurring:r-136",
+            "fundedCents": 137
+          },
+          {
+            "key": "recurring:r-137",
+            "fundedCents": 138
+          },
+          {
+            "key": "recurring:r-138",
+            "fundedCents": 139
+          },
+          {
+            "key": "recurring:r-139",
+            "fundedCents": 140
+          },
+          {
+            "key": "recurring:r-140",
+            "fundedCents": 141
+          },
+          {
+            "key": "recurring:r-141",
+            "fundedCents": 142
+          },
+          {
+            "key": "recurring:r-142",
+            "fundedCents": 143
+          },
+          {
+            "key": "recurring:r-143",
+            "fundedCents": 144
+          },
+          {
+            "key": "recurring:r-144",
+            "fundedCents": 145
+          },
+          {
+            "key": "recurring:r-145",
+            "fundedCents": 146
+          },
+          {
+            "key": "recurring:r-146",
+            "fundedCents": 147
+          },
+          {
+            "key": "recurring:r-147",
+            "fundedCents": 148
+          },
+          {
+            "key": "recurring:r-148",
+            "fundedCents": 149
+          },
+          {
+            "key": "recurring:r-149",
+            "fundedCents": 150
+          },
+          {
+            "key": "recurring:r-150",
+            "fundedCents": 151
+          },
+          {
+            "key": "recurring:r-151",
+            "fundedCents": 152
+          },
+          {
+            "key": "recurring:r-152",
+            "fundedCents": 153
+          },
+          {
+            "key": "recurring:r-153",
+            "fundedCents": 154
+          },
+          {
+            "key": "recurring:r-154",
+            "fundedCents": 155
+          },
+          {
+            "key": "recurring:r-155",
+            "fundedCents": 156
+          },
+          {
+            "key": "recurring:r-156",
+            "fundedCents": 157
+          },
+          {
+            "key": "recurring:r-157",
+            "fundedCents": 158
+          },
+          {
+            "key": "recurring:r-158",
+            "fundedCents": 159
+          },
+          {
+            "key": "recurring:r-159",
+            "fundedCents": 160
+          }
+        ]
+      },
+      "fieldVersions": {
+        "kind": "0mj4k2a00-0000-devA",
+        "periodStart": "0mj4k2a00-0000-devA",
+        "oneOffs": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "recurring:r-000 1",
+        "recurring:r-001 2",
+        "recurring:r-002 3",
+        "recurring:r-003 4",
+        "recurring:r-004 5",
+        "recurring:r-005 6",
+        "recurring:r-006 7",
+        "recurring:r-007 8",
+        "recurring:r-008 9",
+        "recurring:r-009 10",
+        "recurring:r-010 11",
+        "recurring:r-011 12",
+        "recurring:r-012 13",
+        "recurring:r-013 14",
+        "recurring:r-014 15",
+        "recurring:r-015 16",
+        "recurring:r-016 17",
+        "recurring:r-017 18",
+        "recurring:r-018 19",
+        "recurring:r-019 20",
+        "recurring:r-020 21",
+        "recurring:r-021 22",
+        "recurring:r-022 23",
+        "recurring:r-023 24",
+        "recurring:r-024 25",
+        "recurring:r-025 26",
+        "recurring:r-026 27",
+        "recurring:r-027 28",
+        "recurring:r-028 29",
+        "recurring:r-029 30",
+        "recurring:r-030 31",
+        "recurring:r-031 32",
+        "recurring:r-032 33",
+        "recurring:r-033 34",
+        "recurring:r-034 35",
+        "recurring:r-035 36",
+        "recurring:r-036 37",
+        "recurring:r-037 38",
+        "recurring:r-038 39",
+        "recurring:r-039 40",
+        "recurring:r-040 41",
+        "recurring:r-041 42",
+        "recurring:r-042 43",
+        "recurring:r-043 44",
+        "recurring:r-044 45",
+        "recurring:r-045 46",
+        "recurring:r-046 47",
+        "recurring:r-047 48",
+        "recurring:r-048 49",
+        "recurring:r-049 50",
+        "recurring:r-050 51",
+        "recurring:r-051 52",
+        "recurring:r-052 53",
+        "recurring:r-053 54",
+        "recurring:r-054 55",
+        "recurring:r-055 56",
+        "recurring:r-056 57",
+        "recurring:r-057 58",
+        "recurring:r-058 59",
+        "recurring:r-059 60",
+        "recurring:r-060 61",
+        "recurring:r-061 62",
+        "recurring:r-062 63",
+        "recurring:r-063 64",
+        "recurring:r-064 65",
+        "recurring:r-065 66",
+        "recurring:r-066 67",
+        "recurring:r-067 68",
+        "recurring:r-068 69",
+        "recurring:r-069 70",
+        "recurring:r-070 71",
+        "recurring:r-071 72",
+        "recurring:r-072 73",
+        "recurring:r-073 74",
+        "recurring:r-074 75",
+        "recurring:r-075 76",
+        "recurring:r-076 77",
+        "recurring:r-077 78",
+        "recurring:r-078 79",
+        "recurring:r-079 80",
+        "recurring:r-080 81",
+        "recurring:r-081 82",
+        "recurring:r-082 83",
+        "recurring:r-083 84",
+        "recurring:r-084 85",
+        "recurring:r-085 86",
+        "recurring:r-086 87",
+        "recurring:r-087 88",
+        "recurring:r-088 89",
+        "recurring:r-089 90",
+        "recurring:r-090 91",
+        "recurring:r-091 92",
+        "recurring:r-092 93",
+        "recurring:r-093 94",
+        "recurring:r-094 95",
+        "recurring:r-095 96",
+        "recurring:r-096 97",
+        "recurring:r-097 98",
+        "recurring:r-098 99",
+        "recurring:r-099 100",
+        "recurring:r-100 101",
+        "recurring:r-101 102",
+        "recurring:r-102 103",
+        "recurring:r-103 104",
+        "recurring:r-104 105",
+        "recurring:r-105 106",
+        "recurring:r-106 107",
+        "recurring:r-107 108",
+        "recurring:r-108 109",
+        "recurring:r-109 110",
+        "recurring:r-110 111",
+        "recurring:r-111 112",
+        "recurring:r-112 113",
+        "recurring:r-113 114",
+        "recurring:r-114 115",
+        "recurring:r-115 116",
+        "recurring:r-116 117",
+        "recurring:r-117 118",
+        "recurring:r-118 119",
+        "recurring:r-119 120",
+        "recurring:r-120 121",
+        "recurring:r-121 122",
+        "recurring:r-122 123",
+        "recurring:r-123 124",
+        "recurring:r-124 125",
+        "recurring:r-125 126",
+        "recurring:r-126 127",
+        "recurring:r-127 128",
+        "recurring:r-128 129",
+        "recurring:r-129 130",
+        "recurring:r-130 131",
+        "recurring:r-131 132",
+        "recurring:r-132 133",
+        "recurring:r-133 134",
+        "recurring:r-134 135",
+        "recurring:r-135 136",
+        "recurring:r-136 137",
+        "recurring:r-137 138",
+        "recurring:r-138 139",
+        "recurring:r-139 140",
+        "recurring:r-140 141",
+        "recurring:r-141 142",
+        "recurring:r-142 143",
+        "recurring:r-143 144",
+        "recurring:r-144 145",
+        "recurring:r-145 146",
+        "recurring:r-146 147",
+        "recurring:r-147 148",
+        "recurring:r-148 149",
+        "recurring:r-149 150",
+        "recurring:r-150 151",
+        "recurring:r-151 152",
+        "recurring:r-152 153",
+        "recurring:r-153 154",
+        "recurring:r-154 155",
+        "recurring:r-155 156",
+        "recurring:r-156 157",
+        "recurring:r-157 158",
+        "recurring:r-158 159",
+        "recurring:r-159 160"
+      ],
+      "ops": [
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "oneOffs": null,
+            "oneOff/recurring:r-000": 1,
+            "oneOff/recurring:r-001": 2,
+            "oneOff/recurring:r-002": 3,
+            "oneOff/recurring:r-003": 4,
+            "oneOff/recurring:r-004": 5,
+            "oneOff/recurring:r-005": 6,
+            "oneOff/recurring:r-006": 7,
+            "oneOff/recurring:r-007": 8,
+            "oneOff/recurring:r-008": 9,
+            "oneOff/recurring:r-009": 10,
+            "oneOff/recurring:r-010": 11,
+            "oneOff/recurring:r-011": 12,
+            "oneOff/recurring:r-012": 13,
+            "oneOff/recurring:r-013": 14,
+            "oneOff/recurring:r-014": 15,
+            "oneOff/recurring:r-015": 16,
+            "oneOff/recurring:r-016": 17,
+            "oneOff/recurring:r-017": 18,
+            "oneOff/recurring:r-018": 19,
+            "oneOff/recurring:r-019": 20,
+            "oneOff/recurring:r-020": 21,
+            "oneOff/recurring:r-021": 22,
+            "oneOff/recurring:r-022": 23,
+            "oneOff/recurring:r-023": 24,
+            "oneOff/recurring:r-024": 25,
+            "oneOff/recurring:r-025": 26,
+            "oneOff/recurring:r-026": 27,
+            "oneOff/recurring:r-027": 28,
+            "oneOff/recurring:r-028": 29,
+            "oneOff/recurring:r-029": 30,
+            "oneOff/recurring:r-030": 31,
+            "oneOff/recurring:r-031": 32,
+            "oneOff/recurring:r-032": 33,
+            "oneOff/recurring:r-033": 34,
+            "oneOff/recurring:r-034": 35,
+            "oneOff/recurring:r-035": 36,
+            "oneOff/recurring:r-036": 37,
+            "oneOff/recurring:r-037": 38,
+            "oneOff/recurring:r-038": 39,
+            "oneOff/recurring:r-039": 40,
+            "oneOff/recurring:r-040": 41,
+            "oneOff/recurring:r-041": 42,
+            "oneOff/recurring:r-042": 43,
+            "oneOff/recurring:r-043": 44,
+            "oneOff/recurring:r-044": 45,
+            "oneOff/recurring:r-045": 46,
+            "oneOff/recurring:r-046": 47,
+            "oneOff/recurring:r-047": 48,
+            "oneOff/recurring:r-048": 49,
+            "oneOff/recurring:r-049": 50,
+            "oneOff/recurring:r-050": 51,
+            "oneOff/recurring:r-051": 52,
+            "oneOff/recurring:r-052": 53,
+            "oneOff/recurring:r-053": 54,
+            "oneOff/recurring:r-054": 55,
+            "oneOff/recurring:r-055": 56,
+            "oneOff/recurring:r-056": 57,
+            "oneOff/recurring:r-057": 58,
+            "oneOff/recurring:r-058": 59,
+            "oneOff/recurring:r-059": 60,
+            "oneOff/recurring:r-060": 61,
+            "oneOff/recurring:r-061": 62,
+            "oneOff/recurring:r-062": 63,
+            "oneOff/recurring:r-063": 64,
+            "oneOff/recurring:r-064": 65,
+            "oneOff/recurring:r-065": 66,
+            "oneOff/recurring:r-066": 67,
+            "oneOff/recurring:r-067": 68,
+            "oneOff/recurring:r-068": 69,
+            "oneOff/recurring:r-069": 70,
+            "oneOff/recurring:r-070": 71,
+            "oneOff/recurring:r-071": 72,
+            "oneOff/recurring:r-072": 73,
+            "oneOff/recurring:r-073": 74,
+            "oneOff/recurring:r-074": 75,
+            "oneOff/recurring:r-075": 76,
+            "oneOff/recurring:r-076": 77,
+            "oneOff/recurring:r-077": 78,
+            "oneOff/recurring:r-078": 79,
+            "oneOff/recurring:r-079": 80,
+            "oneOff/recurring:r-080": 81,
+            "oneOff/recurring:r-081": 82,
+            "oneOff/recurring:r-082": 83,
+            "oneOff/recurring:r-083": 84,
+            "oneOff/recurring:r-084": 85,
+            "oneOff/recurring:r-085": 86,
+            "oneOff/recurring:r-086": 87,
+            "oneOff/recurring:r-087": 88,
+            "oneOff/recurring:r-088": 89,
+            "oneOff/recurring:r-089": 90,
+            "oneOff/recurring:r-090": 91,
+            "oneOff/recurring:r-091": 92,
+            "oneOff/recurring:r-092": 93,
+            "oneOff/recurring:r-093": 94,
+            "oneOff/recurring:r-094": 95,
+            "oneOff/recurring:r-095": 96,
+            "oneOff/recurring:r-096": 97,
+            "oneOff/recurring:r-097": 98,
+            "oneOff/recurring:r-098": 99,
+            "oneOff/recurring:r-099": 100,
+            "oneOff/recurring:r-100": 101,
+            "oneOff/recurring:r-101": 102,
+            "oneOff/recurring:r-102": 103,
+            "oneOff/recurring:r-103": 104,
+            "oneOff/recurring:r-104": 105,
+            "oneOff/recurring:r-105": 106,
+            "oneOff/recurring:r-106": 107,
+            "oneOff/recurring:r-107": 108,
+            "oneOff/recurring:r-108": 109,
+            "oneOff/recurring:r-109": 110,
+            "oneOff/recurring:r-110": 111,
+            "oneOff/recurring:r-111": 112,
+            "oneOff/recurring:r-112": 113,
+            "oneOff/recurring:r-113": 114,
+            "oneOff/recurring:r-114": 115,
+            "oneOff/recurring:r-115": 116,
+            "oneOff/recurring:r-116": 117,
+            "oneOff/recurring:r-117": 118,
+            "oneOff/recurring:r-118": 119,
+            "oneOff/recurring:r-119": 120,
+            "oneOff/recurring:r-120": 121,
+            "oneOff/recurring:r-121": 122,
+            "oneOff/recurring:r-122": 123,
+            "oneOff/recurring:r-123": 124,
+            "oneOff/recurring:r-124": 125,
+            "oneOff/recurring:r-125": 126,
+            "oneOff/recurring:r-126": 127,
+            "oneOff/recurring:r-127": 128,
+            "oneOff/recurring:r-128": 129,
+            "oneOff/recurring:r-129": 130,
+            "oneOff/recurring:r-130": 131,
+            "oneOff/recurring:r-131": 132,
+            "oneOff/recurring:r-132": 133,
+            "oneOff/recurring:r-133": 134,
+            "oneOff/recurring:r-134": 135,
+            "oneOff/recurring:r-135": 136,
+            "oneOff/recurring:r-136": 137,
+            "oneOff/recurring:r-137": 138,
+            "oneOff/recurring:r-138": 139,
+            "oneOff/recurring:r-139": 140,
+            "oneOff/recurring:r-140": 141,
+            "oneOff/recurring:r-141": 142,
+            "oneOff/recurring:r-142": 143,
+            "oneOff/recurring:r-143": 144,
+            "oneOff/recurring:r-144": 145,
+            "oneOff/recurring:r-145": 146,
+            "oneOff/recurring:r-146": 147,
+            "oneOff/recurring:r-147": 148,
+            "oneOff/recurring:r-148": 149
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "0b5b2b88-f270-5072-b308-06691394748a"
+        },
+        {
+          "entity": "plan",
+          "entityId": "plan-1",
+          "fields": {
+            "oneOff/recurring:r-149": 150,
+            "oneOff/recurring:r-150": 151,
+            "oneOff/recurring:r-151": 152,
+            "oneOff/recurring:r-152": 153,
+            "oneOff/recurring:r-153": 154,
+            "oneOff/recurring:r-154": 155,
+            "oneOff/recurring:r-155": 156,
+            "oneOff/recurring:r-156": 157,
+            "oneOff/recurring:r-157": 158,
+            "oneOff/recurring:r-158": 159,
+            "oneOff/recurring:r-159": 160
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "c1e0f634-b34d-531e-af17-e1c270fb9f6a"
+        }
+      ]
+    }
+  ]
+}
