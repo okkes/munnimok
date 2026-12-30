@@ -32,8 +32,12 @@ export interface SpaceRow extends SyncEnvelope {
   historyStartDate?: string;
   /** 1 = invites disabled until the owner unlocks; new spaces create locked, absent (older rows) reads unlocked */
   inviteLock?: 0 | 1;
-  homeBlocks?: { id: string; hidden?: 0 | 1 }[];
-  txDetailBlocks?: { id: string; hidden?: 0 | 1 }[];
+  /** the order of Home's blocks, and of the sections of a payment's page; absent = the default order. Which are hidden
+   *  is a set of ticks beside it, synced member by member (domain/blockOrder) */
+  homeOrder?: string[];
+  [block: `homeHidden/${string}`]: Tick | undefined;
+  txDetailOrder?: string[];
+  [block: `txDetailHidden/${string}`]: Tick | undefined;
   /** #577: phone bar features after Home, in order (navFeatures ids; an unknown one is skipped); absent/null = default bar */
   navTabs?: string[] | null;
   /** main categories switched off for this space (picker filtering only — data never blocks) */

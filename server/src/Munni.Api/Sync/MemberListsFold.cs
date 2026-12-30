@@ -26,6 +26,8 @@ public static class MemberListsFold
     private const string CashOut = "cashOut";
     private const string CashedOut = "cashedOut";
     private const string CopyDeclined = "copyDeclined";
+    private const string HomeBlocks = "homeBlocks";
+    private const string TxDetailBlocks = "txDetailBlocks";
     private const string Transaction = "transaction";
     private const string NoBankTxIds = "noBankTxIds";
     /// a row's fields in one change; the app cuts them at the same place
@@ -35,6 +37,8 @@ public static class MemberListsFold
     private static readonly string SkipsMark = $"\"{Skips}\"";
     private static readonly string CashOutMark = $"\"{CashOut}\"";
     private static readonly string CopyDeclinedMark = $"\"{CopyDeclined}\"";
+    private static readonly string HomeBlocksMark = $"\"{HomeBlocks}\"";
+    private static readonly string TxDetailBlocksMark = $"\"{TxDetailBlocks}\"";
     private static readonly string NoBankTxIdsMark = $"\"{NoBankTxIds}\"";
 
     /// <c>Word</c>: the new field that keeps the list's null, where null was somebody's word and not just nothing yet.
@@ -47,6 +51,8 @@ public static class MemberListsFold
         new(EventScopes.SplitEntity, Skips, null, node => TickFields("ignored", node)),
         new(Goal, CashOut, CashedOut, CashOutFields),
         new(RowFold.SpaceEntity, CopyDeclined, null, DeclinedFields),
+        new(RowFold.SpaceEntity, HomeBlocks, null, node => Arrangement(node, "homeOrder", "homeHidden", "id")),
+        new(RowFold.SpaceEntity, TxDetailBlocks, null, node => Arrangement(node, "txDetailOrder", "txDetailHidden", "id")),
         new(Transaction, NoBankTxIds, null, node => TickFields("notBank", node)),
     ];
 
@@ -55,7 +61,7 @@ public static class MemberListsFold
         (Plan, r => r.DataJson.Contains(OneOffsMark)),
         (EventScopes.SplitEntity, r => r.DataJson.Contains(SkipsMark)),
         (Goal, r => r.DataJson.Contains(CashOutMark)),
-        (RowFold.SpaceEntity, r => r.DataJson.Contains(CopyDeclinedMark)),
+        (RowFold.SpaceEntity, r => r.DataJson.Contains(CopyDeclinedMark) || r.DataJson.Contains(HomeBlocksMark) || r.DataJson.Contains(TxDetailBlocksMark)),
         (Transaction, r => r.DataJson.Contains(NoBankTxIdsMark)),
     ];
 
@@ -165,6 +171,22 @@ public static class MemberListsFold
                 .Where(answer => answer.Names is not null)
                 .Select(answer => new KeyValuePair<string, object?>($"declined/{ImportIds.OpId($"copy-declined:{answer.Key}")}", answer.Names))]
             : null;
+
+    /// an order that carried a hide switch per entry: the order stays one list, each switch that was said is a tick
+    private static List<KeyValuePair<string, object?>>? Arrangement(JsonNode? node, string order, string hidden, string id)
+    {
+        if (node is not JsonArray list) return null;
+        var entries = list.OfType<JsonObject>()
+            .Select(entry => (Id: RowFold.Text(entry[id]), Hidden: Whole(entry["hidden"])))
+            .Where(entry => entry.Id is not null)
+            .DistinctBy(entry => entry.Id, StringComparer.Ordinal)
+            .ToList();
+        return
+        [
+            new(order, entries.Select(entry => entry.Id).ToList()),
+            .. entries.Where(entry => entry.Hidden is 0 or 1).Select(entry => new KeyValuePair<string, object?>($"{hidden}/{entry.Id}", entry.Hidden)),
+        ];
+    }
 
     private static long? Whole(JsonNode? node) =>
         node is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue<long>(out var whole) ? whole : null;

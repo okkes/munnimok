@@ -3252,7 +3252,7 @@ describe('detail sections customize (user request)', () => {
     await screen.findByTestId('tx-detail-notes');
 
     const notesHidden = async () =>
-      ((await db.spaces.get(DEMO_SPACE_ID))?.txDetailBlocks ?? []).some((b) => b.id === 'notes' && b.hidden === 1);
+      (await db.spaces.get(DEMO_SPACE_ID))?.['txDetailHidden/notes'] === 1;
 
     fireEvent.click(screen.getByTestId('tx-detail-customize'));
     await screen.findByTestId('tx-customize-list');

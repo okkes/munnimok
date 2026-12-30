@@ -131,14 +131,13 @@ describe('a saved Home layout (#512)', () => {
   it('a layout saved while the net-worth block existed keeps its order, loses that block, and gains the blocks it never listed', async () => {
     const { HOME_BLOCK_IDS, resolveHomeBlocks } = await import('./HomeCustomizeScreen');
     const layout = resolveHomeBlocks({
-      homeBlocks: [
-        { id: 'trends', hidden: 0 },
-        { id: 'networth', hidden: 0 },
-        { id: 'review', hidden: 1 },
-      ],
-    } as Parameters<typeof resolveHomeBlocks>[0]);
+      homeOrder: ['trends', 'networth', 'review'],
+      'homeHidden/review': 1,
+      // hidden on a device that saw a block this order never listed
+      'homeHidden/goals': 1,
+    } as unknown as Parameters<typeof resolveHomeBlocks>[0]);
     expect(layout.map((entry) => entry.id).slice(0, 2)).toEqual(['trends', 'review']);
-    expect(layout.find((entry) => entry.id === 'review')?.hidden).toBe(true);
+    expect(layout.filter((entry) => entry.hidden).map((entry) => entry.id)).toEqual(['review', 'goals']);
     expect(layout.map((entry) => entry.id)).not.toContain('networth');
     expect([...layout.map((entry) => entry.id)].sort()).toEqual([...HOME_BLOCK_IDS].sort());
   });
@@ -196,11 +195,13 @@ describe('#313: desktop columns follow what actually renders', () => {
     const { DexieBackend } = await import('@/db/backend');
     const { HlcClock } = await import('@/sync/hlc');
     const { HOME_BLOCK_IDS } = await import('./HomeCustomizeScreen');
+    const { HOME_HIDDEN_SET } = await import('@/domain/blockOrder');
+    const { tickedFields } = await import('@/test/ticks');
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('t'), { trackOutbox: false });
     const kept = new Set(['overview', 'explore']);
     await repo.upsert('space', 'demo_space', 'demo_space', {
-      homeBlocks: HOME_BLOCK_IDS.map((id) => ({ id, hidden: kept.has(id) ? (0 as const) : (1 as const) })),
+      ...tickedFields(HOME_HIDDEN_SET, HOME_BLOCK_IDS.filter((id) => !kept.has(id))),
     });
     db.close();
     first.unmount();

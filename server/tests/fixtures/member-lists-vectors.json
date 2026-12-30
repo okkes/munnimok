@@ -2177,6 +2177,524 @@
       ]
     },
     {
+      "name": "never arranged",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "homeBlocks",
+      "row": {
+        "name": "Home"
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA"
+      },
+      "reads": [],
+      "ops": []
+    },
+    {
+      "name": "an empty list",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "homeBlocks",
+      "row": {
+        "name": "Home",
+        "homeBlocks": []
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "homeBlocks": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "homeBlocks": null,
+            "homeOrder": []
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "46136395-615e-56be-bb9f-cacca5cd34f7"
+        }
+      ]
+    },
+    {
+      "name": "one hidden, one shown",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "homeBlocks",
+      "row": {
+        "name": "Home",
+        "homeBlocks": [
+          {
+            "id": "goals",
+            "hidden": 1
+          },
+          {
+            "id": "budgets",
+            "hidden": 0
+          }
+        ]
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "homeBlocks": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "goals"
+      ],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "homeBlocks": null,
+            "homeOrder": [
+              "goals",
+              "budgets"
+            ],
+            "homeHidden/goals": 1,
+            "homeHidden/budgets": 0
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "46136395-615e-56be-bb9f-cacca5cd34f7"
+        }
+      ]
+    },
+    {
+      "name": "a block that is gone, one listed twice, one nobody switched, and what is no block",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "homeBlocks",
+      "row": {
+        "name": "Home",
+        "homeBlocks": [
+          {
+            "id": "gone",
+            "hidden": 1
+          },
+          {
+            "id": "goals",
+            "hidden": 1
+          },
+          {
+            "id": "goals",
+            "hidden": 0
+          },
+          {
+            "id": "budgets"
+          },
+          {
+            "hidden": 1
+          },
+          null,
+          "text",
+          {
+            "id": "trends",
+            "hidden": true
+          }
+        ]
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "homeBlocks": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "goals"
+      ],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "homeBlocks": null,
+            "homeOrder": [
+              "gone",
+              "goals",
+              "budgets",
+              "trends"
+            ],
+            "homeHidden/gone": 1,
+            "homeHidden/goals": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "46136395-615e-56be-bb9f-cacca5cd34f7"
+        }
+      ]
+    },
+    {
+      "name": "moved already",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "homeBlocks",
+      "row": {
+        "name": "Home",
+        "homeBlocks": null,
+        "homeOrder": [
+          "goals",
+          "budgets"
+        ],
+        "homeHidden/goals": 1,
+        "homeHidden/budgets": 0
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "homeBlocks": "0mj4k2b00-0000-devB~",
+        "homeOrder": "0mj4k2b00-0000-devB~",
+        "homeHidden/goals": "0mj4k2b00-0000-devB~",
+        "homeHidden/budgets": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "goals"
+      ],
+      "ops": []
+    },
+    {
+      "name": "moved by another device, and changed since",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "homeBlocks",
+      "row": {
+        "name": "Home",
+        "homeBlocks": null,
+        "homeOrder": [
+          "budgets",
+          "goals"
+        ],
+        "homeHidden/goals": 0,
+        "homeHidden/trends": 1
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "homeBlocks": "0mj4k2b00-0000-devB~",
+        "homeOrder": "0mj4k3000-0000-devA",
+        "homeHidden/goals": "0mj4k3000-0000-devA",
+        "homeHidden/trends": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "trends"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an older build saved it after the move: a switch and an order changed since stand",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "homeBlocks",
+      "row": {
+        "name": "Home",
+        "homeBlocks": [
+          {
+            "id": "goals",
+            "hidden": 1
+          },
+          {
+            "id": "budgets",
+            "hidden": 1
+          }
+        ],
+        "homeOrder": [
+          "budgets",
+          "goals"
+        ],
+        "homeHidden/goals": 0,
+        "homeHidden/trends": 1
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "homeBlocks": "0mj4k2c00-0000-devC",
+        "homeOrder": "0mj4k3000-0000-devA",
+        "homeHidden/goals": "0mj4k3000-0000-devA",
+        "homeHidden/trends": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "budgets",
+        "trends"
+      ],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "homeBlocks": null,
+            "homeOrder": [
+              "goals",
+              "budgets"
+            ],
+            "homeHidden/goals": 1,
+            "homeHidden/budgets": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "8ae4f682-5ebc-5b8f-9d4f-5cb80b0749db"
+        }
+      ]
+    },
+    {
+      "name": "never arranged",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "txDetailBlocks",
+      "row": {
+        "name": "Home"
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA"
+      },
+      "reads": [],
+      "ops": []
+    },
+    {
+      "name": "an empty list",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "txDetailBlocks",
+      "row": {
+        "name": "Home",
+        "txDetailBlocks": []
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "txDetailBlocks": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "txDetailBlocks": null,
+            "txDetailOrder": []
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "48b1bf5d-6427-5ee5-80ac-88453820999b"
+        }
+      ]
+    },
+    {
+      "name": "one hidden, one shown",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "txDetailBlocks",
+      "row": {
+        "name": "Home",
+        "txDetailBlocks": [
+          {
+            "id": "notes",
+            "hidden": 1
+          },
+          {
+            "id": "actions",
+            "hidden": 0
+          }
+        ]
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "txDetailBlocks": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "notes"
+      ],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "txDetailBlocks": null,
+            "txDetailOrder": [
+              "notes",
+              "actions"
+            ],
+            "txDetailHidden/notes": 1,
+            "txDetailHidden/actions": 0
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "48b1bf5d-6427-5ee5-80ac-88453820999b"
+        }
+      ]
+    },
+    {
+      "name": "a block that is gone, one listed twice, one nobody switched, and what is no block",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "txDetailBlocks",
+      "row": {
+        "name": "Home",
+        "txDetailBlocks": [
+          {
+            "id": "gone",
+            "hidden": 1
+          },
+          {
+            "id": "notes",
+            "hidden": 1
+          },
+          {
+            "id": "notes",
+            "hidden": 0
+          },
+          {
+            "id": "actions"
+          },
+          {
+            "hidden": 1
+          },
+          null,
+          "text",
+          {
+            "id": "receipts",
+            "hidden": true
+          }
+        ]
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "txDetailBlocks": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "notes"
+      ],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "txDetailBlocks": null,
+            "txDetailOrder": [
+              "gone",
+              "notes",
+              "actions",
+              "receipts"
+            ],
+            "txDetailHidden/gone": 1,
+            "txDetailHidden/notes": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "48b1bf5d-6427-5ee5-80ac-88453820999b"
+        }
+      ]
+    },
+    {
+      "name": "moved already",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "txDetailBlocks",
+      "row": {
+        "name": "Home",
+        "txDetailBlocks": null,
+        "txDetailOrder": [
+          "notes",
+          "actions"
+        ],
+        "txDetailHidden/notes": 1,
+        "txDetailHidden/actions": 0
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "txDetailBlocks": "0mj4k2b00-0000-devB~",
+        "txDetailOrder": "0mj4k2b00-0000-devB~",
+        "txDetailHidden/notes": "0mj4k2b00-0000-devB~",
+        "txDetailHidden/actions": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "notes"
+      ],
+      "ops": []
+    },
+    {
+      "name": "moved by another device, and changed since",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "txDetailBlocks",
+      "row": {
+        "name": "Home",
+        "txDetailBlocks": null,
+        "txDetailOrder": [
+          "actions",
+          "notes"
+        ],
+        "txDetailHidden/notes": 0,
+        "txDetailHidden/receipts": 1
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "txDetailBlocks": "0mj4k2b00-0000-devB~",
+        "txDetailOrder": "0mj4k3000-0000-devA",
+        "txDetailHidden/notes": "0mj4k3000-0000-devA",
+        "txDetailHidden/receipts": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "receipts"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an older build saved it after the move: a switch and an order changed since stand",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "txDetailBlocks",
+      "row": {
+        "name": "Home",
+        "txDetailBlocks": [
+          {
+            "id": "notes",
+            "hidden": 1
+          },
+          {
+            "id": "actions",
+            "hidden": 1
+          }
+        ],
+        "txDetailOrder": [
+          "actions",
+          "notes"
+        ],
+        "txDetailHidden/notes": 0,
+        "txDetailHidden/receipts": 1
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "txDetailBlocks": "0mj4k2c00-0000-devC",
+        "txDetailOrder": "0mj4k3000-0000-devA",
+        "txDetailHidden/notes": "0mj4k3000-0000-devA",
+        "txDetailHidden/receipts": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "actions",
+        "receipts"
+      ],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "txDetailBlocks": null,
+            "txDetailOrder": [
+              "notes",
+              "actions"
+            ],
+            "txDetailHidden/notes": 1,
+            "txDetailHidden/actions": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "fe3624db-5bac-57b0-9063-9e5235cb7834"
+        }
+      ]
+    },
+    {
       "name": "no bank row turned down yet",
       "spaceId": "space-1",
       "entity": "transaction",

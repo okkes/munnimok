@@ -5,6 +5,9 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { SpaceRow } from '@/db/types';
+import { flipSpaceTick } from '@/application/ticks';
+import { TX_DETAIL_HIDDEN_SET, arrangedBlocks, blockOn } from '@/domain/blockOrder';
+import type { ArrangedBlock } from '@/domain/blockOrder';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
@@ -30,23 +33,16 @@ export const TX_DETAIL_BLOCK_ICONS: Record<TxDetailBlockId, string> = {
   notes: 'note-edit-outline',
 };
 
-export interface TxDetailBlockConfig {
-  id: TxDetailBlockId;
-  hidden: boolean;
-}
+export type TxDetailBlockConfig = ArrangedBlock<TxDetailBlockId>;
 
 /** the saved layout merged with defaults: a section the save predates slots in at its default position (#232) */
 export function resolveTxDetailBlocks(space: SpaceRow | undefined): TxDetailBlockConfig[] {
-  const saved = space?.txDetailBlocks ?? [];
-  const known = new Set<string>(TX_DETAIL_BLOCK_IDS);
-  const ordered = saved
-    .filter((entry) => known.has(entry.id))
-    .map((entry) => ({ id: entry.id as TxDetailBlockId, hidden: entry.hidden === 1 }));
+  const ordered = arrangedBlocks(space, space?.txDetailOrder, TX_DETAIL_BLOCK_IDS, TX_DETAIL_HIDDEN_SET);
   const defaultIndex = (id: TxDetailBlockId) => TX_DETAIL_BLOCK_IDS.indexOf(id);
   for (const id of TX_DETAIL_BLOCK_IDS) {
     if (ordered.some((entry) => entry.id === id)) continue;
     const at = ordered.findIndex((entry) => defaultIndex(entry.id) > defaultIndex(id));
-    ordered.splice(at === -1 ? ordered.length : at, 0, { id, hidden: false });
+    ordered.splice(at === -1 ? ordered.length : at, 0, blockOn(space, id, TX_DETAIL_HIDDEN_SET));
   }
   return ordered;
 }
@@ -60,21 +56,16 @@ export function TxDetailCustomizeScreen() {
   const canEdit = useCanEdit(); // #505
   const failure = useWriteFailure('tx-blocks');
 
-  const persist = (next: TxDetailBlockConfig[]) => {
-    if (!canEdit) return;
-    const txDetailBlocks = next.map((entry) => ({ id: entry.id, hidden: entry.hidden ? (1 as const) : (0 as const) }));
-    void failure.run(() => repo.upsert('space', spaceId, spaceId, { txDetailBlocks }));
-  };
-
   const reorder = (from: number, to: number) => {
-    const next = [...blocks];
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    persist(next);
+    if (!canEdit) return;
+    const txDetailOrder = blocks.map((entry) => entry.id);
+    const [moved] = txDetailOrder.splice(from, 1);
+    txDetailOrder.splice(to, 0, moved);
+    void failure.run(() => repo.upsert('space', spaceId, spaceId, { txDetailOrder }));
   };
 
   const toggle = (index: number) => {
-    persist(blocks.map((entry, i) => (i === index ? { ...entry, hidden: !entry.hidden } : entry)));
+    if (canEdit) void failure.run(() => flipSpaceTick(repo, spaceId, TX_DETAIL_HIDDEN_SET, blocks[index].id));
   };
 
   return (

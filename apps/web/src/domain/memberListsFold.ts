@@ -2,6 +2,7 @@ import type { EntityName } from '@/db/types';
 import { DELETED_FIELD } from '@/sync/merge';
 import { NOT_BANK_SET } from './entryMatch';
 import { IGNORED_SET } from './events';
+import { HOME_HIDDEN_SET, TX_DETAIL_HIDDEN_SET } from './blockOrder';
 import { COPY_DECLINED_SET, declinedField } from './catalog';
 import { importOpId } from './feedIds';
 import { BOUGHT_SET, PAID_BY_SET, cashOutFields } from './goals';
@@ -57,11 +58,24 @@ function declinedFields(value: unknown): Record<string, unknown> | null {
   return Object.fromEntries(answers.filter(([, names]) => names !== null));
 }
 
+/** an order that carried a hide switch per entry: the order stays one list, each switch that was said is a tick */
+function arrangement(value: unknown, order: string, hidden: string, id: string): Record<string, unknown> | null {
+  if (!Array.isArray(value)) return null;
+  const entries = objects(value).filter((entry, at, all) => typeof entry[id] === 'string' && all.findIndex((other) => other[id] === entry[id]) === at);
+  const switched = entries.filter((entry) => entry.hidden === 0 || entry.hidden === 1);
+  return {
+    [order]: entries.map((entry) => entry[id]),
+    ...Object.fromEntries(switched.map((entry) => [tickField(hidden, entry[id] as string), entry.hidden])),
+  };
+}
+
 export const MEMBER_LISTS: readonly MemberList[] = [
   { entity: 'plan', field: 'oneOffs', sets: [ONE_OFF_SET], fields: oneOffFields },
   { entity: 'eventSplit', field: 'skips', sets: [IGNORED_SET], fields: (value) => ticksOf(IGNORED_SET, value) },
   { entity: 'goal', field: 'cashOut', sets: [PAID_BY_SET, BOUGHT_SET], word: 'cashedOut', fields: cashOutMembers },
   { entity: 'space', field: 'copyDeclined', sets: [COPY_DECLINED_SET], fields: declinedFields },
+  { entity: 'space', field: 'homeBlocks', sets: [HOME_HIDDEN_SET], fields: (value) => arrangement(value, 'homeOrder', HOME_HIDDEN_SET, 'id') },
+  { entity: 'space', field: 'txDetailBlocks', sets: [TX_DETAIL_HIDDEN_SET], fields: (value) => arrangement(value, 'txDetailOrder', TX_DETAIL_HIDDEN_SET, 'id') },
   { entity: 'transaction', field: 'noBankTxIds', sets: [NOT_BANK_SET], fields: (value) => ticksOf(NOT_BANK_SET, value) },
 ];
 

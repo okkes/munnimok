@@ -7,7 +7,8 @@ import type { DexieBackend, StorageBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
-import type { EntityName, GoalRow, PlanRow, TransactionRow } from '@/db/types';
+import type { EntityName, GoalRow, PlanRow, SpaceRow, TransactionRow } from '@/db/types';
+import { HOME_HIDDEN_SET, TX_DETAIL_HIDDEN_SET } from '@/domain/blockOrder';
 import { autoLinks } from '@/domain/entryMatch';
 import { IGNORED_SET } from '@/domain/events';
 import { cashOutOf } from '@/domain/goals';
@@ -23,10 +24,13 @@ import { OpLog, newDevice } from '@/test/twoDevices';
 import type { Device } from '@/test/twoDevices';
 import { copyDeclineKey, declineCopyGroup, restoreCopyOffers, withoutDeclined } from '@/features/categories/categoryOps';
 import type { CopyGroup } from '@/features/categories/categoryOps';
+import { HOME_BLOCK_IDS, resolveHomeBlocks } from '@/features/home/HomeCustomizeScreen';
+import { TX_DETAIL_BLOCK_IDS, resolveTxDetailBlocks } from '@/features/transactions/TxDetailCustomizeScreen';
 import { skipSuggestion } from '@/features/splits/splitEvents';
 import { cashOutGoal, nameGoalPurchases, undoGoalCashOut } from './goals';
 import { openBackup, writeBackup } from './backupFile';
 import { unlinkEntry } from './entryLink';
+import { flipSpaceTick } from './ticks';
 import { MOVED_KEY, foldMemberLists } from './memberListsFold';
 import { buildOps } from './planning';
 
@@ -80,6 +84,9 @@ const offerOf = (key: string) => OFFERS.find((group) => copyDeclineKey(group) ==
 const ENTRY = { accountId: 'acc-main', date: '2026-10-12', amountCents: -1_250, currency: 'EUR', merchant: 'Lunch', enteredAt: '2026-10-12T12:00:00.000Z' };
 const BANK_ROWS = ['tx-a', 'tx-b', 'tx-c', 'tx-gone'].map((id) => ({ ...ENTRY, id, deleted: 0 }) as unknown as TransactionRow);
 
+const hiddenOf = (blocks: readonly { id: string; hidden: boolean }[]) => blocks.filter((block) => block.hidden).map((block) => block.id);
+const saidOf = (ids: readonly string[], hidden: readonly string[]) => ids.map((id) => ({ id, hidden: hidden.includes(id) ? 1 : 0 }));
+
 const LISTS: readonly ListUnderTest[] = [
   {
     entity: 'plan',
@@ -123,6 +130,26 @@ const LISTS: readonly ListUnderTest[] = [
     // the app takes them all back at once; one alone is the mechanism's own word
     drop: ({ repo }, key) => repo.upsert('space', SPACE, SPACE, { [declinedField(key)]: null }),
     sample: { on: ['main:garden', 'main:padel'], off: 'main:sailing' },
+  },
+  {
+    entity: 'space',
+    field: 'homeBlocks',
+    rest: { name: 'Home' },
+    old: (members) => saidOf(HOME_BLOCK_IDS, members),
+    now: (row) => hiddenOf(resolveHomeBlocks(row as unknown as SpaceRow)),
+    add: ({ repo }, id) => flipSpaceTick(repo, SPACE, HOME_HIDDEN_SET, id),
+    drop: ({ repo }, id) => flipSpaceTick(repo, SPACE, HOME_HIDDEN_SET, id),
+    sample: { on: ['goals', 'trends'], off: 'splits' },
+  },
+  {
+    entity: 'space',
+    field: 'txDetailBlocks',
+    rest: { name: 'Home' },
+    old: (members) => saidOf(TX_DETAIL_BLOCK_IDS, members),
+    now: (row) => hiddenOf(resolveTxDetailBlocks(row as unknown as SpaceRow)),
+    add: ({ repo }, id) => flipSpaceTick(repo, SPACE, TX_DETAIL_HIDDEN_SET, id),
+    drop: ({ repo }, id) => flipSpaceTick(repo, SPACE, TX_DETAIL_HIDDEN_SET, id),
+    sample: { on: ['actions', 'notes'], off: 'receipts' },
   },
   {
     entity: 'transaction',
@@ -368,6 +395,35 @@ describe.each(LISTS.map((list) => [`${list.entity}.${list.field}`, list] as cons
     expect(await reads(a)).toEqual(holding([second, sample.off]));
   });
 });
+
+/** an order with a hide switch per block, as its screen reads it */
+const ORDERS = [
+  { field: 'homeBlocks', order: 'homeOrder', set: HOME_HIDDEN_SET, ids: HOME_BLOCK_IDS as readonly string[], read: resolveHomeBlocks },
+  { field: 'txDetailBlocks', order: 'txDetailOrder', set: TX_DETAIL_HIDDEN_SET, ids: TX_DETAIL_BLOCK_IDS as readonly string[], read: resolveTxDetailBlocks },
+] as const;
+
+it.each(ORDERS.flatMap((one) => (['the one that hid', 'the one that reordered'] as const).map((sender) => [one.field, sender, one] as const)))(
+  '%s: hidden on one device, reordered on the other: hidden, in the new order; %s sends first',
+  async (field, sender, { order, set, ids, read }) => {
+    const a = browser('devA');
+    const b = browser('devB');
+    for (const { store, repo } of [a, b]) {
+      await store.put('space', oldRow({ entityId: SPACE, spaceId: SPACE, row: { name: 'Home', [field]: saidOf(ids, [ids[0]]) }, fieldVersions: { name: '0mj4k2a00-0000-devA', [field]: '0mj4k2b00-0000-devB' } }));
+      await foldMemberLists(store, repo, { confirmed: false });
+    }
+    const layout = async ({ store }: Device) => read((await stored(store, 'space', SPACE)) as unknown as SpaceRow);
+    expect((await layout(a)).map((block) => block.id)).toEqual(ids);
+    a.at(Date.parse('2027-01-02'));
+    b.at(Date.parse('2027-01-01'));
+    const reversed = [...ids].reverse();
+    await flipSpaceTick(a.repo, SPACE, set, ids[2]);
+    await b.repo.upsert('space', SPACE, SPACE, { [order]: reversed } as never);
+
+    await (sender === 'the one that hid' ? new OpLog().sync(a, b) : new OpLog().sync(b, a));
+
+    for (const device of [a, b]) expect(await layout(device)).toEqual(reversed.map((id) => ({ id, hidden: id === ids[0] || id === ids[2] })));
+  },
+);
 
 it('every suggested copy offered again on one device, another declined on the other meanwhile: that one answer stands', async () => {
   const a = browser('devA');

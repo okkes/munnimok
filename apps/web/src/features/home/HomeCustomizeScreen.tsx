@@ -5,6 +5,9 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import type { SpaceRow } from '@/db/types';
+import { flipSpaceTick } from '@/application/ticks';
+import { HOME_HIDDEN_SET, arrangedBlocks, blockOn } from '@/domain/blockOrder';
+import type { ArrangedBlock } from '@/domain/blockOrder';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
@@ -54,20 +57,13 @@ export const HOME_BLOCK_ICONS: Record<HomeBlockId, string> = {
   trends: 'chart-bar',
 };
 
-export interface HomeBlockConfig {
-  id: HomeBlockId;
-  hidden: boolean;
-}
+export type HomeBlockConfig = ArrangedBlock<HomeBlockId>;
 
 // the saved layout merged with defaults: new blocks append switched on; ids no longer a block (#512 networth) are dropped
 export function resolveHomeBlocks(space: SpaceRow | undefined): HomeBlockConfig[] {
-  const saved = space?.homeBlocks ?? [];
-  const known = new Set<string>(HOME_BLOCK_IDS);
-  const ordered = saved
-    .filter((entry) => known.has(entry.id))
-    .map((entry) => ({ id: entry.id as HomeBlockId, hidden: entry.hidden === 1 }));
+  const ordered = arrangedBlocks(space, space?.homeOrder, HOME_BLOCK_IDS, HOME_HIDDEN_SET);
   const present = new Set(ordered.map((entry) => entry.id));
-  for (const id of HOME_BLOCK_IDS) if (!present.has(id)) ordered.push({ id, hidden: false });
+  for (const id of HOME_BLOCK_IDS) if (!present.has(id)) ordered.push(blockOn(space, id, HOME_HIDDEN_SET));
   return ordered;
 }
 
@@ -81,22 +77,17 @@ export function HomeCustomizeScreen() {
   const canEdit = useCanEdit(); // #505
   const failure = useWriteFailure('home-blocks');
 
-  const persist = (next: HomeBlockConfig[]) => {
-    if (!canEdit) return;
-    const homeBlocks = next.map((entry) => ({ id: entry.id, hidden: entry.hidden ? (1 as const) : (0 as const) }));
-    void failure.run(() => repo.upsert('space', spaceId, spaceId, { homeBlocks }));
-  };
-
   // splice, not swap: a long drag lands in one write
   const reorder = (from: number, to: number) => {
-    const next = [...blocks];
-    const [moved] = next.splice(from, 1);
-    next.splice(to, 0, moved);
-    persist(next);
+    if (!canEdit) return;
+    const homeOrder = blocks.map((entry) => entry.id);
+    const [moved] = homeOrder.splice(from, 1);
+    homeOrder.splice(to, 0, moved);
+    void failure.run(() => repo.upsert('space', spaceId, spaceId, { homeOrder }));
   };
 
   const toggle = (index: number) => {
-    persist(blocks.map((entry, i) => (i === index ? { ...entry, hidden: !entry.hidden } : entry)));
+    if (canEdit) void failure.run(() => flipSpaceTick(repo, spaceId, HOME_HIDDEN_SET, blocks[index].id));
   };
 
   return (
