@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
+import { cashOutFields } from '@/domain/goals';
 import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
 import type { SpaceRow } from '@/db/types';
@@ -129,7 +130,7 @@ describe('Planning (demo identity)', () => {
         targetCents: 80_000,
         allocatedCents: 0,
         archived: 1,
-        cashOut: { date: thisMonth(1), txIds: [], purchaseTxIds: ['bike_buy'] },
+        ...cashOutFields(thisMonth(1), [], ['bike_buy']),
       });
     });
     await startEmptyPlan();

@@ -10,7 +10,7 @@ import { useGoalOps, useGoals } from '@/application/goals';
 import { localToday } from '@/application/recurring';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
-import { cashOutCandidates, poolAfterCashOut, purchaseCandidates } from '@/domain/goals';
+import { cashOutCandidates, cashOutOf, poolAfterCashOut, purchaseCandidates } from '@/domain/goals';
 import { tallyRows } from '@/domain/spaceLens';
 import { filterTxs } from '@/domain/txFilter';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
@@ -18,6 +18,7 @@ import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { ChoiceMark, MARK_TARGET } from '@/ui/ChoiceMark';
+import { useFormFill, useFormTicks } from '@/ui/formFill';
 import { Icon } from '@/ui/Icon';
 import { MoreRows, PAGE_ROWS } from '@/ui/MoreRows';
 import { SearchField } from '@/ui/SearchField';
@@ -62,8 +63,6 @@ export function GoalCashOutScreen() {
   const canEdit = useCanEdit(); // #505
   const space = useQuery(store, async () => store.get('space', spaceId), [spaceId]);
   const [picked, setPicked] = useState<ReadonlySet<string>>(() => new Set());
-  // null = untouched: a cashed-out goal starts from the purchase it names
-  const [boughtPick, setBoughtPick] = useState<ReadonlySet<string> | null>(null);
   const [query, setQuery] = useState('');
   const [shownRows, setShownRows] = useState(FIRST_PURCHASE_ROWS);
   const showMore = useCallback(() => setShownRows((n) => n + PAGE_ROWS), []);
@@ -74,12 +73,15 @@ export function GoalCashOutScreen() {
 
   const goal = goals?.find((g) => g.id === goalId);
   // cashed out already: the money that paid for it is settled, what it bought can still be named
-  const naming = !!goal?.cashOut;
+  const naming = !!goal?.cashedOut;
+  // a cashed-out goal starts from the purchases it names, and follows them in every row the person has not touched
+  const form = useFormFill(goal ? goal.id : null);
+  const [bought, toggleBought] = useFormTicks(form, new Set(goal && cashOutOf(goal)?.purchaseTxIds));
   // a goal deleted meanwhile, or archived without a cash-out: nothing to pick here
   useEffect(() => {
     if (!goals) return;
     if (!goal) void navigate({ to: '/goals', replace: true });
-    else if (goal.archived === 1 && !goal.cashOut) void navigate({ to: '/goals/$goalId', params: { goalId }, replace: true });
+    else if (goal.archived === 1 && !goal.cashedOut) void navigate({ to: '/goals/$goalId', params: { goalId }, replace: true });
   }, [goals, goal, goalId, navigate]);
 
   const candidates = useMemo(
@@ -107,7 +109,6 @@ export function GoalCashOutScreen() {
   const poolTally = poolAfterCashOut(goal, goals ?? [], accounts ?? [], lens, space);
   const poolAfter = poolTally.cents;
 
-  const bought: ReadonlySet<string> = boughtPick ?? new Set(goal.cashOut?.purchaseTxIds ?? []);
   // only rows still on offer are kept: a deleted purchase drops out of the goal's story
   const boughtTxs = (purchases ?? []).filter((tx) => bought.has(tx.id));
   const boughtTally = tallyRows(boughtTxs, lens, (tx) => Math.abs(tx.amountCents));
@@ -209,7 +210,7 @@ export function GoalCashOutScreen() {
               tx={tx}
               checked={bought.has(tx.id)}
               testId={`goalcashout-buy-${tx.id}`}
-              onToggle={() => setBoughtPick(toggled(bought, tx.id))}
+              onToggle={() => toggleBought(tx.id)}
             />
           ))}
           {shown.length === 0 && (

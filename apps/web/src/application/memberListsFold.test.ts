@@ -7,8 +7,9 @@ import type { DexieBackend, StorageBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { SqlStorageBackend } from '@/db/sqlBackend';
 import { initSqlSchema } from '@/db/sqlSchema';
-import type { EntityName, PlanRow } from '@/db/types';
+import type { EntityName, GoalRow, PlanRow } from '@/db/types';
 import { IGNORED_SET } from '@/domain/events';
+import { cashOutOf } from '@/domain/goals';
 import { MEMBER_LISTS, memberListWrites } from '@/domain/memberListsFold';
 import { oneOffsOf } from '@/domain/planning';
 import type { FoldWrite, FoldedRow } from '@/domain/rowFold';
@@ -19,6 +20,7 @@ import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 import { OpLog, newDevice } from '@/test/twoDevices';
 import type { Device } from '@/test/twoDevices';
 import { skipSuggestion } from '@/features/splits/splitEvents';
+import { cashOutGoal, nameGoalPurchases, undoGoalCashOut } from './goals';
 import { foldMemberLists } from './memberListsFold';
 import { buildOps } from './planning';
 
@@ -62,6 +64,9 @@ interface ListUnderTest {
 
 const oneOffs = (device: Device) => buildOps(device.store, device.repo, SPACE, '2026-03-15');
 
+const goalOf = async (store: StorageBackend) => (await stored(store, 'goal', 'goal-1')) as unknown as GoalRow;
+const boughtOf = async (store: StorageBackend) => cashOutOf(await goalOf(store))?.purchaseTxIds ?? [];
+
 const LISTS: readonly ListUnderTest[] = [
   {
     entity: 'plan',
@@ -81,6 +86,19 @@ const LISTS: readonly ListUnderTest[] = [
     now: (row) => tickedIn(row, IGNORED_SET),
     add: ({ store, repo }, txId) => skipSuggestion(store, repo, 'trip', 'split-1', txId),
     sample: { on: ['tx-boat', 'tx-hotel'], off: 'tx-taxi' },
+  },
+  {
+    entity: 'goal',
+    field: 'cashOut',
+    rest: { name: 'Bike', archived: 1 },
+    old: (members) => ({ date: '2026-10-14', txIds: ['tx-out'], purchaseTxIds: [...members] }),
+    now: (row) => {
+      const cashOut = cashOutOf(row as unknown as GoalRow);
+      return cashOut ? [cashOut.date, ...cashOut.txIds.map((id) => `paid by ${id}`), ...cashOut.purchaseTxIds.map((id) => `bought ${id}`)] : [];
+    },
+    add: async ({ store, repo }, txId) => nameGoalPurchases(repo, SPACE, await goalOf(store), [...(await boughtOf(store)), txId]),
+    drop: async ({ store, repo }, txId) => nameGoalPurchases(repo, SPACE, await goalOf(store), (await boughtOf(store)).filter((id) => id !== txId)),
+    sample: { on: ['tx-bike', 'tx-helmet'], off: 'tx-lock' },
   },
 ];
 const LIST_OF = new Map(LISTS.map((list) => [`${list.entity}.${list.field}`, list]));
@@ -143,8 +161,11 @@ describe('foldMemberLists', () => {
       const once = await stored(store, vector.entity, vector.entityId);
       expect(once.deleted).toBe(vector.deleted ?? 0);
       expect(await foldMemberLists(store, repo, { confirmed: false })).toBe(0);
-      expect(await foldMemberLists(store, repo, { confirmed: true })).toBe(0);
       expect(await stored(store, vector.entity, vector.entityId)).toEqual(once);
+      // confirmed, what only an older list left goes: nothing the app reads
+      await foldMemberLists(store, repo, { confirmed: true });
+      expect(await readOf(store, vector)).toEqual(vector.reads);
+      expect(await foldMemberLists(store, repo, { confirmed: true })).toBe(0);
     },
   );
 
@@ -273,6 +294,43 @@ describe.each(LISTS.map((list) => [`${list.entity}.${list.field}`, list] as cons
     await foldMemberLists(a.store, a.repo, { confirmed: false });
 
     expect(await reads(a)).toEqual(holding([second, sample.off]));
+  });
+});
+
+describe('the cash-out of a goal on two devices', () => {
+  async function inStep(fields: Partial<GoalRow> = {}) {
+    const a = browser('devA');
+    const b = browser('devB');
+    for (const { repo } of [a, b]) await repo.upsertStamped(SPACE, [{ entity: 'goal', entityId: 'goal-1', fields: { name: 'Bike', targetCents: 90_000, ...fields }, hlc: '0mj4k2a00-0000-devA' }]);
+    a.at(Date.parse('2027-01-01'));
+    b.at(Date.parse('2027-01-02'));
+    return { a, b, log: new OpLog() };
+  }
+  const read = async (device: Device) => {
+    const goal = await goalOf(device.store);
+    return { archived: goal.archived, cashOut: cashOutOf(goal) };
+  };
+
+  it('undone on one while the other names a purchase: undone as a whole, and cashed out again it holds only the new picks', async () => {
+    const { a, b, log } = await inStep();
+    await cashOutGoal(a.repo, SPACE, 'goal-1', ['tx-out'], ['tx-bike']);
+    await log.sync(a, b);
+    await undoGoalCashOut(a.repo, SPACE, 'goal-1');
+    await nameGoalPurchases(b.repo, SPACE, await goalOf(b.store), ['tx-bike', 'tx-helmet']);
+    await log.sync(b, a);
+    for (const device of [a, b]) expect(await read(device)).toEqual({ archived: 0, cashOut: null });
+
+    await cashOutGoal(b.repo, SPACE, 'goal-1', ['tx-other'], []);
+    await log.sync(b, a);
+    for (const device of [a, b]) expect((await read(device)).cashOut).toMatchObject({ txIds: ['tx-other'], purchaseTxIds: [] });
+  });
+
+  it('cashed out on both, each with a payment of its own: both payments count', async () => {
+    const { a, b, log } = await inStep();
+    await cashOutGoal(a.repo, SPACE, 'goal-1', ['tx-out'], []);
+    await cashOutGoal(b.repo, SPACE, 'goal-1', ['tx-more'], ['tx-bike']);
+    await log.sync(a, b);
+    for (const device of [a, b]) expect(await read(device)).toMatchObject({ archived: 1, cashOut: { txIds: ['tx-more', 'tx-out'], purchaseTxIds: ['tx-bike'] } });
   });
 });
 

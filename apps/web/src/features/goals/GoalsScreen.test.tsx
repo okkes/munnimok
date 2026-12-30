@@ -6,6 +6,7 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB, identityDbName } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
+import { cashOutOf } from '@/domain/goals';
 import { HlcClock } from '@/sync/hlc';
 import { OFFLINE_TEST_SPACE, USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { fromAnotherDevice, holdReads } from '@/test/lateData';
@@ -409,7 +410,7 @@ describe('Goals (demo identity)', () => {
     expect(bought.textContent).toContain('Fietsenwinkel Zuid');
     await waitFor(async () => expect((await db.activities.toArray()).map((a) => a.kind)).toContain('goalPurchase'));
     const stored = await db.goals.toArray();
-    expect(stored[0].cashOut).toMatchObject({ txIds: ['bike-withdrawal'], purchaseTxIds: ['bike-purchase'] });
+    expect(cashOutOf(stored[0])).toMatchObject({ txIds: ['bike-withdrawal'], purchaseTxIds: ['bike-purchase'] });
     db.close();
   }, 30_000);
 
@@ -450,7 +451,7 @@ describe('Goals, west of Greenwich', () => {
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     const db = new MunniDB('munni_demo');
     const repo = new Repo(new DexieBackend(db), new HlcClock('seed-cashout'), { trackOutbox: false });
-    await repo.upsert('goal', DEMO_SPACE_ID, 'goal_car', { name: 'Car', targetCents: 100_000, allocatedCents: 0, archived: 1, cashOut: { date: '2026-10-14', txIds: [] } });
+    await repo.upsert('goal', DEMO_SPACE_ID, 'goal_car', { name: 'Car', targetCents: 100_000, allocatedCents: 0, archived: 1, cashedOut: '2026-10-14' });
     db.close();
     first.unmount();
 

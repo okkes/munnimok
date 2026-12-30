@@ -18,6 +18,8 @@ import {
   periodsLeft,
   poolAccounts,
   savingsTotal,
+  cashOutFields,
+  cashOutOf,
 } from './goals';
 import type { SpaceLens } from './spaceLens';
 import { NO_RATES, datedBook } from '@/test/rateBooks';
@@ -103,14 +105,16 @@ describe('#455: cashing out a reached goal', () => {
   const inLeg = row({ id: 'in', accountId: 'checking', amountCents: 1_800_000, txType: 'transfer', catId: 'transferIn', transferPeerId: 'out' });
   const goal = (over: Partial<GoalRow>): GoalRow =>
     ({ id: 'car', spaceId: 's1', name: 'Car', targetCents: 2_000_000, allocatedCents: 2_000_000, deleted: 0, fieldVersions: {}, ...over }) as GoalRow;
-  const cashed = goal({ archived: 1, cashOut: { date: '2026-10-14', txIds: ['out'] } });
+  const cashed = goal({ archived: 1, ...cashOutFields('2026-10-14', ['out']) });
 
   it('the overview keeps both legs of a cashed-out pair out — the link may point either way', () => {
     expect([...cashOutSet([cashed], [out, inLeg])].sort()).toEqual(['in', 'out']);
     const oneWay = { ...inLeg, transferPeerId: undefined };
     expect([...cashOutSet([cashed], [out, oneWay])].sort()).toEqual(['in', 'out']);
     expect(cashOutSet([{ ...cashed, deleted: 1 }], [out, inLeg]).size).toBe(0);
-    expect(cashOutSet([goal({ cashOut: null })], [out, inLeg]).size).toBe(0);
+    // undone here while another device still named a payment: nothing is cashed out
+    expect(cashOutSet([{ ...cashed, cashedOut: null }], [out, inLeg]).size).toBe(0);
+    expect(cashOutOf({ ...cashed, cashedOut: null })).toBeNull();
   });
 
   it('what left savings for the goal, per period — the money of the rows still there', () => {
@@ -145,14 +149,14 @@ describe('#455: cashing out a reached goal', () => {
     const ancient = row({ id: 'old', amountCents: -5_000, date: '2025-08-01' });
     const all = [car, lunch, reserved, salary, toLoan, fromSavings, ancient, out, inLeg];
     expect(purchaseCandidates(all, accounts, undefined, [], '2026-10-20').map((t) => t.id)).toEqual(['lunch', 'car']);
-    const bought = goal({ id: 'car', archived: 1, cashOut: { date: '2026-10-14', txIds: ['out'], purchaseTxIds: ['car'] } });
+    const bought = goal({ id: 'car', archived: 1, ...cashOutFields('2026-10-14', ['out'], ['car']) });
     expect(purchaseCandidates(all, accounts, undefined, [bought], '2026-10-20').map((t) => t.id)).toEqual(['lunch']);
     expect(purchaseCandidates(all, accounts, undefined, [bought], '2026-10-20', 'car').map((t) => t.id)).toEqual(['lunch', 'car']);
   });
 
   it('every row a goal answers for names its goal: what left savings and what that bought', () => {
-    const bought = goal({ archived: 1, cashOut: { date: '2026-10-14', txIds: ['out'], purchaseTxIds: ['car'] } });
-    const paid = goalPaidTxs([bought, goal({ id: 'trip' }), goal({ id: 'gone', deleted: 1, cashOut: { date: '2026-10-14', txIds: ['x'] } })]);
+    const bought = goal({ archived: 1, ...cashOutFields('2026-10-14', ['out'], ['car']) });
+    const paid = goalPaidTxs([bought, goal({ id: 'trip' }), goal({ id: 'gone', deleted: 1, ...cashOutFields('2026-10-14', ['x']) })]);
     expect([...paid]).toEqual([['out', 'car'], ['car', 'car']]);
   });
 
@@ -206,7 +210,7 @@ describe('the savings pool in the space currency', () => {
   });
 
   it('a cash-out in dollars counts at the rate of its own day', () => {
-    const cashed = { id: 'car', deleted: 0, cashOut: { date: '2026-10-14', txIds: ['out'] } } as never;
+    const cashed = { id: 'car', deleted: 0 as const, ...cashOutFields('2026-10-14', ['out']) };
     const out = { id: 'out', amountCents: -12_500, currency: 'USD', date: '2026-10-14', deleted: 0 as const };
     expect(cashOutCents(cashed, [out], lens)).toEqual({ cents: 10_000, estimated: true, missing: [] });
   });

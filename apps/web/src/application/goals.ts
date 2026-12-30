@@ -2,10 +2,12 @@ import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import type { Repo } from '@/db/repo';
-import { GOAL_POOL_SET, cashOutSet, goalsAllocated, poolAccounts } from '@/domain/goals';
+import { BOUGHT_SET, GOAL_POOL_SET, PAID_BY_SET, cashOutOf, cashOutSet, goalsAllocated, poolAccounts } from '@/domain/goals';
+import { onlyTicks, tickWrites } from '@/domain/tickSet';
+import type { TickWrites } from '@/domain/tickSet';
 import { localToday } from './recurring';
 import { logRowActivity } from './activity';
-import { pickSpaceMembers } from './ticks';
+import { pickSpaceMembers, writeTicks } from './ticks';
 import type { GoalRow, TxView } from '@/db/types';
 
 /** #368: ticks or clears one savings account of the goals' pool: worked out on the row as it stands, so the second of
@@ -45,6 +47,27 @@ export function useCashOutSet(txs: readonly TxView[] | undefined): ReadonlySet<s
   const goals = useGoals();
   return useMemo(() => cashOutSet(goals ?? [], txs ?? []), [goals, txs]);
 }
+
+/** a change of a goal's cash-out, worked out on the row as it stands and written whole */
+const changeCashOut = (repo: Repo, spaceId: string, goalId: string, change: (row: GoalRow | undefined) => TickWrites): Promise<void> =>
+  repo.atomic(async (set) => writeTicks(set, 'goal', spaceId, goalId, change(await set.store.get('goal', goalId))));
+
+/** the goal spent today: paid by exactly these rows, and what they bought. A cash-out undone before leaves nothing in it */
+export const cashOutGoal = (repo: Repo, spaceId: string, goalId: string, txIds: readonly string[], purchaseTxIds: readonly string[]): Promise<void> =>
+  changeCashOut(repo, spaceId, goalId, (row) => ({
+    now: { archived: 1, cashedOut: localToday(), ...onlyTicks(row, PAID_BY_SET, txIds), ...onlyTicks(row, BOUGHT_SET, purchaseTxIds) },
+    held: new Map(),
+  }));
+
+/** `goal`: as it stood under the person's picks, so a purchase another device names meanwhile stays named */
+export const nameGoalPurchases = (repo: Repo, spaceId: string, goal: GoalRow, purchaseTxIds: readonly string[]): Promise<void> =>
+  changeCashOut(repo, spaceId, goal.id, (row) => tickWrites(row ?? goal, BOUGHT_SET, { base: cashOutOf(goal)?.purchaseTxIds ?? [], draft: purchaseTxIds, offered: [] }));
+
+export const undoGoalCashOut = (repo: Repo, spaceId: string, goalId: string): Promise<void> =>
+  changeCashOut(repo, spaceId, goalId, (row) => ({
+    now: { archived: 0, cashedOut: null, ...onlyTicks(row, PAID_BY_SET, []), ...onlyTicks(row, BOUGHT_SET, []) },
+    held: new Map(),
+  }));
 
 export interface GoalOps {
   save: (id: string | null, fields: Partial<GoalRow>) => Promise<string>;
@@ -90,17 +113,16 @@ export function useGoalOps(): GoalOps {
       void logRowActivity(store, repo, spaceId, 'goal', goalId, 'goalEdit');
     },
     cashOut: async (goal, txIds, purchaseTxIds = []) => {
-      const cashOut = { date: localToday(), txIds: [...txIds], ...(purchaseTxIds.length > 0 ? { purchaseTxIds: [...purchaseTxIds] } : {}) };
-      await repo.upsert('goal', spaceId, goal.id, { archived: 1, cashOut });
+      await cashOutGoal(repo, spaceId, goal.id, txIds, purchaseTxIds);
       void logRowActivity(store, repo, spaceId, 'goal', goal.id, 'goalCashOut', goal.name);
     },
     namePurchases: async (goal, purchaseTxIds) => {
-      if (!goal.cashOut) return;
-      await repo.upsert('goal', spaceId, goal.id, { cashOut: { date: goal.cashOut.date, txIds: [...goal.cashOut.txIds], purchaseTxIds: [...purchaseTxIds] } });
+      if (!goal.cashedOut) return;
+      await nameGoalPurchases(repo, spaceId, goal, purchaseTxIds);
       void logRowActivity(store, repo, spaceId, 'goal', goal.id, 'goalPurchase', goal.name);
     },
     undoCashOut: async (goal) => {
-      await repo.upsert('goal', spaceId, goal.id, { archived: 0, cashOut: null });
+      await undoGoalCashOut(repo, spaceId, goal.id);
       void logRowActivity(store, repo, spaceId, 'goal', goal.id, 'goalCashOutUndo', goal.name);
     },
   };

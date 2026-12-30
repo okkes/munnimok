@@ -6,13 +6,36 @@ import type { Period } from './periods';
 import { addDays } from './recurring';
 import { addInto, emptyTally } from './spaceLens';
 import type { SpaceLens, Tally } from './spaceLens';
-import { countsIn } from './tickSet';
+import { countsIn, tickFields, tickedIn } from './tickSet';
 import { txSliceViews } from './txSlices';
 
 // the savings balance is the only truth: withdrawals can push unallocated negative; the app flags it, the user rebalances
 
 /** on the space row: the savings accounts that feed the goals */
 export const GOAL_POOL_SET = 'goalPool';
+
+/** on a cashed-out goal: the rows that took its money out of savings, and what that money bought */
+export const PAID_BY_SET = 'paidBy';
+export const BOUGHT_SET = 'bought';
+
+// #455: what spent a goal: the transactions stay ordinary rows; the overview keeps them (and their pair's other leg)
+// out of the period's saving and shows them as cashed out
+export interface GoalCashOut {
+  date: string;
+  txIds: string[];
+  purchaseTxIds: string[];
+}
+
+/** null = not cashed out, whatever payment another device still ticks meanwhile */
+export const cashOutOf = (goal: Pick<GoalRow, 'cashedOut'>): GoalCashOut | null =>
+  goal.cashedOut ? { date: goal.cashedOut, txIds: tickedIn(goal, PAID_BY_SET), purchaseTxIds: tickedIn(goal, BOUGHT_SET) } : null;
+
+/** a cash-out as a goal keeps it */
+export const cashOutFields = (date: string, txIds: readonly string[], purchaseTxIds: readonly string[] = []): Partial<GoalRow> => ({
+  cashedOut: date,
+  ...tickFields(PAID_BY_SET, txIds),
+  ...tickFields(BOUGHT_SET, purchaseTxIds),
+});
 
 type PoolSpace = Partial<Pick<SpaceRow, 'goalPool' | `goalPool/${string}`>> | null | undefined;
 
@@ -114,11 +137,11 @@ export function periodUnitKey(
 export const goalProgress = (goal: GoalRow): number =>
   goal.targetCents > 0 ? Math.min(1, goal.allocatedCents / goal.targetCents) : 0;
 
-type CashOutGoal = Pick<GoalRow, 'id' | 'deleted' | 'cashOut'>;
+type CashOutGoal = Pick<GoalRow, 'id' | 'deleted' | 'cashedOut'>;
 
 /** both legs of a cashed-out pair stay out of their period's saving: spending saved money on its goal is no setback */
 export function cashOutSet(goals: readonly CashOutGoal[], txs: readonly Pick<TxView, 'id' | 'transferPeerId'>[]): Set<string> {
-  const marked = new Set(goals.filter((g) => g.deleted === 0).flatMap((g) => g.cashOut?.txIds ?? []));
+  const marked = new Set(goals.filter((g) => g.deleted === 0).flatMap((g) => cashOutOf(g)?.txIds ?? []));
   const out = new Set(marked);
   for (const tx of txs) {
     if (marked.has(tx.id) && tx.transferPeerId) out.add(tx.transferPeerId);
@@ -131,7 +154,7 @@ type CashOutTx = Pick<TxView, 'id' | 'amountCents' | 'deleted' | 'date' | 'curre
 
 /** each row at its own day's rate */
 export function cashOutCents(goal: CashOutGoal, txs: readonly CashOutTx[], lens: SpaceLens): Tally {
-  const ids = new Set(goal.cashOut?.txIds ?? []);
+  const ids = new Set(cashOutOf(goal)?.txIds ?? []);
   const tally = emptyTally();
   for (const tx of txs) {
     if (tx.deleted === 0 && ids.has(tx.id)) addInto(tally, lens, { id: tx.id, currency: tx.currency, on: tx.date }, Math.abs(tx.amountCents));
@@ -147,7 +170,7 @@ export function goalCashOutsIn<G extends CashOutGoal>(
 ): ({ goal: G } & Tally)[] {
   const out: ({ goal: G } & Tally)[] = [];
   for (const goal of goals) {
-    if (goal.deleted !== 0 || !goal.cashOut) continue;
+    if (goal.deleted !== 0 || !goal.cashedOut) continue;
     const spent = cashOutCents(goal, txs.filter((tx) => inPeriod(tx.date, period)), lens);
     if (spent.cents > 0 || spent.missing.length > 0) out.push({ goal, ...spent });
   }
@@ -169,8 +192,9 @@ export function poolAfterCashOut(
 export function goalPaidTxs(goals: readonly CashOutGoal[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const goal of goals) {
-    if (goal.deleted !== 0 || !goal.cashOut) continue;
-    for (const id of [...goal.cashOut.txIds, ...(goal.cashOut.purchaseTxIds ?? [])]) out.set(id, goal.id);
+    const cashOut = goal.deleted === 0 ? cashOutOf(goal) : null;
+    if (!cashOut) continue;
+    for (const id of [...cashOut.txIds, ...cashOut.purchaseTxIds]) out.set(id, goal.id);
   }
   return out;
 }

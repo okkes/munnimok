@@ -5,7 +5,7 @@ import { memberListWrites, settleMemberLists } from '@/domain/memberListsFold';
 import { foldRows } from './rowFold';
 
 /** few rows each: read at every start */
-const FEW: readonly EntityName[] = ['plan', 'eventSplit'];
+const FEW: readonly EntityName[] = ['plan', 'eventSplit', 'goal'];
 
 /** Moves the lists of independent answers a row kept whole to a field per member, before the first screen and on any
  *  copy. `confirmed`: the copy holds what the server holds, and what an older list brought back is settled too */

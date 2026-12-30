@@ -2,6 +2,7 @@ import type { EntityName } from '@/db/types';
 import { DELETED_FIELD } from '@/sync/merge';
 import { IGNORED_SET } from './events';
 import { importOpId } from './feedIds';
+import { BOUGHT_SET, PAID_BY_SET, cashOutFields } from './goals';
 import { ONE_OFF_SET } from './planning';
 import { behind, hasMoved, isFolded, leftTicks, listStamp, texts } from './rowFold';
 import type { FoldWrite, FoldedRow } from './rowFold';
@@ -41,9 +42,17 @@ function ticksOf(set: string, value: unknown): Record<string, unknown> | null {
   return members && tickFields(set, members);
 }
 
+/** null was the undo of a cash-out */
+function cashOutMembers(value: unknown): Record<string, unknown> {
+  const old = (value ?? {}) as Record<string, unknown>;
+  if (typeof old.date !== 'string' || old.date === '') return { cashedOut: null };
+  return cashOutFields(old.date, texts(old.txIds) ?? [], texts(old.purchaseTxIds) ?? []);
+}
+
 export const MEMBER_LISTS: readonly MemberList[] = [
   { entity: 'plan', field: 'oneOffs', sets: [ONE_OFF_SET], fields: oneOffFields },
   { entity: 'eventSplit', field: 'skips', sets: [IGNORED_SET], fields: (value) => ticksOf(IGNORED_SET, value) },
+  { entity: 'goal', field: 'cashOut', sets: [PAID_BY_SET, BOUGHT_SET], word: 'cashedOut', fields: cashOutMembers },
 ];
 
 const listsOf = (entity: EntityName): MemberList[] => MEMBER_LISTS.filter((list) => list.entity === entity);

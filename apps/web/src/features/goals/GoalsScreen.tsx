@@ -408,8 +408,8 @@ export function GoalsScreen() {
             const reached = goal.allocatedCents >= goal.targetCents;
             const toGo = t('goals.toGo', { amount: balance(goal.targetCents - goal.allocatedCents) });
             let subtitle = toGo;
-            if (goal.cashOut) {
-              const date = parseLocalDate(goal.cashOut.date).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
+            if (goal.cashedOut) {
+              const date = parseLocalDate(goal.cashedOut).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
               subtitle = t('goals.cashedOutOn', { date });
             } else if (reached) subtitle = t('goals.reached');
             else if (pace !== null) subtitle = `${toGo} · ${t('goals.pace', { amount: money(pace), unit: t(periodUnitKey(space?.periodType)) })}`;

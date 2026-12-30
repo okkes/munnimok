@@ -12,7 +12,8 @@ import { useRateBook } from '@/application/fxBook';
 import { useGoalOps, useGoals } from '@/application/goals';
 import { parseLocalDate } from '@/application/planningModel';
 import { localToday } from '@/application/recurring';
-import { goalOverview, goalProgress, paceCentsPerPeriod, periodUnitKey, periodsLeft } from '@/domain/goals';
+import { cashOutOf, goalOverview, goalProgress, paceCentsPerPeriod, periodUnitKey, periodsLeft } from '@/domain/goals';
+import type { GoalCashOut } from '@/domain/goals';
 import { useSpaceAccounts, useSpaceTransactions } from '@/application/transactions';
 import type { SpaceTx } from '@/application/transactions';
 import type { GoalRow, SpaceRow } from '@/db/types';
@@ -37,7 +38,7 @@ function paceLineOf(
   format: { t: TFunc; lang: Lang; money: (cents: number) => string; date: (iso: string) => string },
 ): string | null {
   const { t } = format;
-  if (goal.cashOut) return t('goals.cashedOutOn', { date: format.date(goal.cashOut.date) });
+  if (goal.cashedOut) return t('goals.cashedOutOn', { date: format.date(goal.cashedOut) });
   if (state.reached) return t('goals.reached');
   if (state.pace === null || state.periods === null || !goal.targetDate) return null;
   const unit = t(periodUnitKey(state.periodType));
@@ -113,7 +114,7 @@ function CashedOutCard({
   onOpenTx,
 }: Readonly<{
   goal: GoalRow;
-  cashOut: NonNullable<GoalRow['cashOut']>;
+  cashOut: GoalCashOut;
   txs: readonly SpaceTx[];
   money: (cents: number) => string;
   balance: (cents: number) => string;
@@ -125,7 +126,7 @@ function CashedOutCard({
   const { t } = useLang();
   const live = txs.filter((tx) => tx.deleted === 0);
   const cashedTxs = live.filter((tx) => cashOut.txIds.includes(tx.id));
-  const boughtTxs = live.filter((tx) => cashOut.purchaseTxIds?.includes(tx.id));
+  const boughtTxs = live.filter((tx) => cashOut.purchaseTxIds.includes(tx.id));
   const cashedCents = cashedTxs.reduce((sum, tx) => sum + Math.abs(tx.amountCents), 0);
   const leftover = goal.allocatedCents - cashedCents;
   return (
@@ -234,7 +235,7 @@ export function GoalDetailScreen() {
 
   const fmtDate = (iso: string) => parseLocalDate(iso).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric' });
 
-  const cashOut = goal.cashOut ?? null;
+  const cashOut = cashOutOf(goal);
   const openCashOut = () => void navigate({ to: '/goals/$goalId/cashout', params: { goalId: goal.id } });
   const openTx = (txId: string) => void navigate({ to: '/transactions/$txId', params: { txId } });
 

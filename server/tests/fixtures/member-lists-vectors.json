@@ -1538,6 +1538,412 @@
           "opId": "7e0f587a-30af-5810-a5da-eca304881f68"
         }
       ]
+    },
+    {
+      "name": "never cashed out",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA"
+      },
+      "reads": [],
+      "ops": []
+    },
+    {
+      "name": "undone",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": null
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "goal",
+          "entityId": "goal-1",
+          "fields": {
+            "cashOut": null,
+            "cashedOut": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "35ce20b1-ed67-5379-ad58-6278092a16ee"
+        }
+      ]
+    },
+    {
+      "name": "one payment, no purchase named",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": {
+          "date": "2026-10-14",
+          "txIds": [
+            "tx-out"
+          ]
+        }
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "2026-10-14",
+        "paid by tx-out"
+      ],
+      "ops": [
+        {
+          "entity": "goal",
+          "entityId": "goal-1",
+          "fields": {
+            "cashOut": null,
+            "cashedOut": "2026-10-14",
+            "paidBy/tx-out": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "35ce20b1-ed67-5379-ad58-6278092a16ee"
+        }
+      ]
+    },
+    {
+      "name": "cashed out without a payment left",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": {
+          "date": "2026-10-14",
+          "txIds": [],
+          "purchaseTxIds": []
+        }
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "2026-10-14"
+      ],
+      "ops": [
+        {
+          "entity": "goal",
+          "entityId": "goal-1",
+          "fields": {
+            "cashOut": null,
+            "cashedOut": "2026-10-14"
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "35ce20b1-ed67-5379-ad58-6278092a16ee"
+        }
+      ]
+    },
+    {
+      "name": "payments and purchases, one that is gone, one named twice, one named on both sides, and what is no id",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": {
+          "date": "2026-10-14",
+          "txIds": [
+            "tx-out",
+            "tx-gone",
+            "tx-out",
+            3
+          ],
+          "purchaseTxIds": [
+            "tx-bike",
+            null,
+            "tx-out"
+          ]
+        }
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "2026-10-14",
+        "bought tx-bike",
+        "bought tx-out",
+        "paid by tx-gone",
+        "paid by tx-out"
+      ],
+      "ops": [
+        {
+          "entity": "goal",
+          "entityId": "goal-1",
+          "fields": {
+            "cashOut": null,
+            "cashedOut": "2026-10-14",
+            "paidBy/tx-out": 1,
+            "paidBy/tx-gone": 1,
+            "bought/tx-bike": 1,
+            "bought/tx-out": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "35ce20b1-ed67-5379-ad58-6278092a16ee"
+        }
+      ]
+    },
+    {
+      "name": "what names no day is no cash-out",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": {
+          "txIds": [
+            "tx-out"
+          ]
+        }
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "goal",
+          "entityId": "goal-1",
+          "fields": {
+            "cashOut": null,
+            "cashedOut": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "35ce20b1-ed67-5379-ad58-6278092a16ee"
+        }
+      ]
+    },
+    {
+      "name": "moved already",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": null,
+        "cashedOut": "2026-10-14",
+        "paidBy/tx-out": 1
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2b00-0000-devB~",
+        "cashedOut": "0mj4k2b00-0000-devB~",
+        "paidBy/tx-out": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "2026-10-14",
+        "paid by tx-out"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an undo moved already",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": null,
+        "cashedOut": null
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2b00-0000-devB~",
+        "cashedOut": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [],
+      "ops": []
+    },
+    {
+      "name": "moved by another device, and changed since",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": null,
+        "cashedOut": "2026-10-14",
+        "paidBy/tx-out": 1,
+        "bought/tx-bike": 0,
+        "bought/tx-lock": 1
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2b00-0000-devB~",
+        "cashedOut": "0mj4k2b00-0000-devB~",
+        "paidBy/tx-out": "0mj4k2b00-0000-devB~",
+        "bought/tx-bike": "0mj4k3000-0000-devA",
+        "bought/tx-lock": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "2026-10-14",
+        "bought tx-lock",
+        "paid by tx-out"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an older build undid it after the move: the undo counts",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": null,
+        "cashedOut": "2026-10-14",
+        "paidBy/tx-out": 1
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2c00-0000-devC",
+        "cashedOut": "0mj4k2b00-0000-devB~",
+        "paidBy/tx-out": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "goal",
+          "entityId": "goal-1",
+          "fields": {
+            "cashOut": null,
+            "cashedOut": null
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "4e0fa162-e885-551a-8385-c55ce4e1eda7"
+        }
+      ]
+    },
+    {
+      "name": "an older build saved it after the move: what was changed since stands",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": {
+          "date": "2026-10-14",
+          "txIds": [
+            "tx-out"
+          ],
+          "purchaseTxIds": [
+            "tx-bike"
+          ]
+        },
+        "cashedOut": null,
+        "paidBy/tx-out": 0
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2c00-0000-devC",
+        "cashedOut": "0mj4k3000-0000-devA",
+        "paidBy/tx-out": "0mj4k3000-0000-devA"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "goal",
+          "entityId": "goal-1",
+          "fields": {
+            "cashOut": null,
+            "cashedOut": "2026-10-14",
+            "paidBy/tx-out": 1,
+            "bought/tx-bike": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "4e0fa162-e885-551a-8385-c55ce4e1eda7"
+        }
+      ]
+    },
+    {
+      "name": "a removed goal keeps what it held and stays removed",
+      "spaceId": "space-1",
+      "entity": "goal",
+      "entityId": "goal-1",
+      "field": "cashOut",
+      "row": {
+        "name": "Bike",
+        "archived": 1,
+        "cashOut": {
+          "date": "2026-10-14",
+          "txIds": [
+            "tx-out"
+          ]
+        }
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "archived": "0mj4k2a00-0000-devA",
+        "cashOut": "0mj4k2b00-0000-devB",
+        "$deleted": "0mj4k2c00-0000-devC"
+      },
+      "deleted": 1,
+      "reads": [
+        "2026-10-14",
+        "paid by tx-out"
+      ],
+      "ops": [
+        {
+          "entity": "goal",
+          "entityId": "goal-1",
+          "fields": {
+            "cashOut": null,
+            "cashedOut": "2026-10-14",
+            "paidBy/tx-out": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "35ce20b1-ed67-5379-ad58-6278092a16ee"
+        }
+      ]
     }
   ]
 }

@@ -624,19 +624,13 @@ export interface GoalRow extends SyncEnvelope {
   /** running total, maintained by contributions */
   allocatedCents: number;
   archived?: 0 | 1;
-  /** #455: the goal was spent — set together with archived = 1, null again
-   *  on an undo; absent (every goal from before) = never cashed out */
-  cashOut?: GoalCashOut | null;
-}
-
-// #455: what spent a goal: the transactions stay ordinary rows; the overview keeps them (and their pair's other leg)
-// out of the period's saving and shows them as cashed out
-export interface GoalCashOut {
-  date: string;
-  /** the rows that took the goal's money out of savings */
-  txIds: string[];
-  /** what that money bought: real spending, which the plan files under the goal and a graph can leave out; absent = not named */
-  purchaseTxIds?: string[];
+  /** #455: the day the goal was spent — set together with archived = 1, null again on an undo; absent = never cashed out.
+   *  Without it neither set below says anything (domain/goals, `cashOutOf`) */
+  cashedOut?: string | null;
+  /** the rows that took the goal's money out of savings, a set synced member by member (domain/tickSet) */
+  [payment: `paidBy/${string}`]: Tick | undefined;
+  /** what that money bought, a set like it: real spending, which the plan files under the goal and a graph can leave out */
+  [purchase: `bought/${string}`]: Tick | undefined;
 }
 
 /** audit trail of goal funding — separate rows converge without LWW fights */

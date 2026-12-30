@@ -22,11 +22,15 @@ public static class MemberListsFold
     private const string Plan = "plan";
     private const string OneOffs = "oneOffs";
     private const string Skips = "skips";
+    private const string Goal = "goal";
+    private const string CashOut = "cashOut";
+    private const string CashedOut = "cashedOut";
     /// a row's fields in one change; the app cuts them at the same place
     private const int Piece = 150;
 
     private static readonly string OneOffsMark = $"\"{OneOffs}\"";
     private static readonly string SkipsMark = $"\"{Skips}\"";
+    private static readonly string CashOutMark = $"\"{CashOut}\"";
 
     /// <c>Word</c>: the new field that keeps the list's null, where null was somebody's word and not just nothing yet.
     /// <c>Fields</c>: the fields a list becomes; null for what is no list
@@ -36,12 +40,14 @@ public static class MemberListsFold
     [
         new(Plan, OneOffs, null, OneOffFields),
         new(EventScopes.SplitEntity, Skips, null, node => TickFields("ignored", node)),
+        new(Goal, CashOut, CashedOut, CashOutFields),
     ];
 
     private static readonly (string Entity, Expression<Func<EntityRow, bool>> HoldsOld)[] Kinds =
     [
         (Plan, r => r.DataJson.Contains(OneOffsMark)),
         (EventScopes.SplitEntity, r => r.DataJson.Contains(SkipsMark)),
+        (Goal, r => r.DataJson.Contains(CashOutMark)),
     ];
 
     public static async Task<MemberListsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
@@ -124,6 +130,18 @@ public static class MemberListsFold
             .Select(given => (Key: RowFold.Text(given["key"]), Cents: Whole(given["fundedCents"])))
             .Where(given => given.Key is not null && given.Cents is not null and not 0)
             .Select(given => new KeyValuePair<string, object?>($"oneOff/{given.Key}", given.Cents)));
+    }
+
+    /// what spent a goal; null was the undo of it
+    private static List<KeyValuePair<string, object?>> CashOutFields(JsonNode? node)
+    {
+        if (node is not JsonObject old || RowFold.Text(old["date"]) is not { Length: > 0 } date) return [new(CashedOut, null)];
+        return
+        [
+            new(CashedOut, date),
+            .. RowFold.Members("paidBy", RowFold.Texts(old["txIds"]) ?? []),
+            .. RowFold.Members("bought", RowFold.Texts(old["purchaseTxIds"]) ?? []),
+        ];
     }
 
     private static long? Whole(JsonNode? node) =>

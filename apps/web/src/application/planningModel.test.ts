@@ -6,6 +6,7 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { OWN_CURRENCY, eventTotals } from '@/domain/events';
+import { cashOutFields } from '@/domain/goals';
 import { PLAN_POOL_SET, mirroredSubjectId, planId, unplannedKey } from '@/domain/planning';
 import type { SubjectView } from '@/domain/planning';
 import { reimbSettleFields } from '@/domain/reimbursement';
@@ -126,13 +127,13 @@ describe('planning model (#128)', () => {
     // €1,000 came out of savings and bought the bike (the fixture's c1): the balance is where it was
     await repo.upsert('account', SPACE, 'save', { name: 'Savings', type: 'savings', currency: 'EUR', balanceCents: 0, source: 'manual' });
     await repo.upsert('transaction', SPACE, 'out', { accountId: 'save', date: '2026-03-04', amountCents: -100_000, currency: 'EUR', merchant: 'To main', catId: 'savingWithdraw', linkedAccountId: 'main', needsReview: 0 });
-    await repo.upsert('goal', SPACE, 'bike', { name: 'Bike', targetCents: 100_000, allocatedCents: 0, archived: 1, cashOut: { date: '2026-03-05', txIds: ['out'], purchaseTxIds: ['c1'] } });
+    await repo.upsert('goal', SPACE, 'bike', { name: 'Bike', targetCents: 100_000, allocatedCents: 0, archived: 1, ...cashOutFields('2026-03-05', ['out'], ['c1']) });
     let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.unplannedOf(model.plan!)).toEqual([]);
     expect(model.goalPurchasesOf(model.plan!).map((p) => [p.goal.name, p.cents])).toEqual([['Bike', 100_000]]);
     expect(model.startedWithOf(model.plan!)).toBe(150_000);
     expect(model.toAllocateOf(model.plan!)).toBe(150_000);
-    await repo.upsert('goal', SPACE, 'bike', { archived: 0, cashOut: null });
+    await repo.upsert('goal', SPACE, 'bike', { archived: 0, cashedOut: null });
     model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.goalPurchasesOf(model.plan!)).toEqual([]);
     expect(model.unplannedOf(model.plan!).map((m) => m.cents)).toEqual([100_000]);

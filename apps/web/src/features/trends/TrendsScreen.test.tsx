@@ -12,6 +12,7 @@ import type { SpaceRow } from '@/db/types';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { DEMO_SPACE_ID, isoDaysAgo } from '@/db/seed';
+import { cashOutFields } from '@/domain/goals';
 import { cashWalletId } from '@/domain/defaultAccounts';
 import { MunniDB, identityDbName } from '@/db/schema';
 import { HlcClock } from '@/sync/hlc';
@@ -377,7 +378,7 @@ describe('TrendsScreen (demo identity)', () => {
       targetCents: 1000,
       allocatedCents: 0,
       archived: 1,
-      cashOut: { date: '2026-01-01', txIds: [], purchaseTxIds: ['dm102'] },
+      ...cashOutFields('2026-01-01', [], ['dm102']),
     });
     db.close();
     first.unmount();
