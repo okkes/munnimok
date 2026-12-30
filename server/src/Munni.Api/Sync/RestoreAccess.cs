@@ -129,8 +129,8 @@ public sealed record AccessPlan(IReadOnlyList<AccessAction> Actions, IReadOnlyDi
 
 // after a restore the live database says about access what the night said. The database it replaced knows what was taken
 // away since: every difference that narrows access is acted on, one that widens it never is, and one that could mean
-// either is left alone and counted. Data is erased only where a deletion left its mark (AccountErasures, ErasedSpaces);
-// a row that is merely gone ends access and erases nothing
+// either is left alone and counted. Data is erased only where a deletion left its mark (AccountErasures, ErasedSpaces),
+// while a row that is merely gone ends access and erases nothing
 public sealed class RestoreAccessRule
 {
     private const string Accepted = "accepted";
@@ -349,10 +349,8 @@ public sealed class RestoreAccessRule
         // the record of an ended grant is let go of after a while, the disconnected device still names it. One that
         // another device of the person goes on using was not ended with it
         var named = revoked.Where(d => d.GrantId is not null && !inUse.Contains(d.GrantId)).Select(d => new GrantFact(d.GrantId!, d.UserId, d.SessionUid));
-        foreach (var grant in (_before.Grants ?? []).Concat(named))
-        {
-            if (ended.Add(grant.GrantId)) _actions.Add(new EndGrant(grant));
-        }
+        _actions.AddRange((_before.Grants ?? []).Concat(named)
+            .Where(g => !ended.Contains(g.GrantId)).DistinctBy(g => g.GrantId, StringComparer.Ordinal).Select(g => new EndGrant(g)));
     }
 
     private void Invitations()

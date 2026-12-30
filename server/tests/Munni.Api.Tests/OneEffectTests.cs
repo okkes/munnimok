@@ -76,10 +76,10 @@ public class OneEffectTests(SyncApiFactory factory) : IClassFixture<SyncApiFacto
 
         var bodies = await Task.WhenAll(answers.Select(a => a.Content.ReadFromJsonAsync<JsonElement>(Ct)));
         var tokens = bodies.Select(b => b.GetProperty("token").GetString()).Distinct().ToList();
-        Assert.Single(tokens);
+        var token = Assert.Single(tokens);
         Assert.All(answers, a => Assert.Equal("application/json", a.Content.Headers.ContentType?.MediaType));
         var standing = await ann.GetFromJsonAsync<JsonElement>($"/splits/{split}/invites", Ct);
-        Assert.Equal(tokens[0], standing.GetProperty("token").GetString());
+        Assert.Equal(token, standing.GetProperty("token").GetString());
         Assert.Equal(3, bodies[1].GetProperty("maxUses").GetInt32());
     }
 

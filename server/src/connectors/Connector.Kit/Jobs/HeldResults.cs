@@ -148,22 +148,28 @@ public sealed class HeldResults(TimeProvider time, Action<HeldNews> tell, HeldRe
         var pause = _limits.FirstPause;
         while (Holds(held))
         {
-            var left = held.Since + (held.Refused ? _limits.KeptRefused : _limits.KeptFor) - time.GetUtcNow();
+            var left = Left(held);
             if (left <= TimeSpan.Zero)
             {
                 if (Remove(held)) await LetGoAsync(held, "nobody took it in time").ConfigureAwait(false);
                 return;
             }
 
-            // a refused result waits for its job to come round again: offering it over and over changes nothing
-            var asked = await WokenAsync(held, held.Refused || pause > left ? left : pause).ConfigureAwait(false);
+            var asked = await WokenAsync(held, WaitOf(held, pause, left)).ConfigureAwait(false);
             if (!Holds(held)) return;
             if (held.Refused && !asked) continue;
 
             if (await TryAsync(held).ConfigureAwait(false)) return;
-            pause = pause * 2 > _limits.LongestPause ? _limits.LongestPause : pause * 2;
+            pause = Longer(pause);
         }
     }
+
+    private TimeSpan Left(Held held) => held.Since + (held.Refused ? _limits.KeptRefused : _limits.KeptFor) - time.GetUtcNow();
+
+    // a refused result waits for its job to come round again: offering it over and over changes nothing
+    private static TimeSpan WaitOf(Held held, TimeSpan pause, TimeSpan left) => held.Refused || pause > left ? left : pause;
+
+    private TimeSpan Longer(TimeSpan pause) => pause * 2 > _limits.LongestPause ? _limits.LongestPause : pause * 2;
 
     private async Task<bool> TryAsync(Held held)
     {

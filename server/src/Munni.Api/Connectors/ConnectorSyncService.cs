@@ -133,28 +133,7 @@ public sealed class ConnectorSyncService(
         // a connection that only stands by keeps none of its rows: the accounts pass before told which it reaches
         if (shape == TransactionShape && await Accounts.AccountSourceBook.StandsByOnlyAsync(relay.Db, run.UserId, run.Provider, run.Request.ConnectionId, ct)) return null;
 
-        var query = QueryFor(resource, run.Manifest, run.Request.Since, run.Request.Until);
-        var before = PartyAsked;
-        PartyAsked = true;
-        ConnectorReply fetch;
-        try
-        {
-            fetch = await relay.Client.GetAsync($"v1/{run.Provider}/{resourceId}{query}", new ConnectorCall
-            {
-                Subject = run.Subject,
-                Ticket = run.Ticket,
-                Trigger = run.Trigger,
-                DeviceClass = run.DeviceClass,
-            }, ct);
-        }
-        catch (HttpRequestException ex) when (MunniSide.NeverArrived(ex))
-        {
-            PartyAsked = before;
-            throw;
-        }
-        // no agent took it, so no browser opened the party
-        if (MunniSide.ForParty(fetch.Error?.Code, run.Manifest) == MunniSide.Code && fetch.Error?.Code != MunniSide.Code) PartyAsked = before;
-
+        var fetch = await AskPartyAsync(run, resourceId, QueryFor(resource, run.Manifest, run.Request.Since, run.Request.Until), ct);
         if (fetch.Status == HttpStatusCode.Accepted) return Accepted(run, fetch.Object);
         if (!fetch.IsSuccess) throw new ConnectorReplyException(fetch);
 
@@ -177,6 +156,32 @@ public sealed class ConnectorSyncService(
             await ingest.SettlePendingAsync(run.UserId, run.Provider, run.Request.ConnectionId, carried, run.Pending, ct);
         }
         return null;
+    }
+
+    /// <summary>One fetch at the party; the mark that the party was asked is taken back where the call never reached it.</summary>
+    private async Task<ConnectorReply> AskPartyAsync(SyncRun run, string resourceId, string query, CancellationToken ct)
+    {
+        var before = PartyAsked;
+        PartyAsked = true;
+        ConnectorReply fetch;
+        try
+        {
+            fetch = await relay.Client.GetAsync($"v1/{run.Provider}/{resourceId}{query}", new ConnectorCall
+            {
+                Subject = run.Subject,
+                Ticket = run.Ticket,
+                Trigger = run.Trigger,
+                DeviceClass = run.DeviceClass,
+            }, ct);
+        }
+        catch (HttpRequestException ex) when (MunniSide.NeverArrived(ex))
+        {
+            PartyAsked = before;
+            throw;
+        }
+        // no agent took it, so no browser opened the party
+        if (MunniSide.ForParty(fetch.Error?.Code, run.Manifest) == MunniSide.Code && fetch.Error?.Code != MunniSide.Code) PartyAsked = before;
+        return fetch;
     }
 
     private async Task LandPageAsync(SyncRun run, string resourceId, string shape, JsonObject page, CancellationToken ct)

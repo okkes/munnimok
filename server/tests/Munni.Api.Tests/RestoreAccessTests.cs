@@ -439,6 +439,8 @@ public sealed class RestoreAccessStoryTests : IDisposable
     private const string Trip = "space_trip";
     private const string Generation = "29990101T000000Z-run1-1";
     private const string BeforeName = "munni__before_run1-1";
+    private static readonly string[] Feeds = ["feed-1", "feed-2"];
+    private static readonly string[] EventScopes = ["ev-one", "ev-two"];
 
     public static readonly TheoryData<string> BothModes = [RestoreGenerations.Recover, RestoreGenerations.Rollback];
 
@@ -522,7 +524,7 @@ public sealed class RestoreAccessStoryTests : IDisposable
         });
     }
 
-    private Task MarkAsync(string mode, string? before = BeforeName) => _night.InDb(async db =>
+    private Task<int> MarkAsync(string mode, string? before = BeforeName) => _night.InDb(async db =>
     {
         db.AppSettings.Add(new AppSetting { Key = RestoreGenerations.KeyPrefix + Generation, Value = mode });
         if (before is not null) db.AppSettings.Add(new AppSetting { Key = RestoreGenerations.BeforePrefix + Generation, Value = before });
@@ -797,7 +799,7 @@ public sealed class RestoreAccessStoryTests : IDisposable
             {
                 Id = "ref-1", UserId = boId, Provider = "mock", ExternalId = "1", AccountRef = "CONN:1", FeedSpaceId = "feed-1", AccountEntityId = "acc-1", Currency = "EUR", ConnectionId = "other",
             });
-            foreach (var feed in new[] { "feed-1", "feed-2" })
+            foreach (var feed in Feeds)
             {
                 db.Spaces.Add(new Space { Id = feed, LastSeq = 5 });
                 db.FeedSpaces.Add(new FeedSpace { Id = feed, OwnerUserId = adaId, AccountRef = feed });
@@ -806,7 +808,7 @@ public sealed class RestoreAccessStoryTests : IDisposable
             db.SpaceStoreLinks.Add(new SpaceStoreLink { Id = Guid.NewGuid(), SpaceId = Trip, FeedSpaceId = "feed-1", AttachedBy = adaId });
             db.SpaceAccountLinks.Add(new SpaceAccountLink { Id = Guid.NewGuid(), SpaceId = Trip, FeedSpaceId = "feed-2", AccountId = "acc-2", AttachedBy = adaId, HistoryFrom = "2026-01-01", Type = "checking" });
             db.EntityRows.Add(new EntityRow { SpaceId = Trip, Entity = "accountLink", EntityId = ImportIds.AccountLinkId(Trip, "feed-2"), DataJson = """{"historyFrom":"2026-01-01"}""", FieldVersionsJson = """{"historyFrom":"000000100-0000-ada"}""" });
-            foreach (var scope in new[] { "ev-one", "ev-two" })
+            foreach (var scope in EventScopes)
             {
                 db.Spaces.Add(new Space { Id = scope });
                 db.EventSpaces.Add(new EventSpace { Id = scope, EventId = scope[3..] });

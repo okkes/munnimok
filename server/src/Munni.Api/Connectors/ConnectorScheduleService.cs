@@ -445,39 +445,22 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         var deadline = time.GetUtcNow() + JobPatience;
         while (time.GetUtcNow() < deadline)
         {
-            ConnectorOutcome job;
-            try
-            {
-                job = await sync.JobAsync(row.UserId, subject, row.Provider, jobId, ct);
-            }
-            // a control plane that restarts goes on with its jobs: the look is missed, not the run
-            catch (Exception ex) when (IsTransport(ex) && !ct.IsCancellationRequested)
-            {
-                logger.LogDebug(ex, "a look at a scheduled run of {Provider} got no answer", row.Provider);
-                await Task.Delay(JobPoll, ct);
-                continue;
-            }
-            var state = job.Body["state"]?.GetValue<string>();
+            var job = await LookAsync(sync, row, subject, jobId, ct);
+            var state = job?.Body["state"]?.GetValue<string>();
             switch (state)
             {
                 case "succeeded":
                 {
-                    var call = new ConnectorCollectCall(new ConnectorCollectRequest(row.KeptBundle!, pass.Since, pass.Until), pass.Trigger);
-                    var collected = await sync.CollectAsync(row.UserId, subject, row.Provider, jobId, call, ct);
-                    if (collected.Status == StatusCodes.Status202Accepted && collected.Body["jobId"]?.GetValue<string>() is { } next)
-                    {
-                        jobId = next;
-                        break;
-                    }
-                    return collected.Status >= 400
-                        ? new PassEnd(Code: CodeOf(collected.Body) ?? InternalCode, RetryAfter: RetryAfterOf(collected.Body))
-                        : new PassEnd(collected.Body);
+                    var (end, next) = await CollectAsync(sync, row, subject, jobId, pass, ct);
+                    if (end is not null) return end;
+                    jobId = next!;
+                    break;
                 }
                 case "awaiting_input":
                     return new PassEnd(Asked: true);
                 case "failed" or "expired":
                     return new PassEnd(
-                        Code: CodeOf(job.Body) ?? (state == "expired" ? "challenge_expired" : InternalCode),
+                        Code: CodeOf(job!.Body) ?? (state == "expired" ? "challenge_expired" : InternalCode),
                         RetryAfter: RetryAfterOf(job.Body),
                         JobFailed: true,
                         ArtifactsJobId: job.Body["artifactsJobId"]?.GetValue<string>());
@@ -487,6 +470,33 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
             }
         }
         return new PassEnd(TimedOut: true);
+    }
+
+    /// <summary>One look at a run; null when the look got no answer.</summary>
+    private async Task<ConnectorOutcome?> LookAsync(ConnectorSyncService sync, ConnectorSession row, string subject, string jobId, CancellationToken ct)
+    {
+        try
+        {
+            return await sync.JobAsync(row.UserId, subject, row.Provider, jobId, ct);
+        }
+        // a control plane that restarts goes on with its jobs: the look is missed, not the run
+        catch (Exception ex) when (IsTransport(ex) && !ct.IsCancellationRequested)
+        {
+            if (logger.IsEnabled(LogLevel.Debug)) logger.LogDebug(ex, "a look at a scheduled run of {Provider} got no answer", row.Provider);
+            return null;
+        }
+    }
+
+    /// <summary>Collects a run that succeeded: how the pass ended, or the run that goes on for it.</summary>
+    private static async Task<(PassEnd? End, string? Next)> CollectAsync(
+        ConnectorSyncService sync, ConnectorSession row, string subject, string jobId, Pass pass, CancellationToken ct)
+    {
+        var call = new ConnectorCollectCall(new ConnectorCollectRequest(row.KeptBundle!, pass.Since, pass.Until), pass.Trigger);
+        var collected = await sync.CollectAsync(row.UserId, subject, row.Provider, jobId, call, ct);
+        if (collected.Status == StatusCodes.Status202Accepted && collected.Body["jobId"]?.GetValue<string>() is { } next) return (null, next);
+        return collected.Status >= 400
+            ? (new PassEnd(Code: CodeOf(collected.Body) ?? InternalCode, RetryAfter: RetryAfterOf(collected.Body)), null)
+            : (new PassEnd(collected.Body), null);
     }
 
     // declared to the connector as backfill: it holds it to the party's interval on its own clock; a refusal leaves it

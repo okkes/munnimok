@@ -108,20 +108,27 @@ public sealed class ConnectorHistory(
         var subject = row is null ? string.Empty : relay.Minter.For(row.UserId);
         while (row?.HistoryJobId is { } jobId)
         {
-            var reply = await relay.Client.GetAsync($"v1/{row.Provider}/jobs/{jobId}?keep_bundle=true", new ConnectorCall { Subject = subject }, ct);
-            if (!reply.IsSuccess && reply.Error?.Code != "unsupported_resource") throw new ConnectorReplyException(reply);
-
-            // a run nobody knows any more: the refusal is about its number, not about the shop or the sign-in
-            var job = reply.IsSuccess ? reply.Object : [];
-            var state = reply.IsSuccess ? job.Text(ConnectorRelayEndpoints.StateField) : "forgotten";
-            string? ended;
-            if (state is "succeeded" && job["history"] is JsonObject step) ended = await LandAsync(row, job, step, ct);
-            else if (state is "succeeded" or "failed" or "expired" or "forgotten") ended = Stop(row, job);
-            else return true;
-            await relay.Db.SaveChangesAsync(ct);
-            if (ended is not null) await HistoryRunCounts.AddAsync(relay.Db, row.Provider, ended, relay.Time.GetUtcNow(), ct);
+            if (!await SettleAsync(row, jobId, subject, ct)) return true;
         }
         return false;
+    }
+
+    /// <summary>Lands one step of the run; false while that step still goes on.</summary>
+    private async Task<bool> SettleAsync(ConnectorSession row, string jobId, string subject, CancellationToken ct)
+    {
+        var reply = await relay.Client.GetAsync($"v1/{row.Provider}/jobs/{jobId}?keep_bundle=true", new ConnectorCall { Subject = subject }, ct);
+        if (!reply.IsSuccess && reply.Error?.Code != "unsupported_resource") throw new ConnectorReplyException(reply);
+
+        // a run nobody knows any more: the refusal is about its number, not about the shop or the sign-in
+        var job = reply.IsSuccess ? reply.Object : [];
+        var state = reply.IsSuccess ? job.Text(ConnectorRelayEndpoints.StateField) : "forgotten";
+        string? ended;
+        if (state is "succeeded" && job["history"] is JsonObject step) ended = await LandAsync(row, job, step, ct);
+        else if (state is "succeeded" or "failed" or "expired" or "forgotten") ended = Stop(row, job);
+        else return false;
+        await relay.Db.SaveChangesAsync(ct);
+        if (ended is not null) await HistoryRunCounts.AddAsync(relay.Db, row.Provider, ended, relay.Time.GetUtcNow(), ct);
+        return true;
     }
 
     /// <summary>How the run ended with this step; null while it goes on.</summary>

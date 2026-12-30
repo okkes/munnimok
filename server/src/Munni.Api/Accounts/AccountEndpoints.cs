@@ -32,6 +32,8 @@ public sealed record MyFeedDto(string FeedSpaceId, string AccountRef, bool Other
 /// attachments derive members' read access
 public static class AccountEndpoints
 {
+    private const string AccountLinkEntity = "accountLink";
+
     public static void MapAccounts(this IEndpointRouteBuilder app)
     {
         var group = app.MapGroup("").RequireAuthorization().WithSafeRouteParams();
@@ -272,9 +274,9 @@ public static class AccountEndpoints
         link.HistoryFrom = historyFrom;
         var rowId = ImportIds.AccountLinkId(link.SpaceId, link.FeedSpaceId);
         if (await db.Spaces.FindAsync(link.SpaceId) is not { } space
-            || await db.EntityRows.FindAsync(link.SpaceId, "accountLink", rowId) is not { Deleted: false }) return;
+            || await db.EntityRows.FindAsync(link.SpaceId, AccountLinkEntity, rowId) is not { Deleted: false }) return;
         var fields = new Dictionary<string, JsonElement> { ["historyFrom"] = Json(historyFrom) };
-        await new SyncWriter(db).ApplyAsync(space, null, [new SyncOpDto(Guid.NewGuid().ToString(), link.SpaceId, "accountLink", rowId, fields, ServerHlc.Now())]);
+        await new SyncWriter(db).ApplyAsync(space, null, [new SyncOpDto(Guid.NewGuid().ToString(), link.SpaceId, AccountLinkEntity, rowId, fields, ServerHlc.Now())]);
     }
 
     public static async Task ReviveLinksOnJoinAsync(AppDbContext db, string spaceId, Guid joiningUserId)
@@ -300,7 +302,7 @@ public static class AccountEndpoints
         if (space is null) return;
         var mirrorIds = links.Select(l => ImportIds.AccountLinkId(spaceId, l.FeedSpaceId)).ToList();
         var mirrors = await db.EntityRows
-            .Where(r => r.SpaceId == spaceId && r.Entity == "accountLink" && mirrorIds.Contains(r.EntityId))
+            .Where(r => r.SpaceId == spaceId && r.Entity == AccountLinkEntity && mirrorIds.Contains(r.EntityId))
             .ToDictionaryAsync(r => r.EntityId);
         var counter = 0;
         var ops = new List<SyncOpDto>();
@@ -319,7 +321,7 @@ public static class AccountEndpoints
             ops.Add(new SyncOpDto(
                 ImportIds.OpId($"linkstate:{spaceId}:{link.FeedSpaceId}:{archived}:{DateTime.UtcNow.Ticks}"),
                 spaceId,
-                "accountLink",
+                AccountLinkEntity,
                 entityId,
                 fields,
                 ServerHlc.Now(counter++)));
