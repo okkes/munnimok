@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.48.1](https://github.com/okkes/munnimok/compare/v5.48.0...v5.48.1) (2026-12-30)
+
+
+### 🐞 Bug Fixes
+
+* **web:** a payment added to a shared event keeps its claim while another pass is under way ([e3e8471](https://github.com/okkes/munnimok/commit/e3e847183b4646c489593d3f9e44c0399687294f))
+* **web:** a payment added to a shared event keeps its claim while another pass is under way ([76012d7](https://github.com/okkes/munnimok/commit/76012d7c21103be2ebe5597c519d34b942e29795))
+
 ## [5.48.0](https://github.com/okkes/munnimok/compare/v5.47.0...v5.48.0) (2026-12-30)
 
 
