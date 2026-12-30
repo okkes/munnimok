@@ -279,6 +279,7 @@ internal sealed partial class JumboPrintLayoutParser : IJumboReceiptLayoutParser
                 {
                     Quantity = decimal.Parse(quantity.Groups[1].Value, CultureInfo.InvariantCulture),
                     UnitPrice = Amount(quantity.Groups[2].Value, options, currency, "receipt.unitPrice"),
+                    UnitPriceExact = MoneyParser.Finer(quantity.Groups[2].Value, options.StoreReceiptUnit, MoneyFormat.DecimalComma, currency),
                 };
 
                 continue;

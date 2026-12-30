@@ -202,7 +202,8 @@ internal static class MediaMarktOrders
 
         // derived from the list price, not paid + discount: a provider that stops stating coupons then fails reconciliation
         // instead of balancing by construction
-        var gross = listed is not null ? LineTotal.Times(listed, quantity) : paid;
+        // worked out, yet sent as the line's own price: on the rounded price, so the figure stays the one it always was
+        var gross = listed is not null ? LineTotal.Times(listed, exact: null, quantity) : paid;
 
         return new ReceiptItem
         {
@@ -210,6 +211,7 @@ internal static class MediaMarktOrders
             Kind = ReceiptLineKind.Product,
             Quantity = quantity,
             UnitPrice = listed ?? Amount(prices, "unit", options),
+            UnitPriceExact = Finer(prices, listed is not null ? "unitOriginal" : "unit", options),
             Total = gross,
             Discount = discount,
         };
@@ -281,6 +283,14 @@ internal static class MediaMarktOrders
         if (Currency(money, options) is not { } currency) return null;
 
         return Minor(value, currency) is { } minor ? new Money(minor, currency) : null;
+    }
+
+    private static string? Finer(JsonElement parent, string property, MediaMarktOptions options)
+    {
+        var money = parent.Child(property);
+        return money.Decimal("amount") is { } value && Currency(money, options) is { } currency
+            ? MoneyParser.Finer(value, Unit, currency)
+            : null;
     }
 
     /// a value a decimal holds but a long of minor units does not is as unreadable as no number at all

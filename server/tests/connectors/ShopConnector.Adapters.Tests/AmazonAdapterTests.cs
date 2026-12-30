@@ -593,6 +593,17 @@ public sealed class AmazonAdapterTests
         Assert.Equal(2_299, AmazonOrderParser.ParseInvoice(dom, blunt).Items[0].UnitPrice?.Value);
     }
 
+    // made-up prices: no recording states one finer than a cent
+    [Theory]
+    [InlineData("€ 1,859", "1.859")]
+    [InlineData("€ 1.859", null)]
+    [InlineData("€ 22,99", null)]
+    [InlineData("-€ 1,859", null)]
+    [InlineData("$ 1,859", null)]
+    [InlineData("gratis", null)]
+    public void A_price_finer_than_a_cent_keeps_every_digit(string text, string? exact) =>
+        Assert.Equal(exact, AmazonMoney.Finer(text, Options.ItemAmountUnit, Options.Currency, Options));
+
     /// "Porto- en verpakkingskosten" matched no shipping label: postage was dropped and reconciliation failed by it
     [Fact]
     public void Dutch_postage_is_recognised_as_shipping()

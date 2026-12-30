@@ -140,6 +140,7 @@ internal static class AlbertHeijnReceiptParser
                 // only AH's own unit price: total divided by quantity is wrong for anything sold by weight
                 UnitPrice = MoneyReader.IfReadable(product, options.ItemAmountUnit, options.AmountFormat, currency,
                     $"product[{name}].price", "price"),
+                UnitPriceExact = MoneyReader.Finer(product, options.ItemAmountUnit, options.AmountFormat, currency, "price"),
                 // an amount that cannot be read leaves the line's price missing, never a zero and never a dropped line
                 Total = MoneyReader.IfReadable(product, options.ItemAmountUnit, options.AmountFormat, currency,
                     $"product[{name}].amount", "amount"),

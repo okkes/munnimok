@@ -235,6 +235,23 @@ public sealed class AlbertHeijnParsingTests
         Assert.Equal(238, items[0].Total?.Value);
     }
 
+    // made-up price: no recording states one finer than a cent
+    [Theory]
+    [InlineData(1.859, 186)]
+    [InlineData("1.859", null)]
+    public void A_unit_price_finer_than_a_cent_keeps_every_digit_beside_the_rounded_one(object price, int? rounded)
+    {
+        var document = Fixture.Object(DetailFixture);
+        document["data"]!["posReceiptDetails"]!["products"]![0]!["price"]!["amount"] = System.Text.Json.Nodes.JsonValue.Create(price);
+
+        using var reparsed = Fixture.Reparse(document);
+        var items = AlbertHeijnReceiptParser.ParseItems(reparsed.RootElement, Options);
+
+        Assert.Equal(("1.859", rounded), (items[0].UnitPriceExact, (int?)items[0].UnitPrice?.Value));
+        Assert.Equal(238, items[0].Total?.Value);
+        Assert.All(items.Skip(1), item => Assert.Null(item.UnitPriceExact));
+    }
+
     // the name still says what was bought: the line stays, its price missing, never a zero and never a dropped line
     [Theory]
     [InlineData(true)]

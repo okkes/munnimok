@@ -49,6 +49,12 @@ what the field is:
 A unit is stated only when quantity × unit price gives the line's total
 within a cent, so the quantity is the weight itself.
 
+Every shop that states a price per unit is read for `unit_price_exact` too, by
+the format its `unit_price` is read by. No recorded payload holds a price finer
+than a cent. Coolblue's page states no price per unit at all. MediaMarkt's line
+total is its list price times the count and is sent as stated, so it stays on
+the rounded price.
+
 ### Reading a window
 
 Every shop's list runs newest first and none can be asked for a date range, so a

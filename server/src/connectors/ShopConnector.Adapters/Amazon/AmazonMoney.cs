@@ -47,6 +47,27 @@ internal static partial class AmazonMoney
         }
     }
 
+    /// <summary>The price per unit in the text where it is finer than the currency's smallest coin; null where that holds
+    /// it, and where it does not read.</summary>
+    public static string? Finer(string? raw, MoneyUnit unit, string currency, AmazonOptions options)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+
+        var text = HtmlText.Normalize(raw);
+        var match = AmountInText.Match(text);
+        // a credit has its sign outside the figure, and no price per piece is one
+        if (!match.Success || IsNegativeAt(text, match)) return null;
+
+        try
+        {
+            return MoneyParser.Finer(StripCurrency(match.Value, "unit price", options), unit, Format(options), currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+    }
+
     // tells a price that is there and unreadable from a header or a spacer, which holds no amount at all
     public static bool States(string? raw) =>
         !string.IsNullOrWhiteSpace(raw) && AmountInText.IsMatch(HtmlText.Normalize(raw));

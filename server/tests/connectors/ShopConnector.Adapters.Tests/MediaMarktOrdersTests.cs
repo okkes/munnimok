@@ -113,6 +113,20 @@ public sealed class MediaMarktOrdersTests
         Assert.Equal(new Money(-200, "EUR"), MediaMarktOrders.Read(document, Options)[0].Items[0].Discount!.Amount);
     }
 
+    // made-up price: no recording states one finer than a cent. The line's price stays the one it always was
+    [Fact]
+    public void A_list_price_finer_than_a_cent_keeps_every_digit()
+    {
+        var payload = Fixture.Object("mediamarkt/orders-page.json");
+        payload["data"]!["getCombinedOrders"]![0]!["items"]![0]!["fulfillments"]![0]!["products"]![0]!["prices"]!["unitOriginal"]!["amount"] = 40.054m;
+
+        using var document = Fixture.Reparse(payload);
+        var line = MediaMarktOrders.Read(document, Options)[0].Items[0];
+
+        Assert.Equal(("40.054", 4_005L, 8_010L), (line.UnitPriceExact, line.UnitPrice!.Value.Value, line.Total!.Value.Value));
+        Assert.All(Read().SelectMany(order => order.Items), item => Assert.Null(item.UnitPriceExact));
+    }
+
     [Fact]
     public void A_line_with_nothing_taken_off_carries_no_discount()
     {

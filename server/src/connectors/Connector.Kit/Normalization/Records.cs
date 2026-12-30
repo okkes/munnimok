@@ -276,6 +276,11 @@ public sealed record ReceiptItem
     [JsonPropertyName("unit_price")]
     public Money? UnitPrice { get; init; }
 
+    // the same price in major units, "1.859", stated only where UnitPrice cannot hold it: a litre or a kilo is quoted
+    // finer than a cent. It takes no part in the content hash
+    [JsonPropertyName("unit_price_exact")]
+    public string? UnitPriceExact { get; init; }
+
     // absent when the line's price cannot be read: the line is still sent for its name, never with a zero
     public Money? Total { get; init; }
 

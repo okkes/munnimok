@@ -163,6 +163,17 @@ public sealed class BolGraphQlShapeTests
         Assert.Equal("EUR", twoOf.Total?.Currency);
     }
 
+    // made-up price: no recording states one finer than a cent
+    [Fact]
+    public void A_worked_out_total_uses_the_price_as_bol_states_it_and_the_order_stays_the_same_one()
+    {
+        var order = Shape.Parse(Fixture().Replace("\"amount\": 21.24", "\"amount\": 21.244", StringComparison.Ordinal), Options, Zone).Single(o => o.Id == "A000TEST002");
+        var twoOf = order.Items.Single(i => i.Name.Contains("Prullenbak", StringComparison.Ordinal));
+
+        Assert.Equal(("21.244", 2124L, 4249L, true), (twoOf.UnitPriceExact, twoOf.UnitPrice!.Value.Value, twoOf.Total!.Value.Value, twoOf.TotalIsDerived));
+        Assert.Equal(4249 + 1199, order.Total?.Value);
+    }
+
     // made-up price and count: no recording holds a product this large, which no long of cents can hold
     [Fact]
     public void A_line_total_too_large_to_be_an_amount_is_missing_and_never_a_wrapped_figure()

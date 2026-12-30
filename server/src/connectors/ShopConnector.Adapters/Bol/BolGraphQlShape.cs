@@ -224,19 +224,22 @@ internal sealed class BolGraphQlShape : IBolOrdersShape
             ? MoneyReader.IfReadable(incl, options.GraphQlAmountUnit, options.GraphQlAmountFormat, options.Currency, "listPrice.priceInclVat", "amount")
             : null;
 
+        var exact = MoneyReader.Finer(incl, options.GraphQlAmountUnit, options.GraphQlAmountFormat, options.Currency, "amount");
+
         var quantity = line.Int32("quantity") ?? 1;
         if (quantity < 1) quantity = 1;
 
         var named = JsonAccess.StrOf(offer.Child("retailer"), "name");
         if (!string.IsNullOrWhiteSpace(named)) seller = named;
 
-        var total = LineTotal.Times(unit, quantity);
+        var total = LineTotal.Times(unit, exact, quantity);
 
         item = new ReceiptItem
         {
             Name = name,
             Quantity = quantity,
             UnitPrice = unit,
+            UnitPriceExact = exact,
             Total = total,
             // the list price times the count: worked out where the line counts more than one
             TotalIsDerived = total is not null && quantity > 1,

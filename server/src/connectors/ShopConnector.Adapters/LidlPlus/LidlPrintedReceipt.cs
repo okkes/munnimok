@@ -86,6 +86,7 @@ internal static partial class LidlPrintedReceipt
                 // no count printed is one article; a count that cannot be read is missing
                 Quantity = line.Quantity is null ? 1m : Decimal(line.Quantity),
                 UnitPrice = Money(line.UnitPrice, options, currency),
+                UnitPriceExact = MoneyParser.Finer(line.UnitPrice, options.PrintedAmountUnit, MoneyFormat.DecimalComma, currency),
                 // an article line the till printed without an amount keeps its name, its price missing
                 Total = Total(line.Text) is { } total && Minor(total, options, currency) is { } minor
                     ? new Money(minor, currency)

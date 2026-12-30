@@ -158,7 +158,7 @@ account.
 
 A receipt line is `name`, `kind` (`product`, `fee`, `deposit`, `discount`,
 `adjustment`, `unattributed`), `quantity`, `unit_price`, `total` and an
-optional `discount`, plus two optional fields:
+optional `discount`, plus three optional fields:
 
 - `product_id` — the shop's own id for the **product**, the same on every
   order that holds it; never an order-line id. Trimmed, at most 64
@@ -169,10 +169,17 @@ optional `discount`, plus two optional fields:
 - `quantity_unit` — what `quantity` counts: `kg`, `g`, `l` or `ml`, with
   `quantity` the weight or volume itself; absent means pieces. Stated only
   where the shop states it.
+- `unit_price_exact` — the price per unit in whole units of the currency, as
+  text (`"1.859"`), only where the shop states it finer than the currency's
+  minor unit; `unit_price` beside it is the rounded one, or absent where the
+  reader takes no such figure for an amount. A line total that is worked out is
+  quantity times the exact price, rounded once.
 
 A line without them is written exactly as before, and its receipt keeps the
-same `content_hash`; a line that gains one moves the hash, so a consumer that
-keys on it takes the line in again.
+same `content_hash`; a line that gains a `product_id` or a `quantity_unit` moves
+the hash, so a consumer that keys on it takes the line in again. A line that
+gains `unit_price_exact` does not, nor does a total worked out from it: a receipt
+fetched before the field existed stays the same receipt.
 
 Every money figure of a receipt (its `total`, a line's `total`) is one of
 three kinds, and a consumer must keep them apart:

@@ -446,6 +446,21 @@ public sealed class JumboParsingTests
         Assert.Null(Assert.Single(detail.Items, i => i.Name == "BAG_FEE").Total);
     }
 
+    // made-up price: no recording states one finer than a cent
+    [Fact]
+    public void A_price_per_kilo_finer_than_a_cent_keeps_every_digit_and_the_line_total_is_jumbo_s_own()
+    {
+        var root = Fixture.Object("jumbo/order-detail-90118.json");
+        var line = root["data"]!["order"]!["items"]!.AsArray().Single(i => i!["pricePerUnit"]!["unit"]!.GetValue<string>() == "KG")!;
+        line["pricePerUnit"]!["price"]!["amount"] = "9.505";
+
+        using var document = Fixture.Reparse(root);
+        var items = JumboOrders.ParseDetail(document.RootElement, Options, "EUR", "90118").Items;
+
+        var apples = Assert.Single(items, i => i.UnitPriceExact is not null);
+        Assert.Equal(("Jumbo Elstar Appels 1kg", "9.505", 950L), (apples.Name, apples.UnitPriceExact, apples.Total!.Value.Value));
+    }
+
     // made-up count: no recording holds a deposit this large
     [Fact]
     public void A_deposit_whose_worked_out_total_is_too_large_to_be_an_amount_keeps_its_name_without_one()

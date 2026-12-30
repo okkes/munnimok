@@ -418,6 +418,25 @@ public sealed class LidlPlusParsingTests
         Assert.Equal(115, milk.Total?.Value);
     }
 
+    // made-up prices: no recording states one finer than a cent
+    [Fact]
+    public void A_unit_price_finer_than_a_cent_keeps_every_digit_on_both_kinds_of_ticket()
+    {
+        const string printed =
+            """
+            <span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Kaas" data-unit-price="7,995" data-art-quantity="0,512" >Kaas</span><span id="purchase_list_line_3" class="article" data-art-id="0002222" data-art-description="Kaas" data-unit-price="7,995" data-art-quantity="0,512" >4,09</span>
+            """;
+        var cheese = Assert.Single(LidlPrintedReceipt.Items(printed, Options, "EUR"));
+        Assert.Equal(("7.995", 800L, 0.512m, 409L), (cheese.UnitPriceExact, cheese.UnitPrice!.Value.Value, cheese.Quantity, cheese.Total!.Value.Value));
+
+        using var ticket = System.Text.Json.JsonDocument.Parse(
+            """{"itemsLine":[{"name":"Test cheese","quantity":"0,512","originalAmount":"4,09","currentUnitPrice":"7,995"},{"name":"Test bread","quantity":1,"originalAmount":"2,49","currentUnitPrice":"2,49"}]}""");
+        var items = LidlPlusTicketParser.ParseItems(ticket.RootElement, Options);
+        Assert.Equal(["7.995", null], items.Select(item => item.UnitPriceExact));
+        Assert.Equal(0.512m, items[0].Quantity);
+        Assert.Equal([409L, 249L], items.Select(item => item.Total!.Value.Value));
+    }
+
     // made-up: no till prints an amount this large, which no long of cents can hold
     [Fact]
     public void A_printed_amount_too_large_to_be_one_leaves_the_line_without_a_price()

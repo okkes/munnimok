@@ -137,6 +137,37 @@ public static class MoneyParser
         bool allowSubCent = false,
         string? currency = null)
     {
+        var parsed = Parse(raw, unit, field, format);
+
+        if (unit != MoneyUnit.Minor && !allowSubCent && HasSubCent(parsed, currency))
+        {
+            throw ConnectorException.ProviderChanged(
+                $"{field}: a money value of {raw!.Length} character(s) under {unit} has more than {DecimalWords[CurrencyMinorUnits.Of(currency)]} decimals");
+        }
+
+        return ToMinor(parsed, unit, currency, field);
+    }
+
+    /// <summary>A price per unit in major units where it is finer than the currency's minor unit
+    /// (<see cref="ReceiptItem.UnitPriceExact"/>); null where the minor units hold it whole.</summary>
+    public static string? Finer(decimal raw, MoneyUnit unit, string? currency) =>
+        ExactPrice.Finer(unit == MoneyUnit.Minor ? raw / CurrencyMinorUnits.Factor(currency) : raw, currency);
+
+    /// <summary>The same of a price sent as text, read by its format's own rules; one that does not read has none.</summary>
+    public static string? Finer(string? raw, MoneyUnit unit, MoneyFormat format, string? currency)
+    {
+        try
+        {
+            return Finer(Parse(raw, unit, "unit price", format), unit, currency);
+        }
+        catch (ConnectorException error) when (error.Code == ErrorCode.ProviderChanged)
+        {
+            return null;
+        }
+    }
+
+    private static decimal Parse(string? raw, MoneyUnit unit, string field, MoneyFormat format)
+    {
         if (string.IsNullOrWhiteSpace(raw))
         {
             throw ConnectorException.ProviderChanged($"{field}: empty money value");
@@ -176,13 +207,7 @@ public static class MoneyParser
                 $"{field}: cannot parse a money value of {raw.Length} character(s) under {unit}");
         }
 
-        if (unit != MoneyUnit.Minor && !allowSubCent && HasSubCent(parsed, currency))
-        {
-            throw ConnectorException.ProviderChanged(
-                $"{field}: a money value of {raw.Length} character(s) under {unit} has more than {DecimalWords[CurrencyMinorUnits.Of(currency)]} decimals");
-        }
-
-        return ToMinor(parsed, unit, currency, field);
+        return parsed;
     }
 
     // a number past what a decimal holds once scaled has no cents to judge: the size check that follows refuses it

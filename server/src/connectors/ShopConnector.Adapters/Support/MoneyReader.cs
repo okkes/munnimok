@@ -41,12 +41,32 @@ internal static class MoneyReader
         }
     }
 
+    /// <summary>The price per unit under these names where it is finer than the currency's smallest coin; null where that
+    /// holds it, and where it does not read.</summary>
+    public static string? Finer(
+        JsonElement parent, MoneyUnit unit, MoneyFormat format, string currency, params string[] names)
+    {
+        if (!JsonAccess.TryProp(parent, out var value, names) || Innermost(value) is not { } price) return null;
+
+        return price.ValueKind switch
+        {
+            JsonValueKind.Number => price.Decimal() is { } number ? MoneyParser.Finer(number, unit, currency) : null,
+            JsonValueKind.String => MoneyParser.Finer(price.GetString(), unit, format, currency),
+            _ => null,
+        };
+    }
+
     public static Money Require(
         JsonElement parent, MoneyUnit unit, MoneyFormat format, string currency, string field, params string[] names) =>
         Optional(parent, unit, format, currency, field, names)
         ?? throw ConnectorException.ProviderChanged($"{field}: no amount under any of [{string.Join(", ", names)}]");
 
-    private static Money? Unwrap(JsonElement value, MoneyUnit unit, MoneyFormat format, string currency, string field)
+    private static Money? Unwrap(JsonElement value, MoneyUnit unit, MoneyFormat format, string currency, string field) =>
+        Innermost(value) is { ValueKind: JsonValueKind.Number or JsonValueKind.String } amount
+            ? Read(amount, unit, format, currency, field)
+            : null;
+
+    private static JsonElement? Innermost(JsonElement value)
     {
         for (var depth = 0; depth < 3 && value.ValueKind == JsonValueKind.Object; depth++)
         {
@@ -54,9 +74,7 @@ internal static class MoneyReader
             value = inner;
         }
 
-        return value.ValueKind is JsonValueKind.Number or JsonValueKind.String
-            ? Read(value, unit, format, currency, field)
-            : null;
+        return value;
     }
 
     /// never inferred from a symbol: "$" is at least four currencies

@@ -260,6 +260,24 @@ public sealed class ContentHashTests
         Assert.NotEqual(ContentHash.Of(receipt), ContentHash.Of(changed));
     }
 
+    // the exact price came later than the receipts: one fetched again with it is the receipt that is already there
+    [Fact]
+    public void An_exact_unit_price_and_what_is_worked_out_from_it_leave_a_receipt_s_hash_alone()
+    {
+        var fuel = Make.Item("Euro 95", 7_670) with { Quantity = 41.237m, UnitPrice = Money.Eur(186) };
+        var stated = Make.Rcp(7_670, fuel);
+        Assert.Equal(ContentHash.Of(stated), ContentHash.Of(Make.Rcp(7_670, fuel with { UnitPriceExact = "1.859" })));
+
+        // the shop stated no line total and none for the receipt: both were worked out, then on the rounded price
+        var before = Make.Rcp(8_000, fuel with { TotalIsDerived = true }, Make.Item("Koffie", 330)) with { TotalIsDerived = true };
+        var after = Make.Rcp(7_996, fuel with { TotalIsDerived = true, UnitPriceExact = "1.859", Total = Money.Eur(7_666) }, Make.Item("Koffie", 330))
+            with { TotalIsDerived = true };
+        Assert.Equal(ContentHash.Of(before), ContentHash.Of(after));
+
+        // a total the shop itself changed is still new content
+        Assert.NotEqual(ContentHash.Of(stated), ContentHash.Of(Make.Rcp(7_666, fuel with { UnitPriceExact = "1.859", Total = Money.Eur(7_666) })));
+    }
+
     [Fact]
     public void A_discount_cannot_pass_for_a_unit_price()
     {

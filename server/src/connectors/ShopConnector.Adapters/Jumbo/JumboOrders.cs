@@ -114,6 +114,9 @@ internal static class JumboOrders
                 Name = name,
                 Quantity = quantity,
                 UnitPrice = unitPrice,
+                UnitPriceExact = JsonAccess.TryProp(line, out var perUnit, "pricePerUnit")
+                    ? MoneyReader.Finer(perUnit, options.OrderLineUnit, options.OrderAmountFormat, currency, "price")
+                    : null,
                 Total = total,
                 Discount = total is { } listed ? Discount(line, listed, net) : null,
                 // the sku, which the line's product details repeat; lineId restarts at 1 in every order
@@ -220,7 +223,8 @@ internal static class JumboOrders
 
                 // multiplied: the document states a unit price and a count but no line total. Without a readable unit price
                 // the deposit is kept with its price missing
-                var total = LineTotal.Times(unit, quantity);
+                var exact = MoneyReader.Finer(deposit, options.OrderLineUnit, options.OrderAmountFormat, currency, "unitPrice");
+                var total = LineTotal.Times(unit, exact, quantity);
 
                 items.Add(new ReceiptItem
                 {
@@ -228,6 +232,7 @@ internal static class JumboOrders
                     Kind = ReceiptLineKind.Deposit,
                     Quantity = quantity,
                     UnitPrice = unit,
+                    UnitPriceExact = exact,
                     Total = total,
                     TotalIsDerived = total is not null,
                 });

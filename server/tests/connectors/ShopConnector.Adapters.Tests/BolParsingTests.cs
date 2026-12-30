@@ -64,6 +64,20 @@ public sealed class BolParsingTests
         Assert.Null(unpriced.UnitPrice);
     }
 
+    // made-up prices: no recording states one finer than a cent
+    [Fact]
+    public void A_unit_price_finer_than_a_cent_keeps_every_digit_in_the_json_and_on_the_page()
+    {
+        var body = FixtureCatalog.Read("bol/orders.json").Replace("\"unitPrice\": \"17,99\"", "\"unitPrice\": \"17,985\"", StringComparison.Ordinal);
+        var items = ParseJson(body, Json, raw: true).SelectMany(o => o.Items).ToList();
+        Assert.Equal(("17.985", 1799L), items.Where(i => i.UnitPriceExact is not null).Select(i => (i.UnitPriceExact, i.Total!.Value.Value)).Single());
+
+        var page = FixtureCatalog.Read("bol/orders-page.html")
+            .Replace("<span data-test=\"item-unit-price\">&euro; 17,99</span>", "<span data-test=\"item-unit-price\">&euro; 17,985</span>", StringComparison.Ordinal);
+        var cable = ParseHtml(page, raw: true).SelectMany(o => o.Items).Single(i => i.UnitPriceExact is not null);
+        Assert.Equal(("17.985", 1799L), (cable.UnitPriceExact, cable.Total!.Value.Value));
+    }
+
     // one order's total that cannot be read never ends the history: the order is kept without one
     [Fact]
     public void A_json_order_whose_total_cannot_be_read_is_kept_without_one()

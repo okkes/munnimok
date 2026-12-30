@@ -144,13 +144,15 @@ internal sealed class BolHtmlShape : IBolOrdersShape
 
             var quantity = BolHtml.Number(BolHtml.TextOf(line.Inner, options.ItemQuantitySelectors));
 
-            var extended = total is null && unit is { } each ? BolNormalize.Extended(each, quantity) : null;
+            var exact = MoneyParser.Finer(BolHtml.MoneyText(unitText), options.HtmlAmountUnit, MoneyFormat.DecimalComma, options.Currency);
+            var extended = total is null && unit is { } each ? BolNormalize.Extended(each, exact, quantity) : null;
 
             items.Add(new ReceiptItem
             {
                 Name = name,
                 Quantity = quantity,
                 UnitPrice = unit,
+                UnitPriceExact = exact,
                 Total = total ?? extended,
                 // the unit price times a count above one is worked out, not stated
                 TotalIsDerived = extended is not null && quantity is > 0 and not 1m,

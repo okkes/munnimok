@@ -223,6 +223,8 @@ public sealed class JumboReceiptLayoutTests
         var item = Assert.Single(contents.Items);
         Assert.Equal(2m, item.Quantity);
         Assert.Null(item.UnitPrice);
+        // finer than a cent, it is no amount, and it is a price
+        Assert.Equal("0.945", item.UnitPriceExact);
         Assert.Equal(189, item.Total?.Value);
     }
 

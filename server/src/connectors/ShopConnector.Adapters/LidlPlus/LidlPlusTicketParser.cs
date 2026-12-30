@@ -77,6 +77,8 @@ internal static class LidlPlusTicketParser
         return summaries;
     }
 
+    private static readonly string[] UnitPriceNames = ["currentUnitPrice", "unitPrice", "pricePerUnit"];
+
     /// discounts are their own collection per line: item totals plus (negative) discounts must equal the stated total
     public static IReadOnlyList<ReceiptItem> ParseItems(JsonElement detail, LidlPlusOptions options)
     {
@@ -98,7 +100,8 @@ internal static class LidlPlusTicketParser
                 Name = name,
                 Quantity = JsonAccess.Quantity(line, "quantity", "units", "amountOfProducts"),
                 UnitPrice = MoneyReader.IfReadable(line, options.AmountUnit, options.AmountFormat, currency,
-                    $"item[{name}].unitPrice", "currentUnitPrice", "unitPrice", "pricePerUnit"),
+                    $"item[{name}].unitPrice", UnitPriceNames),
+                UnitPriceExact = MoneyReader.Finer(line, options.AmountUnit, options.AmountFormat, currency, UnitPriceNames),
                 Total = total,
                 Discount = ParseDiscount(line, options, currency, name),
             });

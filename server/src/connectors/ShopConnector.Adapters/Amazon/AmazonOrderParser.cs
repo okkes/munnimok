@@ -366,6 +366,8 @@ internal static partial class AmazonOrderParser
                 ? AmazonMoney.IfReadable(totalNode.Text(), options.ItemAmountUnit, options.Currency, "item total", options)
                 : null;
 
+            var exact = AmazonMoney.Finer(priceText, options.ItemAmountUnit, options.Currency, options);
+
             // a stated line total beats a computed one; Amazon normally states only the price per piece,
             // which for one piece is the line's own figure
             var multiplied = stated is null && price is not null && quantity != 1m;
@@ -375,7 +377,8 @@ internal static partial class AmazonOrderParser
                 Name = Truncate(name, options),
                 Quantity = quantity,
                 UnitPrice = price,
-                Total = stated ?? LineTotal.Times(price, quantity),
+                UnitPriceExact = exact,
+                Total = stated ?? LineTotal.Times(price, exact, quantity),
                 TotalIsDerived = multiplied,
             });
         }

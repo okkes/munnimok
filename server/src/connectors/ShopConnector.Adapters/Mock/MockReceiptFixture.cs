@@ -111,6 +111,7 @@ internal static class MockReceiptFixture
                 Name = name,
                 Quantity = JsonAccess.Quantity(line, "quantity"),
                 UnitPrice = MoneyReader.Optional(line, MoneyUnit.Minor, MoneyFormat.Machine, currency, "item.unit_price", "unit_price_minor"),
+                UnitPriceExact = MoneyReader.Finer(line, MoneyUnit.Minor, MoneyFormat.Machine, currency, "unit_price_minor"),
                 Total = MoneyReader.Require(line, MoneyUnit.Minor, MoneyFormat.Machine, currency, "item.total", "total_minor"),
                 Discount = JsonAccess.TryProp(line, out var discount, "discount")
                     ? new ReceiptDiscount
