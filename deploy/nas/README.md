@@ -414,10 +414,32 @@ restore could not be used …`) and tries again at its next start; until
 then access stands as the night had it. To stop it trying, delete the
 row `restore-before:<id>`.
 
-Two neighbours are put back to the night as well and have no such pass
-of their own. A connection removed since is ended at the connector by
-the pass above, once: look at the connected services after a swap in
-case the connector was not up at that moment (#877). What was changed
+**Bank and shop connections.** The connector's database is put back to
+the night as well, so it again knows connections that were removed
+since. The pass above forgets each of them and writes down that the
+connector is owed its end (`OwedSteps`); the API then asks the connector
+by itself, at its start and again at a growing distance, until it
+confirms. It does not matter whether the connector is up at that moment,
+and nothing is fetched from such a connection meanwhile. An end that is
+still owed after a day is one error line in the API's log.
+
+After `fresh` nobody can tell which connections were removed since the
+night. The mark says so (`restore-hold:<id>`), and the API's first start
+puts **every** bank and shop connection on hold: nothing is fetched from
+any of them. Each person sees "On hold after a restore" on the
+connection's card, under Connected services or All accounts, and keeps
+or removes it there; signing in again on it counts as keeping it. The
+admin console's Bank connections page counts how many still wait. The
+hold is put on once (`restore-held:<id>`): a restart does not repeat it.
+The same happens after a `swap` whose database from before cannot be
+read. When a later start can read it, the connections that still stood
+there are released by themselves and the removed ones are ended.
+
+What the hold does not reach: a run over a shop's older receipts that was
+under way in the connector that very night can go on inside the
+connector. Nothing it reads comes into munni.
+
+What was changed
 only inside the sign-in service since the night stands as the night had
 it: an operator's role, a password, a suspended sign-in, a withdrawn
 sign-up invitation (#878).
@@ -559,8 +581,10 @@ typed on the NAS.
    after the night are made again by hand. What was taken away after the
    night is back as well, an erased account included: a server made anew
    has no database from before to read it from. Look at accounts,
-   members, roles, devices and connections; the app asks every owner of
-   a shared space to check who is in it.
+   members, roles and devices; the app asks every owner of
+   a shared space to check who is in it. Bank and shop connections wait
+   by themselves: each person keeps or removes their own ("Bank and shop
+   connections" above).
 9. **Look.** The readiness of each api, a sign-in, one sync, a kept
    receipt picture opened on a second device, one bank fetch. Then
    `backup.yml` with `run_now` for each stack: the new NAS has its first
@@ -594,7 +618,10 @@ done for you:
   `insert into "AppSettings" ("Key", "Value") values
   ('restore:<UTC time, as 20270131T030000Z>-<a name>', 'recover')`, or
   `'rollback'` to have devices take the night as it is. Written later it
-  still works: the devices settle at their next sync.
+  still works: the devices settle at their next sync. A second row,
+  `('restore-hold:<the same time and name>', 'connections')`, written
+  before the API starts, puts every bank and shop connection on hold
+  until its owner keeps or removes it, as `fresh` does.
 - **Nothing is counted.** The workflow restores beside the live database
   and counts every table against the night before anything is renamed.
   By hand a half-restored database can go live.
@@ -603,8 +630,9 @@ done for you:
 - **Access is the copy's.** Who lost access since the copy was made is
   known only to the database the workflow sets aside and names beside
   its mark. Put back by hand, an erased account, a removed member, a
-  narrowed role, a disconnected device and a removed connection are all
-  back as the copy had them, and each is taken away again by hand.
+  narrowed role, a disconnected device and, without the `restore-hold:`
+  row above, a removed connection are all back as the copy had them, and
+  each is taken away again by hand.
 - **One night for the whole stack.** The app's, the sign-in service's
   and the connector's databases belong together: an account or a
   connection that one of them knows and another does not leaves rows

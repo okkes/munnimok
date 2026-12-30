@@ -322,6 +322,7 @@ test('restore.sh swap: each dump is restored and counted BESIDE the live databas
   assert.ok(!calls.some((c) => /-d logto\S* .*insert into "AppSettings"/.test(c)), 'only the app\'s own database carries the mark');
   assert.ok(calls.some((c) => /-d munni__restored_swp001 .*insert into "AppSettings" .*'-swp001', 'recover'\), \('restore-before:' .*'-swp001', 'munni__before_swp001'\)/.test(c)),
     'the mark names the database that is set aside: who lost access since the night is read from it (#829)');
+  assert.ok(!calls.some((c) => /restore-hold:/.test(c)), 'a swap holds no connection: the database set aside says which were removed');
   n.cleanup();
 });
 
@@ -453,6 +454,8 @@ test('restore.sh fresh: for a server that was made anew the roles kept with the 
   assert.ok(said(r, /munni: SWAPPED; the database from before is kept as munni__before_fre001/), 'what the first deploy gave the new server is kept, not dropped');
   assert.ok(said(r, /munni: marked as put back, the apps will recover/));
   assert.ok(!calls.some((c) => /restore-before:/.test(c)), 'what a first deploy made says nothing about who lost access: fresh names no database to read that from (#829)');
+  assert.ok(calls.some((c) => /-d munni__restored_fre001 .*insert into "AppSettings" .*'-fre001', 'recover'\), \('restore-hold:' .*'-fre001', 'connections'\)/.test(c)),
+    'nobody can say which connections were removed since the night: the mark has the API hold them all (#877)');
   assert.ok(said(r, /vault: SWAPPED/));
   assert.ok(!calls.some((c) => /drop database|DROP ROLE/.test(c)), 'nothing is dropped');
 
