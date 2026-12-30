@@ -38,9 +38,10 @@ export interface SpaceRow extends SyncEnvelope {
   navTabs?: string[] | null;
   /** main categories switched off for this space (picker filtering only — data never blocks) */
   [main: `mainsOff/${string}`]: Tick | undefined;
-  // #390 r4: copy offers from other spaces this space declined: per main (`main:<name>` it lacks, `into:<id>` that would
-  // gain subs) the sub names then on offer; an offer returns when it brings a name not among them
-  copyDeclined?: Record<string, string[]>;
+  /** #390 r4: copy offers from other spaces this space declined: per main (`main:<name>` it lacks, `into:<id>` that would
+   *  gain subs; the field's name is derived from it, domain/catalog `declinedField`) the sub names then on offer; an offer
+   *  returns when it brings a name not among them. Each synced on its own (domain/tickSet); null = offered again */
+  [offer: `declined/${string}`]: string[] | null | undefined;
   /** what the big number is; absent = 'networth' (every account summed) */
   balanceBandMode?: 'networth' | 'cash' | 'spendable' | 'custom';
   /** the accounts the picked mode sums, a set synced member by member (domain/tickSet) */

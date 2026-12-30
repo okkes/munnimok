@@ -7,7 +7,6 @@ import { Repo } from '@/db/repo';
 import { cashOutFields } from '@/domain/goals';
 import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
-import type { SpaceRow } from '@/db/types';
 import { PLAN_POOL_SET, planId } from '@/domain/planning';
 import { tickField, tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
@@ -866,7 +865,7 @@ describe('a change made elsewhere while a plan’s sheet is open', () => {
     fireEvent.click(screen.getByTestId('plan-pool-demo_main'));
     expect(pressed('plan-pool-demo_main')).toBe('false');
     await elsewhere(async (repo) => {
-      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { [tickField(PLAN_POOL_SET, 'demo_save')]: 0, [tickField(PLAN_POOL_SET, 'jar')]: 1 } as Partial<SpaceRow>);
+      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { [tickField(PLAN_POOL_SET, 'demo_save')]: 0, [tickField(PLAN_POOL_SET, 'jar')]: 1 } as never);
       // last, so that its row on show says the change above is in as well
       await repo.upsert('account', DEMO_SPACE_ID, 'jar', { name: 'Jar', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 1_000 });
     });

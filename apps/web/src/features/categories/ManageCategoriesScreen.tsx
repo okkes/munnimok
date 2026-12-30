@@ -366,7 +366,7 @@ export function ManageCategoriesScreen() {
       const spaces = (await store.allRows('space')).filter((s) => s.deleted === 0);
       const all = copyGroups(spaceId, spaces, await store.allRows('category'));
       // #390 r4: what this space said no to stays out until its main gains a sub
-      const offered = withoutDeclined(all, spaces.find((s) => s.id === spaceId)?.copyDeclined);
+      const offered = withoutDeclined(all, spaces.find((s) => s.id === spaceId));
       return { offered, hidden: all.length - offered.length };
     },
     [spaceId],

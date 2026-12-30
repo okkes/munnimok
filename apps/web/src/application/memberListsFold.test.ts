@@ -10,6 +10,7 @@ import { initSqlSchema } from '@/db/sqlSchema';
 import type { EntityName, GoalRow, PlanRow } from '@/db/types';
 import { IGNORED_SET } from '@/domain/events';
 import { cashOutOf } from '@/domain/goals';
+import { declinedField } from '@/domain/catalog';
 import { MEMBER_LISTS, memberListWrites } from '@/domain/memberListsFold';
 import { oneOffsOf } from '@/domain/planning';
 import type { FoldWrite, FoldedRow } from '@/domain/rowFold';
@@ -19,6 +20,8 @@ import type { Op } from '@/sync/merge';
 import { sqlJs, sqlJsExecutor } from '@/test/sqlJsExecutor';
 import { OpLog, newDevice } from '@/test/twoDevices';
 import type { Device } from '@/test/twoDevices';
+import { copyDeclineKey, declineCopyGroup, restoreCopyOffers, withoutDeclined } from '@/features/categories/categoryOps';
+import type { CopyGroup } from '@/features/categories/categoryOps';
 import { skipSuggestion } from '@/features/splits/splitEvents';
 import { cashOutGoal, nameGoalPurchases, undoGoalCashOut } from './goals';
 import { foldMemberLists } from './memberListsFold';
@@ -67,6 +70,10 @@ const oneOffs = (device: Device) => buildOps(device.store, device.repo, SPACE, '
 const goalOf = async (store: StorageBackend) => (await stored(store, 'goal', 'goal-1')) as unknown as GoalRow;
 const boughtOf = async (store: StorageBackend) => cashOutOf(await goalOf(store))?.purchaseTxIds ?? [];
 
+/** the mains other spaces have on offer here, each with a sub */
+const OFFERS = ['Padel', 'Garden', 'Sailing'].map((name) => ({ main: { name }, subs: [{ name: 'Lessons' }] }) as unknown as CopyGroup);
+const offerOf = (key: string) => OFFERS.find((group) => copyDeclineKey(group) === key)!;
+
 const LISTS: readonly ListUnderTest[] = [
   {
     entity: 'plan',
@@ -99,6 +106,17 @@ const LISTS: readonly ListUnderTest[] = [
     add: async ({ store, repo }, txId) => nameGoalPurchases(repo, SPACE, await goalOf(store), [...(await boughtOf(store)), txId]),
     drop: async ({ store, repo }, txId) => nameGoalPurchases(repo, SPACE, await goalOf(store), (await boughtOf(store)).filter((id) => id !== txId)),
     sample: { on: ['tx-bike', 'tx-helmet'], off: 'tx-lock' },
+  },
+  {
+    entity: 'space',
+    field: 'copyDeclined',
+    rest: { name: 'Home' },
+    old: (members) => Object.fromEntries(members.map((key) => [key, ['lessons']])),
+    now: (row) => OFFERS.filter((group) => withoutDeclined([group], row).length === 0).map(copyDeclineKey),
+    add: ({ repo }, key) => declineCopyGroup(repo, SPACE, offerOf(key)),
+    // the app takes them all back at once; one alone is the mechanism's own word
+    drop: ({ repo }, key) => repo.upsert('space', SPACE, SPACE, { [declinedField(key)]: null }),
+    sample: { on: ['main:garden', 'main:padel'], off: 'main:sailing' },
   },
 ];
 const LIST_OF = new Map(LISTS.map((list) => [`${list.entity}.${list.field}`, list]));
@@ -295,6 +313,19 @@ describe.each(LISTS.map((list) => [`${list.entity}.${list.field}`, list] as cons
 
     expect(await reads(a)).toEqual(holding([second, sample.off]));
   });
+});
+
+it('every suggested copy offered again on one device, another declined on the other meanwhile: that one answer stands', async () => {
+  const a = browser('devA');
+  const b = browser('devB');
+  const log = new OpLog();
+  await a.repo.upsert('space', SPACE, SPACE, { name: 'Home' });
+  await declineCopyGroup(a.repo, SPACE, offerOf('main:padel'));
+  await log.sync(a, b);
+  await restoreCopyOffers(a.repo, SPACE);
+  await declineCopyGroup(b.repo, SPACE, offerOf('main:garden'));
+  await log.sync(b, a);
+  for (const { store } of [a, b]) expect(LIST_OF.get('space.copyDeclined')!.now(await stored(store, 'space', SPACE))).toEqual(['main:garden']);
 });
 
 describe('the cash-out of a goal on two devices', () => {

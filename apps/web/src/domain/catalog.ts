@@ -2,12 +2,20 @@ import { CATEGORY_BY_ID, LOCKED_MAIN_IDS, UNCATEGORIZED_ID } from './categories'
 import type { BuiltinCategory } from './categories';
 import { mergedBuiltins } from './catalogDoc';
 import type { CatalogDoc } from './catalogDoc';
-import { tickedIn } from './tickSet';
+import { importOpId } from './feedIds';
+import { tickField, tickedIn } from './tickSet';
 import type { Lang } from '@/i18n';
 import type { CatDirection, CategoryRow, SpaceRow, TxType } from '@/db/types';
 
 /** on the space row: the mains it switched off, a tick each */
 export const MAINS_OFF_SET = 'mainsOff';
+
+/** on the space row: the copies suggested from other spaces it said no to, each with the sub names then on offer */
+export const COPY_DECLINED_SET = 'declined';
+
+/** the field of one such answer. Its key can hold a main's name as somebody typed it, which a field name has no room
+ *  for: the server's MemberListsFold derives the same id from it */
+export const declinedField = (key: string): string => tickField(COPY_DECLINED_SET, importOpId(`copy-declined:${key}`));
 
 /** built purely from rows: shared by useCategories and the service worker (budget alerts), which cannot touch React */
 

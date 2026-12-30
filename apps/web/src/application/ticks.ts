@@ -26,7 +26,7 @@ export function flipSpaceTick(repo: Repo, spaceId: string, set: string, member: 
     const space = await tx.store.get('space', spaceId);
     if (!space) return;
     const field = tickField(set, member);
-    await tx.upsert('space', spaceId, spaceId, { [field]: space[field as keyof SpaceRow] === 1 ? 0 : 1 } as Partial<SpaceRow>);
+    await tx.upsert('space', spaceId, spaceId, { [field]: space[field as keyof SpaceRow] === 1 ? 0 : 1 } as never);
   });
 }
 

@@ -1,6 +1,7 @@
 import type { EntityName } from '@/db/types';
 import { DELETED_FIELD } from '@/sync/merge';
 import { IGNORED_SET } from './events';
+import { COPY_DECLINED_SET, declinedField } from './catalog';
 import { importOpId } from './feedIds';
 import { BOUGHT_SET, PAID_BY_SET, cashOutFields } from './goals';
 import { ONE_OFF_SET } from './planning';
@@ -49,10 +50,17 @@ function cashOutMembers(value: unknown): Record<string, unknown> {
   return cashOutFields(old.date, texts(old.txIds) ?? [], texts(old.purchaseTxIds) ?? []);
 }
 
+function declinedFields(value: unknown): Record<string, unknown> | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const answers = Object.entries(value).map(([key, names]) => [declinedField(key), texts(names)] as const);
+  return Object.fromEntries(answers.filter(([, names]) => names !== null));
+}
+
 export const MEMBER_LISTS: readonly MemberList[] = [
   { entity: 'plan', field: 'oneOffs', sets: [ONE_OFF_SET], fields: oneOffFields },
   { entity: 'eventSplit', field: 'skips', sets: [IGNORED_SET], fields: (value) => ticksOf(IGNORED_SET, value) },
   { entity: 'goal', field: 'cashOut', sets: [PAID_BY_SET, BOUGHT_SET], word: 'cashedOut', fields: cashOutMembers },
+  { entity: 'space', field: 'copyDeclined', sets: [COPY_DECLINED_SET], fields: declinedFields },
 ];
 
 const listsOf = (entity: EntityName): MemberList[] => MEMBER_LISTS.filter((list) => list.entity === entity);

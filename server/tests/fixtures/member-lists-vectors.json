@@ -1944,6 +1944,237 @@
           "opId": "35ce20b1-ed67-5379-ad58-6278092a16ee"
         }
       ]
+    },
+    {
+      "name": "nothing declined yet",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "copyDeclined",
+      "row": {
+        "name": "Home"
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA"
+      },
+      "reads": [],
+      "ops": []
+    },
+    {
+      "name": "every offer shown again",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "copyDeclined",
+      "row": {
+        "name": "Home",
+        "copyDeclined": {}
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "copyDeclined": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "copyDeclined": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "d96d287d-42dc-5a47-b9c7-cf1ab200eff5"
+        }
+      ]
+    },
+    {
+      "name": "two answers",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "copyDeclined",
+      "row": {
+        "name": "Home",
+        "copyDeclined": {
+          "main:padel": [
+            "lessons"
+          ],
+          "main:garden": [
+            "lessons",
+            "tools"
+          ]
+        }
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "copyDeclined": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "main:garden",
+        "main:padel"
+      ],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "copyDeclined": null,
+            "declined/fc7b3ce7-89b0-567c-9ae3-47f40057d299": [
+              "lessons"
+            ],
+            "declined/0bd42b5f-f2ae-58d1-adf0-110a53b7dec0": [
+              "lessons",
+              "tools"
+            ]
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "d96d287d-42dc-5a47-b9c7-cf1ab200eff5"
+        }
+      ]
+    },
+    {
+      "name": "an answer to an offer that is gone, one longer than a field name may be, one without subs, and what is no answer",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "copyDeclined",
+      "row": {
+        "name": "Home",
+        "copyDeclined": {
+          "into:gone": [
+            "x"
+          ],
+          "main:a very long name typed by somebody, with a / and an emoji 🌱, a very long name typed by somebody, with a / and an emoji 🌱, a very long name typed by somebody, with a / and an emoji 🌱, a very long name typed by somebody, with a / and an emoji 🌱, ": [
+            "zaden",
+            "gieter 🌱",
+            "zaden",
+            4
+          ],
+          "main:padel": [],
+          "main:sailing": "lessons"
+        }
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "copyDeclined": "0mj4k2b00-0000-devB"
+      },
+      "reads": [],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "copyDeclined": null,
+            "declined/d3adc989-2b7d-5378-b688-b23cbd54218d": [
+              "x"
+            ],
+            "declined/58a17302-0c3b-5d2f-b667-64f86237d001": [
+              "zaden",
+              "gieter 🌱"
+            ],
+            "declined/fc7b3ce7-89b0-567c-9ae3-47f40057d299": []
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "d96d287d-42dc-5a47-b9c7-cf1ab200eff5"
+        }
+      ]
+    },
+    {
+      "name": "moved already",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "copyDeclined",
+      "row": {
+        "name": "Home",
+        "copyDeclined": null,
+        "declined/fc7b3ce7-89b0-567c-9ae3-47f40057d299": [
+          "lessons"
+        ]
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "copyDeclined": "0mj4k2b00-0000-devB~",
+        "declined/fc7b3ce7-89b0-567c-9ae3-47f40057d299": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "main:padel"
+      ],
+      "ops": []
+    },
+    {
+      "name": "moved by another device, and changed since",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "copyDeclined",
+      "row": {
+        "name": "Home",
+        "copyDeclined": null,
+        "declined/fc7b3ce7-89b0-567c-9ae3-47f40057d299": null,
+        "declined/0bd42b5f-f2ae-58d1-adf0-110a53b7dec0": [
+          "lessons"
+        ]
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "copyDeclined": "0mj4k2b00-0000-devB~",
+        "declined/fc7b3ce7-89b0-567c-9ae3-47f40057d299": "0mj4k3000-0000-devA",
+        "declined/0bd42b5f-f2ae-58d1-adf0-110a53b7dec0": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "main:garden"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an older build saved its answers after the move: what was changed since stands",
+      "spaceId": "space-1",
+      "entity": "space",
+      "entityId": "space-1",
+      "field": "copyDeclined",
+      "row": {
+        "name": "Home",
+        "copyDeclined": {
+          "main:padel": [
+            "lessons"
+          ],
+          "main:garden": [
+            "lessons"
+          ]
+        },
+        "declined/fc7b3ce7-89b0-567c-9ae3-47f40057d299": null,
+        "declined/7ee33946-89b7-558c-8cff-09d78b58971c": [
+          "lessons"
+        ]
+      },
+      "fieldVersions": {
+        "name": "0mj4k2a00-0000-devA",
+        "copyDeclined": "0mj4k2c00-0000-devC",
+        "declined/fc7b3ce7-89b0-567c-9ae3-47f40057d299": "0mj4k3000-0000-devA",
+        "declined/7ee33946-89b7-558c-8cff-09d78b58971c": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "main:garden",
+        "main:sailing"
+      ],
+      "ops": [
+        {
+          "entity": "space",
+          "entityId": "space-1",
+          "fields": {
+            "copyDeclined": null,
+            "declined/fc7b3ce7-89b0-567c-9ae3-47f40057d299": [
+              "lessons"
+            ],
+            "declined/0bd42b5f-f2ae-58d1-adf0-110a53b7dec0": [
+              "lessons"
+            ]
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "77725b28-3c3a-557a-b5f9-a2011e1c69ae"
+        }
+      ]
     }
   ]
 }

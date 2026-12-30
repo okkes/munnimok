@@ -1,4 +1,6 @@
+import { COPY_DECLINED_SET, declinedField } from '@/domain/catalog';
 import { CATEGORY_BY_ID, LOCKED_MAIN_IDS } from '@/domain/categories';
+import { onlyValues } from '@/domain/tickSet';
 import {
   affectedByDelete,
   affectedByDirectionChange,
@@ -6,6 +8,7 @@ import {
   detachCategoryPatch,
 } from '@/domain/categoryRules';
 import { historyTransactions, writeTxTransform } from '@/db/joined';
+import { writeTicks } from '@/application/ticks';
 import type { SpaceTx } from '@/db/joined';
 import type { CategoryRow, CatDirection, SpaceRow, TxType } from '@/db/types';
 import type { StorageBackend } from '@/db/backend';
@@ -146,20 +149,22 @@ export const copyDeclineKey = (group: CopyGroup): string => (group.main ? `main:
 export const copyDeclineNames = (group: CopyGroup): string[] => group.subs.map((sub) => normName(sub.name)).sort((a, b) => a.localeCompare(b));
 
 // #390 r4: a declined offer returns only when its main gains a sub that was not on offer; a removed sub changes nothing
-export function withoutDeclined(groups: readonly CopyGroup[], declined: Readonly<Record<string, string[]>> | null | undefined): CopyGroup[] {
+export function withoutDeclined(groups: readonly CopyGroup[], space: object | undefined): CopyGroup[] {
   return groups.filter((group) => {
-    const seen = declined?.[copyDeclineKey(group)];
+    const seen = (space as Record<string, string[] | null | undefined> | undefined)?.[declinedField(copyDeclineKey(group))];
     return !seen || group.subs.some((sub) => !seen.includes(normName(sub.name)));
   });
 }
 
-export async function declineCopyGroup(store: StorageBackend, repo: Repo, spaceId: string, group: CopyGroup): Promise<void> {
-  const declined = (await store.get('space', spaceId))?.copyDeclined ?? {};
-  await repo.upsert('space', spaceId, spaceId, { copyDeclined: { ...declined, [copyDeclineKey(group)]: copyDeclineNames(group) } });
+export async function declineCopyGroup(repo: Repo, spaceId: string, group: CopyGroup): Promise<void> {
+  await repo.upsert('space', spaceId, spaceId, { [declinedField(copyDeclineKey(group))]: copyDeclineNames(group) } as never);
 }
 
 export async function restoreCopyOffers(repo: Repo, spaceId: string): Promise<void> {
-  await repo.upsert('space', spaceId, spaceId, { copyDeclined: {} });
+  await repo.atomic(async (set) => {
+    const none = onlyValues(await set.store.get('space', spaceId), COPY_DECLINED_SET, new Map());
+    await writeTicks(set, 'space', spaceId, spaceId, { now: none, held: new Map() });
+  });
 }
 
 /** how much the banner announces: a main counts once with its subs, a sub joining a main here counts on its own */

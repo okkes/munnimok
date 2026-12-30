@@ -20,6 +20,7 @@ import {
   prepareCategoryEdit,
   withoutDeclined,
 } from './categoryOps';
+import { declinedField } from '@/domain/catalog';
 
 describe('#244: direction derives from the parent — the user never states it', () => {
   it('income subs are credit, expense subs debit, anything else open', () => {
@@ -145,10 +146,12 @@ describe('#389 iconConflict / #390 copyableUnits', () => {
     ] as never[];
     const offers = copyGroups('here', spaces, base);
     expect(offers.map(copyDeclineKey)).toEqual(['main:padel', 'into:sport']);
-    const declined = { [copyDeclineKey(offers[0])]: copyDeclineNames(offers[0]) };
-    expect(declined).toEqual({ 'main:padel': ['balls', 'court'] });
+    expect(copyDeclineNames(offers[0])).toEqual(['balls', 'court']);
+    const declined = { [declinedField('main:padel')]: copyDeclineNames(offers[0]) };
     expect(withoutDeclined(offers, declined).map(copyDeclineKey)).toEqual(['into:sport']);
     expect(withoutDeclined(offers, undefined)).toHaveLength(2);
+    // offered again
+    expect(withoutDeclined(offers, { [declinedField('main:padel')]: null })).toHaveLength(2);
 
     const fewer = copyGroups('here', spaces, base.filter((r) => (r as { id: string }).id !== 's2'));
     expect(withoutDeclined(fewer, declined).map(copyDeclineKey)).toEqual(['into:sport']);

@@ -25,12 +25,14 @@ public static class MemberListsFold
     private const string Goal = "goal";
     private const string CashOut = "cashOut";
     private const string CashedOut = "cashedOut";
+    private const string CopyDeclined = "copyDeclined";
     /// a row's fields in one change; the app cuts them at the same place
     private const int Piece = 150;
 
     private static readonly string OneOffsMark = $"\"{OneOffs}\"";
     private static readonly string SkipsMark = $"\"{Skips}\"";
     private static readonly string CashOutMark = $"\"{CashOut}\"";
+    private static readonly string CopyDeclinedMark = $"\"{CopyDeclined}\"";
 
     /// <c>Word</c>: the new field that keeps the list's null, where null was somebody's word and not just nothing yet.
     /// <c>Fields</c>: the fields a list becomes; null for what is no list
@@ -41,6 +43,7 @@ public static class MemberListsFold
         new(Plan, OneOffs, null, OneOffFields),
         new(EventScopes.SplitEntity, Skips, null, node => TickFields("ignored", node)),
         new(Goal, CashOut, CashedOut, CashOutFields),
+        new(RowFold.SpaceEntity, CopyDeclined, null, DeclinedFields),
     ];
 
     private static readonly (string Entity, Expression<Func<EntityRow, bool>> HoldsOld)[] Kinds =
@@ -48,6 +51,7 @@ public static class MemberListsFold
         (Plan, r => r.DataJson.Contains(OneOffsMark)),
         (EventScopes.SplitEntity, r => r.DataJson.Contains(SkipsMark)),
         (Goal, r => r.DataJson.Contains(CashOutMark)),
+        (RowFold.SpaceEntity, r => r.DataJson.Contains(CopyDeclinedMark)),
     ];
 
     public static async Task<MemberListsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
@@ -72,7 +76,10 @@ public static class MemberListsFold
         var (rows, changes) = (0, 0);
         foreach (var (entity, holdsOld) in Kinds)
         {
-            var folded = await RowFold.FoldAsync(db, entity, holdsOld, row => OpsFor(entity, row.SpaceId, row.EntityId, row.Deleted, row.Data, row.Stamps), ct);
+            List<SyncOpDto> OpsOf(RowFold.Held row) => OpsFor(entity, row.SpaceId, row.EntityId, row.Deleted, row.Data, row.Stamps);
+            var folded = entity == RowFold.SpaceEntity
+                ? await RowFold.FoldSpacesAsync(db, holdsOld, OpsOf, ct)
+                : await RowFold.FoldAsync(db, entity, holdsOld, OpsOf, ct);
             rows += folded.Rows;
             changes += folded.Changes;
         }
@@ -143,6 +150,16 @@ public static class MemberListsFold
             .. RowFold.Members("bought", RowFold.Texts(old["purchaseTxIds"]) ?? []),
         ];
     }
+
+    /// a suggested copy a space said no to, with the sub names then on offer. The key can hold a main's name as somebody
+    /// typed it, so the field is named by an id derived from it, as the app does (domain/catalog.ts)
+    private static List<KeyValuePair<string, object?>>? DeclinedFields(JsonNode? node) =>
+        node is JsonObject answers
+            ? [.. answers
+                .Select(answer => (answer.Key, Names: RowFold.Texts(answer.Value)))
+                .Where(answer => answer.Names is not null)
+                .Select(answer => new KeyValuePair<string, object?>($"declined/{ImportIds.OpId($"copy-declined:{answer.Key}")}", answer.Names))]
+            : null;
 
     private static long? Whole(JsonNode? node) =>
         node is JsonValue value && value.GetValueKind() == JsonValueKind.Number && value.TryGetValue<long>(out var whole) ? whole : null;

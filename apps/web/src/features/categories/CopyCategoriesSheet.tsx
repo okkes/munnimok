@@ -162,7 +162,7 @@ export function CopyCategoriesSheet({
   const decline = (group: CopyGroup) => {
     setPicked((prev) => new Set([...prev].filter((id) => !idsOf(group).includes(id))));
     void offers.run(async () => {
-      await declineCopyGroup(store, repo, spaceId, group);
+      await declineCopyGroup(repo, spaceId, group);
       void logActivity(store, repo, spaceId, 'catCopyDecline', group.main?.name ?? (group.intoId ? catName(cats.byId(group.intoId), t) : ''));
     });
   };
