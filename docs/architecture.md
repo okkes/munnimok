@@ -136,8 +136,27 @@ sequenceDiagram
   the rule (`countsIn`, `ruledWrites`), so a tick on one device and a
   return to the rule on another both stand. The old lists were moved by
   `GraphRowsFold` / `domain/graphFold.ts` and `TickSetsFold` /
-  `domain/tickSetsFold.ts`; another setting that is still one list goes
-  the same way.
+  `domain/tickSetsFold.ts`.
+- **Other lists of independent answers merge the same way** (#874), a field
+  per member on their own row: the payments ignored for a Splitser event
+  (`ignored/`, `eventSplit`), the payments and purchases of a goal's
+  cash-out (`paidBy/`, `bought/`; the day in `cashedOut` decides for the
+  whole, so an undo wins over any pick), the bank rows an entry was taken
+  apart from (`notBank/`), the payments a receipt is on (`on/`) and was
+  turned down for (`rejected/`). A member can carry a value, null = not
+  there: the money a plan gives an unplanned row (`oneOff/<row>`: cents) and
+  a declined copy offer (`declined/<id derived from the offer>`: the names
+  then on offer). Which payment of a receipt leads is `txId` while the
+  receipt is on it, else the first by id (`domain/receiptLink.ts`: never
+  read `txId` off the row). An ORDER stays one list, the later one wins
+  whole, but its hide switches are ticks beside it (`homeHidden/`,
+  `txDetailHidden/`, `segmentHidden/`; `domain/blockOrder.ts`). The old
+  lists were moved by `MemberListsFold` / `domain/memberListsFold.ts`: a
+  device reads its few rows (space, plan, goal, Splitser link) at every
+  start, its transactions and receipt links once per store and once more on
+  a confirmed copy (meta key `memberListsMoved`). Another list of
+  independent answers goes the same way; exclusive picks (a budget's
+  categories) and a record's own content (a payment's parts) do not.
 - **Pages by size, not only by count** (#630): a pull answers at most
   1,000 ops and about 2 MB of them, a push carries at most 300 ops and
   about 2 MB — a receipt's photo or invoice is one op (a `receiptFile`
