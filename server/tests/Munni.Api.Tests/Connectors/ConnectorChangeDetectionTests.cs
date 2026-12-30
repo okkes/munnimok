@@ -5,6 +5,7 @@ using Munni.Api.Accounts;
 using Munni.Api.Connectors;
 using Munni.Api.Data;
 using Munni.Api.Sync;
+using Kit = Connector.Kit.Normalization;
 
 namespace Munni.Api.Tests.Connectors;
 
@@ -288,6 +289,103 @@ public class ConnectorChangeDetectionTests(ConnectorApiFactory factory) : IClass
         Assert.Equal("2222", data.GetProperty("payment").GetProperty("accountTail").GetString());
         Assert.Equal("Mijn winkel", data.GetProperty("merchant").GetString());
         Assert.Equal("cat-food", data.GetProperty("lineCats").GetProperty("line0").GetString());
+    }
+
+    // stored before the exact price was kept, then fetched again with it: the same receipt, not one line of it written
+    [Fact]
+    public async Task A_stored_receipt_fetched_again_with_an_exact_unit_price_is_left_as_it_is()
+    {
+        var (userId, feedId) = await ReceiptFeedAsync("rcp-exact-stored");
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Fuel(exact: false));
+        var before = RowData(feedId, "receipt").GetRawText();
+        Assert.Equal(7670, RowData(feedId, "receipt").GetProperty("totalCents").GetInt64());
+        var ops = OpCount(feedId);
+
+        var again = await IngestAsync(userId, "shop", "conn-shop", "receipt", Fuel(exact: true));
+
+        Assert.Equal((0, ops), (again.Counts.Receipts, OpCount(feedId)));
+        Assert.Equal(before, RowData(feedId, "receipt").GetRawText());
+        Assert.Single(factory.Read(db => db.EntityRows.Where(r => r.SpaceId == feedId && r.Entity == "receipt").ToList()));
+    }
+
+    [Fact]
+    public async Task A_new_receipt_keeps_its_exact_unit_price_and_an_older_agent_does_not_take_it_away()
+    {
+        var (userId, feedId) = await ReceiptFeedAsync("rcp-exact-new");
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Fuel(exact: true));
+
+        var line = RowData(feedId, "receipt").GetProperty("items")[0];
+        Assert.Equal((186L, "1.859", 41.237m, 7666L, "est"), (line.GetProperty("unitCents").GetInt64(), line.GetProperty("unitExact").GetString(),
+            line.GetProperty("qty").GetDecimal(), line.GetProperty("totalCents").GetInt64(), line.GetProperty("sure").GetString()));
+        Assert.Equal(7666, RowData(feedId, "receipt").GetProperty("totalCents").GetInt64());
+
+        Assert.Equal(0, (await IngestAsync(userId, "shop", "conn-shop", "receipt", Fuel(exact: true))).Counts.Receipts);
+        Assert.Equal(0, (await IngestAsync(userId, "shop", "conn-shop", "receipt", Fuel(exact: false))).Counts.Receipts);
+        Assert.Equal("1.859", RowData(feedId, "receipt").GetProperty("items")[0].GetProperty("unitExact").GetString());
+    }
+
+    // a price some shops' readers can only send exact, as it is no whole number of cents
+    [Fact]
+    public async Task An_exact_unit_price_alone_brings_its_rounded_one_and_text_that_is_no_price_brings_neither()
+    {
+        var (userId, feedId) = await ReceiptFeedAsync("rcp-exact-alone");
+        var receipt = Receipt();
+        receipt["items"]![0]!.AsObject().Remove("unit_price");
+        receipt["items"]![0]!["unit_price_exact"] = "4.005";
+        receipt["items"]![1]!["unit_price_exact"] = "4,505";
+
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", receipt);
+
+        var items = RowData(feedId, "receipt").GetProperty("items");
+        Assert.Equal((401L, "4.005"), (items[0].GetProperty("unitCents").GetInt64(), items[0].GetProperty("unitExact").GetString()));
+        Assert.Equal(450, items[1].GetProperty("unitCents").GetInt64());
+        Assert.False(items[1].TryGetProperty("unitExact", out _));
+    }
+
+    [Fact]
+    public async Task What_the_shop_itself_changed_still_reaches_a_receipt_stored_without_the_exact_price()
+    {
+        var (userId, feedId) = await ReceiptFeedAsync("rcp-exact-changed");
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Fuel(exact: false));
+        var changed = Fuel(exact: true);
+        changed["items"]![0]!["name"] = "Euro 98";
+
+        Assert.Equal(1, (await IngestAsync(userId, "shop", "conn-shop", "receipt", changed)).Counts.Receipts);
+
+        var line = RowData(feedId, "receipt").GetProperty("items")[0];
+        Assert.Equal(("Euro 98", "1.859"), (line.GetProperty("name").GetString(), line.GetProperty("unitExact").GetString()));
+    }
+
+    // removed by the person: the op the first fetch wrote is known, so the same receipt with one more field stays away
+    [Fact]
+    public async Task A_removed_receipt_fetched_again_with_an_exact_unit_price_stays_removed()
+    {
+        var (userId, feedId) = await ReceiptFeedAsync("rcp-exact-removed");
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Fuel(exact: false));
+        var entityId = factory.Read(db => db.EntityRows.Single(r => r.SpaceId == feedId && r.Entity == "receipt").EntityId);
+        var later = ServerHlc.Encode(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1, 0).Replace("-server", "-phone1", StringComparison.Ordinal);
+        await PersonWritesAsync(feedId, userId, new SyncOpDto("person-removal-1", feedId, "receipt", entityId, [], later, Deleted: true));
+
+        await IngestAsync(userId, "shop", "conn-shop", "receipt", Fuel(exact: true));
+
+        Assert.True(factory.Read(db => db.EntityRows.Single(r => r.SpaceId == feedId && r.Entity == "receipt").Deleted));
+    }
+
+    /// <summary>A fuel receipt whose line total and total are worked out, as the connector sent it before it kept the exact
+    /// price and as it sends it now: the hash is the connector's own, and the same for both.</summary>
+    private static JsonObject Fuel(bool exact)
+    {
+        var line = new Kit.ReceiptItem
+        {
+            Name = "Euro 95", Quantity = 41.237m, QuantityUnit = "l", UnitPrice = Kit.Money.Eur(186), UnitPriceExact = exact ? "1.859" : null,
+            Total = Kit.LineTotal.Times(Kit.Money.Eur(186), exact ? "1.859" : null, 41.237m), TotalIsDerived = true,
+        };
+        var receipt = new Kit.Receipt
+        {
+            Id = "rcp_fuel", ExternalId = "fuel-1", Merchant = new Kit.Merchant { Id = "shop", Name = "Voorbeeldpomp" },
+            PurchasedAt = new DateTimeOffset(2026, 11, 2, 10, 0, 0, TimeSpan.FromHours(1)), Total = line.Total, TotalIsDerived = true, Items = [line],
+        };
+        return JsonNode.Parse(JsonSerializer.Serialize(receipt with { ContentHash = Kit.ContentHash.Of(receipt) }, Connector.Kit.ConnectorWireJson.Options))!.AsObject();
     }
 
     private static JsonObject Receipt() => JsonNode.Parse(ReceiptJson)!.AsObject();

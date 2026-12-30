@@ -213,7 +213,7 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
         {
             fields["merchant"] = Json(merchantName);
         }
-        var items = receipt["items"] is JsonArray lines ? lines.OfType<JsonObject>().Select(ReceiptLine).OfType<JsonObject>().ToList() : [];
+        var items = receipt["items"] is JsonArray lines ? lines.OfType<JsonObject>().Select(line => ReceiptLine(line, currency)).OfType<JsonObject>().ToList() : [];
         if (items.Count > 0) fields["items"] = Json(items);
         if (receipt["payment"] is JsonObject payment) fields["payment"] = Json(ReceiptPayment(payment));
         if (receipt["reconciled"]?.GetValue<bool>() == false && Checked(total, receipt, items)) fields["reconciled"] = Json(false);
@@ -259,17 +259,21 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
 
     /// <summary>A line as the app draws it; a kind other than a product rides along so a breakdown can say what a line was.
     /// A line whose price is missing is kept for its name, its total an explicit null.</summary>
-    private static JsonObject? ReceiptLine(JsonObject line)
+    private static JsonObject? ReceiptLine(JsonObject line, string? currency)
     {
         var name = line.Text(NameField);
         if (name is null) return null;
         var total = Money(line["total"]);
+        var unit = Money(line["unit_price"]);
+        var exact = ExactPrice.Read(line.Text("unit_price_exact"));
         var discount = line["discount"] as JsonObject;
         var drawn = JsonSerializer.SerializeToNode(new
         {
             name,
             qty = line["quantity"]?.GetValue<decimal>(),
-            unitCents = Money(line["unit_price"])?.Value,
+            // a price finer than a cent is no amount to some readers, which then send it exact alone
+            unitCents = unit?.Value ?? (exact is { } alone ? ExactPrice.Times(alone, 1, currency) : null),
+            unitExact = exact is { } price ? ExactPrice.Finer(price, unit?.Currency ?? currency) : null,
             totalCents = total?.Value,
             // what came off this very line: without it the lines add up to more than the receipt charged
             discountCents = Money(discount?["amount"])?.Value,
@@ -1120,7 +1124,8 @@ public sealed class ConnectorIngest(AppDbContext db, TimeProvider time, ILogger<
             }
             var held = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(row.DataJson) ?? [];
             var versions = JsonSerializer.Deserialize<Dictionary<string, string>>(row.FieldVersionsJson) ?? [];
-            var fields = op.Fields
+            var fetched = op.Entity == ReceiptEntity ? ReceiptExactPrices.AsHeld(op.Fields, held) : op.Fields;
+            var fields = fetched
                 .Where(f => !keptApart.Contains(f.Key) && SourceOwns(versions.GetValueOrDefault(f.Key)))
                 .Where(f => !held.TryGetValue(f.Key, out var value) || !JsonElement.DeepEquals(value, f.Value))
                 .ToDictionary(StringComparer.Ordinal);
