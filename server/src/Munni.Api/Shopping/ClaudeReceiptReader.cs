@@ -16,6 +16,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
     private const int MaxTokens = 16000;
     private const string NotShown = "unknown";
     private const string BagFlag = "carrier_bag";
+    private const string AsPrinted = "The price per unit exactly as printed, every digit of it, in whole units of the currency: digits with a point before the decimals and nothing else, such as 1.859.";
     private const string MinorUnits = "Money in minor units of the receipt's currency: 1234 yen is 1234, 12.50 euro is 1250, 1.250 Kuwaiti dinar is 1250.";
 
     /// <summary>The models whose declined requests the API can hand to another model inside the same call.</summary>
@@ -52,8 +53,9 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         - Money is in minor units of the receipt's currency, as whole numbers. A currency without decimals counts whole units: 1234 yen is 1234. A currency with two decimals counts hundredths: 12.50 euro is 1250. A currency with three decimals counts thousandths: 1.250 Kuwaiti dinar is 1250.
         - lines: every line of the purchase, in the order printed. Leave out subtotals, VAT summaries, payment, change and loyalty-point lines. A line's number is its place in your lines array, counted from 0.
         - kind: "item" for a product, a carrier bag included; "discount" for a discount, bonus or coupon line, with total_cents the amount it takes off as a positive number; "deposit" for a deposit such as statiegeld; "fee" for a service or delivery charge and for a tip.
-        - quantity, quantity_unit and unit_cents when the receipt shows them: 2 x 1.99 gives quantity 2, quantity_unit "count" and unit_cents 199; 0.456 kg at 2.99 per kg gives quantity 0.456, quantity_unit "kg" and unit_cents 299. Use "g", "l" or "ml" only where the receipt states the quantity in that unit. A line without a quantity has null in all three.
-        - total_cents: what the line adds to the receipt. A figure you cannot read with certainty is null, never a guess: a line whose price cannot be read keeps its name with total_cents null, and the same holds for unit_cents and for the receipt's total_cents.
+        - quantity, quantity_unit and unit_cents when the receipt shows them: 2 x 1.99 gives quantity 2, quantity_unit "count" and unit_cents 199; 0.456 kg at 2.99 per kg gives quantity 0.456, quantity_unit "kg" and unit_cents 299. Use "g", "l" or "ml" only where the receipt states the quantity in that unit. A line without a quantity has null in all three, and in unit_price.
+        - unit_price: the same price of one unit exactly as printed, as text in whole units of the currency with a point before the decimals, the one amount that is not in minor units: 2 x 1.99 gives "1.99", and 41.237 litres at 1,859 per litre gives quantity 41.237, quantity_unit "l", unit_price "1.859" and unit_cents 186. Give every printed digit of a quantity and of unit_price; only unit_cents is rounded, where the price is printed finer than a minor unit.
+        - total_cents: what the line adds to the receipt. A figure you cannot read with certainty is null, never a guess: a line whose price cannot be read keeps its name with total_cents null, and the same holds for unit_cents, for unit_price and for the receipt's total_cents.
         - result, category and discount_of: for every line, by the rules above.
         - merchant: the shop's name as a person would say it. date: the day of the purchase as yyyy-mm-dd. currency: the ISO code when the receipt shows a currency (the euro sign is EUR). total_cents: the total that was paid.
         - time: the time of the purchase as hh:mm. receipt_number: the receipt's, ticket's or transaction's own number as printed (not a phone, VAT, store or loyalty-card number).
@@ -82,7 +84,8 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
         [property: JsonPropertyName("result")] string? Result,
         [property: JsonPropertyName("category")] string? Category,
         [property: JsonPropertyName("discount_of")] Relation? DiscountOf,
-        [property: JsonPropertyName("carrier_bag")] bool? CarrierBag = null);
+        [property: JsonPropertyName("carrier_bag")] bool? CarrierBag = null,
+        [property: JsonPropertyName("unit_price")] string? UnitPrice = null);
 
     private sealed record Answer(
         [property: JsonPropertyName("merchant")] string? Merchant,
@@ -263,12 +266,13 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
               "items": {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["name", "quantity", "quantity_unit", "unit_cents", "total_cents", "kind", "result", "category", "discount_of", "{{BagFlag}}"],
+                "required": ["name", "quantity", "quantity_unit", "unit_cents", "unit_price", "total_cents", "kind", "result", "category", "discount_of", "{{BagFlag}}"],
                 "properties": {
                   "name": { "type": "string" },
                   "quantity": { "type": ["number", "null"] },
                   "quantity_unit": { "anyOf": [{ "type": "string", "enum": ["count", "kg", "g", "l", "ml"] }, { "type": "null" }] },
                   "unit_cents": { "type": ["integer", "null"], "description": "{{MinorUnits}}" },
+                  "unit_price": { "type": ["string", "null"], "description": "{{AsPrinted}}" },
                   "total_cents": { "type": ["integer", "null"], "description": "{{MinorUnits}}" },
                   "kind": { "type": "string", "enum": ["item", "discount", "deposit", "fee"] },
                   {{AnswerFields(catalog)}}
@@ -309,7 +313,7 @@ public sealed class ClaudeReceiptReader(AnthropicClient client, ILogger<ClaudeRe
             var answer = JsonSerializer.Deserialize<Answer>(json);
             if (answer is null) return null;
             var lines = (answer.Lines ?? [])
-                .Select(l => new ReadLine(l.Name, l.Quantity, l.UnitCents, l.TotalCents, l.Kind, l.Result, l.Category, l.DiscountOf?.Said(), l.QuantityUnit, l.CarrierBag == true))
+                .Select(l => new ReadLine(l.Name, l.Quantity, l.UnitCents, l.TotalCents, l.Kind, l.Result, l.Category, l.DiscountOf?.Said(), l.QuantityUnit, l.CarrierBag == true, l.UnitPrice))
                 .ToList();
             return new ReadReceipt(answer.Merchant, answer.Date, answer.Currency, answer.TotalCents, lines, answer.Time, answer.Number);
         }

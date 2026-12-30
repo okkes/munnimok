@@ -515,6 +515,46 @@ public class ReceiptReadEndpointsTests
         Assert.True(read.Reconciled);
     }
 
+    /// <summary>Fuel and weighed goods are priced finer than a cent: the printed price is kept whole, the estimate is
+    /// worked out from it and rounded once, and a printed line total is never replaced.</summary>
+    [Fact]
+    public void A_price_printed_finer_than_a_cent_is_kept_whole_and_works_out_an_unread_line_total()
+    {
+        var read = ReceiptReadCheck.Normalize(
+            new ReadReceipt("Tankstation", "2026-11-12", "EUR", null,
+            [
+                new ReadLine("Euro 95", 41.237m, 186, null, "item", Unit: "l", UnitPrice: "1.859"),
+                new ReadLine("Diesel", 41.237m, 186, 7670, "item", Unit: "l", UnitPrice: "1.859"),
+                new ReadLine("Koffie", 2, 199, null, "item", UnitPrice: "1.99"),
+            ]), Catalog)!;
+
+        Assert.Equal(
+            [(7666, 186, "1.859", "est"), (7670, 186, "1.859", null), (398, 199, null, "est")],
+            read.Lines.Select(l => (l.TotalCents!.Value, l.UnitCents!.Value, l.UnitExact, l.Sure)));
+        Assert.Equal(41.237m, read.Lines[0].Quantity);
+    }
+
+    /// <summary>A printed price that does not read, or says another price than the minor units beside it, is left out.</summary>
+    [Theory]
+    [InlineData("1,859", 186, 186, null)]
+    [InlineData("€1.859", 186, 186, null)]
+    [InlineData("about 1.86", 186, 186, null)]
+    [InlineData("18.59", 186, 186, null)]
+    [InlineData("-1.859", 186, 186, null)]
+    [InlineData("1.859", 185, 185, "1.859")]
+    [InlineData(" 1.859 ", null, 186, "1.859")]
+    [InlineData("99999999999.999", null, null, null)]
+    [InlineData(null, 186, 186, null)]
+    public void A_printed_unit_price_is_never_guessed(string? printed, int? cents, int? kept, string? exact)
+    {
+        var line = Assert.Single(ReceiptReadCheck.Normalize(
+            new ReadReceipt("Tankstation", null, "EUR", null, [new ReadLine("Euro 95", 10, cents, null, "item", Unit: "l", UnitPrice: printed)]), Catalog)!.Lines);
+
+        Assert.Equal((kept, exact), (line.UnitCents, line.UnitExact));
+        // an estimate only from a price that was read
+        Assert.Equal(kept is null, line.TotalCents is null);
+    }
+
     /// <summary>bottles handed in and a product brought back lower the receipt: turned into a charge, the lines would
     /// add up to more than was paid.</summary>
     [Fact]
@@ -748,6 +788,9 @@ public class ReceiptReadEndpointsTests
         Assert.Equal("Shop", read.Merchant);
         Assert.Equal(new ReadLine("Bananen", 0.85m, 199, 169, "item", "category", "groceryFruit", null, "kg"), read.Lines![0]);
         Assert.Equal(("lines", 0), (read.Lines[1].DiscountOf!.Scope, Assert.Single(read.Lines[1].DiscountOf!.Lines!)));
+        var fuel = ClaudeReceiptReader.Parse(
+            """{"merchant":null,"date":null,"currency":"EUR","total_cents":null,"lines":[{"name":"Euro 95","quantity":41.237,"quantity_unit":"l","unit_cents":186,"unit_price":"1.859","total_cents":null,"kind":"item","result":"category","category":"fuel","discount_of":null}]}""")!;
+        Assert.Equal((41.237m, "1.859"), (Assert.Single(fuel.Lines!).Quantity, fuel.Lines![0].UnitPrice));
         var unread = ClaudeReceiptReader.Parse(
             """{"merchant":null,"date":null,"currency":null,"total_cents":null,"lines":[{"name":"Brood","quantity":null,"quantity_unit":null,"unit_cents":null,"total_cents":null,"kind":"item","result":"category","category":"groceryBread","discount_of":null}]}""")!;
         Assert.Equal(((int?)null, (int?)null), (unread.TotalCents, Assert.Single(unread.Lines!).TotalCents));
@@ -1142,6 +1185,13 @@ public class ReceiptReadEndpointsTests
             Assert.Equal(["integer", "null"], amount.GetProperty("type").EnumerateArray().Select(t => t.GetString()));
         }
         Assert.Contains("never a guess", task);
+
+        // the price per unit is the one amount asked as printed, beside its minor units
+        Assert.Contains("unit_price \"1.859\" and unit_cents 186", task);
+        var price = line.GetProperty("unit_price");
+        Assert.Equal(["string", "null"], price.GetProperty("type").EnumerateArray().Select(t => t.GetString()));
+        Assert.Contains("exactly as printed", price.GetProperty("description").GetString());
+        Assert.Contains("unit_price", schema.GetProperty("properties").GetProperty("lines").GetProperty("items").GetProperty("required").EnumerateArray().Select(t => t.GetString()));
     }
 
     /// <summary>a refusal or an answer cut off is no answer at all — every asked line then failed.</summary>
