@@ -90,36 +90,6 @@ public static class ContentHash
         return Compute([.. parts]);
     }
 
-    // the exact price beside a rounded one is no new content, and neither is a total worked out from it: each such total
-    // enters as the rounded price gives it, so a receipt fetched before the exact price was kept reads as the same one
-    private static Receipt OnRoundedPrices(Receipt receipt)
-    {
-        if (!receipt.Items.Any(WorkedOutExactly)) return receipt;
-
-        var moved = 0L;
-        var items = new List<ReceiptItem>(receipt.Items.Count);
-        foreach (var item in receipt.Items)
-        {
-            if (!WorkedOutExactly(item) || LineTotal.Times(item.UnitPrice, null, item.Quantity ?? 1m) is not { } rounded)
-            {
-                items.Add(item);
-                continue;
-            }
-
-            moved += rounded.Value - item.Total!.Value.Value;
-            items.Add(item with { Total = rounded });
-        }
-
-        return receipt with
-        {
-            Items = items,
-            Total = receipt is { TotalIsDerived: true, Total: { } sum } ? sum with { Value = sum.Value + moved } : receipt.Total,
-        };
-    }
-
-    private static bool WorkedOutExactly(ReceiptItem item) =>
-        item is { TotalIsDerived: true, Total: not null, UnitPrice: not null, UnitPriceExact: not null };
-
     // status participates, unlike a receipt's reconciliation verdict: running -> ended is the registry saying something new
     public static string Of(CreditRegistration credit)
     {
@@ -204,6 +174,36 @@ public static class ContentHash
 
         return Compute([.. parts]);
     }
+
+    // the exact price beside a rounded one is no new content, and neither is a total worked out from it: each such total
+    // enters as the rounded price gives it, so a receipt fetched before the exact price was kept reads as the same one
+    private static Receipt OnRoundedPrices(Receipt receipt)
+    {
+        if (!receipt.Items.Any(WorkedOutExactly)) return receipt;
+
+        var moved = 0L;
+        var items = new List<ReceiptItem>(receipt.Items.Count);
+        foreach (var item in receipt.Items)
+        {
+            if (!WorkedOutExactly(item) || LineTotal.Times(item.UnitPrice, null, item.Quantity ?? 1m) is not { } rounded)
+            {
+                items.Add(item);
+                continue;
+            }
+
+            moved += rounded.Value - item.Total!.Value.Value;
+            items.Add(item with { Total = rounded });
+        }
+
+        return receipt with
+        {
+            Items = items,
+            Total = receipt is { TotalIsDerived: true, Total: { } sum } ? sum with { Value = sum.Value + moved } : receipt.Total,
+        };
+    }
+
+    private static bool WorkedOutExactly(ReceiptItem item) =>
+        item is { TotalIsDerived: true, Total: not null, UnitPrice: not null, UnitPriceExact: not null };
 
     private static string FigureState(Money? figure, bool derived) => (figure, derived) switch
     {

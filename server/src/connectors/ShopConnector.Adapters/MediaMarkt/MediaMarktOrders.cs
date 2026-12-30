@@ -42,6 +42,8 @@ internal static class MediaMarktOrders
     /// GetDecimal plus ToMinor never touches binary floating point; nothing here may call GetDouble
     public const MoneyUnit Unit = MoneyUnit.MajorDecimal;
 
+    private const string AmountField = "amount";
+
     /// an order without an id or a date is kept out so one malformed order does not cost nine good ones; the walk counts it
     /// against Stated. One without a readable total is kept without it. No order list is a changed provider
     public static IReadOnlyList<MediaMarktOrder> Read(
@@ -242,7 +244,7 @@ internal static class MediaMarktOrders
             {
                 // a value that is there and cannot be read: a sum of the others would be a discount nobody stated.
                 // A promotion's null value is a banner and no money
-                if (adjustment.Child("value").Has("amount", out var sent) && sent.ValueKind != JsonValueKind.Null) return null;
+                if (adjustment.Child("value").Has(AmountField, out var sent) && sent.ValueKind != JsonValueKind.Null) return null;
                 continue;
             }
 
@@ -265,7 +267,7 @@ internal static class MediaMarktOrders
 
         foreach (var payment in billing.Items("payments"))
         {
-            var amount = Amount(payment, "amount", options)?.Value ?? 0;
+            var amount = Amount(payment, AmountField, options)?.Value ?? 0;
             if (amount <= largest) continue;
 
             largest = amount;
@@ -279,7 +281,7 @@ internal static class MediaMarktOrders
     {
         var money = parent.Child(property);
 
-        if (money.Decimal("amount") is not { } value) return null;
+        if (money.Decimal(AmountField) is not { } value) return null;
         if (Currency(money, options) is not { } currency) return null;
 
         return Minor(value, currency) is { } minor ? new Money(minor, currency) : null;
@@ -288,7 +290,7 @@ internal static class MediaMarktOrders
     private static string? Finer(JsonElement parent, string property, MediaMarktOptions options)
     {
         var money = parent.Child(property);
-        return money.Decimal("amount") is { } value && Currency(money, options) is { } currency
+        return money.Decimal(AmountField) is { } value && Currency(money, options) is { } currency
             ? MoneyParser.Finer(value, Unit, currency)
             : null;
     }

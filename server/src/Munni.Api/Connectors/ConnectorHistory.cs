@@ -90,11 +90,21 @@ public sealed class ConnectorHistory(
             await relay.Db.SaveChangesAsync(ct);
         }
 
+        var path = $"v1/{row.Provider}/{resource.Text("id")}{ConnectorSyncService.QueryFor(resource, manifest, since, Text(until))}";
+        await AskAsync(row, path, new ConnectorCall { Subject = subject, Ticket = ticket, Trigger = HistoryTrigger, IdempotencyKey = row.HistoryRunId }, fresh, now, ct);
+        await relay.Db.SaveChangesAsync(ct);
+        if (row.HistoryJobId is null) return;
+        await HistoryRunCounts.AddAsync(relay.Db, row.Provider, HistoryRunCounts.Started, now, ct);
+        follower.Wake();
+    }
+
+    /// <summary>Asks the control plane for the run. A refusal or a silence is written on the row and thrown at nobody:
+    /// the days then wait for a later sync.</summary>
+    private async Task AskAsync(ConnectorSession row, string path, ConnectorCall call, bool fresh, DateTimeOffset now, CancellationToken ct)
+    {
         try
         {
-            var reply = await relay.Client.GetAsync(
-                $"v1/{row.Provider}/{resource.Text("id")}{ConnectorSyncService.QueryFor(resource, manifest, since, Text(until))}",
-                new ConnectorCall { Subject = subject, Ticket = ticket, Trigger = HistoryTrigger, IdempotencyKey = row.HistoryRunId }, ct);
+            var reply = await relay.Client.GetAsync(path, call, ct);
             if (!reply.IsSuccess) throw new ConnectorReplyException(reply);
             row.HistoryJobId = reply.Object.Text("job_id") ?? throw new InvalidOperationException(NoJobId);
         }
@@ -107,10 +117,6 @@ public sealed class ConnectorHistory(
             if (fresh && IsRefusal(ex)) row.HistoryRunId = null;
             logger.LogWarning(ex, "the older receipts of a {Provider} connection wait for its next sync: no run could be started", row.Provider);
         }
-        await relay.Db.SaveChangesAsync(ct);
-        if (row.HistoryJobId is null) return;
-        await HistoryRunCounts.AddAsync(relay.Db, row.Provider, HistoryRunCounts.Started, now, ct);
-        follower.Wake();
     }
 
     private static bool IsOurs(Exception ex) =>

@@ -196,14 +196,7 @@ public sealed class FetchRunner(
         var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == grant.SessionId, ct)
                       ?? throw ConnectorException.SessionExpired("session no longer exists");
 
-        // a ticket outlives the run that ended its session: without this each later fetch is another refused call upstream.
-        // Running and AwaitingInput stay open: a fetch of the same pass may be answering a question on this session
-        if (session.State is SessionState.NeedsReauth or SessionState.Blocked
-            || SessionStateMachine.IsTerminal(session.State)
-            || session.ExpiresAt <= time.GetUtcNow())
-        {
-            throw ConnectorException.SessionExpired($"session is {session.State}");
-        }
+        RequireOpen(session);
 
         await interval.RequireElapsedAsync(
             trigger, manifest, session.Subject, JobKind.Fetch, resource.Id, session.Id, ct);
@@ -274,6 +267,18 @@ public sealed class FetchRunner(
 
             default:
                 return ConnectorResults.Json(await views.AcceptedAsync(settled, ct), StatusCodes.Status202Accepted);
+        }
+    }
+
+    // a ticket outlives the run that ended its session: without this each later fetch is another refused call upstream.
+    // Running and AwaitingInput stay open: a fetch of the same pass may be answering a question on this session
+    private void RequireOpen(SessionRow session)
+    {
+        if (session.State is SessionState.NeedsReauth or SessionState.Blocked
+            || SessionStateMachine.IsTerminal(session.State)
+            || session.ExpiresAt <= time.GetUtcNow())
+        {
+            throw ConnectorException.SessionExpired($"session is {session.State}");
         }
     }
 

@@ -180,26 +180,32 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         {
             // a renewal that can fetch speaks for its connection now; a standby costs the bank no fetch
             if (renewed.Contains(row.Id)) continue;
-            // the runs before this one take minutes, and a person may have removed it meanwhile
-            if (!await ConnectorGate.IsOpenAsync(relay.Db, row.Id, ct))
-            {
-                relay.Db.Entry(row).State = EntityState.Detached;
-                continue;
-            }
-            if (await AccountSourceBook.StandsByOnlyAsync(relay.Db, row.UserId, row.Provider, row.ConnectionId, ct)) continue;
-            var manifest = await relay.Catalogue.ProviderAsync(relay.Client, row.Provider, ct);
-            // skipped, not refused: a refusal would mark the person's connection as needing a new sign-in
-            if (manifest is null || !ConnectorRelayEndpoints.OfferedToPeople(options, manifest)) continue;
-            var zone = await ZoneOfAsync(relay.Db, row, manifest, ct);
-            var started = ConnectorRelayEndpoints.FetchedByServer(manifest)
-                ? await BudgetedAsync(cycle, row, manifest, zone, ct)
-                : await UnbudgetedAsync(cycle, row, manifest, zone, ct);
-            if (started) ran++;
+            if (await TurnAsync(cycle, options, row, ct)) ran++;
         }
         // one whose moment passed was held back by something else, its bank's day or a standby: the hour looks at it again
         var now = time.GetUtcNow();
         _nextRetry = due.Where(s => s is { State: "active", KeptBundle: not null } && s.ScheduleRetryAt > now).Min(s => s.ScheduleRetryAt);
         return ran;
+    }
+
+    /// <summary>One connection's turn in the cycle; true when a fetch was started for it.</summary>
+    private async Task<bool> TurnAsync(Cycle cycle, ConnectorOptions options, ConnectorSession row, CancellationToken ct)
+    {
+        var relay = cycle.Relay;
+        // the runs before this one take minutes, and a person may have removed it meanwhile
+        if (!await ConnectorGate.IsOpenAsync(relay.Db, row.Id, ct))
+        {
+            relay.Db.Entry(row).State = EntityState.Detached;
+            return false;
+        }
+        if (await AccountSourceBook.StandsByOnlyAsync(relay.Db, row.UserId, row.Provider, row.ConnectionId, ct)) return false;
+        var manifest = await relay.Catalogue.ProviderAsync(relay.Client, row.Provider, ct);
+        // skipped, not refused: a refusal would mark the person's connection as needing a new sign-in
+        if (manifest is null || !ConnectorRelayEndpoints.OfferedToPeople(options, manifest)) return false;
+        var zone = await ZoneOfAsync(relay.Db, row, manifest, ct);
+        return ConnectorRelayEndpoints.FetchedByServer(manifest)
+            ? await BudgetedAsync(cycle, row, manifest, zone, ct)
+            : await UnbudgetedAsync(cycle, row, manifest, zone, ct);
     }
 
     // the runs the database dropped out of, written down now that it is back
