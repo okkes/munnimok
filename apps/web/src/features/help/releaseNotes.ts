@@ -12,6 +12,57 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.49.0',
+    date: '2026-12-30',
+    items: [
+      {
+        en: 'An event that two spaces share keeps its payments whatever order your devices sync in. When a sync was cut short, or two devices added and took out payments at about the same time, munni could take a payment out of the event while it had read only half. It now goes over such an event only once the device has read everything. A payment you took out yourself stays out.',
+        nl: 'Een evenement dat twee spaces delen, houdt zijn betalingen, in welke volgorde je apparaten ook synchroniseren. Als een synchronisatie werd afgebroken, of twee apparaten ongeveer tegelijk betalingen toevoegden en eruit haalden, kon munni een betaling uit het evenement halen terwijl het nog maar de helft had gelezen. munni loopt zo’n evenement nu pas na als het apparaat alles heeft gelezen. Een betaling die je er zelf uit haalde, blijft eruit.',
+        tr: 'İki alanın paylaştığı bir etkinlik, cihazların hangi sırayla eşitlenirse eşitlensin ödemelerini korur. Bir eşitleme yarıda kesildiğinde ya da iki cihaz aşağı yukarı aynı anda ödeme ekleyip çıkardığında, munni henüz yarısını okumuşken bir ödemeyi etkinlikten çıkarabiliyordu. Artık böyle bir etkinliği ancak cihaz her şeyi okuduktan sonra gözden geçiriyor. Kendi çıkardığın bir ödeme çıkarılmış kalır.',
+      },
+      {
+        en: 'More answers are kept one by one: the amount you set aside for an Unplanned row for this period only, a suggestion you ignore for a Splitser event, the payments you pick when you cash out a goal, categories you decline to copy from another space, an entry you unlink from its bank row, and the payments a receipt is on or was turned down for. What you answer on two devices while one of them is offline is all there after they sync; before, the device that saved last replaced the other’s answers.',
+        nl: 'Meer antwoorden worden één voor één bewaard: het bedrag dat je alleen voor deze periode opzijzet voor een rij onder Ongepland, een voorstel dat je negeert bij een Splitser-evenement, de betalingen die je kiest bij het verzilveren van een doel, categorieën die je niet uit een andere space wilt overnemen, een boeking die je loskoppelt van haar bankregel, en de betalingen waar een bonnetje bij hoort of waarvoor het is afgewezen. Wat je op twee apparaten antwoordt terwijl een van de twee offline is, staat er na het synchroniseren allemaal; eerder verving het apparaat dat het laatst opsloeg de antwoorden van het andere.',
+        tr: 'Daha fazla yanıt tek tek saklanıyor: Plansız bölümündeki bir satır için yalnızca bu dönem ayırdığın tutar, bir Splitser etkinliğinde yok saydığın öneri, bir hedefi nakde çevirirken seçtiğin ödemeler, başka bir alandan kopyalamak istemediğin kategoriler, banka satırından ayırdığın bir kayıt ve bir fişin bağlı olduğu ya da reddedildiği ödemeler. Biri çevrimdışıyken iki cihazda verdiğin yanıtların hepsi eşitlemeden sonra yerinde durur; önceden son kaydeden cihaz diğerinin yanıtlarının yerini alıyordu.',
+      },
+      {
+        en: 'Hiding and ordering are kept apart for the blocks of Home, the blocks of a payment’s page and the segments of your plan. Hide a block on one device and change the order on another while offline, and both hold.',
+        nl: 'Verbergen en volgorde worden apart bewaard voor de blokken van Start, de blokken van de pagina van een betaling en de segmenten van je plan. Verberg op het ene apparaat een blok en verander offline op het andere de volgorde, en beide blijven staan.',
+        tr: 'Ana sayfa’nın blokları, bir ödeme sayfasının blokları ve planının bölümleri için gizleme ve sıralama ayrı saklanıyor. Bir cihazda bir bloğu gizle, çevrimdışıyken diğerinde sırayı değiştir: ikisi de kalır.',
+      },
+      {
+        en: 'A payment that counts for a recurring cost stays in it until you take it out yourself. Turning it into money coming in, a balance correction or a payment on a debt now stops with a note that names the cost and the button “Take it out of the recurring cost”; before, the link went without a word. Money coming in does not belong to a recurring cost: a refund is recorded as a reimbursement, and the cost’s schedule stays as it is.',
+        nl: 'Een betaling die meetelt voor terugkerende kosten blijft daarin tot je haar er zelf uit haalt. Maak je er binnenkomend geld, een saldocorrectie of een betaling op een schuld van, dan houdt munni dat tegen met een melding die de kosten noemt en de knop “Haal uit de terugkerende kosten”; eerder verdween de koppeling zonder iets te zeggen. Geld dat binnenkomt hoort niet bij terugkerende kosten: geld dat je terugkrijgt leg je vast als terugbetaling, en het schema van de kosten blijft zoals het is.',
+        tr: 'Bir düzenli ödemeye sayılan ödeme, sen çıkarana kadar orada kalır. Onu gelen paraya, bakiye düzeltmesine ya da borç ödemesine çevirmek artık düzenli ödemenin adını veren bir notla ve “Düzenli ödemeden çıkar” düğmesiyle durur; önceden bağlantı hiçbir şey söylenmeden kalkıyordu. Gelen para bir düzenli ödemeye ait olmaz: iade, geri ödeme olarak kaydedilir ve düzenli ödemenin takvimi olduğu gibi kalır.',
+      },
+      {
+        en: 'A balance you correct on the day you added a loan, mortgage or credit card now counts: on the account, on Home, in your net worth and in the debt planner. Zero is a balance too. A correction made on such a day before this update stays ignored; correct the balance once more and it is right.',
+        nl: 'Een saldo dat je corrigeert op de dag waarop je een lening, hypotheek of creditcard hebt toegevoegd, telt nu mee: op de rekening, op Start, in je nettovermogen en in de aflosplanner. Nul is ook een saldo. Een correctie die je op zo’n dag vóór deze update maakte, blijft genegeerd; corrigeer het saldo nog één keer en het klopt.',
+        tr: 'Bir kredi, ipotek ya da kredi kartı eklediğin gün düzelttiğin bakiye artık sayılıyor: hesapta, Ana sayfa’da, net değerinde ve borç ödeme planında. Sıfır da bir bakiyedir. Bu güncellemeden önce böyle bir günde yaptığın düzeltme yok sayılmaya devam eder; bakiyeyi bir kez daha düzelt, doğru olur.',
+      },
+      {
+        en: 'A page you opened by typing or editing its address behaves like any other when a change could not be stored: it stays with what you typed, with “Try again” and “Discard changes”, and back and forward step the right way without extra entries.',
+        nl: 'Een pagina die je opende door het adres te typen of aan te passen, gedraagt zich als elke andere wanneer een wijziging niet bewaard kon worden: ze blijft staan met wat je hebt getypt, met “Opnieuw proberen” en “Wijzigingen weggooien”, en terug en vooruit stappen de goede kant op, zonder extra stappen.',
+        tr: 'Adresini yazarak ya da düzenleyerek açtığın bir sayfa, bir değişiklik saklanamadığında diğer sayfalar gibi davranır: yazdıklarınla, “Tekrar dene” ve “Değişiklikleri sil” ile açık kalır; geri ve ileri de fazladan adım olmadan doğru yöne gider.',
+      },
+      {
+        en: 'A connection you remove is ended for good, also when the service behind it could not be reached at that moment: munni asks again by itself until it is done, and nothing is fetched from the connection meanwhile. After munni’s server was put back from a backup, a connection can read “On hold after a restore — keep it or remove it”: nothing is fetched from it until its owner picks “Keep this connection” or removes it.',
+        nl: 'Een koppeling die je verwijdert, wordt echt beëindigd, ook als de dienst erachter op dat moment niet bereikbaar was: munni vraagt het vanzelf opnieuw tot het gelukt is, en intussen wordt er niets van de koppeling opgehaald. Nadat de server van munni is teruggezet vanuit een back-up, kan bij een koppeling “In de wacht na een herstel — houden of verwijderen” staan: er wordt niets opgehaald tot de eigenaar “Koppeling houden” kiest of de koppeling verwijdert.',
+        tr: 'Kaldırdığın bir bağlantı, arkasındaki hizmete o anda ulaşılamasa bile gerçekten sonlandırılır: munni bitene kadar kendiliğinden yeniden sorar ve bu sırada bağlantıdan hiçbir şey getirilmez. munni’nin sunucusu bir yedekten geri yüklendikten sonra bir bağlantıda “Geri yükleme sonrası beklemede — tut ya da kaldır” yazabilir: sahibi “Bu bağlantıyı tut”u seçene ya da bağlantıyı kaldırana kadar buradan hiçbir şey getirilmez.',
+      },
+      {
+        en: 'A receipt line keeps its price per unit with every digit the shop or the ticket states, such as a price per litre with three decimals. An amount munni works out for a line uses that exact price, is rounded once and stays marked as estimated; a printed line amount always wins. Receipts you already have stay as they are.',
+        nl: 'Een bonregel houdt zijn prijs per eenheid met elk cijfer dat de winkel of de bon noemt, zoals een literprijs met drie decimalen. Een bedrag dat munni voor een regel uitrekent, gebruikt die exacte prijs, wordt één keer afgerond en blijft als geschat gemarkeerd; een afgedrukt regelbedrag gaat altijd voor. Bonnetjes die je al hebt, blijven zoals ze zijn.',
+        tr: 'Bir fiş satırı, birim fiyatını mağazanın ya da fişin belirttiği her basamakla korur; örneğin üç ondalıklı bir litre fiyatı. munni’nin bir satır için hesapladığı tutar bu tam fiyatı kullanır, bir kez yuvarlanır ve tahmini olarak işaretli kalır; basılı satır tutarı her zaman geçerlidir. Elindeki fişler olduğu gibi kalır.',
+      },
+      {
+        en: 'Bringing in a shop’s older receipts goes on where it was after an interruption, such as an answer that got lost or a restart of munni’s server: no days are skipped, no receipt comes in twice, and “All older receipts are in” only shows once every part is stored. You are not asked to sign in again for it while your sign-in at the shop is still good.',
+        nl: 'Het binnenhalen van oudere bonnen van een winkel gaat na een onderbreking verder waar het was, bijvoorbeeld na een antwoord dat kwijtraakte of een herstart van de server van munni: er worden geen dagen overgeslagen, geen bon komt twee keer binnen, en “Alle oudere bonnen zijn binnen” staat er pas als elk deel is bewaard. Je hoeft er niet opnieuw voor in te loggen zolang je aanmelding bij de winkel nog geldig is.',
+        tr: 'Bir mağazanın eski fişlerinin getirilmesi, kaybolan bir yanıt ya da munni sunucusunun yeniden başlaması gibi bir kesintiden sonra kaldığı yerden sürer: hiçbir gün atlanmaz, hiçbir fiş iki kez gelmez ve “Eski fişlerin hepsi geldi” ancak her parça saklandığında görünür. Mağazadaki oturumun hâlâ geçerliyken bunun için yeniden giriş yapman istenmez.',
+      },
+    ],
+  },
+  {
     version: '5.48.1',
     date: '2026-12-30',
     items: [
