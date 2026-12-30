@@ -386,7 +386,7 @@ export interface StoredCarry {
   /** what pointed at the replaced row and was pointed at the replacing one */
   moved?: {
     rows: { id: string; feedSpaceId?: string; peer: boolean; refunds: boolean }[];
-    receiptLinks: { id: string; first: boolean; also: boolean; asked: boolean }[];
+    receiptLinks: { id: string; first: boolean; also: boolean; asked: boolean; both?: boolean }[];
     entries: string[];
   };
 }
@@ -908,11 +908,11 @@ export interface ReceiptLinkRow extends SyncEnvelope, MinorUnitMark {
   receiptId: string;
   /** where the receipt lives: a feed the space reads, or the space itself */
   feedSpaceId: string;
-  /** absent = the receipt is in the space but on no payment (it only remembers who turned it down) */
+  /** the payment that leads. Which payments the receipt is on (user 2026-10-08: several payments, one receipt) is a set of
+   *  ticks beside it, synced member by member: read both through domain/receiptLink, never this field alone. None = the
+   *  receipt is in the space but on no payment (it only remembers who turned it down) */
   txId?: string;
-  /** the other transactions this receipt proves (user 2026-10-08: several payments, one receipt); `txId` stays
-   *  the first attachment so every existing reader keeps working; absent = attached to txId alone */
-  alsoTxIds?: string[];
+  [payment: `on/${string}`]: Tick | undefined;
   picks?: Record<string, ReceiptPick[]>;
   /** 1 = the matcher linked it, 0/absent = a human did */
   auto?: 0 | 1;

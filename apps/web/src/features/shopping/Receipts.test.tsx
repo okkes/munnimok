@@ -9,6 +9,7 @@ import type { LineCat, ReceiptItem, ReceiptLinkRow, ReceiptRow } from '@/db/type
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
 import { lineMark } from '@/domain/receiptLineCats';
+import { linkedTxIds } from '@/domain/receiptLink';
 import { LangProvider } from '@/i18n';
 import type { Lang, TFunc } from '@/i18n';
 import { dataUrlBytes } from './PdfView';
@@ -1570,7 +1571,7 @@ describe('Receipts (demo identity)', () => {
     const feed = await seedShopReceipt(repo, 'demo_conn_bol', 'bol', BOL, { date: '2026-05-29', totalCents: 15733, merchant: 'bol.com' });
     await repo.upsert('transaction', 'demo_space', 'pay1', { accountId: 'demo_main', date: '2026-05-29', amountCents: -10000, currency: 'EUR', merchant: 'bol.com', catId: 'groceries', needsReview: 0 });
     await repo.upsert('transaction', 'demo_space', 'pay2', { accountId: 'demo_main', date: '2026-05-30', amountCents: -5733, currency: 'EUR', merchant: 'bol.com', catId: 'groceries', needsReview: 0 });
-    if (linked) await seedLink(repo, BOL, feed, { txId: 'pay1', alsoTxIds: ['pay2'] });
+    if (linked) await seedLink(repo, BOL, feed, { txId: 'pay1', 'on/pay2': 1 });
     db.close();
   }
 
@@ -1600,8 +1601,7 @@ describe('Receipts (demo identity)', () => {
     const { db } = await demoRepo();
     await waitFor(async () => {
       const link = (await db.receiptLinks.toArray()).find((l) => l.receiptId === BOL);
-      expect(link?.txId).toBe('pay1');
-      expect(link?.alsoTxIds).toEqual(['pay2']);
+      expect(linkedTxIds(link!)).toEqual(['pay1', 'pay2']);
     }, { timeout: 5000 });
     db.close();
 
@@ -1636,8 +1636,7 @@ describe('Receipts (demo identity)', () => {
     await waitFor(async () => {
       const link = (await db.receiptLinks.toArray()).find((l) => l.receiptId === BOL);
       expect(link?.deleted).toBe(0);
-      expect(link?.txId).toBe('pay1');
-      expect(link?.alsoTxIds ?? null).toBeNull();
+      expect(linkedTxIds(link!)).toEqual(['pay1']);
     }, { timeout: 5000 });
     db.close();
   }, 25_000);
@@ -2180,7 +2179,7 @@ describe('Receipts (demo identity)', () => {
     await screen.findByTestId('receipt-card', {}, { timeout: 5000 });
     await waitFor(async () => {
       const link = await repo.store.get('receiptLink', first.id);
-      expect([link?.txId, ...(link?.alsoTxIds ?? [])].sort()).toEqual(['dm101', other.id].sort());
+      expect(linkedTxIds(link!).sort()).toEqual(['dm101', other.id].sort());
     });
     db.close();
   }, 25_000);

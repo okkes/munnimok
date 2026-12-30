@@ -157,10 +157,10 @@ describe('#648: receipts leave the one feed that held them all', () => {
     expect(calls.api).toContainEqual({ path: `/spaces/${HOME}/stores`, method: 'POST', body: JSON.stringify({ feedSpaceId: SHOP_FEED }) });
     expect((await backend.get('storeConnLink', storeConnLinkId(HOME, 'conn-1')))?.feedSpaceId).toBe(SHOP_FEED);
     const link = (await backend.get('receiptLink', receiptLinkId(HOME, NEW_FETCHED)))!;
-    expect(link).toMatchObject({ receiptId: NEW_FETCHED, feedSpaceId: SHOP_FEED, txId: 'pay-1', alsoTxIds: ['pay-2'], rejectedTxIds: null, 'rejected/pay-9': 1, deleted: 0 });
+    expect(link).toMatchObject({ receiptId: NEW_FETCHED, feedSpaceId: SHOP_FEED, txId: 'pay-1', alsoTxIds: null, 'on/pay-2': 1, rejectedTxIds: null, 'rejected/pay-9': 1, deleted: 0 });
     // nothing of the receipt is in the space any more
     expect(Object.keys(link)).not.toEqual(expect.arrayContaining(['source', 'date', 'totalCents']));
-    expect(link.fieldVersions).toMatchObject({ txId: `${T2}~`, alsoTxIds: `${T3}~`, receiptId: `${T2}~` });
+    expect(link.fieldVersions).toMatchObject({ txId: `${T2}~`, alsoTxIds: `${T3}~~`, 'on/pay-2': `${T3}~~`, receiptId: `${T2}~` });
     // whichever move came first, the row ends the same: as the server's two moves leave it
     expect(link.fieldVersions).toMatchObject({ rejectedTxIds: `${T2}~~`, 'rejected/pay-9': `${T2}~~` });
     expect((await backend.get('receiptLink', old))?.deleted).toBe(1);

@@ -1,7 +1,7 @@
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { receiptLinkId } from '@/domain/feedIds';
-import { REJECTED_SET } from '@/domain/receiptLink';
+import { REJECTED_SET, attachedFields } from '@/domain/receiptLink';
 import { tickFields } from '@/domain/tickSet';
 import { deleteReceipt } from './receiptFiles';
 import { isLinkedTo, isSpaceOwn, linkedReceipts, linkedTxIds, naming, proposedFor, shownReceipt } from './receiptLinkRows';
@@ -40,58 +40,59 @@ export async function releaseLink(repo: Repo, spaceId: string, link: ReceiptLink
     return;
   }
   await repo.upsert('receiptLink', spaceId, link.id, {
-    txId: null as never,
-    alsoTxIds: null as never,
+    ...attachedFields(link, []),
     proposedTxId: null as never,
     auto: 0,
     ...rejecting(txIds),
   });
 }
 
-// the first remaining transaction becomes `txId` when the primary leaves; the last one leaving releases the link;
+// the first remaining transaction leads when the leading one leaves; the last one leaving releases the link;
 // the transaction it left is remembered as rejected (#496)
 export async function detachReceiptFrom(repo: Repo, spaceId: string, link: ReceiptLinkRow, txId: string): Promise<void> {
   const linked = linkedTxIds(link);
   if (!linked.includes(txId)) return;
-  const [first, ...rest] = linked.filter((other) => other !== txId);
-  if (!first) {
+  const rest = linked.filter((other) => other !== txId);
+  if (rest.length === 0) {
     await releaseLink(repo, spaceId, link, [txId]);
     return;
   }
   await repo.upsert('receiptLink', spaceId, link.id, {
-    txId: first,
-    alsoTxIds: rest.length > 0 ? rest : (null as never),
+    ...attachedFields(link, rest),
     ...(isSpaceOwn(link) ? {} : rejecting([txId])),
   });
 }
 
-const proposalFields = (receipt: ReceiptRef, proposedTxId: string) => ({
+/** `held`: the link's row where there is one, a removed one too: a proposal proves nothing yet */
+const proposalFields = (receipt: ReceiptRef, proposedTxId: string, held: ReceiptLinkRow | undefined) => ({
   ...naming(receipt),
-  txId: null as never,
-  alsoTxIds: null as never, // a proposal proves nothing yet
+  ...attachedFields(held, []),
   auto: 0 as const,
   proposedTxId,
 });
 
-// #367: the best candidate was already reviewed, so the receipt asks: `proposedTxId` and no `txId`,
+// #367: the best candidate was already reviewed, so the receipt asks: `proposedTxId` and on no payment,
 // listed under "Matches to check" until a human decides
 export async function writeProposedLink(repo: Repo, spaceId: string, receipt: ReceiptRef, proposedTxId: string): Promise<string> {
   const id = receiptLinkId(spaceId, receipt.id);
-  await repo.upsert('receiptLink', spaceId, id, proposalFields(receipt, proposedTxId));
+  await repo.upsert('receiptLink', spaceId, id, proposalFields(receipt, proposedTxId, await repo.store.get('receiptLink', id)));
   return id;
 }
 
 /** a pass's proposals, committed together (#554) */
 export async function writeProposedLinks(repo: Repo, spaceId: string, proposals: readonly { receipt: ReceiptRef; txId: string }[]): Promise<void> {
+  const linkIdOf = (receipt: ReceiptRef) => receiptLinkId(spaceId, receipt.id);
+  const held = new Map((await repo.store.getMany('receiptLink', proposals.map(({ receipt }) => linkIdOf(receipt)))).map((link) => [link.id, link]));
   await repo.upsertMany(
     'receiptLink',
-    proposals.map(({ receipt, txId }) => ({ spaceId, entityId: receiptLinkId(spaceId, receipt.id), fields: proposalFields(receipt, txId) })),
+    proposals.map(({ receipt, txId }) => ({ spaceId, entityId: linkIdOf(receipt), fields: proposalFields(receipt, txId, held.get(linkIdOf(receipt))) })),
   );
 }
 
 export async function acceptProposal(repo: Repo, spaceId: string, link: ReceiptLinkRow): Promise<void> {
   if (!link.proposedTxId) return;
-  await repo.upsert('receiptLink', spaceId, link.id, { txId: link.proposedTxId, proposedTxId: null as never, auto: 0 });
+  const now = (await repo.store.get('receiptLink', link.id)) ?? link;
+  await repo.upsert('receiptLink', spaceId, link.id, { ...attachedFields(now, [link.proposedTxId, ...linkedTxIds(now)]), proposedTxId: null as never, auto: 0 });
 }
 
 /** the human disagrees: that transaction is never proposed for this receipt again */

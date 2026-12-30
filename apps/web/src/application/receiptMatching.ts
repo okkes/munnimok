@@ -7,7 +7,7 @@ import type { ReceiptLinkRow, ReceiptRow, TransactionRow } from '@/db/types';
 import { MATCH_DAYS, bestMatch, expensesByCost, foreignReceiptDays, knownTotal, offeredByItself } from '@/domain/storeReceipts';
 import type { AccountTailOf, ConvertOnDay } from '@/domain/storeReceipts';
 import { receiptLinkId } from '@/domain/feedIds';
-import { REJECTED_SET } from '@/domain/receiptLink';
+import { REJECTED_SET, firstTxId } from '@/domain/receiptLink';
 import { tickedIn } from '@/domain/tickSet';
 import { spaceAccountLinks, visibleTransactions } from '@/db/joined';
 import { measure } from '@/lib/perf';
@@ -102,11 +102,11 @@ export function useReceiptConverter(days: readonly string[] = []): ConvertOnDay 
 const hasAmount = (receipt: ReceiptRow): boolean => knownTotal(receipt) !== null;
 
 const awaitsMatch = (receipt: ReceiptRow, link: ReceiptLinkRow | undefined): boolean =>
-  receipt.deleted === 0 && offeredByItself(receipt) && hasAmount(receipt) && !link?.txId && !link?.proposedTxId;
+  receipt.deleted === 0 && offeredByItself(receipt) && hasAmount(receipt) && !(link && firstTxId(link)) && !link?.proposedTxId;
 
 /** the links whose question no longer stands: their order is cancelled, so the payment is free for another receipt */
 async function droppedQuestions(storage: StorageBackend, links: Iterable<ReceiptLinkRow>): Promise<ReadonlySet<string>> {
-  const asked = [...links].filter((link) => !link.txId && !!link.proposedTxId && !!link.receiptId).map((link) => link.receiptId);
+  const asked = [...links].filter((link) => !firstTxId(link) && !!link.proposedTxId && !!link.receiptId).map((link) => link.receiptId);
   if (asked.length === 0) return new Set();
   return new Set((await storage.getMany('receipt', [...new Set(asked)])).filter((receipt) => !offeredByItself(receipt)).map((receipt) => receipt.id));
 }

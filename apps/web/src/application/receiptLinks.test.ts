@@ -12,10 +12,10 @@ import { tickedIn } from '@/domain/tickSet';
 import type { ReceiptItem, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 import { writeReceiptPhoto } from './receiptFiles';
 import {
+  acceptProposal,
   attachReceiptTo,
   detachReceiptFrom,
   includedFeeds,
-  isLinkedTo,
   joinReceipt,
   linkAsEntry,
   linkedTxIds,
@@ -26,6 +26,7 @@ import {
   spaceReceipts,
   txReceiptEntries,
   writeProposedLink,
+  writeProposedLinks,
   writeReceiptLink,
 } from './receiptLinks';
 
@@ -50,7 +51,7 @@ const seedOwnPhoto = async (txId: string, alsoTxIds?: string[]): Promise<{ recei
   const imageId = await writeReceiptPhoto(repo, SPACE, receiptId, 'data:image/jpeg;base64,ZmFrZQ==');
   await repo.upsert('receipt', SPACE, receiptId, { source: 'photo', date: '2026-05-29', totalCents: 1500, imageId });
   const linkId = await writeReceiptLink(repo, SPACE, { id: receiptId, spaceId: SPACE }, txId, false);
-  if (alsoTxIds) await repo.upsert('receiptLink', SPACE, linkId, { alsoTxIds });
+  for (const other of alsoTxIds ?? []) await attachReceiptTo(repo, SPACE, { id: receiptId, spaceId: SPACE }, other);
   return { receiptId, linkId, imageId };
 };
 
@@ -61,14 +62,6 @@ beforeEach(async () => {
 });
 
 describe('one receipt, several transactions (user 2026-10-08)', () => {
-  it('linkedTxIds: the first attachment leads, the others follow — twins and empties dropped, nothing without a txId', () => {
-    expect(linkedTxIds({ txId: 'a', alsoTxIds: ['b', 'a', '', 'c'] })).toEqual(['a', 'b', 'c']);
-    expect(linkedTxIds({ txId: 'a' })).toEqual(['a']);
-    expect(linkedTxIds({ alsoTxIds: ['b'] })).toEqual([]);
-    expect(isLinkedTo({ txId: 'a', alsoTxIds: ['b'] }, 'b')).toBe(true);
-    expect(isLinkedTo({ txId: 'a' }, 'b')).toBe(false);
-  });
-
   it('#797: a link read with its receipt carries whether the total was worked out, beside the total', () => {
     const link = { id: 'l', spaceId: 's', receiptId: 'r', feedSpaceId: 's', deleted: 0, fieldVersions: {} } as unknown as ReceiptLinkRow;
     const stored = { id: 'r', spaceId: 's', source: 'mock', date: '2026-07-03', totalCents: 700, totalSure: 'est', deleted: 0, fieldVersions: {} } as unknown as ReceiptRow;
@@ -76,14 +69,14 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     expect(joinReceipt(link, { ...stored, totalCents: null, totalSure: undefined }).totalCents).toBeNull();
   });
 
-  it('attaching: the first transaction writes a link naming the receipt and where it lives, a second joins alsoTxIds, the same one again changes nothing', async () => {
+  it('attaching: the first transaction writes a link naming the receipt and where it lives, a second joins it, the same one again changes nothing', async () => {
     const receipt = await seedReceipt();
     await attachReceiptTo(repo, SPACE, receipt, 'pay-1');
     expect(await link()).toMatchObject({ receiptId: RECEIPT, feedSpaceId: FEED, txId: 'pay-1', auto: 0 });
     expect(linkedTxIds(await link())).toEqual(['pay-1']);
 
     await attachReceiptTo(repo, SPACE, receipt, 'pay-2');
-    expect(await link()).toMatchObject({ txId: 'pay-1', alsoTxIds: ['pay-2'] });
+    expect(linkedTxIds(await link())).toEqual(['pay-1', 'pay-2']);
     const before = await link();
     await attachReceiptTo(repo, SPACE, receipt, 'pay-2');
     expect(await link()).toEqual(before);
@@ -112,11 +105,11 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     expect(await link()).toEqual(untouched);
 
     await detachReceiptFrom(repo, SPACE, await link(), 'pay-1');
-    expect(await link()).toMatchObject({ txId: 'pay-2', alsoTxIds: ['pay-3'], 'rejected/pay-1': 1, deleted: 0 });
+    expect(await link()).toMatchObject({ txId: 'pay-2', 'rejected/pay-1': 1, deleted: 0 });
+    expect(linkedTxIds(await link())).toEqual(['pay-2', 'pay-3']);
 
     await detachReceiptFrom(repo, SPACE, await link(), 'pay-3');
-    expect((await link()).txId).toBe('pay-2');
-    expect((await link()).alsoTxIds).toBeFalsy();
+    expect(linkedTxIds(await link())).toEqual(['pay-2']);
 
     await detachReceiptFrom(repo, SPACE, await link(), 'pay-2');
     const left = await link();
@@ -138,6 +131,23 @@ describe('one receipt, several transactions (user 2026-10-08)', () => {
     const changes = (await backend.outboxAll()).map((op) => tickedIn(op.fields, REJECTED_SET));
     expect(changes.sort()).toEqual([['pay-0'], ['pay-1'], ['pay-2']]);
     expect((await backend.outboxAll()).every((op) => 'proposedTxId' in op.fields || 'txId' in op.fields)).toBe(true);
+  });
+
+  it('a link that comes back holds the payment it comes back for alone; one asked about again holds none', async () => {
+    const receipt = await seedReceipt();
+    await attachReceiptTo(repo, SPACE, receipt, 'pay-1');
+    await attachReceiptTo(repo, SPACE, receipt, 'pay-2');
+    await repo.remove('receiptLink', SPACE, (await link()).id);
+    await writeReceiptLink(repo, SPACE, receipt, 'pay-3', false);
+    expect(linkedTxIds(await link())).toEqual(['pay-3']);
+
+    await repo.remove('receiptLink', SPACE, (await link()).id);
+    await writeProposedLinks(repo, SPACE, [{ receipt, txId: 'pay-4' }]);
+    expect(await link()).toMatchObject({ deleted: 0, proposedTxId: 'pay-4' });
+    expect(linkedTxIds(await link())).toEqual([]);
+    await acceptProposal(repo, SPACE, await link());
+    expect(linkedTxIds(await link())).toEqual(['pay-4']);
+    expect((await link()).proposedTxId).toBeFalsy();
   });
 
   it('releasing a whole link (#496): a feed receipt stays unattached and turned down for each of its transactions; the space own photo goes, link and receipt', async () => {

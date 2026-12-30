@@ -4,6 +4,7 @@ import { useQuery } from '@/db/useQuery';
 import { useStoreConnMetas } from '@/application/connections';
 import { useSpaceTransactions } from '@/application/transactions';
 import { receiptLinkId } from '@/domain/feedIds';
+import { firstTxId } from '@/domain/receiptLink';
 import type { ReceiptRow } from '@/db/types';
 import { Button } from '@/ui/Button';
 import { Sheet } from '@/ui/Sheet';
@@ -17,7 +18,7 @@ function useFiledHere(receipt: ReceiptRow | null, open: boolean): ReadonlyMap<nu
   const { store, spaceId } = useData();
   const receiptId = open ? receipt?.id : undefined;
   const link = useQuery(store, async () => (receiptId ? store.get('receiptLink', receiptLinkId(spaceId, receiptId)) : undefined), [spaceId, receiptId]);
-  const txId = link?.deleted === 0 ? link.txId : undefined;
+  const txId = link?.deleted === 0 ? firstTxId(link) : undefined;
   const txs = useSpaceTransactions(!!txId);
   return txId ? filedLines(link?.picks?.[txId], receipt?.items, txs?.find((tx) => tx.id === txId)) : undefined;
 }

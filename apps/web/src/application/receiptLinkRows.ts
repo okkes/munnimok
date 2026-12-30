@@ -1,6 +1,6 @@
 import { receiptLinkId } from '@/domain/feedIds';
 import { answeredItems } from '@/domain/receiptLineCats';
-import { REJECTED_SET } from '@/domain/receiptLink';
+import { REJECTED_SET, attachedFields, firstTxId, linkedTxIds } from '@/domain/receiptLink';
 import { offeredByItself } from '@/domain/storeReceipts';
 import { tickedIn } from '@/domain/tickSet';
 import type { Repo } from '@/db/repo';
@@ -10,13 +10,7 @@ import type { LinkedReceipt, ReceiptLinkRow, ReceiptRow, ShownReceipt, StoreConn
 // #802: a space's receipt links read and written with nothing of the page in them, so the service worker's fill pass
 // uses the very same steps as the screens
 
-/** the first attachment is `txId`, the others `alsoTxIds`; deduped, empties dropped; no `txId` = attached to nothing */
-export function linkedTxIds(link: Pick<ReceiptLinkRow, 'txId' | 'alsoTxIds'>): string[] {
-  if (!link.txId) return [];
-  return [...new Set([link.txId, ...(link.alsoTxIds ?? [])].filter((id) => !!id))];
-}
-
-export const isLinkedTo = (link: Pick<ReceiptLinkRow, 'txId' | 'alsoTxIds'>, txId: string): boolean => linkedTxIds(link).includes(txId);
+export { isLinkedTo, linkedTxIds } from '@/domain/receiptLink';
 
 /** a receipt the space made itself (a photo taken on a payment): it lives and dies with the space's use of it */
 export const isSpaceOwn = (link: Pick<ReceiptLinkRow, 'spaceId' | 'feedSpaceId'>): boolean => link.feedSpaceId === link.spaceId;
@@ -58,25 +52,26 @@ export async function writeReceiptLink(
   auto: boolean,
 ): Promise<string> {
   const id = receiptLinkId(spaceId, receipt.id);
+  // a tombstone revived by this write would keep the attachments it had: a fresh link proves one transaction
+  const attached = attachedFields(await repo.store.get('receiptLink', id), txId ? [txId] : []);
   await repo.upsert('receiptLink', spaceId, id, {
     ...naming(receipt),
-    txId: txId ?? (null as never), // explicit null clears a stale link
-    // a tombstone revived by this write would keep the attachments it had: a fresh link proves one transaction
-    alsoTxIds: null as never,
+    ...attached,
     auto: auto ? 1 : 0,
     proposedTxId: null as never, // an attachment settles any open proposal
   });
   return id;
 }
 
-/** `txId` stays the first attachment, further ones ride `alsoTxIds`; already attached = no-op */
+/** the first attachment keeps leading, further ones join it; already attached = no-op */
 export async function attachReceiptTo(repo: Repo, spaceId: string, receipt: ReceiptRef, txId: string): Promise<string> {
   const id = receiptLinkId(spaceId, receipt.id);
   const link = await repo.store.get('receiptLink', id);
-  if (link?.deleted !== 0 || !link.txId) return writeReceiptLink(repo, spaceId, receipt, txId, false);
-  if (isLinkedTo(link, txId)) return id;
+  const held = link?.deleted === 0 ? linkedTxIds(link) : [];
+  if (held.length === 0) return writeReceiptLink(repo, spaceId, receipt, txId, false);
+  if (held.includes(txId)) return id;
   await repo.upsert('receiptLink', spaceId, id, {
-    alsoTxIds: [...linkedTxIds(link).filter((other) => other !== link.txId), txId],
+    ...attachedFields(link, [...held, txId]),
     auto: 0,
     proposedTxId: null as never,
   });
@@ -85,6 +80,7 @@ export async function attachReceiptTo(repo: Repo, spaceId: string, receipt: Rece
 
 export const joinReceipt = (link: ReceiptLinkRow, stored: ReceiptRow, receipt = shownReceipt(stored)): LinkedReceipt => ({
   ...link,
+  txId: firstTxId(link),
   source: receipt.source,
   instanceId: receipt.instanceId,
   date: receipt.date,

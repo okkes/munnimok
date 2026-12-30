@@ -43,7 +43,8 @@ public static class ReceiptFeeds
     /// what a space decided about a receipt: the whole of a link from here on
     private static readonly string[] LinkState = ["txId", "alsoTxIds", "picks", "auto", "proposedTxId", "rejectedTxIds"];
     /// and the answers kept member by member, on a row a device moved the lists of before this ran (MemberListsFold)
-    private static readonly string[] LinkSets = ["rejected/"];
+    private static readonly string[] LinkSets = ["rejected/", AttachedSet];
+    private const string AttachedSet = "on/";
     /// the fields that say a link is attached or asks to be
     private static readonly string[] Holds = ["txId", "proposedTxId"];
     /// what a link's copy said about the receipt itself; a newer value than the receipt's own (a read made on the copy) is kept
@@ -399,7 +400,7 @@ public static class ReceiptFeeds
             return Turn.Reference;
         }
         // the receipt is its owner's and this space does not read it: only what the space shows on a payment is its to keep
-        if (global is not null && !Holds.Any(field => !string.IsNullOrEmpty(Text(data, field))))
+        if (global is not null && !HoldsPayment(data))
         {
             await writer.ApplyAsync(space, null, [gone]);
             return Turn.Dropped;
@@ -409,6 +410,10 @@ public static class ReceiptFeeds
         await writer.ApplyAsync(space, null, [.. MoveOps(key.SpaceId, ReceiptEntity, own, facts, stamps), .. LinkOps(key.SpaceId, own, key.SpaceId, data, stamps, born), gone]);
         return Turn.Kept;
     }
+
+    private static bool HoldsPayment(Dictionary<string, JsonElement> data) =>
+        Holds.Any(field => !string.IsNullOrEmpty(Text(data, field)))
+        || data.Any(kv => kv.Key.StartsWith(AttachedSet, StringComparison.Ordinal) && kv.Value.ValueKind == JsonValueKind.Number && kv.Value.GetInt32() == 1);
 
     private static bool IsLinkState(string field) =>
         LinkState.Contains(field, StringComparer.Ordinal) || LinkSets.Any(set => field.StartsWith(set, StringComparison.Ordinal));

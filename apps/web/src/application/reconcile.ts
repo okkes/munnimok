@@ -2,7 +2,8 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { historyTransactions, isShownRow } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
-import type { AccountRow, ReceiptLinkRow, TransactionRow } from '@/db/types';
+import type { AccountRow, TransactionRow } from '@/db/types';
+import { attachedFields } from '@/domain/receiptLink';
 import { reconcilePlan } from '@/domain/reconcile';
 import type { ReconcileMatch, ReconcilePlan } from '@/domain/reconcile';
 import { isIngCardRow } from '@/domain/rowMatch';
@@ -86,18 +87,14 @@ async function migrateMatch(store: StorageBackend, repo: Repo, match: ReconcileM
   for (const spaceId of spaceIds) {
     // before the hand-over: a receipt naming both rows keeps one of them
     for (const link of (await store.bySpace('receiptLink', spaceId)).filter((l) => l.deleted === 0 && isLinkedTo(l, imported.id))) {
-      await repo.upsert('receiptLink', spaceId, link.id, repointedLink(link, imported.id, linked.id));
+      const next = [...new Set(linkedTxIds(link).map((id) => (id === imported.id ? linked.id : id)))];
+      await repo.upsert('receiptLink', spaceId, link.id, attachedFields(link, next));
     }
     // the import's review verdict travels: an import never reviewed (no overlay, an explicit 1, or one silent about review)
     // must not come out reviewed because the bank row wore a prediction overlay claiming 0; the category may stay
     const needsReview = (await storyIn(store, spaceId, imported))?.needsReview === 0 ? 0 : 1;
     await carry(store, repo, spaceId, { from: imported, to: linked }, await views(spaceId), { needsReview });
   }
-}
-
-function repointedLink(link: ReceiptLinkRow, from: string, to: string): Pick<ReceiptLinkRow, 'txId' | 'alsoTxIds'> {
-  const [txId, ...alsoTxIds] = [...new Set(linkedTxIds(link).map((id) => (id === from ? to : id)))];
-  return { txId, alsoTxIds: alsoTxIds.length > 0 ? alsoTxIds : (null as never) };
 }
 
 type ReimbLink = { txId: string; amountCents: number };

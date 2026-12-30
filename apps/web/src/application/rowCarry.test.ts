@@ -8,6 +8,7 @@ import { HlcClock } from '@/sync/hlc';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import type { TxTransformFields } from '@/db/joined';
 import { accountLinkId, mintId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { linkedTxIds } from '@/domain/receiptLink';
 import { carry, uncarry } from './rowCarry';
 import type { CarryOptions } from './rowCarry';
 import { shownBalanceIn } from '@/test/balances';
@@ -41,7 +42,7 @@ const carryBetween = async (fromId: string, toId: string, options?: CarryOptions
 async function picture() {
   const plain = (value: unknown) => JSON.parse(JSON.stringify(value, (key, v) => (['txType', 'hlc', 'fieldVersions'].includes(key) || v === null ? undefined : v)));
   const view = (await visibleTransactions(store, SPACE)).sort((a, b) => a.id.localeCompare(b.id));
-  const receipts = (await store.bySpace('receiptLink', SPACE)).map(({ id, txId, alsoTxIds, proposedTxId }) => ({ id, txId, alsoTxIds, proposedTxId }));
+  const receipts = (await store.bySpace('receiptLink', SPACE)).map((link) => ({ id: link.id, on: linkedTxIds(link), proposedTxId: link.proposedTxId }));
   return plain({ view, receipts, wallet: await balance() });
 }
 
@@ -121,7 +122,7 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     await ownRow('refunder', { amountCents: 800, merchant: 'Tikkie', reimbursements: [{ txId: 'old', amountCents: 800 }] });
     await ownRow('entry', { accountId: ACCOUNT, amountCents: -5000, merchant: 'Cake', enteredAt: '2026-06-10T09:00:00.000Z', bankTxId: 'old' });
     await repo.upsert('receiptLink', SPACE, 'attached', { receiptId: 'r1', feedSpaceId: SPACE, txId: 'old' });
-    await repo.upsert('receiptLink', SPACE, 'shared', { receiptId: 'r2', feedSpaceId: SPACE, txId: 'leg', alsoTxIds: ['old'] });
+    await repo.upsert('receiptLink', SPACE, 'shared', { receiptId: 'r2', feedSpaceId: SPACE, txId: 'leg', 'on/old': 1 });
     await repo.upsert('receiptLink', SPACE, 'asked', { receiptId: 'r3', feedSpaceId: 'feed-shop', proposedTxId: 'old', auto: 0 });
   }
 
@@ -135,7 +136,7 @@ describe('one carry moves a person’s work onto the row that takes its place, a
     expect((await rowOf('refunder')).reimbursements).toEqual([{ txId: 'new', amountCents: 800 }]);
     expect((await rowOf('entry')).bankTxId).toBe('new');
     expect((await store.get('receiptLink', 'attached'))?.txId).toBe('new');
-    expect((await store.get('receiptLink', 'shared'))?.alsoTxIds).toEqual(['new']);
+    expect(linkedTxIds((await store.get('receiptLink', 'shared'))!)).toEqual(['leg', 'new']);
     expect((await store.get('receiptLink', 'asked'))?.proposedTxId).toBe('new');
     expect(moved).toEqual({
       rows: [{ id: 'leg', peer: true, refunds: false }, { id: 'refunder', peer: false, refunds: true }],
@@ -146,6 +147,16 @@ describe('one carry moves a person’s work onto the row that takes its place, a
       ].sort((a, b) => a.id.localeCompare(b.id)),
       entries: ['entry'],
     });
+  });
+
+  it('a receipt that was on both rows is on the new one once, and on both again when the pair is taken apart', async () => {
+    await repo.upsert('receiptLink', SPACE, 'both-first', { receiptId: 'r4', feedSpaceId: SPACE, txId: 'old', 'on/new': 1 });
+    await repo.upsert('receiptLink', SPACE, 'both-also', { receiptId: 'r5', feedSpaceId: SPACE, txId: 'new', 'on/old': 1 });
+    const on = async (id: string) => linkedTxIds((await store.get('receiptLink', id))!);
+    const record = await carryBetween('old', 'new');
+    expect([await on('both-first'), await on('both-also')]).toEqual([['new'], ['new']]);
+    await uncarry(store, repo, record);
+    expect([await on('both-first'), await on('both-also')]).toEqual([['old', 'new'], ['new', 'old']]);
   });
 
   it('carry then uncarry is the identity: every field, the legs, the review flags and the references', async () => {

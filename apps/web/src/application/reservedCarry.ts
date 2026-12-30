@@ -1,5 +1,6 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
+import { linkedTxIds } from '@/domain/receiptLink';
 import { spaceAccountLinks, spaceReadRows, visibleTransactions } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { TransactionRow, TxMetaRow } from '@/db/types';
@@ -94,7 +95,7 @@ async function carryInSpace(store: StorageBackend, repo: Repo, spaceId: string, 
   const withReceipt = new Set(
     (await store.bySpace('receiptLink', spaceId))
       .filter((link) => link.deleted === 0)
-      .flatMap((link) => [link.txId, ...(link.alsoTxIds ?? []), link.proposedTxId]),
+      .flatMap((link) => [...linkedTxIds(link), link.proposedTxId]),
   );
   // #547: an entry linked to a reserved row is a story too — the link must reach the booking
   const withEntry = new Set((await store.bySpace('transaction', spaceId)).filter((row) => row.deleted === 0 && !!row.bankTxId).map((row) => row.bankTxId!));

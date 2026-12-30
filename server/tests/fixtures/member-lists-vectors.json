@@ -3600,6 +3600,381 @@
           "opId": "c24c91cd-0ef3-5cd1-aec8-22f50bd627ef"
         }
       ]
+    },
+    {
+      "name": "no further payment yet",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first"
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA"
+      },
+      "reads": [
+        "tx-first"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an empty list",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first",
+        "alsoTxIds": []
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA",
+        "alsoTxIds": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "tx-first"
+      ],
+      "ops": [
+        {
+          "entity": "receiptLink",
+          "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+          "fields": {
+            "alsoTxIds": null
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "88b3ada1-a226-5794-b31b-4e003c8d3d74"
+        }
+      ]
+    },
+    {
+      "name": "two further payments",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first",
+        "alsoTxIds": [
+          "tx-b",
+          "tx-a"
+        ]
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA",
+        "alsoTxIds": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "tx-a",
+        "tx-b",
+        "tx-first"
+      ],
+      "ops": [
+        {
+          "entity": "receiptLink",
+          "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+          "fields": {
+            "alsoTxIds": null,
+            "on/tx-b": 1,
+            "on/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "88b3ada1-a226-5794-b31b-4e003c8d3d74"
+        }
+      ]
+    },
+    {
+      "name": "a member that is gone, one named twice, and what is no id",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first",
+        "alsoTxIds": [
+          "tx-gone",
+          "tx-a",
+          "tx-gone",
+          7,
+          null
+        ]
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA",
+        "alsoTxIds": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "tx-a",
+        "tx-first",
+        "tx-gone"
+      ],
+      "ops": [
+        {
+          "entity": "receiptLink",
+          "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+          "fields": {
+            "alsoTxIds": null,
+            "on/tx-gone": 1,
+            "on/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "88b3ada1-a226-5794-b31b-4e003c8d3d74"
+        }
+      ]
+    },
+    {
+      "name": "moved already",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first",
+        "alsoTxIds": null,
+        "on/tx-a": 1
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA",
+        "alsoTxIds": "0mj4k2b00-0000-devB~",
+        "on/tx-a": "0mj4k2b00-0000-devB~"
+      },
+      "reads": [
+        "tx-a",
+        "tx-first"
+      ],
+      "ops": []
+    },
+    {
+      "name": "moved by another device, and changed since",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first",
+        "alsoTxIds": null,
+        "on/tx-a": 0,
+        "on/tx-b": 1,
+        "on/tx-c": 1
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA",
+        "alsoTxIds": "0mj4k2b00-0000-devB~",
+        "on/tx-a": "0mj4k3000-0000-devA",
+        "on/tx-b": "0mj4k2b00-0000-devB~",
+        "on/tx-c": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "tx-b",
+        "tx-c",
+        "tx-first"
+      ],
+      "ops": []
+    },
+    {
+      "name": "an older build saved its list after the move: what was changed since stands",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first",
+        "alsoTxIds": [
+          "tx-a",
+          "tx-b"
+        ],
+        "on/tx-a": 0,
+        "on/tx-c": 1
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA",
+        "alsoTxIds": "0mj4k2c00-0000-devC",
+        "on/tx-a": "0mj4k3000-0000-devA",
+        "on/tx-c": "0mj4k3000-0000-devA"
+      },
+      "reads": [
+        "tx-b",
+        "tx-c",
+        "tx-first"
+      ],
+      "ops": [
+        {
+          "entity": "receiptLink",
+          "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+          "fields": {
+            "alsoTxIds": null,
+            "on/tx-a": 1,
+            "on/tx-b": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "c1a5d0d9-be3b-5924-900e-826261f10e7a"
+        }
+      ]
+    },
+    {
+      "name": "a removed row keeps what it held and stays removed",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first",
+        "alsoTxIds": [
+          "tx-a"
+        ]
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA",
+        "alsoTxIds": "0mj4k2b00-0000-devB",
+        "$deleted": "0mj4k2c00-0000-devC"
+      },
+      "deleted": 1,
+      "reads": [
+        "tx-a",
+        "tx-first"
+      ],
+      "ops": [
+        {
+          "entity": "receiptLink",
+          "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+          "fields": {
+            "alsoTxIds": null,
+            "on/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "88b3ada1-a226-5794-b31b-4e003c8d3d74"
+        }
+      ]
+    },
+    {
+      "name": "on one payment alone, said with a null",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first",
+        "alsoTxIds": null
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA",
+        "alsoTxIds": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "tx-first"
+      ],
+      "ops": []
+    },
+    {
+      "name": "the leading payment among the further ones",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": "tx-first",
+        "alsoTxIds": [
+          "tx-first",
+          "tx-a"
+        ]
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2a00-0000-devA",
+        "alsoTxIds": "0mj4k2b00-0000-devB"
+      },
+      "reads": [
+        "tx-a",
+        "tx-first"
+      ],
+      "ops": [
+        {
+          "entity": "receiptLink",
+          "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+          "fields": {
+            "alsoTxIds": null,
+            "on/tx-first": 1,
+            "on/tx-a": 1
+          },
+          "hlc": "0mj4k2b00-0000-devB~",
+          "opId": "88b3ada1-a226-5794-b31b-4e003c8d3d74"
+        }
+      ]
+    },
+    {
+      "name": "a further payment added while another device took the leading one off",
+      "spaceId": "space-1",
+      "entity": "receiptLink",
+      "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+      "field": "alsoTxIds",
+      "row": {
+        "receiptId": "rcp2:shop:conn-1:o-1",
+        "feedSpaceId": "feed-shop",
+        "txId": null,
+        "alsoTxIds": [
+          "tx-a"
+        ]
+      },
+      "fieldVersions": {
+        "receiptId": "0mj4k2a00-0000-devA",
+        "feedSpaceId": "0mj4k2a00-0000-devA",
+        "txId": "0mj4k2b00-0000-devB",
+        "alsoTxIds": "0mj4k2c00-0000-devC"
+      },
+      "reads": [
+        "tx-a"
+      ],
+      "ops": [
+        {
+          "entity": "receiptLink",
+          "entityId": "64a8a17f-8050-5789-8124-f7c6daa0d8b3",
+          "fields": {
+            "alsoTxIds": null,
+            "on/tx-a": 1
+          },
+          "hlc": "0mj4k2c00-0000-devC~",
+          "opId": "c1a5d0d9-be3b-5924-900e-826261f10e7a"
+        }
+      ]
     }
   ]
 }

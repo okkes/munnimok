@@ -15,7 +15,7 @@ import { cashOutOf } from '@/domain/goals';
 import { declinedField } from '@/domain/catalog';
 import { MEMBER_LISTS, memberListWrites } from '@/domain/memberListsFold';
 import { SEGMENT_ORDER, oneOffsOf } from '@/domain/planning';
-import { REJECTED_SET } from '@/domain/receiptLink';
+import { REJECTED_SET, firstTxId, linkedTxIds } from '@/domain/receiptLink';
 import type { FoldWrite, FoldedRow } from '@/domain/rowFold';
 import { tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
@@ -31,7 +31,7 @@ import { skipSuggestion } from '@/features/splits/splitEvents';
 import { cashOutGoal, nameGoalPurchases, undoGoalCashOut } from './goals';
 import { openBackup, writeBackup } from './backupFile';
 import { unlinkEntry } from './entryLink';
-import { rejectProposal } from './receiptLinks';
+import { acceptProposal, attachReceiptTo, detachReceiptFrom, rejectProposal, writeProposedLink } from './receiptLinks';
 import { flipSpaceTick } from './ticks';
 import { MOVED_KEY, foldMemberLists } from './memberListsFold';
 import { buildOps, segmentsOf } from './planning';
@@ -95,6 +95,8 @@ const saidOf = (ids: readonly string[], hidden: readonly string[]) => ids.map((i
 
 const LINK = VECTORS.cases.find((one) => one.entity === 'receiptLink')!;
 const linkOf = async (store: StorageBackend) => (await stored(store, 'receiptLink', LINK.entityId)) as unknown as ReceiptLinkRow;
+
+const RECEIPT = { id: LINK.row.receiptId as string, spaceId: LINK.row.feedSpaceId as string };
 
 const LISTS: readonly ListUnderTest[] = [
   {
@@ -181,6 +183,16 @@ const LISTS: readonly ListUnderTest[] = [
       await repo.upsert('transaction', SPACE, 'tx-entry', { bankTxId });
       await unlinkEntry(repo, SPACE, (await stored(store, 'transaction', 'tx-entry')) as unknown as TransactionRow, undefined);
     },
+    sample: { on: ['tx-a', 'tx-b'], off: 'tx-c' },
+  },
+  {
+    entity: 'receiptLink',
+    field: 'alsoTxIds',
+    rest: { ...LINK.row, txId: 'tx-first' },
+    old: (members) => [...members],
+    now: (row) => linkedTxIds(row as unknown as ReceiptLinkRow),
+    add: async ({ repo }, txId) => void (await attachReceiptTo(repo, SPACE, RECEIPT, txId)),
+    drop: async ({ store, repo }, txId) => detachReceiptFrom(repo, SPACE, await linkOf(store), txId),
     sample: { on: ['tx-a', 'tx-b'], off: 'tx-c' },
   },
   {
@@ -483,6 +495,67 @@ it('every suggested copy offered again on one device, another declined on the ot
   await declineCopyGroup(b.repo, SPACE, offerOf('main:garden'));
   await log.sync(b, a);
   for (const { store } of [a, b]) expect(LIST_OF.get('space.copyDeclined')!.now(await stored(store, 'space', SPACE))).toEqual(['main:garden']);
+});
+
+describe('a receipt and its payments on two devices', () => {
+  async function inStep(txIds: readonly string[], receipt = RECEIPT) {
+    const a = browser('devA');
+    const b = browser('devB');
+    const log = new OpLog();
+    for (const txId of txIds) await attachReceiptTo(a.repo, SPACE, receipt, txId);
+    await log.sync(a, b);
+    a.at(Date.parse('2027-01-01'));
+    b.at(Date.parse('2027-01-02'));
+    return { a, b, log };
+  }
+  const linkedOn = async ({ store }: Device) => {
+    const link = await linkOf(store);
+    return { all: linkedTxIds(link), first: firstTxId(link) };
+  };
+
+  it.each(['A', 'B'])('put on a payment here and on another there, as the first of both: it is on both, one of them first everywhere; %s sends first', async (sender) => {
+    const { a, b, log } = await inStep([]);
+    await attachReceiptTo(a.repo, SPACE, RECEIPT, 'tx-a');
+    await attachReceiptTo(b.repo, SPACE, RECEIPT, 'tx-b');
+    await (sender === 'A' ? log.sync(a, b) : log.sync(b, a));
+    for (const device of [a, b]) expect(await linkedOn(device)).toEqual({ all: ['tx-b', 'tx-a'], first: 'tx-b' });
+  });
+
+  it('taken off one here and off the other there: it is on neither, remembers both, and is still there to put on a payment again', async () => {
+    const { a, b, log } = await inStep(['tx-a', 'tx-b']);
+    await detachReceiptFrom(a.repo, SPACE, await linkOf(a.store), 'tx-a');
+    await detachReceiptFrom(b.repo, SPACE, await linkOf(b.store), 'tx-b');
+    await log.sync(a, b);
+    for (const device of [a, b]) {
+      expect(await linkedOn(device)).toEqual({ all: [], first: undefined });
+      expect(tickedIn(await linkOf(device.store), REJECTED_SET)).toEqual(['tx-a', 'tx-b']);
+      expect((await linkOf(device.store)).deleted).toBe(0);
+    }
+    await attachReceiptTo(a.repo, SPACE, RECEIPT, 'tx-a');
+    expect(await linkedOn(a)).toEqual({ all: ['tx-a'], first: 'tx-a' });
+  });
+
+  it('a question the matcher asks on one device takes nothing off a payment another device put it on', async () => {
+    const { a, b, log } = await inStep([]);
+    await attachReceiptTo(a.repo, SPACE, RECEIPT, 'tx-a');
+    await writeProposedLink(b.repo, SPACE, RECEIPT, 'tx-b');
+    await log.sync(a, b);
+    expect(await linkedOn(b)).toEqual({ all: ['tx-a'], first: 'tx-a' });
+    await acceptProposal(b.repo, SPACE, await linkOf(b.store));
+    expect((await linkedOn(b)).all).toEqual(['tx-b', 'tx-a']);
+  });
+
+  it('a link an older build released after a list had moved is on no payment, once this device’s copy is confirmed', async () => {
+    const row = oldRow({ entityId: LINK.entityId, spaceId: SPACE, row: { ...LINK.row, txId: 'tx-a', alsoTxIds: ['tx-b'] }, fieldVersions: { receiptId: '0mj4k2a00-0000-devA', feedSpaceId: '0mj4k2a00-0000-devA', txId: '0mj4k2b00-0000-devB', alsoTxIds: '0mj4k2b00-0000-devB' } });
+    const late = browser('late');
+    await late.store.put('receiptLink', { ...row, txId: null, alsoTxIds: null, fieldVersions: { ...row.fieldVersions, txId: '0mj4k2c00-0000-devC', alsoTxIds: '0mj4k2c00-0000-devC' } });
+    await foldMemberLists(late.store, late.repo, { confirmed: false });
+    // what the server wrote for the list it held
+    await late.repo.applyRemoteOps(serverOps(SPACE, memberListWrites('receiptLink', row)));
+    await foldMemberLists(late.store, late.repo, { confirmed: true });
+    expect(await linkedOn(late)).toEqual({ all: [], first: undefined });
+    expect(await late.store.outboxAll()).toHaveLength(1);
+  });
 });
 
 describe('the cash-out of a goal on two devices', () => {

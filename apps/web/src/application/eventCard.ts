@@ -11,14 +11,13 @@ import { isPictureData, maskedCard } from '@/domain/eventCard';
 import type { CardCategory, CardPart, CardReceipt, CardReceiptItem, CardReimbursement, EventTxCard } from '@/domain/eventCard';
 import type { CardPicture, Unit } from '@/domain/eventClaims';
 import { eventFileId } from '@/domain/eventIds';
+import { isLinkedTo } from '@/domain/receiptLink';
 import { creditRemainingCents, currencyIndex, givenCents, linkCreditCents, linkExpenseCents, openCentsOf, partNetCents, reimbursedCentsOf } from '@/domain/reimbursement';
 import { partyName } from '@/features/connectors/logos';
 import { CATALOG_BASELINE } from '@/generated/catalogBaseline';
 import { cleanBankText, humanizeBankKeys } from '@/lib/text';
 import { cursorKey } from '@/sync/drain';
 
-// the receipt readers beside the screens' hooks load the app's data module with them; the pass reads the rows itself
-const linksTo = (link: ReceiptLinkRow, txId: string): boolean => !!link.txId && (link.txId === txId || (link.alsoTxIds ?? []).includes(txId));
 const imageIds = (receipt: ReceiptRow): string[] => [receipt.imageId, ...(receipt.moreImageIds ?? [])].filter((id): id is string => !!id);
 
 // the card is written into the event's scope, which members of the other spaces read whole: it holds names, text and
@@ -191,7 +190,7 @@ function cardTotal(receipt: ReceiptRow): Pick<CardReceipt, 'totalCents' | 'total
 }
 
 async function receiptsOf(store: StorageBackend, source: CardSource, tx: SpaceTx, pictures: Pictures, stamps: Stamps, out: CardPicture[]): Promise<CardReceipt[] | undefined> {
-  const links = source.links.filter((link) => linksTo(link, tx.id));
+  const links = source.links.filter((link) => isLinkedTo(link, tx.id));
   if (links.length === 0) return undefined;
   const rows = (await store.getMany('receipt', [...new Set(links.map((link) => link.receiptId))])).filter((row) => row.deleted === 0);
   // newest first, as the payment's own page lists them

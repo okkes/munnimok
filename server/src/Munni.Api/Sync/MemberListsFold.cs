@@ -33,6 +33,7 @@ public static class MemberListsFold
     private const string Transaction = "transaction";
     private const string NoBankTxIds = "noBankTxIds";
     private const string RejectedTxIds = "rejectedTxIds";
+    private const string AlsoTxIds = "alsoTxIds";
     /// a row's fields in one change; the app cuts them at the same place
     private const int Piece = 150;
 
@@ -45,6 +46,8 @@ public static class MemberListsFold
     private static readonly string TxDetailBlocksMark = $"\"{TxDetailBlocks}\"";
     private static readonly string NoBankTxIdsMark = $"\"{NoBankTxIds}\"";
     private static readonly string RejectedTxIdsMark = $"\"{RejectedTxIds}\"";
+    /// nearly every link names the field with a null: only the ones that hold a list are read
+    private static readonly string AlsoTxIdsMark = $"\"{AlsoTxIds}\":[";
 
     /// <c>Word</c>: the new field that keeps the list's null, where null was somebody's word and not just nothing yet.
     /// <c>Fields</c>: the fields a list becomes; null for what is no list
@@ -62,6 +65,8 @@ public static class MemberListsFold
         new(Plan, Segments, SegmentOrder, node => Arrangement(node, SegmentOrder, "segmentHidden", "kind") ?? [new(SegmentOrder, null)]),
         new(Transaction, NoBankTxIds, null, node => TickFields("notBank", node)),
         new(ReceiptFeeds.LinkEntity, RejectedTxIds, null, node => TickFields("rejected", node)),
+        // the payment txId names is on the receipt without a tick, so a link to one payment alone writes nothing
+        new(ReceiptFeeds.LinkEntity, AlsoTxIds, null, node => TickFields("on", node)),
     ];
 
     private static readonly (string Entity, Expression<Func<EntityRow, bool>> HoldsOld)[] Kinds =
@@ -71,7 +76,7 @@ public static class MemberListsFold
         (Goal, r => r.DataJson.Contains(CashOutMark)),
         (RowFold.SpaceEntity, r => r.DataJson.Contains(CopyDeclinedMark) || r.DataJson.Contains(HomeBlocksMark) || r.DataJson.Contains(TxDetailBlocksMark)),
         (Transaction, r => r.DataJson.Contains(NoBankTxIdsMark)),
-        (ReceiptFeeds.LinkEntity, r => r.DataJson.Contains(RejectedTxIdsMark)),
+        (ReceiptFeeds.LinkEntity, r => r.DataJson.Contains(RejectedTxIdsMark) || r.DataJson.Contains(AlsoTxIdsMark)),
     ];
 
     public static async Task<MemberListsFoldCounts?> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)

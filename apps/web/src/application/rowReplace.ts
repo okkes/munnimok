@@ -1,6 +1,7 @@
 import { v5 as uuidv5 } from 'uuid';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
+import { linkedTxIds } from '@/domain/receiptLink';
 import { accountFolds, asSpaceAccount, historyTransactions, isShownRow, readsThrough, spaceAccountLinks } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import type { StoredCarry, TransactionRow } from '@/db/types';
@@ -45,7 +46,7 @@ async function carriesIn(store: StorageBackend, spaceId: string): Promise<Carrie
 
 async function namedByReceipts(store: StorageBackend, spaceId: string): Promise<string[]> {
   const links = (await store.bySpace('receiptLink', spaceId)).filter((link) => link.deleted === 0);
-  return links.flatMap((link) => [link.txId, ...(link.alsoTxIds ?? []), link.proposedTxId]).filter((id): id is string => !!id);
+  return links.flatMap((link) => [...linkedTxIds(link), link.proposedTxId]).filter((id): id is string => !!id);
 }
 
 /** every id something in the space points at: a pair, a refund, a receipt, an entry */

@@ -1920,7 +1920,7 @@ describe('Connections hub: which spaces read a connection’s receipts (#648)', 
     await seedRows(async (repo) => {
       await repo.upsert('receiptFile', feed, 'rfile-factuur-2', { ownerId: 'rcp2:mock:c-gone:2', dataUrl: 'data:application/pdf;base64,JVBERi0=' });
       await repo.upsert('receiptLink', 's-user', receiptLinkId('s-user', 'rcp2:mock:c-gone:1'), { receiptId: 'rcp2:mock:c-gone:1', feedSpaceId: feed, txId: 'tx-1', auto: 0 });
-      await repo.upsert('receiptLink', 's-user', receiptLinkId('s-user', 'rcp2:mock:c-gone:2'), { receiptId: 'rcp2:mock:c-gone:2', feedSpaceId: feed, txId: 'tx-2', alsoTxIds: ['tx-3'], auto: 0 });
+      await repo.upsert('receiptLink', 's-user', receiptLinkId('s-user', 'rcp2:mock:c-gone:2'), { receiptId: 'rcp2:mock:c-gone:2', feedSpaceId: feed, txId: 'tx-2', 'on/tx-3': 1, auto: 0 });
     });
     renderAppAsUser('/connections', {
       api: {

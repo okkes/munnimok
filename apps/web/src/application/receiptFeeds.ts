@@ -1,9 +1,9 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { EntityName, ReceiptDocument, ReceiptRow } from '@/db/types';
+import type { EntityName, ReceiptDocument, ReceiptLinkRow, ReceiptRow } from '@/db/types';
 import { importOpId, movedReceiptId, receiptFileId, receiptLinkId, spaceReceiptId } from '@/domain/feedIds';
 import { memberListWrites } from '@/domain/memberListsFold';
-import { REJECTED_SET } from '@/domain/receiptLink';
+import { ATTACHED_SET, REJECTED_SET, firstTxId } from '@/domain/receiptLink';
 import { tickField } from '@/domain/tickSet';
 import { compareHlc } from '@/sync/hlc';
 import { DELETED_FIELD } from '@/sync/merge';
@@ -25,7 +25,7 @@ const ENVELOPE = new Set(['id', 'spaceId', 'fieldVersions', 'deleted']);
 /** what a space decided about a receipt: the whole of a link from here on, as the server's ReceiptFeeds names it */
 const LINK_STATE: ReadonlySet<string> = new Set(['txId', 'alsoTxIds', 'picks', 'auto', 'proposedTxId', 'rejectedTxIds']);
 /** …and the answers kept member by member, on a row whose lists moved before it did */
-const LINK_SETS = [tickField(REJECTED_SET, '')];
+const LINK_SETS = [tickField(REJECTED_SET, ''), tickField(ATTACHED_SET, '')];
 const isLinkState = (name: string): boolean => LINK_STATE.has(name) || LINK_SETS.some((prefix) => name.startsWith(prefix));
 /** what a link's copy said about the receipt itself; a newer value than the receipt's own (a read made on the copy) is kept */
 const FACTS = ['date', 'totalCents', 'merchant', 'items', 'reconciled', 'currency', 'payment'];
@@ -175,7 +175,7 @@ async function moveLists(store: StorageBackend, repo: Repo, spaceId: string, rec
   if (made) await repo.upsertStamped(spaceId, memberListWrites('receiptLink', made));
 }
 
-const holdsPayment = (link: Held): boolean => !!link.txId || !!link.proposedTxId;
+const holdsPayment = (link: Held): boolean => !!firstTxId(link as unknown as ReceiptLinkRow) || !!link.proposedTxId;
 
 type Turn = 'reference' | 'kept' | 'dropped' | 'none';
 

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { receiptLinkId } from '@/domain/feedIds';
+import { firstTxId } from '@/domain/receiptLink';
 import { receiptCurrency } from '@/domain/storeReceipts';
 
 type Shown = { id: string; currency?: string };
@@ -22,7 +23,8 @@ export function useReceiptCurrencyOf(
       const onPayment = new Map<string, string>();
       for (const id of bare ? bare.split('\n') : []) {
         const link = await store.get('receiptLink', receiptLinkId(spaceId, id));
-        const tx = link?.deleted === 0 && link.txId ? await store.get('transaction', link.txId) : undefined;
+        const txId = link?.deleted === 0 ? firstTxId(link) : undefined;
+        const tx = txId ? await store.get('transaction', txId) : undefined;
         if (tx?.deleted === 0 && tx.currency) onPayment.set(id, tx.currency);
       }
       return space ? { space: space.currency, onPayment } : null;

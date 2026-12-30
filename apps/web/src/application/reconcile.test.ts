@@ -6,6 +6,7 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { txMetaId } from '@/domain/feedIds';
+import { linkedTxIds } from '@/domain/receiptLink';
 import { writeMark } from '@/domain/autoFill';
 import { applyReconcile, buildReconcilePlan, planAccounts } from './reconcile';
 
@@ -35,7 +36,7 @@ describe('applyReconcile (linked is the truth)', () => {
 
     await repo.upsert('txMeta', SPACE, txMetaId(SPACE, 'I1'), { txId: 'I1', catId: 'transport', needsReview: 0, notes: 'tank beurt' });
     await repo.upsert('receiptLink', SPACE, 'rcpt-1', { receiptId: 'photo-1', feedSpaceId: SPACE, txId: 'I1' });
-    await repo.upsert('receiptLink', SPACE, 'rcpt-2', { receiptId: 'photo-2', feedSpaceId: SPACE, txId: 'L1', alsoTxIds: ['I1'] });
+    await repo.upsert('receiptLink', SPACE, 'rcpt-2', { receiptId: 'photo-2', feedSpaceId: SPACE, txId: 'L1', 'on/I1': 1 });
     await repo.upsert('txMeta', SPACE, txMetaId(SPACE, 'L3'), { txId: 'L3', catId: 'salary', needsReview: 0, reimbursements: [{ txId: 'I2', amountCents: 500 }, { txId: 'I1', amountCents: 100 }] });
     return { store, repo };
   }
@@ -55,7 +56,7 @@ describe('applyReconcile (linked is the truth)', () => {
     const meta = await store.get('txMeta', txMetaId(SPACE, 'L2'));
     expect(meta).toMatchObject({ txId: 'L2', catId: 'transport', notes: 'tank beurt' });
     expect((await store.get('receiptLink', 'rcpt-1'))?.txId).toBe('L2');
-    expect(await store.get('receiptLink', 'rcpt-2')).toMatchObject({ txId: 'L1', alsoTxIds: ['L2'] });
+    expect(linkedTxIds((await store.get('receiptLink', 'rcpt-2'))!)).toEqual(['L1', 'L2']);
     expect((await store.get('transaction', 'I1'))?.deleted).toBe(1);
     expect((await store.get('transaction', 'I2'))?.deleted).toBe(0);
     expect((await store.get('transaction', 'I3'))?.deleted).toBe(0);

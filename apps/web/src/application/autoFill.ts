@@ -5,6 +5,7 @@ import { writeTxTransform } from '@/db/joined';
 import type { SpaceTx, TxTransformFields } from '@/db/joined';
 import { fillPlan, opinionHash, opinionOf, readMark, stillOwnFill } from '@/domain/autoFill';
 import { receiptLinkId, txMetaId } from '@/domain/feedIds';
+import { attachedFields, firstTxId } from '@/domain/receiptLink';
 import { offeredByItself } from '@/domain/storeReceipts';
 import { attachableReceiptsOf, attachReceiptTo, isLinkedTo, writeReceiptLink } from './receiptLinkRows';
 import type { AttachableReceipts } from './receiptLinkRows';
@@ -64,11 +65,11 @@ async function fillRow(repo: Repo, tx: SpaceTx, suggestion: ReviewSuggestion, se
  *  #802: taken as the matcher's (`auto`), so a bulk confirm still asks about it */
 async function takeProposed(store: StorageBackend, repo: Repo, spaceId: string, tx: SpaceTx, linkId: string | undefined): Promise<boolean> {
   const link = linkId ? await store.get('receiptLink', linkId) : undefined;
-  if (link?.deleted !== 0 || link.txId || link.proposedTxId !== tx.id) return false;
+  if (link?.deleted !== 0 || firstTxId(link) || link.proposedTxId !== tx.id) return false;
   // the suggestion may be older than the shop's word that the order is off
   const receipt = await store.get('receipt', link.receiptId);
   if (receipt && !offeredByItself(receipt)) return false;
-  await repo.upsert('receiptLink', spaceId, link.id, { txId: tx.id, proposedTxId: null as never, auto: 1 });
+  await repo.upsert('receiptLink', spaceId, link.id, { ...attachedFields(link, [tx.id]), proposedTxId: null as never, auto: 1 });
   return true;
 }
 
@@ -87,7 +88,7 @@ async function attachFitting(repo: Repo, spaceId: string, tx: SpaceTx, receiptId
   if (!receipt || !offeredByItself(receipt)) return false;
   const link = await repo.store.get('receiptLink', receiptLinkId(spaceId, receipt.id));
   // a receipt on no payment yet is the matcher's to put here; one another payment holds stays the person's
-  if (link?.deleted === 0 && link.txId) await attachReceiptTo(repo, spaceId, receipt, tx.id);
+  if (link?.deleted === 0 && firstTxId(link)) await attachReceiptTo(repo, spaceId, receipt, tx.id);
   else await writeReceiptLink(repo, spaceId, receipt, tx.id, true);
   receipts.heldTxIds.add(tx.id);
   return true;

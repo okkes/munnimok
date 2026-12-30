@@ -128,7 +128,7 @@ describe('matchReceiptsIntoSpace (#367 §5.7)', () => {
       receiptId: sharedId,
       feedSpaceId: FEED,
       txId: 'tx-first',
-      alsoTxIds: ['tx-held'],
+      'on/tx-held': 1,
       auto: 0,
     });
     await seedReceipt('t-501');

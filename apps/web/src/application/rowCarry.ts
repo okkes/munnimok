@@ -6,6 +6,7 @@ import type { ReceiptLinkRow, StoredCarry, TransactionRow, TxMetaRow, TxSplit } 
 import { opinionBeforeFill } from '@/domain/autoFill';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { isMintedLeg, isOwnMint, mintId, partMirrorSourceId, txMetaId } from '@/domain/feedIds';
+import { attachedFields, linkedTxIds } from '@/domain/receiptLink';
 import { carriedLinks } from '@/domain/reimbursement';
 import { scaleCatsTo } from '@/domain/txSlices';
 import { legRates, mintMirrorForExistingLink, removeMirrorForDeletedSource } from './mirrorMint';
@@ -170,19 +171,26 @@ export interface MovedReceiptLink {
   first: boolean;
   also: boolean;
   asked: boolean;
+  /** the receipt was on both rows: taken back, it stays on the one it moved to as well */
+  both?: boolean;
 }
 
+/** `only`: what was planned to move, or what a move did, on its way back */
 async function moveReceiptLink(repo: Repo, spaceId: string, link: ReceiptLinkRow, fromId: string, toId: string, only?: MovedReceiptLink): Promise<MovedReceiptLink | null> {
-  const first = link.txId === fromId && only?.first !== false;
-  const also = !!link.alsoTxIds?.includes(fromId) && only?.also !== false;
-  const asked = link.proposedTxId === fromId && only?.asked !== false;
-  if (!first && !also && !asked) return null;
+  const named = linkReference(link, fromId, toId);
+  const attached = !!named && (named.first || named.also) && (!only || only.first || only.also);
+  const asked = !!named?.asked && only?.asked !== false;
+  if (!named || (!attached && !asked)) return null;
+  const held = linkedTxIds(link);
+  // on its way back to a row it left while it was on both: it stays here too, and that row leads again where it led
+  const returns = only?.both === true && !held.includes(toId);
+  const back = only?.first ? [toId, ...held] : [...held, toId];
+  const next = returns ? back : held.map((id) => (id === fromId ? toId : id));
   await repo.upsert('receiptLink', spaceId, link.id, {
-    ...(first ? { txId: toId } : {}),
-    ...(also ? { alsoTxIds: link.alsoTxIds!.map((id) => (id === fromId ? toId : id)) } : {}),
+    ...(attached ? attachedFields(link, [...new Set(next)]) : {}),
     ...(asked ? { proposedTxId: toId } : {}),
   });
-  return { id: link.id, first, also, asked };
+  return attached ? { ...named, asked } : { id: link.id, first: false, also: false, asked };
 }
 
 /** the space's receipts on `fromId` (attached, shared or only asked about) move to `toId` */
@@ -241,15 +249,17 @@ function rowReference(row: Pick<TxMetaRow, 'reimbursements' | 'transferPeerId'>,
   return refunds || peer ? { id: ref.id, ...(ref.feedSpaceId ? { feedSpaceId: ref.feedSpaceId } : {}), peer, refunds } : null;
 }
 
-function linkReference(link: ReceiptLinkRow, fromId: string): MovedReceiptLink | null {
-  const first = link.txId === fromId;
-  const also = !!link.alsoTxIds?.includes(fromId);
+function linkReference(link: ReceiptLinkRow, fromId: string, toId: string): MovedReceiptLink | null {
+  const held = linkedTxIds(link);
+  const first = held[0] === fromId;
+  const also = !first && held.includes(fromId);
   const asked = link.proposedTxId === fromId;
-  return first || also || asked ? { id: link.id, first, also, asked } : null;
+  const both = (first || also) && held.includes(toId);
+  return first || also || asked ? { id: link.id, first, also, asked, ...(both ? { both } : {}) } : null;
 }
 
 /** what names `fromId` in the space, read before anything moves so a carry can keep it with what it wrote */
-async function planReferences(store: StorageBackend, spaceId: string, viewed: readonly SpaceTx[], fromId: string): Promise<MovedReferences> {
+async function planReferences(store: StorageBackend, spaceId: string, viewed: readonly SpaceTx[], fromId: string, toId: string): Promise<MovedReferences> {
   const rows: MovedRow[] = [];
   for (const seen of viewed) {
     // the old row's own minted leg is retired, never re-pointed
@@ -261,7 +271,7 @@ async function planReferences(store: StorageBackend, spaceId: string, viewed: re
   }
   const live = <T extends { deleted: 0 | 1 }>(list: readonly T[]) => list.filter((one) => one.deleted === 0);
   const receiptLinks = live(await store.bySpace('receiptLink', spaceId))
-    .map((link) => linkReference(link, fromId))
+    .map((link) => linkReference(link, fromId, toId))
     .filter((ref): ref is MovedReceiptLink => !!ref);
   const entries = live(await store.bySpace('transaction', spaceId))
     .filter((row) => row.bankTxId === fromId)
@@ -420,7 +430,7 @@ export async function carry(
     before: snapshot(held, [...STORY_KEYS, 'needsReview']),
     wrote,
     after: printOf(write, wrote, to.id),
-    moved: await planReferences(store, spaceId, viewed, from.id),
+    moved: await planReferences(store, spaceId, viewed, from.id, to.id),
   };
   const marked: TxTransformFields = options.record ? { ...write, carriedFrom: from.id, carryBefore: storedCarry(record) } : write;
   if (Object.keys(marked).length > 0) await writeTxTransform(repo, target(spaceId, to, needsReview), marked);
