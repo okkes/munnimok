@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Data;
+using Munni.Api.Owed;
 
 namespace Munni.Api.Social;
 
@@ -32,29 +33,12 @@ public sealed class AccountErasure
     public bool Done => DataDone && ControlPlaneDone && IdentityDone;
 }
 
-public sealed class AccountErasureService(IServiceScopeFactory scopes, TimeProvider time, DatabaseOutage outage, ILogger<AccountErasureService> logger) : BackgroundService
+public sealed class AccountErasureService(IServiceScopeFactory scopes, TimeProvider time, DatabaseOutage outage, ILogger<AccountErasureService> logger)
+    : RetryLoop(time, outage, logger, "account-erasure")
 {
-    internal static readonly TimeSpan Poll = TimeSpan.FromMinutes(1);
+    private readonly TimeProvider _time = time;
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            try
-            {
-                await RunOnceAsync(stoppingToken);
-                outage.Answered();
-            }
-            // only the host's own stop may leave the loop: anything else is tried again next cycle
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
-            {
-                if (!outage.Note(ex, "account-erasure")) logger.LogError(ex, "account erasure: cycle failed");
-            }
-            await Task.Delay(Poll, time, stoppingToken);
-        }
-    }
-
-    public async Task<int> RunOnceAsync(CancellationToken ct)
+    public override async Task<int> RunOnceAsync(CancellationToken ct)
     {
         List<AccountErasure> open;
         using (var scope = scopes.CreateScope())
@@ -64,7 +48,7 @@ public sealed class AccountErasureService(IServiceScopeFactory scopes, TimeProvi
             open = await db.AccountErasures.AsNoTracking().Where(e => e.FinishedAt == null).ToListAsync(ct);
         }
 
-        var now = time.GetUtcNow();
+        var now = _time.GetUtcNow();
         var finished = 0;
         foreach (var erasure in open.Where(e => e.NextAttemptAt <= now))
         {

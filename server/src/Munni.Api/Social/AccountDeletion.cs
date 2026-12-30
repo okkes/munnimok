@@ -17,8 +17,6 @@ public sealed class AccountDeletion(
     Connectors.ConnectorDisconnector? connectors = null,
     DatabaseOutage? outage = null)
 {
-    private static readonly TimeSpan LongestWait = TimeSpan.FromHours(6);
-
     private bool IsAway(Exception ex) => outage?.IsAway(ex) ?? DatabaseOutage.KindOf(ex) is not null;
 
     /// <returns>true when every step is done; false when some are left to the background retries</returns>
@@ -76,8 +74,7 @@ public sealed class AccountDeletion(
         else
         {
             erasure.Attempts++;
-            var wait = TimeSpan.FromMinutes(Math.Pow(2, Math.Min(erasure.Attempts, 10)));
-            erasure.NextAttemptAt = now + (wait < LongestWait ? wait : LongestWait);
+            erasure.NextAttemptAt = Owed.RetryPace.Next(erasure.Attempts, now);
         }
         if (db.Entry(erasure).State == EntityState.Detached) db.AccountErasures.Update(erasure);
         await db.SaveChangesAsync(ct);
