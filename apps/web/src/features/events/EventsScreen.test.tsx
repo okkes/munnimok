@@ -65,6 +65,18 @@ async function createEvent(name: string, from?: string, to?: string, budget?: st
 const formValue = (field: string): string => (screen.getByTestId(`eventform-${field}`) as HTMLInputElement).value;
 const typeInForm = (field: string, value: string) => fireEvent.change(screen.getByTestId(`eventform-${field}`), { target: { value } });
 
+/** The event's page with its form's read of the space still under way. The page keeps the form mounted behind it, and
+ *  that form reads the space as soon as the page is up: a hold put on once the page shows races with that read. Reached
+ *  from the list, the page shows from the payments the list read, and every read of the space from then on waits */
+async function openEventWhileSpaceIsRead(identity: Awaited<ReturnType<typeof yenProfile>>, eventId: string): Promise<() => Promise<void>> {
+  renderApp('/events', { identity });
+  const card = await screen.findByTestId(`event-card-${eventId}`);
+  const release = holdReads('space');
+  fireEvent.click(card);
+  await screen.findByTestId('eventdetail-edit');
+  return release;
+}
+
 /** an offline profile whose space keeps yen, with one event on it whose estimate names no currency of its own */
 const yenProfile = () =>
   seedOfflineProfile(async (repo) => {
@@ -1266,9 +1278,7 @@ describe('an event form typed into before everything is read', () => {
   });
 
   it('shows what the event holds at once, keeps what is typed while the space is still read, and then adds the estimate', async () => {
-    renderApp('/events/ev-lake', { identity: await yenProfile() });
-    await screen.findByTestId('eventdetail-edit');
-    const release = holdReads('space');
+    const release = await openEventWhileSpaceIsRead(await yenProfile(), 'ev-lake');
     fireEvent.click(screen.getByTestId('eventdetail-edit'));
     expect(['name', 'from', 'to', 'budget', 'note'].map(formValue)).toEqual(['Lake weekend', '2026-05-01', '2026-05-03', '', 'Bring a tent']);
     typeInForm('name', 'Lake week');
@@ -1300,9 +1310,7 @@ describe('an event form typed into before everything is read', () => {
 
   it('keeps the estimate of an event that is saved before its form could show it', async () => {
     const identity = await yenProfile();
-    renderApp('/events/ev-lake', { identity });
-    await screen.findByTestId('eventdetail-edit');
-    const release = holdReads('space');
+    const release = await openEventWhileSpaceIsRead(identity, 'ev-lake');
     fireEvent.click(screen.getByTestId('eventdetail-edit'));
     typeInForm('name', 'Lake week');
     fireEvent.click(screen.getByTestId('eventform-save'));
