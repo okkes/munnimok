@@ -1794,6 +1794,7 @@ export const en = {
   'sync.page.keptTitle': 'Kept on this device only',
   'sync.page.keptInfo': 'The server was restored from a backup that does not have these. They stay on this device and sync again by themselves once the server has them for you: a shared space after its owner invites you again, a bank account after it is connected again.',
   'sync.page.keptUnnamed': 'Data without a name',
+  'sync.page.ownMarks': 'Your own marks, such as what you have seen',
   'sync.kind.space': 'Space setting',
   'sync.kind.account': 'Account',
   'sync.kind.category': 'Category',

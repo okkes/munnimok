@@ -1,3 +1,5 @@
+import { readSessionIdentity } from '@/app/session';
+import { userStateSpaceId } from '@/domain/userState';
 import { LOCALES, useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 
@@ -35,6 +37,14 @@ const KIND_KEYS: Readonly<Record<string, TranslationKey>> = {
 };
 
 export const changeKindKey = (entity: string): TranslationKey => KIND_KEYS[entity] ?? 'sync.kind.other';
+
+/** how a space is called where nothing on the device names it: the person's own marks ride a space without a row */
+export function useSpaceLabel(): (space: Readonly<{ spaceId: string; name: string }>) => string {
+  const { t } = useLang();
+  const identity = readSessionIdentity();
+  const own = identity?.kind === 'user' ? userStateSpaceId(identity.sub) : null;
+  return (space) => space.name || t(space.spaceId === own ? 'sync.page.ownMarks' : 'sync.page.keptUnnamed');
+}
 
 export function useWhen(): (ms: number) => string {
   const { lang } = useLang();

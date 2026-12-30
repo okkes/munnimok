@@ -1796,6 +1796,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'sync.page.keptTitle': 'Yalnızca bu cihazda duranlar',
   'sync.page.keptInfo': 'Sunucu, bunların bulunmadığı bir yedekten geri yüklendi. Bu cihazda kalıyorlar ve sunucu onları senin için yeniden tanıdığında kendiliğinden senkronize oluyorlar: paylaşılan bir alan, sahibi seni yeniden davet ettikten sonra; bir banka hesabı, yeniden bağlandıktan sonra.',
   'sync.page.keptUnnamed': 'Adı olmayan veriler',
+  'sync.page.ownMarks': 'Kendi işaretlerin, örneğin gördüklerin',
   'sync.kind.space': 'Alan ayarı',
   'sync.kind.account': 'Hesap',
   'sync.kind.category': 'Kategori',

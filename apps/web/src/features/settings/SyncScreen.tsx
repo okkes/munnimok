@@ -19,7 +19,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { HeldChanges } from './HeldChanges';
 import { SYNC_STATUS_KEYS } from './syncStatusKeys';
-import { changeKindKey, useWhen } from './syncWords';
+import { changeKindKey, useSpaceLabel, useWhen } from './syncWords';
 
 // the server's limit a change ran into, in the person's words; a refusal that names none says nothing more
 const refusedWhyKey = (code: string | undefined): TranslationKey | null => {
@@ -173,6 +173,7 @@ function RefusedCard({ engine }: Readonly<{ engine: SyncEngine }>) {
 // #829: the notice after a restore is said once; what the device goes on keeping for the server stays readable here
 function KeptCard() {
   const { t } = useLang();
+  const label = useSpaceLabel();
   const { store } = useData();
   const kept = useQuery(store, () => readAwaiting(store), [], [] as AwaitingSpace[]);
   if (kept.length === 0) return null;
@@ -184,7 +185,7 @@ function KeptCard() {
         {kept.map((space) => (
           <div key={space.spaceId} className="flex items-center gap-3 border-t border-line px-4 py-3" data-testid="sync-page-kept-item">
             <Icon name="cellphone" size={20} color="var(--m-ink-3)" />
-            <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{space.name || t('sync.page.keptUnnamed')}</span>
+            <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{label(space)}</span>
           </div>
         ))}
       </div>

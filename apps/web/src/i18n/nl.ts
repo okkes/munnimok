@@ -1796,6 +1796,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'sync.page.keptTitle': 'Staat alleen op dit apparaat',
   'sync.page.keptInfo': 'De server is teruggezet vanuit een back-up waar deze niet in zaten. Ze blijven op dit apparaat staan en synchroniseren vanzelf weer zodra de server ze voor jou heeft: een gedeelde space nadat de eigenaar je opnieuw uitnodigt, een bankrekening nadat die opnieuw is gekoppeld.',
   'sync.page.keptUnnamed': 'Gegevens zonder naam',
+  'sync.page.ownMarks': 'Je eigen markeringen, zoals wat je hebt gezien',
   'sync.kind.space': 'Instelling van een space',
   'sync.kind.account': 'Rekening',
   'sync.kind.category': 'Categorie',

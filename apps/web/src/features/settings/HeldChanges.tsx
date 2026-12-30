@@ -12,7 +12,7 @@ import { Icon } from '@/ui/Icon';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { sentOutcome } from './heldOutcome';
 import type { SendOutcome } from './heldOutcome';
-import { changeKindKey, useWhen } from './syncWords';
+import { changeKindKey, useSpaceLabel, useWhen } from './syncWords';
 
 /** what one look can take in; the rest is a tap away */
 const SHOWN = 6;
@@ -49,11 +49,14 @@ function HeldRows({ space }: Readonly<{ space: HeldSpace }>) {
 
 function HeldCard({ space, busy, onSend, onDiscard }: Readonly<{ space: HeldSpace; busy: boolean; onSend: () => void; onDiscard: () => void }>) {
   const { t } = useLang();
+  const label = useSpaceLabel();
   const count = space.changes.length;
   return (
     <div className="mb-3 overflow-hidden rounded-card border border-line bg-surface" data-testid="sync-page-held-space">
       <div className="px-4 py-3.5">
-        <p className="truncate text-[15px] font-medium text-ink">{space.name || t('sync.page.keptUnnamed')}</p>
+        <p className="truncate text-[15px] font-medium text-ink" data-testid="sync-page-held-name">
+          {label(space)}
+        </p>
         <p className="text-[13px] text-ink-2" data-testid="sync-page-held-count">
           {t(count === 1 ? 'sync.page.heldCountOne' : 'sync.page.heldCount', { n: count })}
         </p>

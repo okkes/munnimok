@@ -2,8 +2,9 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { MunniDB } from '@/db/schema';
+import { userStateSpaceId } from '@/domain/userState';
 import { encodeHlc } from '@/sync/hlc';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 
@@ -177,6 +178,25 @@ describe('the Sync page (user identity, scripted server)', () => {
       expect(screen.getAllByTestId('sync-page-held-item')).toHaveLength(9);
       fireEvent.click(screen.getByTestId('sync-page-held-discard'));
       expect((await screen.findByTestId('sync-held-discard-body')).textContent).toContain('it leaves this device with everything in it');
+    }, 20_000);
+
+    it('the person’s own marks are called that; a space that nothing names keeps the plain words', async () => {
+      const own = userStateSpaceId(USER_TEST_SUB);
+      const seen = (spaceId: string, id: string) => ({ ...refusedOp(`op-${id}`, 'txSeen', id), spaceId });
+      await inStore((db) =>
+        db.meta.bulkPut([
+          { key: `heldOps_${own}`, value: { ops: [seen(own, 'seen-made-up')], lacking: [], mine: true } },
+          { key: 'heldOps_s-made-up-gone', value: { ops: [seen('s-made-up-gone', 'seen-elsewhere')], lacking: [], mine: false, absent: true } },
+        ]),
+      );
+      const { api } = refusingServer();
+      renderAppAsUser('/settings/sync', { api });
+      await screen.findByTestId('sync-page-held-changes', {}, { timeout: 5000 });
+      await waitFor(() =>
+        expect(screen.getAllByTestId('sync-page-held-name').map((name) => name.textContent)).toEqual(
+          expect.arrayContaining(['Your own marks, such as what you have seen', 'Data without a name']),
+        ),
+      );
     }, 20_000);
   });
 
