@@ -322,6 +322,8 @@ test('restore.sh swap: each dump is restored and counted BESIDE the live databas
   assert.ok(!calls.some((c) => /-d logto\S* .*insert into "AppSettings"/.test(c)), 'only the app\'s own database carries the mark');
   assert.ok(calls.some((c) => /-d munni__restored_swp001 .*insert into "AppSettings" .*'-swp001', 'recover'\), \('restore-before:' .*'-swp001', 'munni__before_swp001'\)/.test(c)),
     'the mark names the database that is set aside: who lost access since the night is read from it (#829)');
+  assert.ok(calls.some((c) => /-d munni__restored_swp001 .*\('restore-before-sign-in:' .*'-swp001', 'logto__before_swp001'\)/.test(c)),
+    'and the sign-in service\'s, set aside in the same request: who lost a role there is read from it (#878)');
   assert.ok(!calls.some((c) => /restore-hold:/.test(c)), 'a swap holds no connection: the database set aside says which were removed');
   n.cleanup();
 });
@@ -334,6 +336,9 @@ test('restore.sh swap: the night is marked as put back before it goes live, with
   assert.ok(said(undo.restored(), /^.{19} the apps: rollback$/));
   assert.ok(said(undo.restored(), /munni: marked as put back, the apps will rollback/));
   assert.ok(undo.calls().some((c) => /-d munni__restored_rbk001 .*insert into "AppSettings" .*'-rbk001', 'rollback'\)/.test(c)));
+  undo.clear();
+  assert.equal(undo.restore({ id: 'one001', conf: 'ID=one001\nNIGHT=latest\nDATABASE=munni\nMODE=swap\n' }), 0);
+  assert.ok(undo.calls().some((c) => /'restore-before:' /.test(c)) && !undo.calls().some((c) => /restore-before-sign-in:/.test(c)), 'the sign-in service was not put back: nothing of it is named');
   undo.clear();
   assert.equal(undo.restore({ id: 'chk001' }), 0);
   assert.ok(!undo.calls().some((c) => /AppSettings/.test(c)), 'a check writes nowhere');
@@ -456,6 +461,7 @@ test('restore.sh fresh: for a server that was made anew the roles kept with the 
   assert.ok(!calls.some((c) => /restore-before:/.test(c)), 'what a first deploy made says nothing about who lost access: fresh names no database to read that from (#829)');
   assert.ok(calls.some((c) => /-d munni__restored_fre001 .*insert into "AppSettings" .*'-fre001', 'recover'\), \('restore-hold:' .*'-fre001', 'connections'\)/.test(c)),
     'nobody can say which connections were removed since the night: the mark has the API hold them all (#877)');
+  assert.ok(!calls.some((c) => /restore-before-sign-in:/.test(c)), 'nor who lost a role');
   assert.ok(said(r, /vault: SWAPPED/));
   assert.ok(!calls.some((c) => /drop database|DROP ROLE/.test(c)), 'nothing is dropped');
 

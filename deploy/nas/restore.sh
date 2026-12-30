@@ -304,6 +304,10 @@ mark_restored() { # mark_restored SERVICE DATABASE: only the app's own database 
   # bank and shop connections were removed since: fresh says so, and the API holds them until their owner confirms
   if [ "$MODE" = swap ]; then
     beside="('restore-before:' || to_char(now() at time zone 'utc', 'YYYYMMDD\"T\"HH24MISS\"Z\"') || '-$ID', '${2%%__restored_*}__before_$ID')"
+    # the sign-in service's own, where it goes back in the same request: roles and suspended sign-ins are only there
+    case "$TODO " in
+      *" $1/logto "*) beside="$beside, ('restore-before-sign-in:' || to_char(now() at time zone 'utc', 'YYYYMMDD\"T\"HH24MISS\"Z\"') || '-$ID', 'logto__before_$ID')" ;;
+    esac
   else
     beside="('restore-hold:' || to_char(now() at time zone 'utc', 'YYYYMMDD\"T\"HH24MISS\"Z\"') || '-$ID', 'connections')"
   fi

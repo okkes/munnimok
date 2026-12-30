@@ -439,10 +439,33 @@ What the hold does not reach: a run over a shop's older receipts that was
 under way in the connector that very night can go on inside the
 connector. Nothing it reads comes into munni.
 
-What was changed
-only inside the sign-in service since the night stands as the night had
-it: an operator's role, a password, a suspended sign-in, a withdrawn
-sign-up invitation (#878).
+**The sign-in service.** Its database is put back to the night too. The
+mark of a `swap` names the one that was set aside
+(`restore-before-sign-in:<id>`), and the API's first start compares the
+two, reading only, and asks the sign-in service through its management
+interface to take away again what was taken away since:
+
+- an operator's role. Until the service has confirmed it, and for tokens
+  it handed out before that, the API refuses that person as an operator
+  by itself (`operator-ended:<person>`);
+- a sign-in that was suspended;
+- a sign-in that was deleted: it is suspended, not deleted, unless an
+  invitation made it and nobody ever signed in to it. An account erased
+  in munni is erased by the pass above;
+- a sign-up invitation that was withdrawn or used.
+
+The service need not be up at that moment: what is owed is kept and asked
+again like the connections above. `restore-carried-sign-in:<id>` holds the
+counts, and the log says them in lines that begin with `restore access:`.
+Nothing is given: a role, a lifted suspension or an invitation from after
+the night is given again by hand. Keep `logto__before_<id>` until that row
+is there; where it cannot be read, one error line says so, the API tries
+again at its next start, and roles, suspended sign-ins and invitations
+are looked at by hand until then.
+
+One thing cannot be carried: people who changed their password or
+sign-in method since the backup change it again. Until then the old one
+works. Somebody who changed it because it had leaked has to be told.
 
 Every mode that puts a database back writes the mark, a new one each
 time: `swap` and `fresh`. `check` and `rehearse` put nothing back and
@@ -581,7 +604,8 @@ typed on the NAS.
    after the night are made again by hand. What was taken away after the
    night is back as well, an erased account included: a server made anew
    has no database from before to read it from. Look at accounts,
-   members, roles and devices; the app asks every owner of
+   members, roles and devices, and in the sign-in service at who is an
+   operator, which sign-ins are suspended and which invitations are open; the app asks every owner of
    a shared space to check who is in it. Bank and shop connections wait
    by themselves: each person keeps or removes their own ("Bank and shop
    connections" above).
@@ -630,7 +654,8 @@ done for you:
 - **Access is the copy's.** Who lost access since the copy was made is
   known only to the database the workflow sets aside and names beside
   its mark. Put back by hand, an erased account, a removed member, a
-  narrowed role, a disconnected device and, without the `restore-hold:`
+  narrowed role, a disconnected device, an operator's role, a suspended
+  sign-in, a withdrawn invitation and, without the `restore-hold:`
   row above, a removed connection are all back as the copy had them, and
   each is taken away again by hand.
 - **One night for the whole stack.** The app's, the sign-in service's
