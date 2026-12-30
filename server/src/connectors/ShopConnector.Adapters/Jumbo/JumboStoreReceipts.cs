@@ -42,12 +42,12 @@ internal interface IJumboReceiptLayoutParser
     JumboReceiptContents Parse(string layout, JumboOptions options, string currency);
 }
 
-internal static class JumboStoreReceipts
+internal static partial class JumboStoreReceipts
 {
     private const string ProviderId = JumboAdapter.ProviderId;
 
-    private static readonly Regex OrderIdPrefix =
-        new(@"^(\d+)-", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+    [GeneratedRegex(@"^(\d+)-")]
+    private static partial Regex OrderIdPrefix { get; }
 
     public static IReadOnlyList<JsonElement> Rows(JsonElement root, JumboOptions options)
     {
