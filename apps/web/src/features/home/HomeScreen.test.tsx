@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser } from '@/test/harness';
 import { DexieBackend } from '@/db/backend';
@@ -47,6 +47,11 @@ describe('Home balance band (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('home-total-balance').textContent).toContain('0.00'));
     fireEvent.click(await screen.findByTestId('band-acct-demo_main'));
     await waitFor(() => expect(screen.getByTestId('home-total-balance').textContent).toContain('3,420.55'));
+    // #856: the whole row picks, at a finger's height, and not the small box alone
+    const row = screen.getByTestId('band-row-demo_save');
+    expect(row.className).toContain('min-h-11');
+    fireEvent.click(within(row).getByText(/Demo Savings/));
+    await waitFor(() => expect((screen.getByTestId('band-acct-demo_save') as HTMLInputElement).checked).toBe(true));
 
     // total cash is premade too (#142): the full liquid formula, no checkboxes, stored exclusions ignored
     fireEvent.click(screen.getByTestId('band-mode-cash'));

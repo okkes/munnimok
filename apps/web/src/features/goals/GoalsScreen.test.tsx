@@ -258,6 +258,22 @@ describe('Goals (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('goals-overview-saved').textContent).toMatch(/€0[.,]00/), { timeout: 5000 });
   }, 20_000);
 
+  it('#865: the savings accounts an older build kept as one list are the ticked ones from the first screen on', async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      for (const id of ['nest', 'pot']) {
+        await repo.upsert('account', OFFLINE_TEST_SPACE, id, { name: id, type: 'savings', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 10_000 });
+      }
+      await repo.upsert('space', OFFLINE_TEST_SPACE, OFFLINE_TEST_SPACE, { goalPoolAccountIds: ['nest'] } as never);
+    });
+    renderApp('/goals', { identity });
+    fireEvent.click(await screen.findByTestId('goals-pool-toggle', {}, { timeout: 5000 }));
+    const on = (id: string) => (screen.getByTestId(`goalpool-acct-${id}`) as HTMLInputElement).checked;
+    await waitFor(() => expect([on('nest'), on('pot')]).toEqual([true, false]));
+    // and the next one ticked joins it
+    fireEvent.click(screen.getByTestId('goalpool-acct-pot'));
+    await waitFor(() => expect([on('nest'), on('pot')]).toEqual([true, true]));
+  }, 15_000);
+
   it('#368: a goal due within three months is pointed at allocation', async () => {
     renderApp('/goals');
     await screen.findByTestId('screen-goals');

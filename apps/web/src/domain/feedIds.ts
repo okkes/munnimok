@@ -47,6 +47,11 @@ export const isOwnMint = (peerId: string | null | undefined, sourceRef: string, 
 export const isMintedLeg = (tx: { id: string; accountId: string; transferPeerId?: string }): boolean =>
   !!tx.transferPeerId && isOwnMint(tx.id, tx.transferPeerId, tx.accountId);
 
+/** the same for an entry whose account was merged into another since: its id still names the old one, the mark of the
+ *  space it was made for stands */
+export const isKeptEntry = (tx: { id: string; accountId: string; transferPeerId?: string; mintedFor?: string }): boolean =>
+  !!tx.transferPeerId && (!!tx.mintedFor || isMintedLeg(tx));
+
 export const accountLinkId = (spaceId: string, feedId: string): string =>
   uuidv5(`link:${spaceId}:${feedId}`, IMPORT_NS);
 
@@ -59,6 +64,9 @@ export const recurringDismissId = (spaceId: string, merchantKeyValue: string): s
 
 export const receiptLinkId = (spaceId: string, receiptId: string): string =>
   uuidv5(`rlink:${spaceId}:${receiptId}`, IMPORT_NS);
+
+/** two devices of a space that correct the same line write one row */
+export const linePreferenceId = (spaceId: string, lineKey: string): string => uuidv5(`lpref:${spaceId}:${lineKey}`, IMPORT_NS);
 
 /** #630: what a receipt or a link holds in one of its slots (its photo, its n-th document); the server's ingest names
  *  an invoice the same way, and a device and the server splitting the same old row land on one file */

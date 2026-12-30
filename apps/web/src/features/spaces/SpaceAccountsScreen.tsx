@@ -45,7 +45,8 @@ import { Picture } from '@/ui/Picture';
 import { Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { useFormField, useFormFill } from '@/ui/formFill';
-import { WriteFailedNote, useFieldSave } from '@/ui/WriteFailedNote';
+import { FieldSaveNote, useFieldSave } from '@/ui/WriteFailedNote';
+import { outcomeOfError } from '@/lib/serverChange';
 
 interface AttachedAccountEntry {
   key: string;
@@ -130,6 +131,12 @@ function infoFacts(t: T, lang: Lang, info: AttachedAccountEntry, mySub: string |
   ].filter((row): row is readonly [string, string] => row !== null);
 }
 
+/** what an attach or a detach that did not go through says: an answer that got lost is not called a refusal */
+function notGoneText(t: T, outcome: string | null, refusedKey: 'acct.attachFailed' | 'acct.detachFailed'): string | null {
+  if (!outcome || outcome === 'waiting') return null;
+  return t(outcome === 'unknown' ? 'change.unconfirmed' : refusedKey);
+}
+
 export function SpaceAccountsScreen() {
   const { t, lang } = useLang();
   const { store, repo, engine } = useData();
@@ -154,9 +161,10 @@ export function SpaceAccountsScreen() {
   const [attachType, setAttachType] = useState<AccountType>('checking');
   const [busy, setBusy] = useState(false);
   // an attach that waits or was refused says so: a sheet that only stays open reads as a dead button
-  const [attachNote, setAttachNote] = useState<'waiting' | 'failed' | null>(null);
+  const [attachNote, setAttachNote] = useState<'waiting' | 'failed' | 'unknown' | null>(null);
+  const attachSaid = notGoneText(t, attachNote, 'acct.attachFailed');
   const [detachTarget, setDetachTarget] = useState<AttachedAccountEntry | null>(null);
-  const [detachFailed, setDetachFailed] = useState(false);
+  const [detachFailed, setDetachFailed] = useState<ReturnType<typeof outcomeOfError> | null>(null);
   const [editing, setEditing] = useState<AccountRow | null>(null);
   // #179: a pending add intent opens the chooser on arrival (read once at mount)
   const [addOpen, setAddOpen] = useState(() => takeSpaceAddAccountIntent());
@@ -271,8 +279,8 @@ export function SpaceAccountsScreen() {
       setAttachFocus(false);
       setAttachOpen(false);
       setAttachNote(null);
-    } catch {
-      setAttachNote('failed');
+    } catch (err) {
+      setAttachNote(outcomeOfError(err) === 'unknown' ? 'unknown' : 'failed');
     } finally {
       setBusy(false);
     }
@@ -282,13 +290,13 @@ export function SpaceAccountsScreen() {
     const target = detachTarget?.detach;
     if (!target) return;
     setBusy(true);
-    setDetachFailed(false);
+    setDetachFailed(null);
     try {
       await detachFeedFromSpace(store, repo, spaceId, target.feedSpaceId, target.accountId);
       setDetachTarget(null);
-    } catch {
+    } catch (err) {
       // offline or forbidden: the sheet stays and says so, a silent stay reads as a dead button
-      setDetachFailed(true);
+      setDetachFailed(outcomeOfError(err));
     } finally {
       setBusy(false);
     }
@@ -299,13 +307,21 @@ export function SpaceAccountsScreen() {
   const infoLink = entries?.find((entry) => entry.key === info?.key)?.link ?? info?.link;
   const nameForm = useFormFill(info?.key ?? null);
   const [spaceName, setSpaceName] = useFormField(nameForm, infoLink?.displayName ?? '');
-  const renamed = !readOnly && !!infoLink && spaceName.trim() !== (infoLink.displayName ?? '');
+
   const renameInSpace = async () => {
     const trimmed = spaceName.trim();
     await repo.upsert('accountLink', spaceId, infoLink!.id, { displayName: (trimmed || null) as never });
     void logActivity(store, repo, spaceId, 'accountEdit', trimmed || (info?.account?.name ?? ''));
   };
-  const nameSave = useFieldSave('account-space-name', { openOn: nameForm.opening, open: info !== null, close: () => setInfo(null) }, renamed ? renameInSpace : null, nameForm.saved);
+  const nameSave = useFieldSave('account-space-name', {
+    openOn: nameForm.opening,
+    text: spaceName.trim(),
+    stored: infoLink?.displayName ?? '',
+    write: !readOnly && infoLink ? renameInSpace : null,
+    landed: nameForm.saved,
+    startOver: nameForm.startOver,
+    sheet: { open: info !== null, close: () => setInfo(null) },
+  });
 
   const archived = (entries ?? []).filter((entry) => entry.archived);
   // the figure the space counts with: the bank's balance plus what was typed in on top (#547)
@@ -466,7 +482,7 @@ export function SpaceAccountsScreen() {
                 account={info.account}
                 need={infoNeed}
                 door={reconnect.doorOf(info.account, infoNeed)}
-                onLeave={() => setInfo(null)}
+                onLeave={nameSave.leave}
                 testId="space-account-uncovered"
                 actionTestId="space-account-reconnect"
               />
@@ -485,7 +501,7 @@ export function SpaceAccountsScreen() {
                 />
               </label>
             )}
-            <WriteFailedNote show={nameSave.failed} testId="space-account-rename-failed" />
+            <FieldSaveNote save={nameSave} testId="space-account-rename-failed" />
             {/* #212: the type is this space's own fact; changing re-reviews THIS space only (#284: readers don't) */}
             {info.link && info.account && !readOnly && <AccountTypeRow account={info.account} link={info.link} />}
             {/* #780: only where this space reads the account as something owed */}
@@ -504,7 +520,7 @@ export function SpaceAccountsScreen() {
                 data-testid="space-account-goto-global"
                 onClick={() => {
                   setAccountOpenHandoff(info.account!.id);
-                  setInfo(null);
+                  nameSave.leave();
                   void navigate({ to: '/accounts' });
                 }}
               >
@@ -517,7 +533,7 @@ export function SpaceAccountsScreen() {
                 data-testid="space-account-sheet-detach"
                 onClick={() => {
                   setDetachTarget(info);
-                  setInfo(null);
+                  nameSave.leave();
                 }}
               >
                 <Icon name="link-off" size={16} /> {t('acct.detach')}
@@ -636,9 +652,9 @@ export function SpaceAccountsScreen() {
               {t('acct.attachWaiting')}
             </output>
           )}
-          {attachNote === 'failed' && (
+          {attachSaid && (
             <p className="px-1 text-[13px] leading-snug text-negative" data-testid="space-attach-failed" role="alert">
-              {t('acct.attachFailed')}
+              {attachSaid}
             </p>
           )}
           <Button data-testid="space-attach-save" disabled={!picked || busy} onClick={() => void attach()}>
@@ -662,12 +678,12 @@ export function SpaceAccountsScreen() {
         onOpenChange={(open) => {
           if (open) return;
           setDetachTarget(null);
-          setDetachFailed(false);
+          setDetachFailed(null);
         }}
         title={t('acct.detachConfirmTitle')}
         body={t('acct.detachConfirmBody', { name: detachTarget?.name ?? '' })}
         busy={busy}
-        error={detachFailed ? t('acct.detachFailed') : null}
+        error={notGoneText(t, detachFailed, 'acct.detachFailed')}
         onConfirm={() => void detach()}
         testId="space-account-detach"
       />

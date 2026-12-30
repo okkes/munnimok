@@ -170,7 +170,7 @@ export function AddAccountChooser({
   // a loan/mortgage tracks what is owed: its current value is required, no zero default
   const balanceRequired = newType === 'loan' || newType === 'mortgage';
   const nameMissing = !name.trim();
-  const wrongIn = (text: string) => amountProblem(text, { currency: effectiveCurrency, lang, entry: 'sum', allows: () => true });
+  const wrongIn = (text: string) => amountProblem(text, { currency: effectiveCurrency, lang, entry: 'sum', allows: 'anySign' });
   const balanceWrong = balanceRequired || balance.trim() !== '' ? wrongIn(balance) : null;
   // an amount of the loan's story may stay empty; one that reads as none is never left out in silence
   const storyWrong = (text: string) => !!newType && isLiability(newType) && text.trim() !== '' && wrongIn(text) !== null;

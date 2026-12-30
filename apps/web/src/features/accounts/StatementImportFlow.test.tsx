@@ -74,6 +74,31 @@ describe('after a statement import', () => {
     expect((await db.outbox.toArray()).filter((op) => op.spaceId === 'a-shared')).toEqual([]);
     db.close();
   }, 30_000);
+
+  it.each([
+    [503, 'Couldn\'t confirm the change. Check your connection and try again.'],
+    [403, 'Import failed — check your connection and try again'],
+  ])('a run the server answers with %i says what became of it, and the file stays for another try', async (status, words) => {
+    const seed = new MunniDB(USER_TEST_DB);
+    await seed.meta.put({ key: 'activeSpaceId', value: 's-user' });
+    await plainRepo(seed).upsert('space', 's-user', 's-user', { ...SPACE, name: 'Personal', kind: 'personal' });
+    seed.close();
+    renderAppAsUser('/accounts', {
+      spaces: [{ id: 's-user', name: 'Personal' }],
+      api: {
+        'GET /health': () => ({ status: 'ok', capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 }),
+        'GET /me/spaces': () => ['s-user'],
+        'GET /me/feeds': () => [],
+        'POST /feeds': () => new Response(null, { status }),
+      },
+    });
+    const input = (await screen.findByTestId('accounts-import-input')) as HTMLInputElement;
+    Object.defineProperty(input, 'files', { value: [new File([CAMT_FIXTURE], 'statement.xml', { type: 'text/xml' })] });
+    fireEvent.change(input);
+    fireEvent.click(await screen.findByTestId('import-run'));
+    expect((await screen.findByTestId('import-run-error', {}, { timeout: 10_000 })).textContent).toBe(words);
+    expect(screen.getByTestId('import-run')).toBeTruthy();
+  }, 30_000);
 });
 
 describe('a file for an account a bank connection already feeds (#238)', () => {

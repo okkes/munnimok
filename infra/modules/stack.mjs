@@ -90,6 +90,24 @@ function backupPlan(value, where) {
   return plan;
 }
 
+const wholeNumber = (value) => (Number.isInteger(value) ? value : /^\d{1,3}$/.test(String(value ?? '').trim()) ? Number(String(value).trim()) : Number.NaN);
+/** the hour and the days a person may change, checked the way the platform file is read; the folder is not moved this way */
+export function backupChange(current, { hour, keep } = {}) {
+  const next = { ...current };
+  if (hour !== undefined) next.hour = wholeNumber(hour);
+  if (keep !== undefined) next.keep = wholeNumber(keep);
+  return backupPlan(next, 'backup settings');
+}
+
+/** the line the poller leaves about its own clock (`<epoch> <+hhmm> <zone>`): the clock a night's hour is read on */
+export const NAS_CLOCK_FILE = 'clock.txt';
+export function parseNasClock(raw) {
+  const m = /^(\d{9,11}) ([+-])(\d{2})(\d{2}) ([A-Za-z0-9+-]{1,10})$/.exec(String(raw ?? '').split('\n')[0].trim());
+  return m ? { at: Number(m[1]), offset: `${m[2]}${m[3]}:${m[4]}`, zone: m[5] } : null;
+}
+/** "CET, UTC+01:00"; a clock that names its zone only by its offset says the offset once */
+export const nasClockWords = (clock) => (clock ? `${/^[+-]?\d+$/.test(clock.zone) ? '' : `${clock.zone}, `}UTC${clock.offset}` : null);
+
 /** the plan as a person reads it: the hour is a time of the night, and a bare "3" was taken for "every three hours" (#860) */
 export const backupWords = (plan) =>
   `Backups: every stack once a night, from ${String(plan.hour).padStart(2, '0')}:00 on the NAS's clock; ${plan.keep === 1 ? 'only the last day is' : `the last ${plan.keep} days are`} kept, under ${plan.folder} on the NAS.`;

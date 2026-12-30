@@ -4,7 +4,7 @@ import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
-import { refuseWrites } from '@/test/refusedWrites';
+import { refuseMeta, refuseWrites } from '@/test/refusedWrites';
 import { openBackup } from '@/application/backupFile';
 import * as platform from '@/lib/platform';
 import { hashPin, readLockConfig, writeLockConfig } from '@/features/lock/lock';
@@ -210,6 +210,19 @@ describe('GlobalSettingsScreen (demo identity)', () => {
       expect(screen.queryByTestId('help-btn-home')).toBeNull();
       expect(screen.queryByTestId('install-hint')).toBeNull();
     });
+  }, 15_000);
+
+  it('a tips switch the device cannot store stands as it was and the page says so', async () => {
+    renderApp('/settings/global');
+    await screen.findByTestId('screen-settings-global');
+    const mend = refuseMeta('tipsDisabled');
+    fireEvent.click(screen.getByTestId('settings-tips-toggle'));
+    expect((await screen.findByTestId('settings-tips-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(screen.getByTestId('settings-tips-state').textContent).toBe('OFF');
+    mend();
+    fireEvent.click(screen.getByTestId('settings-tips-toggle'));
+    await waitFor(() => expect(screen.getByTestId('settings-tips-state').textContent).toBe('ON'));
+    expect(screen.queryByTestId('settings-tips-failed')).toBeNull();
   }, 15_000);
 
   it('app lock setup: mismatch is rejected, matching PINs arm the lock, toggle disarms', async () => {
@@ -450,6 +463,26 @@ describe('Settings screens (user identity, scripted server)', () => {
     });
     // the server may have lost the device, or still know it under the account that used it before
     await waitFor(() => expect(registrations[0]).toMatchObject({ endpoint: 'https://push.example/settings' }), { timeout: 5000 });
+  }, 15_000);
+
+  it('a space’s notifications the device cannot keep the answer for stand as they were, and the row says so', async () => {
+    installPushEnv(true);
+    renderAppAsUser('/settings', {
+      api: {
+        'GET /health': pushHealth,
+        'GET /me/space-notifications': () => ({ off: [] }),
+        'PUT /me/space-notifications/s-user': (body) => body,
+        'POST /me/push-subscriptions': () => ({}),
+      },
+    });
+    await waitFor(() => expect(screen.getByTestId('settings-push-state').textContent).toBe('ON'), { timeout: 5000 });
+    const mend = refuseMeta('notifyOffSpaces');
+    fireEvent.click(screen.getByTestId('settings-push-toggle'));
+    await waitFor(() => expect(screen.getByTestId('settings-push-toggle').textContent).toContain('Could not save'));
+    expect(screen.getByTestId('settings-push-state').textContent).toBe('ON');
+    mend();
+    fireEvent.click(screen.getByTestId('settings-push-toggle'));
+    await waitFor(() => expect(screen.getByTestId('settings-push-state').textContent).toBe('OFF'));
   }, 15_000);
 
   it('#549: switching a space off keeps the device registered and tells the server — and back on files the device again', async () => {

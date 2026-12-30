@@ -130,6 +130,8 @@ public sealed class AgentHost : BackgroundService
     {
         await base.StopAsync(cancellationToken).ConfigureAwait(false);
 
+        await _runner.FlushHeldAsync(_options.ShutdownAbortGrace).ConfigureAwait(false);
+
         var inflight = _inflight.Values.ToArray();
         if (inflight.Length == 0) return;
 
@@ -165,6 +167,7 @@ public sealed class AgentHost : BackgroundService
     {
         _abort.Dispose();
         _retire.Dispose();
+        _runner.Dispose();
         base.Dispose();
     }
 
@@ -433,6 +436,7 @@ public sealed class AgentHost : BackgroundService
     {
         _logger.LogWarning("{Connection}: giving this connector up: {Why}", Name, why);
 
+        _runner.ForgetHeld();
         _profiles.WipeAll();
         _state.Clear(_connection.ControlPlane);
         _identity.Clear();

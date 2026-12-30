@@ -12,7 +12,7 @@ import { Icon } from '@/ui/Icon';
 import { connectorApi, failureOf, relayAway } from './api';
 import { forgetReturn, pendingReturnFor, returnCodeOf } from './connectorReturn';
 import type { PendingReturn } from './connectorReturn';
-import { RETURN_PATH, TERMINAL_STATES, errorKey, failedWith } from './manifestForm';
+import { RETURN_PATH, TERMINAL_STATES, errorKeyNow, failedWith } from './manifestForm';
 import type { ErrorEnvelope, ProviderManifest, SessionView } from './types';
 import { useCatalogue } from './useCatalogue';
 
@@ -201,7 +201,7 @@ function ReturnShell({
       <div className="m-h3 text-ink">{t(headlineOf(state))}</div>
       {state.kind === 'failed' && (
         <p className="max-w-[300px] text-[13px] leading-relaxed text-negative" data-testid="connector-return-error">
-          {t(errorKey(state.error.code))}
+          {t(errorKeyNow(state.error.code))}
         </p>
       )}
       {state.kind === 'done' && (

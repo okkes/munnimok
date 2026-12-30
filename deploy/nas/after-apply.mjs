@@ -9,10 +9,13 @@
 //           the seeded credentials is reported only: a first deploy has no seed yet
 // `ask` comes before the upload: a run that is started again hands the NAS nothing it already has.
 // Without --stage the three parts run in a row: a workflow file older than the parts calls it so.
-// outputs: send=true|false (ask) · applied=true|false · api=answers|silent|n/a · logto, glitchtip=answers|silent|no-credential|n/a
+// A limit that is reached says which of two things it is: the NAS tried and it FAILED there, or this job could not
+// CONFIRM how it ended (the NAS is still on it, or has not said). The second is no failure of the deploy.
+// outputs: send=true|false (ask) · applied=true|false · outcome=applied|failed|unconfirmed · api=answers|silent|n/a · logto, glitchtip=answers|silent|no-credential|n/a
 import { appendFileSync } from 'node:fs';
 import { readLiveFiles, readPollerLog } from '../../infra/modules/dsm.mjs';
 import { loadStack, platformEnvStacks, sharedOf } from '../../infra/modules/stack.mjs';
+import { stampKey } from '../../infra/modules/backup.mjs';
 import { logtoAnswers } from '../../infra/modules/logto.mjs';
 import { glitchtipAnswers } from '../../infra/modules/glitchtip.mjs';
 import { apiAnswers } from '../../infra/modules/apiHealth.mjs';
@@ -45,13 +48,15 @@ const title = () => { if (!titled) summary(`### Deploy of ${stackName} (${stamp.
 const { SYNOLOGY_URL, SYNOLOGY_USER, SYNOLOGY_PASS, SYNOLOGY_PATH } = process.env;
 const creds = { url: SYNOLOGY_URL, user: SYNOLOGY_USER, pass: SYNOLOGY_PASS };
 const marker = `.applied_${stackName}`;
+// the stamp as it lies in the published folder until the poller takes it
+const sentStamp = `published/VERSION_${stampKey(stackName)}`;
 const short = stamp.slice(0, 8);
 
 // the marker and what the NAS says it is doing, in one session; a NAS that does not answer is asked again at the next look
 let held = {};
 const look = async () => {
   try {
-    held = await readLiveFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [marker, OPERATIONS_FILE] });
+    held = await readLiveFiles(creds, { publishedPath: SYNOLOGY_PATH, files: stage === 'ask' ? [marker, OPERATIONS_FILE, sentStamp] : [marker, OPERATIONS_FILE] });
   } catch (e) {
     held = { unreadable: e.message };
   }
@@ -87,9 +92,10 @@ async function pollerLog() {
 
 async function ask() {
   await look();
-  const there = alreadyThere({ applied: (held[marker] ?? '').trim() || null, ops: operations(), stack: stackName, stamp });
+  const there = alreadyThere({ applied: (held[marker] ?? '').trim() || null, ops: operations(), stack: stackName, stamp, published: (held[sentStamp] ?? '').trim() || null });
   if (there === 'applied') console.log(`::notice title=${stackName}: nothing sent::the NAS has applied ${short} already (an earlier attempt of this run sent it)`);
   if (there === 'applying') console.log(`::notice title=${stackName}: nothing sent::the NAS is applying ${short} right now (an earlier attempt of this run sent it)`);
+  if (there === 'queued') console.log(`::notice title=${stackName}: nothing sent::the NAS holds ${short} already and has not started on it (an earlier attempt of this run sent it); this run follows it`);
   out('send', String(!there));
 }
 
@@ -98,7 +104,7 @@ function turnCame(r) {
   if (r.outcome === 'wait-timeout') {
     title();
     summary(`- **Waiting for its turn**: NOT in ${minutes(r.waitedMs)} — ${waitingBehind(operations())}`);
-    fail(`${stackName} still waits for its turn on the NAS`, `${waitingBehind(operations())}, and after ${minutes(r.waitedMs)} that has not changed. The deploy stays with the NAS and is applied once it is free. Start this job again to keep following it: nothing is sent twice. The limit is DEPLOY_WAIT_MINUTES (now ${waitMs / 60000}).`);
+    fail(`${stackName} still waits for its turn on the NAS`, `${waitingBehind(operations())}, and after ${minutes(r.waitedMs)} that has not changed. This is no failure of the deploy: nothing went wrong on the NAS, this job only stopped waiting. The deploy stays with the NAS and is applied once it is free. Start this job again to keep following it: nothing is sent twice. The limit is DEPLOY_WAIT_MINUTES (now ${waitMs / 60000}).`);
     return false;
   }
   if (r.outcome === 'silent') {
@@ -158,16 +164,26 @@ async function applyIt(part) {
     title();
     summary(`- **Waiting for its turn**: ${minutes(r.waitedMs)} (limit ${waitMs / 60000} min)`);
   }
+  // the NAS lists every try that ended badly: with one, the limit ends a deploy that FAILED there; with none it
+  // ends only this job's waiting, and how the deploy went is not known here
+  const outcome = done ? 'applied' : r.failed > 0 ? 'failed' : 'unconfirmed';
   console.log(done ? `the NAS applied ${short} for ${stackName} (${minutes(r.ranMs)})` : `the NAS has not applied ${short} for ${stackName} within ${minutes(r.ranMs)} of starting on it (marker ${marker} holds ${(held[marker] ?? '').trim() || held.unreadable || 'nothing'}); its log below says what it is doing`);
-  summary(`- **Applying**: ${done ? minutes(r.ranMs) : `NOT applied in ${minutes(r.ranMs)}`} (limit ${applyMs / 60000} min)`);
+  const tries = `${r.failed} ${r.failed === 1 ? 'try' : 'tries'}`;
+  const SAID = { applied: minutes(r.ranMs), failed: `FAILED on the NAS (${tries} in ${minutes(r.ranMs)})`, unconfirmed: `not confirmed in ${minutes(r.ranMs)}` };
+  summary(`- **Applying**: ${SAID[outcome]} (limit ${applyMs / 60000} min)`);
   others.report();
   out('applied', String(done));
+  out('outcome', outcome);
   const logLines = await pollerLog();
-  if (!done) {
-    // a deploy the NAS never applied is a failed deploy: name what the poller saw instead of a green run that
+  if (outcome === 'failed') {
+    // a deploy the NAS could not apply is a failed deploy: name what the poller saw instead of a green run that
     // changed nothing (#365: "denied: denied" on every pull went unnoticed for ten days)
     const why = logLines.filter((l) => /Error response from daemon|denied|pull access|pull failed|update\.sh|not well|failed/i.test(l)).slice(-3).map((l) => l.trim());
-    fail(`The NAS did not apply ${stackName}`, `${why.length ? why.join(' | ') : 'the poller wrote no marker for this stamp'} — ${r.failed ? `it tried ${r.failed === 1 ? 'once' : `${r.failed} times`} and ` : ''}the poller tries again at every look, so a fixed cause applies by itself. A stale registry login makes public pulls answer "denied" (the bundle's update.sh drops it when no GHCR_PAT is set; store a token on the Registry tile only if the images are private). The limit is DEPLOY_APPLY_MINUTES (now ${applyMs / 60000}), counted from the moment the NAS started.`);
+    fail(`The deploy of ${stackName} FAILED on the NAS`, `${why.length ? why.join(' | ') : 'the poller wrote no marker for this stamp'} — it tried ${r.failed === 1 ? 'once' : `${r.failed} times`} and the poller tries again at every look, so a fixed cause applies by itself. A stale registry login makes public pulls answer "denied" (the bundle's update.sh drops it when no GHCR_PAT is set; store a token on the Registry tile only if the images are private). The limit is DEPLOY_APPLY_MINUTES (now ${applyMs / 60000}), counted from the moment the NAS started.`);
+  }
+  if (outcome === 'unconfirmed') {
+    const state = operations()?.now && deployWatch(stackName, stamp).mine(operations().now) ? 'the NAS is still applying it' : 'the NAS has not said that it ended, and lists no try that failed';
+    fail(`The deploy of ${stackName} could not be confirmed`, `${state} after ${minutes(r.ranMs)}. This is no failure of the deploy: this job stopped waiting, and the NAS may still apply it or already has. Start this job again to keep following it: nothing is sent twice. The limit is DEPLOY_APPLY_MINUTES (now ${applyMs / 60000}), counted from the moment the NAS started.`);
   }
   return done;
 }

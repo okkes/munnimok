@@ -13,6 +13,7 @@ import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { decimalPlaceholder, decimalToInput } from '@/lib/money';
 import { apiFetch } from '@/lib/api';
+import { sendChange } from '@/lib/serverChange';
 import { disablePush } from '@/lib/push';
 import { downscaleImage, isDataImage } from '@/lib/image';
 import { usePictureSource } from '@/ui/PictureSource';
@@ -20,7 +21,7 @@ import { COUNTRIES, CURRENCIES } from '@/domain/countries';
 import { setPredictionCountry } from '@/domain/predictCategory';
 import { MANUAL_RATES_META_KEY, readFxCache, readManualRates, unpublished, withTypedRate } from '@/lib/rates';
 import { currenciesHeld, typedRatePairs } from '@/application/fxBook';
-import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
+import { FieldSaveNote, useFieldSave } from '@/ui/WriteFailedNote';
 import { PROFILE_META_KEY, adoptServerProfile, saveProfile, type LocalProfile, type MeAnswer, type ProfileSaveState } from '@/application/profileSync';
 import { useQuery } from '@/db/useQuery';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -132,7 +133,7 @@ export function ProfileScreen() {
   const [deleteTyped, setDeleteTyped] = useState('');
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deletePhase, setDeletePhase] = useState<'server' | 'local' | null>(null);
-  const [deleteError, setDeleteError] = useState(false);
+  const [deleteError, setDeleteError] = useState<'refused' | 'unknown' | 'notSent' | null>(null);
   const [deleteProfileOpen, setDeleteProfileOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const webcamDoor = useWebcamDoor();
@@ -145,13 +146,14 @@ export function ProfileScreen() {
     const current = identity;
     if (current?.kind !== 'user') return;
     setDeleteBusy(true);
-    setDeleteError(false);
+    setDeleteError(null);
     setDeletePhase('server');
-    const res = await apiFetch('/me', { method: 'DELETE' }).catch(() => null);
-    if (!res?.ok) {
+    // asked twice it deletes what still stands, so pressing again after a lost answer is safe
+    const { outcome } = await sendChange('/me', { method: 'DELETE' });
+    if (outcome !== 'done') {
       setDeleteBusy(false);
       setDeletePhase(null);
-      setDeleteError(true);
+      setDeleteError(outcome);
       return;
     }
     setDeletePhase('local');
@@ -462,7 +464,7 @@ export function ProfileScreen() {
               data-testid="settings-delete-account"
               onClick={() => {
                 setDeleteTyped('');
-                setDeleteError(false);
+                setDeleteError(null);
                 setDeleteOpen(true);
               }}
               className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-4 py-3.5 text-left text-[15px] text-negative"
@@ -525,7 +527,7 @@ export function ProfileScreen() {
           />
           {deleteError && (
             <p className="text-[12px] text-negative" data-testid="delete-account-error">
-              {t('settings.deleteFailed')}
+              {t(deleteError === 'unknown' ? 'change.unconfirmed' : 'settings.deleteFailed')}
             </p>
           )}
           {deleteBusy && (
@@ -555,45 +557,68 @@ const rateText = (rate: number | undefined, lang: Lang): string => (rate === und
 // an offline profile never fetches a rate, and the ECB publishes none for some currencies: there a typed pair is the
 // only source, kept on the device because it only ever gives an estimate
 function ManualRatesEditor({ display }: Readonly<{ display: string | null }>) {
-  const { t, lang } = useLang();
+  const { t } = useLang();
   const { store } = useData();
   const online = useSession((s) => s.identity?.kind === 'user');
   const held = useQuery(store, async () => currenciesHeld(store), []);
   const cache = useQuery(store, async () => readFxCache(store), [], undefined, 'rates:fx');
   const manual = useQuery(store, async () => readManualRates(store), [], undefined, 'rates:manual');
-  const { failed, run } = useWriteFailure('manual-rates');
   if (!held || !cache || !manual) return null;
   const pairs = typedRatePairs(held, display, online ? (code) => unpublished(cache, code) : () => true);
   if (pairs.length === 0) return null;
 
-  const saveRate = (from: string, to: string, raw: string) => {
-    const next = withTypedRate(manual, `${from}>${to}`, raw);
-    if (!next) return;
-    // one pair, one direction: a value typed here replaces one kept the other way round
-    if (raw.trim()) delete next[`${to}>${from}`];
-    void run(() => store.metaPut(MANUAL_RATES_META_KEY, next));
-  };
 
   return (
     <div className="mt-3 flex flex-col gap-2">
       <div className="m-cap px-1">{t('profile.manualRates')}</div>
       <p className="-mt-1 px-1 text-[12px] leading-snug text-ink-3">{t(online ? 'profile.manualRatesInfoUnpublished' : 'profile.manualRatesInfo')}</p>
       {pairs.map(([from, to]) => (
-        <label key={`${from}>${to}`} className="flex items-center gap-3 text-[13px] text-ink-2">
-          <span className="w-24 font-mono">1 {from} =</span>
-          <input
-            data-testid={to === display ? `manual-rate-${from}` : `manual-rate-${from}-${to}`}
-            type="text"
-            inputMode="decimal"
-            defaultValue={rateText(manual[`${from}>${to}`], lang)}
-            onBlur={(e) => saveRate(from, to, e.target.value)}
-            placeholder={decimalPlaceholder(2, lang)}
-            className="h-10 w-28 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
-          />
-          <span className="font-mono text-ink-3">{to}</span>
-        </label>
+        <ManualRateField key={`${from}>${to}`} from={from} to={to} kept={manual} testId={to === display ? `manual-rate-${from}` : `manual-rate-${from}-${to}`} />
       ))}
-      <WriteFailedNote show={failed} testId="manual-rates-failed" />
+    </div>
+  );
+}
+
+function ManualRateField({ from, to, kept, testId }: Readonly<{ from: string; to: string; kept: Record<string, number>; testId: string }>) {
+  const { t, lang } = useLang();
+  const { store } = useData();
+  const pair = `${from}>${to}`;
+  const stored = rateText(kept[pair], lang);
+  const fill = useFormFill(pair);
+  const [text, setText] = useFormField(fill, stored);
+  const write = async () => {
+    // read again: the rate typed just before this one may still be on its way to the list this field was drawn from
+    const next = withTypedRate(await readManualRates(store), pair, text);
+    if (!next) return;
+    // one pair, one direction: a value typed here replaces one kept the other way round
+    if (text.trim()) delete next[`${to}>${from}`];
+    await store.metaPut(MANUAL_RATES_META_KEY, next);
+  };
+  const usable = withTypedRate(kept, pair, text) !== null;
+  const save = useFieldSave('manual-rates', { openOn: fill.opening, text: text.trim(), stored, write: usable ? write : null, landed: fill.saved, startOver: fill.startOver });
+  return (
+    <div>
+      <label className="flex items-center gap-3 text-[13px] text-ink-2">
+        <span className="w-24 font-mono">1 {from} =</span>
+        <input
+          data-testid={testId}
+          type="text"
+          inputMode="decimal"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={save.blur}
+          aria-invalid={!usable}
+          placeholder={decimalPlaceholder(2, lang)}
+          className={`h-10 w-28 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none placeholder:text-ink-3${usable ? '' : blockerRing(true)}`}
+        />
+        <span className="font-mono text-ink-3">{to}</span>
+      </label>
+      {!usable && (
+        <p className="px-1 pt-1 text-[12px] leading-snug text-negative" data-testid={`${testId}-unusable`}>
+          {t('profile.rateUnusable')}
+        </p>
+      )}
+      <FieldSaveNote save={save} testId={`${testId}-failed`} className="mt-1" />
     </div>
   );
 }

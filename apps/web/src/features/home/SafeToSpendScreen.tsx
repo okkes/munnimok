@@ -8,6 +8,7 @@ import type { SpaceAccount } from '@/db/joined';
 import type { SpaceRow, SpendSetAside } from '@/db/types';
 import { namedCurrency } from '@/domain/currency';
 import { isDefaultSpendPick, isSpendAccount, isSpendCandidate } from '@/domain/safeToSpend';
+import type { RuledChange } from '@/domain/tickSet';
 import type { SafeToSpend, SpendDue } from '@/domain/safeToSpend';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -319,13 +320,14 @@ function SpendAccountsSheet({
   onOpenChange: (open: boolean) => void;
   accounts: readonly SpaceAccount[];
   space: SpaceRow | undefined;
-  onSave: (ids: readonly string[] | null) => Promise<void>;
+  onSave: (change: RuledChange) => Promise<void>;
 }>) {
   const { t } = useLang();
   const { fmtSensitive } = useDisplayMoney();
   const candidates = accounts.filter(isSpendCandidate);
   const fill = useFormFill(open ? 'spend' : null);
-  const [ticks, toggle] = useFormTicks(fill, new Set(candidates.filter((a) => isSpendAccount(a, space)).map((a) => a.id)));
+  const counted = new Set(candidates.filter((a) => isSpendAccount(a, space)).map((a) => a.id));
+  const [ticks, toggle] = useFormTicks(fill, counted);
   const [attempted, setAttempted] = useFormField(fill, false);
   const { failed, save: saveForm } = useFormSave('spend-accounts', open);
   const save = () => {
@@ -333,7 +335,7 @@ function SpendAccountsSheet({
       setAttempted(true);
       return;
     }
-    void saveForm(() => onSave(isDefaultSpendPick(ticks, accounts) ? null : [...ticks]), () => onOpenChange(false));
+    void saveForm(() => onSave({ base: [...counted], draft: [...ticks], ruled: isDefaultSpendPick(ticks, accounts) }), () => onOpenChange(false));
   };
   return (
     <Sheet

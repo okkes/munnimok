@@ -5,8 +5,13 @@ import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { writeTxTransform } from '@/db/joined';
+import { BAND_ACCOUNTS_SET } from '@/domain/balanceBand';
 import { mintId } from '@/domain/feedIds';
+import { GOAL_POOL_SET } from '@/domain/goals';
+import { PLAN_POOL_SET } from '@/domain/planning';
+import { tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
+import { pickedFields, tickedFields } from '@/test/ticks';
 import { cashWalletId, defaultAccountId, ensureCashWallet, retireDefaultAccounts } from './defaultAccounts';
 
 const SPACE = 's1';
@@ -41,7 +46,7 @@ describe('#546: the retired family defaults leave their spaces', () => {
     await writeTxTransform(repo, { id: 'aside1', spaceId: SPACE, feedSpaceId: undefined, needsReview: 0 }, { linkedAccountId: pot });
     expect((await store.get('transaction', mintId('aside1', pot)))?.accountId).toBe(pot);
     await repo.upsert('recurring', SPACE, 'rec1', { name: 'Monthly aside', catId: 'savingDeposit', amountCents: -5000, every: 'month', dueDay: 1, active: 1, linkedAccountId: pot });
-    await repo.upsert('space', SPACE, SPACE, { goalPoolAccountIds: [pot, 'main'] });
+    await repo.upsert('space', SPACE, SPACE, { ...pickedFields(GOAL_POOL_SET, [pot, 'main']), ...pickedFields(PLAN_POOL_SET, [pot, 'main']), ...tickedFields(BAND_ACCOUNTS_SET, [pot, 'main']) });
     await ensureCashWallet(store, repo, SPACE);
 
     expect(await retireDefaultAccounts(store, repo)).toBe(1);
@@ -52,7 +57,9 @@ describe('#546: the retired family defaults leave their spaces', () => {
     expect(aside?.linkedAccountId ?? undefined).toBeUndefined();
     expect((await store.get('transaction', mintId('aside1', pot)))?.deleted).toBe(1);
     expect((await store.get('recurring', 'rec1'))?.linkedAccountId ?? undefined).toBeUndefined();
-    expect((await store.get('space', SPACE))?.goalPoolAccountIds).toEqual(['main']);
+    expect(tickedIn((await store.get('space', SPACE))!, GOAL_POOL_SET)).toEqual(['main']);
+    expect(tickedIn((await store.get('space', SPACE))!, PLAN_POOL_SET)).toEqual(['main']);
+    expect(tickedIn((await store.get('space', SPACE))!, BAND_ACCOUNTS_SET)).toEqual(['main']);
     expect((await store.get('account', cashWalletId(SPACE)))?.deleted).toBe(0);
     expect(await retireDefaultAccounts(store, repo)).toBe(0);
   });

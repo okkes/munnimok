@@ -24,7 +24,7 @@ export function StartPlanCard({ model, ops, currency }: Readonly<{ model: Planni
     setBusy(false);
   };
   const [attempted, setAttempted] = useState(false);
-  const incomeWrong = income.trim() !== '' && amountProblem(income, { currency, lang, allows: () => true }) !== null;
+  const incomeWrong = income.trim() !== '' && amountProblem(income, { currency, lang, allows: 'zeroToo' }) !== null;
   const recommend = async () => {
     if (incomeWrong) {
       setAttempted(true);

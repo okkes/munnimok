@@ -64,7 +64,7 @@ export function SubjectRow({
       }}
       data-skipped={subject.snoozed === 1}
       data-settled={view.settledAhead}
-      className={`m-tap flex w-full items-center gap-3 border-b border-line-2 px-4 py-3 text-left last:border-0${subject.snoozed === 1 || view.settledAhead ? ' opacity-55' : ''}`}
+      className="m-tap flex w-full items-center gap-3 border-b border-line-2 px-4 py-3 text-left last:border-0"
     >
       <SourceTile segment={subject.segment} sourceId={subject.sourceId} icon={subject.icon} color={subject.color} model={model} testId={`plan-subject-logo-${subject.id}`} />
       <span className="min-w-0 flex-1">

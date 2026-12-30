@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// run: node infra/ci/backup.mjs check   --stack munni-nas-prod [--max-age-hours 30]
+// run: node infra/ci/backup.mjs check   --stack munni-nas-prod [--max-age-hours 30]   (the NIGHT's own verdict)
 //      node infra/ci/backup.mjs request --stack munni-nas-prod [--wait-minutes 75] [--run-minutes 70]
 //      node infra/ci/backup.mjs pair    --stack munni-nas-prod
 //      node infra/ci/backup.mjs restore --stack munni-nas-prod --mode check|rehearse|swap|fresh [--night latest] [--database all] [--confirm munni-nas-prod] [--devices recover|rollback] [--limit-minutes 180]
@@ -11,7 +11,7 @@
 import { appendFileSync } from 'node:fs';
 import { publishFiles, readLiveFile, readLiveFiles } from '../modules/dsm.mjs';
 import { OPERATIONS_FILE, followOperation, minutes, parseOperations, waitingBehind } from '../modules/nasOps.mjs';
-import { backupProblems, backupStatusFile, canaryOpens, ontoLive, pairVerdict, parseBackupStatus, parseRestoreStatus, requestId, restoreId, restoreRequest, restoreRunMinutes, restoreStatusFile, stampKey } from '../modules/backup.mjs';
+import { backupInWork, backupProblems, backupStamp, backupStatusFile, canaryOpens, ontoLive, pairVerdict, parseBackupStatus, parseRestoreStatus, requestId, restoreId, restoreRequest, restoreRunMinutes, restoreStatusFile, stampKey } from '../modules/backup.mjs';
 
 const [command, ...args] = process.argv.slice(2);
 const arg = (name, fallback) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : fallback; };
@@ -47,20 +47,24 @@ async function answered(note, stamp, mine, { waitMinutes, runMinutes }) {
     console.log(`waited ${minutes(r.waitedMs)} for its turn, then the NAS worked on it for ${minutes(r.ranMs)}`);
     return null;
   }
-  if (r.outcome === 'run-timeout') return `the NAS started on it and had not ended it after ${minutes(r.ranMs)} (the limit, --run-minutes); it may still be running`;
+  if (r.outcome === 'run-timeout') return `the NAS started on it and had not ended it after ${minutes(r.ranMs)} (the limit, --run-minutes); it may still be running.`;
   if (r.outcome === 'silent') return `nothing on the NAS looked at the published folder for ${minutes(r.waitedMs)}: is the poller running?`;
-  return `after ${minutes(r.waitedMs)} (the limit, --wait-minutes) its turn had not come: ${waitingBehind(parseOperations(held[OPERATIONS_FILE] ?? null))}`;
+  return `after ${minutes(r.waitedMs)} (the limit, --wait-minutes) its turn had not come: ${waitingBehind(parseOperations(held[OPERATIONS_FILE] ?? null))}.`;
 }
+// a limit that was reached is no verdict: the NAS did not say the work failed, this job only could not wait for its end
+const unconfirmed = (what, late, then) => fail(`${what} of ${stack} could not be confirmed`, `${late} This is no verdict on the ${what.toLowerCase()}: nothing is known to have failed on the NAS. Start this job again to keep following it: nothing is asked for twice. ${then}`);
 
-async function check() {
-  const raw = await live(backupStatusFile(stack));
+// the night's verdict is the night's, and a request's is its own: a poller from before the two were told apart
+// leaves one status for both, and that one is read then
+async function check(kind = 'night') {
+  const raw = (await live(backupStatusFile(stack, kind))) ?? (await live(backupStatusFile(stack)));
   const status = parseBackupStatus(raw);
   const problems = raw === null ? ['the NAS holds no backup status of this stack: no backup has run yet'] : backupProblems(status, { stack, maxAgeHours: Number(arg('max-age-hours', '30')) });
   if (status.result?.verdict === 'ok' && status.canary) {
     if (!BACKUP_KEY) problems.push('this GitHub environment holds no BACKUP_KEY: the nights cannot be opened from here (the stack\'s Bootstrap mints the pair)');
     else if (!canaryOpens(status.canary, BACKUP_KEY)) problems.push('THE KEY GITHUB HOLDS DOES NOT OPEN WHAT THE NAS ENCRYPTS: the certificate on the NAS and the key are not a pair (deploy the stack after its Bootstrap)');
   }
-  summary(`### Backup of ${stack}`);
+  summary(`### Backup of ${stack} (${kind === 'asked' ? 'the one asked for' : 'the night'})`);
   summary('```');
   for (const l of status.lines) summary(l);
   summary('```');
@@ -82,15 +86,24 @@ async function pair() {
 }
 
 async function request() {
-  const stamp = `${requestId()}.${process.env.GITHUB_RUN_ID ?? 'hand'}`;
-  await publishFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [{ name: `BACKUP_${stampKey(stack)}`, content: `${stamp}\n` }] });
-  console.log(`asked the NAS for a backup of ${stack} (${stamp}); the poller runs every five minutes, one backup a cycle`);
-  const late = await answered(`.backup-asked_${stack}`, stamp, (now) => now.kind === 'backup' && now.stack === stack, { waitMinutes: Number(arg('wait-minutes', '75')), runMinutes: Number(arg('run-minutes', '70')) });
+  const stamp = backupStamp(process.env.GITHUB_RUN_ID);
+  const sent = `published/BACKUP_${stampKey(stack)}`;
+  // a job that is started again: what an earlier attempt asked for is followed, never asked for a second time
+  let before = {};
+  try { before = await readLiveFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [`.backup-asked_${stack}`, sent] }); } catch { /* a NAS that does not answer now is asked again below */ }
+  const there = (before[`.backup-asked_${stack}`] ?? '').trim() === stamp ? 'has answered' : (before[sent] ?? '').trim() === stamp ? 'holds' : null;
+  if (there) {
+    console.log(`::notice title=Backup of ${stack}: nothing sent::the NAS ${there} request ${stamp} already (an earlier attempt of this run sent it); a new backup needs a new run`);
+  } else {
+    await publishFiles(creds, { publishedPath: SYNOLOGY_PATH, files: [{ name: `BACKUP_${stampKey(stack)}`, content: `${stamp}\n` }] });
+    console.log(`asked the NAS for a backup of ${stack} (${stamp}); the poller runs every five minutes, one backup a cycle`);
+  }
+  const late = await answered(`.backup-asked_${stack}`, stamp, (now) => backupInWork(now, stack, 'asked'), { waitMinutes: Number(arg('wait-minutes', '75')), runMinutes: Number(arg('run-minutes', '70')) });
   if (late) {
-    fail(`Backup of ${stack}`, `${late} — a free NAS that never takes the request has no certificate for this stack: is it deployed with BACKUP_CERT?`);
+    unconfirmed('Backup', late, 'A free NAS that never takes the request has no certificate for this stack: is it deployed with BACKUP_CERT?');
     return;
   }
-  await check();
+  await check('asked');
 }
 
 async function restore() {
@@ -127,7 +140,7 @@ async function restore() {
   const runMinutes = Number(arg('run-minutes', '')) || restoreRunMinutes(mode, limitMinutes);
   const late = await answered(`.restore-done_${stack}`, id, mine, { waitMinutes: Number(arg('wait-minutes', '75')), runMinutes });
   if (late) {
-    fail(`Restore of ${stack}`, `${late} — read restore-status and the poller log before sending another`);
+    unconfirmed('Restore', late, 'Read restore-status and the poller log before sending another request.');
     return;
   }
   const status = parseRestoreStatus(await live(restoreStatusFile(stack)));

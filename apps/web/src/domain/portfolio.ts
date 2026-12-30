@@ -1,7 +1,9 @@
 import type { AssetClass, HoldingRow, LotRow, QuoteCacheRow } from '@/db/types';
-import { mulDecimal, toMinor } from './currency';
+import { decimalText, mulDecimal } from './currency';
 import { convert, sumIn } from './fx';
 import type { Money, RateBook } from './fx';
+import { addExact, exactPrice } from './unitPrice';
+import type { UnitPrice } from './unitPrice';
 
 // average-cost method: sells release cost proportionally; dividends and fees do not touch the cost basis
 
@@ -23,7 +25,7 @@ export function positionOf(lots: readonly LotRow[]): Position {
   for (const lot of ordered) {
     switch (lot.kind) {
       case 'buy': {
-        qty += lot.quantity ?? 0;
+        qty = addExact(qty, lot.quantity ?? 0);
         cost += Math.abs(lot.totalCents);
         break;
       }
@@ -32,7 +34,7 @@ export function positionOf(lots: readonly LotRow[]): Position {
         const avg = qty > 0 ? cost / qty : 0;
         const released = avg * sold;
         realized += Math.abs(lot.totalCents) - released;
-        qty -= sold;
+        qty = addExact(qty, -sold);
         cost -= released;
         break;
       }
@@ -45,7 +47,7 @@ export function positionOf(lots: readonly LotRow[]): Position {
     }
   }
   return {
-    qty: round6(qty),
+    qty,
     costCents: Math.round(cost),
     realizedCents: Math.round(realized),
     dividendCents: dividends,
@@ -53,7 +55,6 @@ export function positionOf(lots: readonly LotRow[]): Position {
   };
 }
 
-const round6 = (n: number): number => Math.round(n * 1e6) / 1e6;
 
 export const quoteKey = (holding: Pick<HoldingRow, 'priceSource' | 'priceKey'>): string | null =>
   holding.priceSource && holding.priceSource !== 'manual' && holding.priceKey
@@ -62,30 +63,30 @@ export const quoteKey = (holding: Pick<HoldingRow, 'priceSource' | 'priceKey'>):
 
 const CURRENCY = /^[A-Z]{3}$/;
 
-/** a quote's price in minor units of its own currency; null for a code that is no plain currency (a price in pence) */
-function quotedPrice(quote: QuoteCacheRow): Money | null {
+/** a quote's price as it was quoted, in its own currency; null for a code that is no plain currency (a price in pence) */
+function quotedPrice(quote: QuoteCacheRow): UnitPrice | null {
   if (!Number.isFinite(quote.price) || !CURRENCY.test(quote.currency)) return null;
-  const cents = toMinor(quote.price, quote.currency);
-  return cents === null ? null : { cents, currency: quote.currency };
+  return { text: decimalText(quote.price), currency: quote.currency };
 }
 
 /** the quote in its own currency first; the hand-typed price, kept in the holding's currency, as the fallback */
-export function holdingPrice(holding: HoldingRow, quotes: ReadonlyMap<string, QuoteCacheRow>): { price: Money; dayChangePct?: number } | null {
+export function holdingPrice(holding: HoldingRow, quotes: ReadonlyMap<string, QuoteCacheRow>): { price: UnitPrice; dayChangePct?: number } | null {
   const key = quoteKey(holding);
   const quote = key ? quotes.get(key) : undefined;
   const quoted = quote ? quotedPrice(quote) : null;
   if (quote && quoted) return { price: quoted, dayChangePct: quote.dayChangePct };
   // a price taken off by hand is stored as null
-  if (holding.manualPriceCents != null) return { price: { cents: holding.manualPriceCents, currency: holding.currency } };
-  return null;
+  if (holding.manualPriceCents == null) return null;
+  const { currency } = holding;
+  return { price: { text: exactPrice(holding.manualPriceCents, holding.manualPriceExact, currency), currency } };
 }
 
 export interface HoldingView {
   holding: HoldingRow;
   /** cost, realized, dividends and fees, in the holding's currency: the one its cost was booked in */
   position: Position;
-  /** per unit, in the price's own currency */
-  price: Money | null;
+  /** per unit, in the price's own currency, with every decimal it has */
+  price: UnitPrice | null;
   /** quantity × price in the price's currency: what a total converts */
   worth: Money | null;
   /** the day's move of `worth`, in the same currency */
@@ -121,7 +122,7 @@ export function holdingView(holding: HoldingRow, lots: readonly LotRow[], quotes
   if (!priced) return view;
   const currency = priced.price.currency;
   if (position.qty === 0) return { ...view, worth: { cents: 0, currency }, valueCents: 0 };
-  const worthCents = mulDecimal(priced.price.cents, position.qty, currency);
+  const worthCents = mulDecimal(priced.price.text, position.qty, currency);
   const dayCents = dayMove(worthCents, priced.dayChangePct);
   const withWorth: HoldingView = { ...view, worth: { cents: worthCents, currency }, dayChange: dayCents === null ? null : { cents: dayCents, currency } };
   // a balance, not a flow: the value converts at the newest rate

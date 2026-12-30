@@ -230,7 +230,7 @@ export function SubjectEditor({
   const conflicts = useMemo(() => reservationConflicts(family, model.reservationsOf(plan), subject?.id), [family, model, plan, subject?.id]);
   const estimate = useMemo(() => model.estimate(family), [family, model]);
   const target = fieldCents(draft.target, currency, lang);
-  const targetWrong = amountProblem(draft.target, { currency, lang, allows: (cents) => cents >= 0 });
+  const targetWrong = amountProblem(draft.target, { currency, lang, allows: 'zeroToo' });
   const blocker = blockerOf(draft, target);
   // first come keeps its place (#535): a category another subject — an expense or a budget — holds blocks the save
   const anyConflict = conflicts.size > 0;

@@ -30,6 +30,7 @@ import { DEFAULT_HISTORY_MONTHS, isoMonthsAgo } from '@/features/spaces/spaceDef
 import { LedgerCurrencySheet } from '@/features/spaces/LedgerCurrencySheet';
 import { LAST_SYNC_KEY } from '@/sync/engine';
 import type { SyncStatus } from '@/sync/engine';
+import { countHeld } from '@/sync/heldChoice';
 import { readRefusedChanges } from '@/sync/refused';
 import type { SpaceRow } from '@/db/types';
 import { SpaceNotificationsCard } from './SpaceNotificationsCard';
@@ -41,13 +42,15 @@ interface SyncFacts {
   offlineReason: ReturnType<typeof useOfflineReason>;
   pending: number;
   refused: number;
+  held: number;
 }
 
 // exactly two lines always: a row that grew and shrank made the settings list jump
-function syncSubLine(t: TFunc, { lastSyncLabel, offlineReason, pending, refused }: SyncFacts): { text: string; id: string } {
+function syncSubLine(t: TFunc, { lastSyncLabel, offlineReason, pending, refused, held }: SyncFacts): { text: string; id: string } {
+  if (held > 0) return { text: t('sync.heldShort', { n: held }), id: 'settings-sync-held' };
   // a refused change needs the person; what merely waits goes out by itself
   if (refused > 0) return { text: t('sync.refusedShort', { n: refused }), id: 'settings-sync-refused' };
-  if (pending > 0) return { text: t(offlineReason ? 'sync.pendingOffline' : 'sync.pendingOnline', { n: pending }), id: 'settings-sync-pending' };
+  if (pending > 0) return { text: t('sync.savedWaiting'), id: 'settings-sync-pending' };
   if (offlineReason) return { text: t(OFFLINE_REASON_KEYS[offlineReason]), id: 'settings-sync-reason' };
   return { text: `${t('sync.lastSync')}: ${lastSyncLabel}`, id: 'settings-sync-last' };
 }
@@ -59,6 +62,7 @@ function SyncStatusRow({ onOpen }: Readonly<{ onOpen: () => void }>) {
   useEffect(() => engine?.onStatus(setStatus), [engine]);
   const lastSync = useQuery(store, async () => (await store.metaGet(LAST_SYNC_KEY))?.value as number | undefined, []);
   const refused = useQuery(store, async () => (engine ? (await readRefusedChanges(store)).length : 0), [engine], 0);
+  const held = useQuery(store, async () => (engine ? countHeld(store) : 0), [engine], 0);
   const offlineReason = useOfflineReason();
   const pending = usePendingSync();
 
@@ -66,11 +70,11 @@ function SyncStatusRow({ onOpen }: Readonly<{ onOpen: () => void }>) {
     // offline and demo profiles have no server: the page says so, no fault is shown
     return <Row testId="settings-sync-row" icon="cellphone" title={t('sync.status')} sub={t('sync.localOnlyShort')} onClick={onOpen} />;
   }
-  const healthy = (status === 'idle' || status === 'syncing') && refused === 0;
+  const healthy = (status === 'idle' || status === 'syncing') && refused === 0 && held === 0;
   const lastSyncLabel = lastSync
     ? new Date(lastSync).toLocaleString(LOCALES[lang], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
     : t('sync.never');
-  const { text: subLine, id: subId } = syncSubLine(t, { lastSyncLabel, offlineReason, pending, refused });
+  const { text: subLine, id: subId } = syncSubLine(t, { lastSyncLabel, offlineReason, pending, refused, held });
   return (
     <button
       type="button"

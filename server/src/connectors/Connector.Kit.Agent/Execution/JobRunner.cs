@@ -15,7 +15,7 @@ namespace Connector.Kit.Agent.Execution;
 
 // a leased job ALWAYS reaches a terminal state (result, failure, or a lease taken back): abandoning one leaves it running
 // the budget measures WORK: waiting on the account owner does not count; the challenge's expiry bounds it (JobBudget)
-public sealed class JobRunner
+public sealed class JobRunner : IDisposable
 {
     private static readonly TimeSpan TerminalPostTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ArtifactTimeout = TimeSpan.FromSeconds(10);
@@ -44,6 +44,7 @@ public sealed class JobRunner
     private readonly ILoggerFactory _loggers;
     private readonly ILogger<JobRunner> _logger;
     private readonly TimeProvider _time;
+    private readonly HeldResults _held;
 
     public JobRunner(
         IProviderRegistry registry,
@@ -73,12 +74,27 @@ public sealed class JobRunner
         _loggers = loggers;
         _logger = loggers.CreateLogger<JobRunner>();
         _time = time;
+        _held = new HeldResults(time, Tell);
     }
+
+    public void Dispose() => _held.Dispose();
+
+    /// <summary>One more offer of every finished result the control plane has not taken yet, before this process ends.</summary>
+    public Task FlushHeldAsync(TimeSpan within) => _held.FlushAsync(within);
+
+    /// <summary>The control plane gave this agent up: what it was to have is nobody's any more.</summary>
+    public void ForgetHeld() => _held.Clear();
+
+    private void Tell(HeldNews news) =>
+        _logger.Log(news.Lost ? LogLevel.Error : LogLevel.Warning, "job {JobId}: {What}", news.JobId, news.What);
 
     // cancelled when the drain window has elapsed on shutdown; fails the job cleanly upstream instead of dropping it
     public async Task RunAsync(LeasedJob job, TimeSpan leaseTtl, CancellationToken abort)
     {
         ArgumentNullException.ThrowIfNull(job);
+
+        // run before and never acknowledged: the lease went and came back while its result waited here
+        if (await _held.OfferAgainAsync(job.JobId).ConfigureAwait(false)) return;
 
         if (!_registry.TryGetManifest(job.Provider, out var manifest) ||
             !_registry.TryGetAdapter(job.Provider, out var adapter))
@@ -562,19 +578,36 @@ public sealed class JobRunner
 
     // terminal posts use their own timeout so they survive the job ending, a shutdown abort included
     // the recording is posted BEFORE result or failure (#441 L3), while leased and the cookie jar lives; not on lost lease
-    // the result post is outside the failure mapping: the run succeeded, a delivery problem must not discard the data
-    private async Task LandResultAsync(LeasedJob job, JobResultRequest result, string? profileId)
-    {
-        if (await SendAsync(ct => _control.ResultAsync(job.JobId, result, ct), $"result for {job.JobId}")
-                .ConfigureAwait(false))
-        {
-            if (profileId is not null) _profiles.MarkOk(profileId, job.Provider, _time.GetUtcNow());
-            _logger.LogInformation("job {JobId} ({Kind}/{Provider}) succeeded", job.JobId, job.Kind, job.Provider);
-            return;
-        }
+    // the result post is outside the failure mapping: the run succeeded, a delivery problem must not discard the data.
+    // A result that is not taken at once stays with the agent and the slot is free: the control plane may stand still for minutes
+    private Task<bool> LandResultAsync(LeasedJob job, JobResultRequest result, string? profileId) =>
+        _held.OfferAsync(job.JobId, ControlPlaneClient.Pack(result), new HeldOffer(
+            (packed, ct) => HandOverAsync(job.JobId, packed, ct),
+            Landed: () =>
+            {
+                if (profileId is not null) _profiles.MarkOk(profileId, job.Provider, _time.GetUtcNow());
+                _logger.LogInformation("job {JobId} ({Kind}/{Provider}) succeeded", job.JobId, job.Kind, job.Provider);
+            },
+            LetGo: () => PostFailureAsync(
+                job, ErrorCode.AgentUnavailable, "the finished run's result could not be handed over in time", artifacts: null)));
 
-        // the lease TTL is the backstop for a silent agent and returns the job to the queue exactly once
-        _logger.LogError("job {JobId}: succeeded but the result did not land; leaving it to the lease TTL", job.JobId);
+    private async Task<HandOver> HandOverAsync(string jobId, byte[] packed, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TerminalPostTimeout);
+        try
+        {
+            await _control.ResultAsync(jobId, packed, timeout.Token).ConfigureAwait(false);
+            return HandOver.Taken;
+        }
+        catch (ControlPlaneException ex)
+        {
+            return ex.IsTransient ? HandOver.Later : HandOver.Refused;
+        }
+        catch (OperationCanceledException)
+        {
+            return HandOver.Later;
+        }
     }
 
     private async Task<JobResultRequest> RunAdapterAsync(
@@ -632,8 +665,8 @@ public sealed class JobRunner
 
     private async Task<bool> SendAsync(Func<CancellationToken, Task> post, string what)
     {
-        // fifteen seconds of pauses in all: a control plane whose database stalls refuses at once, and a result that
-        // is given up on has the whole run done again at the party. A second arrival finds the job ended and changes nothing
+        // fifteen seconds of pauses in all: a control plane whose database stalls refuses at once. A failure given up on
+        // costs nothing but its reason; a result is kept longer (HeldResults)
         const int Attempts = 5;
 
         for (var attempt = 1; attempt <= Attempts; attempt++)

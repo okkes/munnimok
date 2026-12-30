@@ -120,6 +120,12 @@ describe('leaving an amount field', () => {
     expect(leaveAmount(entry, shown, currency, lang)).toBe(shown);
   });
 
+  it('leaves alone what only the person can settle', () => {
+    expect(leaveAmount('decimal', '1,234', 'KWD', 'en')).toBe('1,234');
+    expect(leaveAmount('decimal', '1.234', 'KWD', 'nl')).toBe('1.234');
+    expect(leaveAmount('sum', '1,234+1', 'KWD', 'en')).toBe('1,234+1');
+  });
+
   it('leaves alone what reads as no amount, or as one the currency cannot hold', () => {
     expect(leaveAmount('decimal', '', 'EUR', 'en')).toBe('');
     expect(leaveAmount('decimal', ',', 'EUR', 'en')).toBe(',');

@@ -2,6 +2,7 @@ import type { StorageBackend } from '@/db/backend';
 import { ENTITY_NAMES } from '@/db/types';
 import type { SyncEngine } from '@/sync/engine';
 import { readAwaiting, readRecovery } from '@/sync/generation';
+import { heldSpaceIds, isHeldKey, readHeld } from '@/sync/held';
 import { parkedKey } from '@/sync/purge';
 import { isSyncState } from '@/sync/syncState';
 
@@ -18,7 +19,8 @@ export type AfreshCheck =
   /** no round with the server ends right now: an emptied device would have nothing to fill itself from */
   | { state: 'unreachable'; count: number };
 
-/** changes the server does not hold: what waits to be sent, and what it refused and the device kept */
+/** changes the server does not hold: what waits to be sent, what it refused and the device kept, and what is held for
+ *  the person's word since the server was set back */
 async function onlyHere(store: StorageBackend): Promise<number> {
   let count = (await store.outboxSpaceIds()).length;
   for (const key of await store.metaKeys()) {
@@ -26,6 +28,7 @@ async function onlyHere(store: StorageBackend): Promise<number> {
     const parked = (await store.metaGet(key))?.value;
     if (Array.isArray(parked)) count += parked.length;
   }
+  for (const spaceId of await heldSpaceIds(store)) count += (await readHeld(store, spaceId))?.ops.length ?? 0;
   // a space kept until the server lists it again exists nowhere else: every row of it is this device's alone
   for (const { spaceId } of await readAwaiting(store)) {
     if (await store.get('space', spaceId)) count += 1;
@@ -55,7 +58,8 @@ export async function startAfresh(store: StorageBackend, engine: Pick<SyncEngine
   // no round may lay rows into a copy that is being emptied
   await engine.halt();
   try {
-    await store.emptySynced(isSyncState);
+    // held changes go with the rows they belong to: without them, sending one later would make a row of a field or two
+    await store.emptySynced((key) => isSyncState(key) || isHeldKey(key));
   } catch (err) {
     engine.resume();
     throw err;

@@ -10,7 +10,7 @@ const fx = scratchPlatforms();
 const gh = fakeGh();
 const { MANIFEST, BACKUP_PAIR, backupPair, backupKeyItem, generateValue, ensureSecrets, entriesFor, verifySecrets } = await import('../modules/secrets.mjs');
 const { renderStack, templatePlaceholders } = await import('../modules/render.mjs');
-const { loadStack, BACKUP_DEFAULTS, backupWords } = await import('../modules/stack.mjs');
+const { loadStack, BACKUP_DEFAULTS, backupChange, backupWords, nasClockWords, parseNasClock } = await import('../modules/stack.mjs');
 const { stampKey, parseBackupStatus, parseRestoreStatus, backupProblems, pairVerdict, restoreRequest, requestId, restoreId, SWAP_RESTORE_MINUTES } = await import('../modules/backup.mjs');
 test.after(() => { gh.cleanup(); fx.cleanup(); });
 
@@ -95,6 +95,24 @@ test('the env template of a nas stack names the certificate, the folder, the hou
 test('#860: the plan in words a person reads — once a night from an hour on the NAS\'s clock, so many days kept, and where', () => {
   assert.equal(backupWords(BACKUP_DEFAULTS), 'Backups: every stack once a night, from 03:00 on the NAS\'s clock; the last 7 days are kept, under /backups/munni on the NAS.');
   assert.equal(backupWords({ folder: '/vault/nights', hour: 23, keep: 1 }), 'Backups: every stack once a night, from 23:00 on the NAS\'s clock; only the last day is kept, under /vault/nights on the NAS.');
+});
+
+test('#860: the hour and the days kept can be changed, each checked like the platform file is; the folder stays; what is not an hour or a number of days is refused in words', () => {
+  assert.deepEqual(backupChange(BACKUP_DEFAULTS, { hour: 1, keep: 14 }), { folder: '/backups/munni', hour: 1, keep: 14 });
+  assert.deepEqual(backupChange(BACKUP_DEFAULTS, { hour: '23', keep: ' 30 ' }), { folder: '/backups/munni', hour: 23, keep: 30 }, 'a form sends text');
+  assert.deepEqual(backupChange({ folder: '/vault/nights', hour: 2, keep: 9 }, { keep: 3 }), { folder: '/vault/nights', hour: 2, keep: 3 }, 'what is not named stays');
+  assert.deepEqual(backupChange(BACKUP_DEFAULTS, {}), BACKUP_DEFAULTS);
+  for (const hour of [24, -1, '3.5', 'three', '', null]) assert.throws(() => backupChange(BACKUP_DEFAULTS, { hour }), /is not an hour \(0-23\)/, String(hour));
+  for (const keep of [0, 366, '7 days', '1e2', '', null, 2.5]) assert.throws(() => backupChange(BACKUP_DEFAULTS, { keep }), /is not a number of days \(1-365\)/, String(keep));
+});
+
+test('#860: the NAS says which clock its nights run on — one line with the zone and its distance from UTC; anything else is no clock', () => {
+  assert.deepEqual(parseNasClock('1798254000 +0100 CET\n'), { at: 1798254000, offset: '+01:00', zone: 'CET' });
+  assert.equal(nasClockWords(parseNasClock('1798254000 +0100 CET')), 'CET, UTC+01:00');
+  assert.equal(nasClockWords(parseNasClock('1798254000 -0330 NST')), 'NST, UTC-03:30');
+  assert.equal(nasClockWords(parseNasClock('1798254000 +0200 +02')), 'UTC+02:00', 'a clock that names its zone by the offset says it once');
+  for (const raw of ['', null, 'CET', '1798254000 CET', '1798254000 +01 CET', '<html>no such file</html>']) assert.equal(parseNasClock(raw), null, String(raw));
+  assert.equal(nasClockWords(null), null);
 });
 
 test('the status a backup leaves: its lines, its verdict and the file CI opens; what is wrong with it is said in sentences', () => {
@@ -232,10 +250,38 @@ test('a backup asked for while the NAS deploys waits its turn and says so, is fo
   assert.equal(r.status, 1);
 });
 
+test('#870: the morning check reads the night\'s own verdict, whatever was asked for since; a request reads its own; a NAS from before the two were told apart is read as it was', async () => {
+  const at = Math.floor(Date.now() / 1000) - 600;
+  const line = (verdict, night) => `RESULT ${verdict} ${at} munni-nas-prod ${night} ${verdict === 'ok' ? '10 2' : '0 0'}\n`;
+  const hidden = await ask('check', () => ({ 'backup-status-night_munni-nas-prod.txt': line('failed', '-'), 'backup-status_munni-nas-prod.txt': line('ok', '2026-12-29_140000'), 'backup-status-asked_munni-nas-prod.txt': line('ok', '2026-12-29_140000') }));
+  assert.equal(hidden.status, 1, 'a good backup somebody asked for after it does not hide a night that failed');
+  assert.match(hidden.log, /### Backup of munni-nas-prod \(the night\)/);
+  assert.match(hidden.log, /the last backup was NOT verified/);
+
+  const blamed = await ask('check', () => ({ 'backup-status-night_munni-nas-prod.txt': line('ok', '2026-12-29'), 'backup-status_munni-nas-prod.txt': line('failed', '-'), 'backup-status-asked_munni-nas-prod.txt': line('failed', '-') }));
+  assert.ok(!/NOT verified/.test(blamed.log), 'a failed one somebody asked for is not laid at the night\'s door');
+  assert.match(blamed.log, /verified: 2026-12-29,/);
+
+  const older = await ask('check', () => ({ 'backup-status_munni-nas-prod.txt': line('failed', '-') }));
+  assert.match(older.log, /the last backup was NOT verified/, 'one status for both: that one is read');
+
+  let looks = 0;
+  const own = await ask('request', (sent) => {
+    looks += 1;
+    const stamp = (sent.BACKUP_NAS_PROD ?? '').trim();
+    if (looks < 6) return { 'operation.txt': 'NOW backup munni-nas-prod night 1798254300\n' };
+    if (looks < 10) return { 'operation.txt': 'NOW backup munni-nas-prod asked 1798254600\n' };
+    return { 'operation.txt': 'NOW idle - - 1798254900\n', '.backup-asked_munni-nas-prod': `${stamp}\n`, 'backup-status-night_munni-nas-prod.txt': line('ok', '2026-12-29'), 'backup-status-asked_munni-nas-prod.txt': line('failed', '-'), 'backup-status_munni-nas-prod.txt': line('ok', '2026-12-29') };
+  });
+  assert.match(own.log, /the NAS is busy with the backup of munni-nas-prod: this waits its turn/, 'the night of the same stack is not the request\'s own work');
+  assert.match(own.log, /### Backup of munni-nas-prod \(the one asked for\)/);
+  assert.equal(own.status, 1, 'its own verdict counts, not the night\'s');
+});
+
 test('a request whose turn does not come is red with what the NAS was doing; one the NAS never ends is red after the limit of the work, which starts when the NAS does', async () => {
   const queued = await ask('request', () => ({ 'operation.txt': 'NOW restore munni-nas-shared 20261227081340 1798254000\n' }), ['--wait-minutes', '0.005']);
   assert.equal(queued.status, 1);
-  assert.match(queued.log, /::error title=Backup of munni-nas-prod::after \d+ s \(the limit, --wait-minutes\) its turn had not come: the NAS is busy with the restore of munni-nas-shared/);
+  assert.match(queued.log, /::error title=Backup of munni-nas-prod could not be confirmed::after \d+ s \(the limit, --wait-minutes\) its turn had not come: the NAS is busy with the restore of munni-nas-shared.*This is no verdict on the backup.*Start this job again to keep following it: nothing is asked for twice/);
 
   let looks = 0;
   const stuck = await ask('restore', (sent) => {
@@ -245,7 +291,34 @@ test('a request whose turn does not come is red with what the NAS was doing; one
   }, ['--mode', 'check', '--run-minutes', '0.005']);
   assert.equal(stuck.status, 1);
   assert.match(stuck.sent['restore-munni-nas-prod.key'], /^KEY\n$/);
-  assert.match(stuck.log, /::error title=Restore of munni-nas-prod::the NAS started on it and had not ended it after \d+ s \(the limit, --run-minutes\); it may still be running — read restore-status and the poller log before sending another/);
+  assert.match(stuck.log, /::error title=Restore of munni-nas-prod could not be confirmed::the NAS started on it and had not ended it after \d+ s \(the limit, --run-minutes\); it may still be running\. This is no verdict on the restore.*Start this job again to keep following it: nothing is asked for twice/);
+});
+
+test('#851: a backup job that is started again follows the request of its first attempt — answered, in work or still waiting its turn — and asks for no second backup', async () => {
+  const RUN = '20549876543';
+  const at = Math.floor(Date.now() / 1000) - 60;
+  const GOOD = `RESULT ok ${at} munni-nas-prod 2026-12-29_140000 10 2\n`;
+  const first = await ask('request', (sent) => (sent.BACKUP_NAS_PROD ? { 'operation.txt': 'NOW idle - - 1798254500\n', '.backup-asked_munni-nas-prod': sent.BACKUP_NAS_PROD, 'backup-status-asked_munni-nas-prod.txt': GOOD } : { 'operation.txt': 'NOW idle - - 1798254500\n' }), [], RUN);
+  assert.equal(first.sent.BACKUP_NAS_PROD, `run${RUN}\n`, 'the request carries the run, the same in every attempt');
+
+  const answered = await ask('request', () => ({ 'operation.txt': 'NOW idle - - 1798254500\n', '.backup-asked_munni-nas-prod': `run${RUN}\n`, 'backup-status-asked_munni-nas-prod.txt': GOOD }), [], RUN);
+  assert.deepEqual(Object.keys(answered.sent), [], 'nothing is asked for a second time');
+  assert.match(answered.log, /::notice title=Backup of munni-nas-prod: nothing sent::the NAS has answered request run20549876543 already/);
+  assert.match(answered.log, /verified: 2026-12-29_140000,/);
+
+  let looks = 0;
+  const waiting = await ask('request', () => {
+    looks += 1;
+    if (looks < 5) return { 'operation.txt': 'NOW deploy munni-nas-dev abc.1 1798254000\n', 'published/BACKUP_NAS_PROD': `run${RUN}\n` };
+    return { 'operation.txt': 'NOW idle - - 1798254500\n', '.backup-asked_munni-nas-prod': `run${RUN}\n`, 'backup-status-asked_munni-nas-prod.txt': GOOD };
+  }, [], RUN);
+  assert.deepEqual(Object.keys(waiting.sent), [], 'a request that still waits its turn is not sent again');
+  assert.match(waiting.log, /the NAS holds request run20549876543 already/);
+  assert.match(waiting.log, /the NAS is busy with the deploy of munni-nas-dev: this waits its turn/);
+
+  const working = await ask('request', () => ({ 'operation.txt': 'NOW backup munni-nas-prod asked 1798254300\n', 'published/BACKUP_NAS_PROD': `run${RUN}\n` }), ['--run-minutes', '0.005'], RUN);
+  assert.deepEqual(Object.keys(working.sent), []);
+  assert.match(working.log, /::error title=Backup of munni-nas-prod could not be confirmed::the NAS started on it and had not ended it/);
 });
 
 test('a restore job that is started again follows the request of its first attempt and sends nothing; a rehearsal carries its limit to the NAS and the run waits that long and a little', async () => {

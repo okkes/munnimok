@@ -2,7 +2,8 @@ import { LOCALES, useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { Avatar } from '@/features/profile/ProfileScreen';
 import { Button } from '@/ui/Button';
-import { FormBlockerNote } from '@/ui/FormBlockerNote';
+import { ChangeNote } from '@/ui/serverChange';
+import type { ChangeSaid } from '@/ui/serverChange';
 import { Sheet } from '@/ui/Sheet';
 import { RolePicker } from './InviteFriendSheet';
 import type { SpaceRole } from './SpaceSharing';
@@ -23,7 +24,7 @@ export function MemberSheet({
   member,
   meIsOwner,
   isSelf,
-  failed,
+  said,
   onOpenChange,
   onChangeRole,
   onKick,
@@ -31,8 +32,8 @@ export function MemberSheet({
   member: MemberInfo | null;
   meIsOwner: boolean;
   isSelf: boolean;
-  /** the last change did not go through */
-  failed: boolean;
+  /** what became of the last change */
+  said: ChangeSaid | null;
   onOpenChange: (open: boolean) => void;
   onChangeRole: (userId: string, role: SpaceRole) => void;
   onKick: (member: MemberInfo) => void;
@@ -66,7 +67,7 @@ export function MemberSheet({
               }}
               testIdPrefix="member-sheet-role"
             />
-            <FormBlockerNote show={failed} text={t('friends.actionFailed')} testId="member-sheet-failed" className="mt-2" />
+            <ChangeNote said={said} testId="member-sheet-failed" className="mt-2" />
           </div>
         ) : (
           <p className="text-[12px] text-ink-3" data-testid="member-sheet-rolelabel">

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
 import type { Lang } from '@/i18n';
 import { centsToInput, decimalToInput, fieldCents, fmtCents, parsePct } from '@/lib/money';
-import { REIMBURSED_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
+import { REIMBURSED_ID, UNCATEGORIZED_ID, isMovementCat, specialCatType } from '@/domain/categories';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
-import { counterTypesFor, movementCatFor, movementCatsForCounter } from '@/domain/txType';
+import { counterGoesWith, counterTypesFor, movementCatsForCounter, pickedCounterCat } from '@/domain/txType';
 import { kindOf } from '@/domain/txKind';
 import { pctLeft, resolveSplitsFor } from '@/domain/splits';
 import { centsAsPcts } from '@/domain/txSlices';
@@ -12,6 +12,7 @@ import { useCounterAccounts } from '@/application/accounts';
 import type { DefaultFamily } from '@/application/defaultAccounts';
 import { catParts, useCategories } from '@/features/categories/useCategories';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
+import { CounterConflict } from './CounterConflict';
 import { CounterpartySheet } from './TxKindSheet';
 import type { AccountType, TxSplit, TxSplitCat, TxType } from '@/db/types';
 import { Button } from '@/ui/Button';
@@ -39,12 +40,18 @@ export interface CatsApplyEntry extends TxSplitCat {
 
 // the ATM pair's ask pins the cash wallet (#546); every ask lists only the account types its category can mean
 // Transfer's ask is mandatory: dismissing rolls back, a bare transfer is unrepresentable
-function counterAskFor(catId: string, ledger: AccountType | undefined): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[]; mandatory: boolean } | null {
+function counterAskFor(
+  catId: string,
+  ledger: AccountType | undefined,
+  direction: 'debit' | 'credit',
+): { defaultFamily?: DefaultFamily; counterTypes?: readonly AccountType[]; mandatory: boolean } | null {
   const family = specialCatType(catId);
-  if (!family) return null;
+  const counterTypes = counterTypesFor(catId, ledger, direction);
+  // a card's own interest and fees have no other side to ask for
+  if (!family || counterTypes?.length === 0) return null;
   return {
     defaultFamily: defaultFamilyFor(catId) ?? undefined,
-    counterTypes: counterTypesFor(catId, ledger),
+    counterTypes,
     mandatory: family === 'transfer',
   };
 }
@@ -82,9 +89,9 @@ const detachPatch = (catId: string | undefined): Partial<CatEntry> => ({
   ...(specialCatType(catId ?? '') ? { catId: UNCATEGORIZED_ID } : {}),
 });
 
-// the answered account's kind names the category; a Create-door kind mismatch refiles (#133, #218)
-const answeredCatFor = (current: CatEntry | undefined, accountType: AccountType, sign: 1 | -1): string | undefined =>
-  current && (current.catId === UNCATEGORIZED_ID || specialCatType(current.catId)) ? movementCatFor(accountType, sign) : undefined;
+// a movement the answered account can stand for stays; else its kind names the category (#133, #218)
+const answeredCatFor = (current: CatEntry | undefined, ledger: AccountType | undefined, accountType: AccountType, sign: 1 | -1): string | undefined =>
+  current && (current.catId === UNCATEGORIZED_ID || specialCatType(current.catId)) ? pickedCounterCat(current.catId, ledger, accountType, sign) : undefined;
 
 const remainderPill = (remainder: number) =>
   remainder > 0
@@ -181,6 +188,21 @@ const seedsAsPct = (subject: CatsSubject): boolean => {
   return real.length > 0 && real.every((entry) => entry.pct != null);
 };
 
+type LinkEntry = Pick<CatEntry, 'catId' | 'linkedAccountId'>;
+
+/** #834: what became of the counterparty since the sheet opened, for a person who gave no answer of their own about it.
+ *  null = nothing to settle; `kept` goes with the category (null: it was taken off); `held` does not */
+function counterElsewhere(
+  entries: readonly LinkEntry[],
+  link: { opened: string | null; now: string | null },
+  goesWith: (catId: string, accountId: string) => boolean,
+): { kept: string | null } | { held: string } | null {
+  const answer = entries.length === 1 ? (entries[0].linkedAccountId ?? null) : null;
+  if (link.now === link.opened || (answer && answer !== link.opened)) return null;
+  if (!link.now) return answer ? { kept: null } : null;
+  return entries.length === 1 && goesWith(entries[0].catId, link.now) ? { kept: link.now } : { held: link.now };
+}
+
 // the one split-categories editor (#211); a split TRANSACTION uses a different editor. Only ONE special category per
 // transaction, spanning the whole: a lone special pick asks its counterparty, a spread offers regular and
 // reimbursement categories only (#228)
@@ -200,6 +222,7 @@ export function CatsSheet({
   anchor,
   onCreateCustomNav,
   counterPickAccounts,
+  counterSettledByHost = false,
   onApply,
 }: Readonly<{
   open: boolean;
@@ -225,8 +248,11 @@ export function CatsSheet({
   /** #339 (user): pick-by-counter chips in the category picker — for
    *  "I know where the money went, not what to call it" (review) */
   counterPickAccounts?: readonly { id: string; name: string; type: AccountType }[];
-  /** a caller that writes hands back its write: the sheet then stays until that is through */
-  onApply: (entries: CatsApplyEntry[]) => void | Promise<unknown>;
+  /** the host holds its own save when another device's counterparty does not go with the category */
+  counterSettledByHost?: boolean;
+  /** a caller that writes hands back its write: the sheet then stays until that is through. `beside` is the counterparty
+   *  the sheet opened with */
+  onApply: (entries: CatsApplyEntry[], beside: string | null) => void | Promise<unknown>;
 }>) {
   const { t, lang } = useLang();
   const cats = useCategories();
@@ -244,6 +270,8 @@ export function CatsSheet({
   // the pill's pointerdown runs before the focused field blurs: capture which field was meant (#130)
   const pendingTarget = useRef<number | null>(null);
 
+  const openedBeside = useRef<string | null>(null);
+  const [heldLink, setHeldLink] = useState<string | null>(null);
   const settled = settledEntriesOf(subject?.cats);
   const refCents = subject ? subjectNetCents(subject) : 0;
   const [attempted, setAttempted] = useState(false);
@@ -256,6 +284,8 @@ export function CatsSheet({
     setCounterFor(null);
     setAttempted(false);
     rollbackRef.current = null;
+    openedBeside.current = subject.linkedAccountId ?? null;
+    setHeldLink(null);
     // deliberately only on open: the sheet owns its rows while open
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, subject?.id]);
@@ -271,7 +301,7 @@ export function CatsSheet({
     }
     // a NEW category starts a fresh story: the old entry's link never rides along
     patchEntry(pickerFor, { catId, linkedAccountId: undefined, transferPeerId: undefined });
-    const ask = askDisabled || entries.length > 1 ? null : counterAskFor(catId, sourceType);
+    const ask = askDisabled || entries.length > 1 ? null : counterAskFor(catId, sourceType, direction);
     if (ask) {
       // dismissing a Transfer ask rolls the pick back; families and funding may stay bare
       rollbackRef.current = ask.mandatory
@@ -381,16 +411,49 @@ export function CatsSheet({
     ]);
   const removeEntry = (index: number) => setEntries((rows) => rows.filter((_, i) => i !== index));
 
+  const linkNow = subject?.linkedAccountId ?? null;
+  const typeOfLink = (accountId: string) => accounts?.find((a) => a.id === accountId)?.type;
+  const goesWith = (catId: string, accountId: string): boolean => {
+    const type = typeOfLink(accountId);
+    return type ? counterGoesWith(catId, sourceType, type, direction) : isMovementCat(catId);
+  };
+  /** the entries as they are saved, or null while the person has to decide about a counterparty set elsewhere */
+  const settledRows = (): CatEntry[] | null => {
+    const since = counterSettledByHost ? null : counterElsewhere(entries, { opened: openedBeside.current, now: linkNow }, goesWith);
+    if (!since) return entries;
+    if ('held' in since) {
+      setHeldLink(since.held);
+      return null;
+    }
+    const kept = { linkedAccountId: since.kept ?? undefined, transferPeerId: since.kept ? subject?.transferPeerId : undefined };
+    openedBeside.current = since.kept;
+    const rows = entries.map((entry) => ({ ...entry, ...kept }));
+    setEntries(rows);
+    // a transfer whose account was taken off elsewhere needs another one first
+    return !since.kept && !askDisabled && specialCatType(rows[0].catId) === 'transfer' ? null : rows;
+  };
+  const decideLink = (keep: boolean) => {
+    if (!heldLink) return;
+    openedBeside.current = heldLink;
+    if (keep) {
+      const catId = pickedCounterCat(undefined, sourceType, typeOfLink(heldLink) ?? 'checking', direction === 'debit' ? -1 : 1);
+      setMode('amount');
+      setEntries([{ key: newKey(), catId, amount: centsToInput(refCents, currency, lang), linkedAccountId: heldLink, transferPeerId: subject?.transferPeerId }]);
+    }
+    setHeldLink(null);
+  };
+
   const apply = () => {
-    if (!ready) return;
+    const rows = ready ? settledRows() : null;
+    if (!rows) return;
     // Done closes the sheet: in a real browser a lingering open sheet shields everything underneath
     const emit = (out: CatsApplyEntry[]) => {
-      const writing = onApply(out);
+      const writing = onApply(out, openedBeside.current);
       if (writing) void save<unknown>(() => writing, () => onOpenChange(false));
       else onOpenChange(false);
     };
-    if (entries.length === 1) {
-      emit([{ catId: entries[0].catId, amountCents: refCents, ...entryLink(entries[0]) }]);
+    if (rows.length === 1) {
+      emit([{ catId: rows[0].catId, amountCents: refCents, ...entryLink(rows[0]) }]);
       return;
     }
     if (mode === 'pct') {
@@ -456,7 +519,7 @@ export function CatsSheet({
             <div
               key={`settled-${entry.catId}-${entry.amountCents}`}
               data-testid={`part-cat-settled-${i}`}
-              className="flex items-center gap-2 opacity-60"
+              className="flex items-center gap-2"
             >
               <div className="flex h-11 min-w-0 flex-1 items-center gap-2 rounded-input border border-line bg-bg-2 px-3 text-[14px] text-ink-2">
                 <Icon name={cats.byId(entry.catId).icon} size={17} color="var(--m-ink-4)" />
@@ -533,6 +596,16 @@ export function CatsSheet({
           )}
           {/* the remainder pill explains an unbalanced partition; the note covers the pill-less blocks */}
           <FormBlockerNote show={attempted && !ready && remainder === 0} text={t('form.fixErrors')} testId="part-cat-save-blocker" />
+          {heldLink && (
+            <CounterConflict
+              testId="part-cat-counter"
+              name={accounts?.find((a) => a.id === heldLink)?.name ?? t('tx.counterOutsideUnknown')}
+              category={catParts(cats.byId(entries[0]?.catId), cats, t).name}
+              shownName={accounts?.find((a) => a.id === entries[0]?.linkedAccountId)?.name}
+              onKeep={() => decideLink(true)}
+              onOther={() => decideLink(false)}
+            />
+          )}
           <WriteFailedNote show={failed} testId="part-cat-save-failed" />
           <Button
             data-testid="part-cat-save"
@@ -622,7 +695,7 @@ function EntryCounterAsk({
   centsOf: (entry: CatEntry) => number;
 }>) {
   const counterEntry = counterFor === null ? undefined : entries[counterFor];
-  const counterAsk = counterEntry && !askDisabled ? counterAskFor(counterEntry.catId, sourceType) : null;
+  const counterAsk = counterEntry && !askDisabled ? counterAskFor(counterEntry.catId, sourceType, direction) : null;
   return (
     <CounterpartySheet
       open={counterFor !== null}
@@ -664,7 +737,7 @@ function EntryCounterAsk({
       }
       onChoose={(account, peer) => {
         if (counterFor === null) return;
-        const derived = answeredCatFor(entries[counterFor], account.type, direction === 'debit' ? -1 : 1);
+        const derived = answeredCatFor(entries[counterFor], sourceType, account.type, direction === 'debit' ? -1 : 1);
         patchEntry(counterFor, {
           ...(derived ? { catId: derived } : {}),
           linkedAccountId: account.id,

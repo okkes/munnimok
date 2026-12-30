@@ -22,7 +22,7 @@ describe('report', () => {
   });
 
   it('one request without an answer is left out of the reports, a fault never', () => {
-    expect(isCutOff({ originalException: new UnreachableError('GET /x', 'limit', null) })).toBe(true);
+    expect(isCutOff({ originalException: new UnreachableError('GET /x', 'limit', true, null) })).toBe(true);
     expect(isCutOff({ originalException: new Error('ours') })).toBe(false);
     expect(isCutOff(undefined)).toBe(false);
   });

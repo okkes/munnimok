@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 
@@ -156,7 +156,7 @@ describe('SpaceSharing (user identity, scripted server)', () => {
         'GET /spaces/s-user/invites': () => [],
         [`PUT /spaces/s-user/members/${BOB}/role`]: () => {
           asked.push('role');
-          return new Response('{}', { status: 500 });
+          return new Response('{"error":"last owner"}', { status: 400 });
         },
         [`DELETE /spaces/s-user/members/${BOB}`]: () => {
           asked.push('remove');
@@ -167,7 +167,7 @@ describe('SpaceSharing (user identity, scripted server)', () => {
     fireEvent.click(await screen.findByTestId(`member-row-${BOB}`));
     fireEvent.click(await screen.findByTestId('member-sheet-role-reader'));
     await waitFor(() => expect(asked).toEqual(['role']));
-    expect(await screen.findByTestId('member-sheet-failed')).toBeTruthy();
+    expect((await screen.findByTestId('member-sheet-failed')).textContent).toBe('The server did not accept this. Nothing was changed.');
     fireEvent.click(screen.getByTestId('member-sheet-remove'));
     const confirm = await screen.findByTestId('space-kick-confirm');
     // the list is read again after the answer: by then a history line would have been written
@@ -260,15 +260,18 @@ describe('SpaceSharing (user identity, scripted server)', () => {
     db.close();
   }, 15_000);
 
-  it('leaving while the server cannot be reached keeps the sheet open and says so; the space stays', async () => {
+  it('a leave whose answer got lost keeps the space until the server says the person is out, and asks it once', async () => {
+    let asked = 0;
+    let out = false;
     renderAppAsUser('/spaces/s-user', {
       api: {
         'GET /me': () => ({ userId: ME, displayName: 'Me' }),
         'GET /me/invites': () => [],
-        'GET /spaces/s-user/members': () => [member(BOB, 'Bob', 'owner'), member(ME, 'Me', 'contributor')],
+        'GET /spaces/s-user/members': () => (out ? new Response('', { status: 403 }) : [member(BOB, 'Bob', 'owner'), member(ME, 'Me', 'contributor')]),
         'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
         'GET /spaces/s-user/invites': () => new Response('', { status: 403 }),
         [`DELETE /spaces/s-user/members/${ME}`]: () => {
+          asked += 1;
           throw new TypeError('Failed to fetch');
         },
       },
@@ -277,11 +280,17 @@ describe('SpaceSharing (user identity, scripted server)', () => {
     fireEvent.click(await screen.findByTestId('space-edit-leave'));
     fireEvent.click(await screen.findByTestId('space-edit-leave-sheet-confirm'));
 
-    expect((await screen.findByTestId('space-edit-leave-sheet-error')).textContent).toContain('could not be reached');
+    expect((await screen.findByTestId('space-edit-leave-sheet-error')).textContent).toBe("Couldn't confirm the change. Check your connection and try again.");
     expect(screen.getByTestId('space-edit-leave-sheet-confirm')).toBeTruthy();
     const { MunniDB } = await import('@/db/schema');
     const db = new MunniDB(USER_TEST_DB);
     expect(await db.spaces.get('s-user')).toBeTruthy();
+
+    out = true;
+    act(() => void window.dispatchEvent(new Event('online')));
+    await screen.findByTestId('screen-spaces');
+    expect(await db.spaces.get('s-user')).toBeUndefined();
+    expect(asked).toBe(1);
     db.close();
   }, 15_000);
 
@@ -293,7 +302,7 @@ describe('SpaceSharing (user identity, scripted server)', () => {
         'GET /spaces/s-user/members': () => [member(BOB, 'Bob', 'owner'), member(ME, 'Me', 'contributor')],
         'GET /friends': () => ({ friends: [], sentPending: [], receivedPending: [] }),
         'GET /spaces/s-user/invites': () => new Response('', { status: 403 }),
-        [`DELETE /spaces/s-user/members/${ME}`]: () => new Response('', { status: 500 }),
+        [`DELETE /spaces/s-user/members/${ME}`]: () => new Response('', { status: 403 }),
       },
     });
 

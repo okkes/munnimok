@@ -357,6 +357,7 @@ export function SpacesScreen() {
               }
               if (changes.periodDay !== undefined) setPeriodDay(changes.periodDay);
             }}
+            onMonthDay={async (day) => setPeriodDay(day)}
           />
         </div>
       </Sheet>

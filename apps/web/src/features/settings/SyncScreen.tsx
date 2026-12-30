@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from '@tanstack/react-router';
-import { LOCALES, useLang } from '@/i18n';
+import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useData } from '@/app/data';
 import { OFFLINE_REASON_KEYS, useOfflineReason } from '@/app/OfflineBanner';
@@ -17,41 +17,9 @@ import type { RefusedChange } from '@/sync/refused';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
+import { HeldChanges } from './HeldChanges';
 import { SYNC_STATUS_KEYS } from './syncStatusKeys';
-
-
-// a person knows their data by what it is, not by the store's tables: related tables share one name
-const KIND_KEYS: Readonly<Record<string, TranslationKey>> = {
-  space: 'sync.kind.space',
-  graph: 'sync.kind.space',
-  account: 'sync.kind.account',
-  accountLink: 'sync.kind.account',
-  category: 'sync.kind.category',
-  transaction: 'sync.kind.transaction',
-  txMeta: 'sync.kind.transaction',
-  txSeen: 'sync.kind.transaction',
-  recurring: 'sync.kind.recurring',
-  recurringDismiss: 'sync.kind.recurring',
-  budget: 'sync.kind.budget',
-  plan: 'sync.kind.budget',
-  planSubject: 'sync.kind.budget',
-  event: 'sync.kind.event',
-  eventInfo: 'sync.kind.event',
-  eventSpace: 'sync.kind.event',
-  eventTx: 'sync.kind.event',
-  eventFile: 'sync.kind.event',
-  eventSplit: 'sync.kind.event',
-  goal: 'sync.kind.goal',
-  goalContribution: 'sync.kind.goal',
-  receipt: 'sync.kind.receipt',
-  receiptLink: 'sync.kind.receipt',
-  receiptFile: 'sync.kind.receipt',
-  storeConn: 'sync.kind.receipt',
-  storeConnLink: 'sync.kind.receipt',
-  holding: 'sync.kind.investment',
-  lot: 'sync.kind.investment',
-};
-const refusedKindKey = (entity: string): TranslationKey => KIND_KEYS[entity] ?? 'sync.kind.other';
+import { changeKindKey, useSpaceLabel, useWhen } from './syncWords';
 
 // the server's limit a change ran into, in the person's words; a refusal that names none says nothing more
 const refusedWhyKey = (code: string | undefined): TranslationKey | null => {
@@ -74,11 +42,6 @@ function RefusedWhy({ code }: Readonly<{ code: string | undefined }>) {
 const HELD_WORTH_SAYING_MS = 60_000;
 
 type ResendOutcome = { kind: 'sending' } | { kind: 'sent' } | { kind: 'refused'; n: number } | { kind: 'unfinished' };
-
-function useWhen(): (ms: number) => string {
-  const { lang } = useLang();
-  return (ms) => new Date(ms).toLocaleString(LOCALES[lang], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
 
 function Fact({ label, value, testId, warn }: Readonly<{ label: string; value: string; testId: string; warn?: boolean }>) {
   return (
@@ -181,7 +144,7 @@ function RefusedCard({ engine }: Readonly<{ engine: SyncEngine }>) {
               <div key={`${change.spaceId}:${change.opId}`} className="flex items-center gap-3 border-t border-line px-4 py-3" data-testid="sync-page-refused-item">
                 <Icon name="cloud-alert-outline" size={20} color="var(--m-warning)" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] text-ink">{t(refusedKindKey(change.entity))}</span>
+                  <span className="block truncate text-[14px] text-ink">{t(changeKindKey(change.entity))}</span>
                   {change.at > 0 && <span className="block text-[12px] text-ink-3">{when(change.at)}</span>}
                   <RefusedWhy code={change.refusedFor} />
                 </span>
@@ -210,6 +173,7 @@ function RefusedCard({ engine }: Readonly<{ engine: SyncEngine }>) {
 // #829: the notice after a restore is said once; what the device goes on keeping for the server stays readable here
 function KeptCard() {
   const { t } = useLang();
+  const label = useSpaceLabel();
   const { store } = useData();
   const kept = useQuery(store, () => readAwaiting(store), [], [] as AwaitingSpace[]);
   if (kept.length === 0) return null;
@@ -221,7 +185,7 @@ function KeptCard() {
         {kept.map((space) => (
           <div key={space.spaceId} className="flex items-center gap-3 border-t border-line px-4 py-3" data-testid="sync-page-kept-item">
             <Icon name="cellphone" size={20} color="var(--m-ink-3)" />
-            <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{space.name || t('sync.page.keptUnnamed')}</span>
+            <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{label(space)}</span>
           </div>
         ))}
       </div>
@@ -248,6 +212,7 @@ export function SyncScreen() {
         {engine ? (
           <>
             <StatusCard engine={engine} />
+            <HeldChanges engine={engine} />
             <KeptCard />
             <RefusedCard engine={engine} />
           </>

@@ -7,6 +7,7 @@ import {
   copyKey,
   encodeTaps,
   errorKey,
+  errorKeyNow,
   failedWith,
   formSteps,
   needsOwnComputer,
@@ -110,6 +111,13 @@ describe('manifestForm — a manifest becomes a form', () => {
     expect(failedWith('blocked')).toEqual({ code: 'blocked_by_provider', retriable: false, userAction: 'wait', messageKey: 'connect.error.blocked_by_provider' });
     expect(failedWith('expired')).toMatchObject({ code: 'session_expired', retriable: true, userAction: 'retry' });
     expect(failedWith('failed')).toMatchObject({ code: 'internal', retriable: true });
+    // munni's own side and the party's are two kinds, and only a run in the background is tried again by itself
+    expect([errorKey('munni_unavailable'), errorKeyNow('munni_unavailable'), errorKeyNow('internal')]).toEqual([
+      'connect.error.munni_unavailable',
+      'connect.error.munni_now',
+      'connect.error.munni_now',
+    ]);
+    expect([errorKey('provider_unavailable'), errorKeyNow('provider_unavailable')]).toEqual(['connect.error.provider_unavailable', 'connect.error.provider_unavailable']);
   });
 
   it('knows which parties can be connected from here', () => {

@@ -62,6 +62,44 @@ describe('text colours', () => {
     expect(words).toEqual([]);
   });
 
+  it('nothing a person can read or press is faded: past is said by a word, a flat card or its section, off by the control itself', () => {
+    /** what may stand back, per file: how many, and why it says nothing or cannot be pressed */
+    const fades: Record<string, [number, string]> = {
+      'features/budgets/BudgetFormScreen.tsx': [1, 'a category another budget holds: its box is disabled'],
+      'features/categories/ManageCategoriesScreen.tsx': [2, 'while a category is dragged: a place it cannot go, and the one it came from'],
+      'features/connectors/SpacePicker.tsx': [1, 'a space that cannot be unticked'],
+      'features/currency/NotCountedNote.tsx': [1, 'the note on the brand card, measured there'],
+      'features/events/EventAttachScreen.tsx': [1, 'the box of a payment another event holds: disabled'],
+      'features/events/EventPickList.tsx': [1, 'an event that cannot be picked: disabled, and it says why'],
+      'features/home/HomeScreen.tsx': [5, 'the small words of the brand card, measured there'],
+      'features/navigation/NavigationSettingsScreen.tsx': [1, 'the whole editor for a person who only reads'],
+      'features/overview/PeriodsScreen.tsx': [1, 'a line of the legend'],
+      'features/pictures/ImageSearchSheet.tsx': [1, 'the picture being fetched'],
+      'features/recurring/RecurringYearChart.tsx': [1, 'a line of the legend'],
+      'features/review/ReviewReimbursements.tsx': [1, 'a row that is disabled'],
+      'features/review/ReviewScreen.tsx': [1, 'a row that is disabled'],
+      'features/spaces/SpaceNameText.tsx': [1, 'the bar that stands where a name is still read'],
+      'features/transactions/TxFormSheet.tsx': [1, 'a row that is disabled'],
+      'features/trends/GraphEditorSheet.tsx': [1, 'a tick that cannot be changed'],
+      'ui/IconPicker.tsx': [1, 'an icon that is taken'],
+      'ui/Switch.tsx': [1, 'a switch that is disabled'],
+    };
+    const found: Record<string, number> = {};
+    for (const path of sources(SRC)) {
+      // a state's own fade (disabled:, active:, group-hover:) is never that of a row at rest; 0 is hidden, not faint
+      const uses = readFileSync(path, 'utf8').match(/(?<![\w:-])(?:opacity-(?!0\b|100\b)\d+|grayscale)(?![\w-])/g) ?? [];
+      if (uses.length > 0) found[relative(SRC, path).replaceAll('\\', '/')] = uses.length;
+    }
+    expect(found).toEqual(Object.fromEntries(Object.entries(fades).map(([file, [uses]]) => [file, uses])));
+  });
+
+  it('a row that is past keeps the ink of a live one', () => {
+    const past = '(?:archived|revoked|ended|hidden|paidAt|settled|snoozed|inactive|past|closed)';
+    const lighter = new RegExp(`\\b${past}\\b[^?\\n]{0,20}\\? '[^']*text-ink-[34]|=== 'active' \\? 'text-ink' : '[^']*text-ink-[34]`, 'g');
+    const rows = sources(SRC).flatMap((path) => (readFileSync(path, 'utf8').match(lighter) ?? []).map((hit) => `${relative(SRC, path).replaceAll('\\', '/')}: ${hit}`));
+    expect(rows).toEqual([]);
+  });
+
   it('a status word reads at 4.5:1 on a card, on the page and on the soft fill of its own tone, in light and dark', () => {
     for (const theme of ['light', 'dark'] as const) {
       for (const tone of ['accent', 'negative', 'warning', 'info', 'special']) {

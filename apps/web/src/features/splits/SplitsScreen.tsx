@@ -12,6 +12,7 @@ import { useServerRefresh } from '@/lib/serverEvents';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
+import { ChangeNote, useServerChange } from '@/ui/serverChange';
 import { settleAnswered } from '@/application/deliveredResolve';
 import { SplitFormSheet } from './SplitFormSheet';
 import { splitDates, splitPhase, useSplitsApi } from './splitsCore';
@@ -66,7 +67,7 @@ export function SplitsScreen() {
   const [offline, setOffline] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
-  const [answering, setAnswering] = useState<string | null>(null);
+  const change = useServerChange();
 
   const reload = useCallback(async () => {
     if (!api) return;
@@ -85,12 +86,18 @@ export function SplitsScreen() {
 
   const open = (splitId: string) => void navigate({ to: '/splits/$splitId', params: { splitId } });
   const answer = async (invitation: SplitInvitation, accept: boolean) => {
-    if (!api || answering) return;
-    setAnswering(invitation.id);
-    const answered = await api.answerInvitation(invitation.id, accept);
-    setAnswering(null);
-    if (answered && accept) open(invitation.splitId);
-    else await reload();
+    if (!api) return;
+    const landed = await change.run({
+      intent: `${accept ? 'join' : 'decline'}:${invitation.id}`,
+      send: (key) => api.answerInvitation(invitation.id, accept, key),
+      stands: async () => {
+        if (!accept) return (await api.invitations())?.every((waiting) => waiting.id !== invitation.id) ?? null;
+        const joined = await api.get(invitation.splitId);
+        return joined && joined !== 'gone';
+      },
+      landed: () => (accept ? open(invitation.splitId) : reload()),
+    });
+    if (!landed) await reload();
   };
 
   const today = localToday();
@@ -131,14 +138,15 @@ export function SplitsScreen() {
           </p>
         )}
 
+        <ChangeNote said={change.said} testId="splits-invitation-said" className="mb-3 px-1" />
         {invitations.map((invitation) => (
           <div key={invitation.id} className="mb-3 rounded-card border border-accent bg-accent-soft p-3" data-testid={`split-invitation-${invitation.id}`}>
             <p className="text-[13px] text-ink">{t('splits.invitedTo', { name: invitation.fromName ?? t('splits.someone'), split: invitation.splitName })}</p>
             <div className="mt-2 flex gap-2">
-              <Button size="sm" className="flex-1" disabled={answering !== null} data-testid={`split-invitation-join-${invitation.id}`} onClick={() => void answer(invitation, true)}>
+              <Button size="sm" className="flex-1" disabled={change.busy} data-testid={`split-invitation-join-${invitation.id}`} onClick={() => void answer(invitation, true)}>
                 {t('splits.join')}
               </Button>
-              <Button size="sm" variant="outline" className="flex-1" disabled={answering !== null} data-testid={`split-invitation-decline-${invitation.id}`} onClick={() => void answer(invitation, false)}>
+              <Button size="sm" variant="outline" className="flex-1" disabled={change.busy} data-testid={`split-invitation-decline-${invitation.id}`} onClick={() => void answer(invitation, false)}>
                 {t('splits.inviteDecline')}
               </Button>
             </div>

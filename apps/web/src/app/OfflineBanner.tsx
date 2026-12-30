@@ -181,7 +181,7 @@ export function SyncIndicator() {
       type="button"
       data-testid={reason ? 'home-offline-indicator' : 'home-sync-indicator'}
       data-pending={pending}
-      title={reason ? t(OFFLINE_REASON_KEYS[reason]) : t('sync.pendingOnline', { n: pending })}
+      title={reason ? t(OFFLINE_REASON_KEYS[reason]) : t('sync.savedWaiting')}
       onClick={() => void navigate({ to: '/settings' })}
       className="m-tap flex items-center gap-1.5 rounded-full border-none bg-warning-soft px-2.5 py-1 text-[11px] font-medium text-ink-2"
     >

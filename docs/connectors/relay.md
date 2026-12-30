@@ -60,7 +60,7 @@ An unconfigured one is simply absent — never a stand-in.
   `{ error: { code, retriable, userAction, messageKey, detailId, retryAfterSeconds } }`,
   with `Retry-After` when there is a wait. The relay's own refusals speak the
   same envelope: `rate_limited` (429) for the budget, `unsupported_resource`
-  (404) for a session that is not yours, `provider_unavailable` (503) when the
+  (404) for a session that is not yours, `munni_unavailable` (503) when the
   control plane cannot be reached.
 - **The live view has buckets of its own** (`ApiRateLimits`): the frame
   poll and the input batches ride `RateLimits:Live:Tokens` /
@@ -173,6 +173,14 @@ them the way the api's own open-banking service once did:
   `unsupported_resource`, `agent_revoked`) drops the kept bundle and marks
   the session `needs_reauth`; `blocked_by_provider` marks it `blocked`;
   every other refusal is kept as `lastScheduleError` and retried next tick;
+- what munni's own side broke off (#847, `MunniSide`: no answer from the
+  control plane, a 5xx of it without an envelope, a pooled party without an
+  agent, the database away) is `munni_unavailable`, never the party's failure:
+  the session stays as it is and the same turn is tried again after about one,
+  five and fifteen minutes (`ScheduleRetryAt`, `ScheduleRetries`; a cycle that
+  could not begin likewise), asking the same days. After the last try the turn
+  is spent. A try counts against the bank's day only when it may have reached
+  the bank: not when nobody took the request, yes when its answer got lost;
 - `GET /connectors/sessions` reports `scheduled`, `lastScheduledSyncAt` and
   `lastScheduleError` per binding.
 

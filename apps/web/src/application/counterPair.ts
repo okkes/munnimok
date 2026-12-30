@@ -1,7 +1,7 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import { visibleTransactions, writeTxTransform, type SpaceTx, type TxTransformFields } from '@/db/joined';
-import { accountStamp, movementCatFor } from '@/domain/txType';
+import { asSpaceAccount, visibleTransactions, writeTxTransform, type SpaceTx, type TxTransformFields } from '@/db/joined';
+import { accountStamp, pickedCounterCat } from '@/domain/txType';
 import { autoSubFor, stampMovementSub } from '@/domain/categories';
 
 // pick-existing door, second half (#133): both rows carry their peer in the SAME write, so neither mints; balances stay
@@ -55,18 +55,20 @@ export async function pairWithExistingRow(
     await writeTxTransform(repo, picked, { transferPeerId: source.id });
     return;
   }
-  const account = await store.get('account', picked.accountId);
-  const stamp = account?.deleted === 0 ? accountStamp(account.type) : undefined;
+  // #536: an account's type is the space's reading of it
+  const typeIn = async (accountId: string) => (await asSpaceAccount(store, spaceId, await store.get('account', accountId)))?.type;
+  const ledger = await typeIn(picked.accountId);
+  const stamp = accountStamp(ledger);
   // #133 r5: an unstamped picked row files by its counter's kind (the source account)
   // it leaves the review: the person pointed at this exact row, or confirmed the card that named it (#745), so the
   // category is their decision
-  const sourceType = (await store.get('account', source.accountId))?.type;
+  const sourceType = await typeIn(source.accountId);
   await writeTxTransform(repo, picked, {
     linkedAccountId: source.accountId,
     transferPeerId: source.id,
     catId:
       (stamp ? stampMovementSub(stamp, picked.amountCents) : undefined) ??
-      (sourceType ? movementCatFor(sourceType, picked.amountCents) : autoSubFor('transfer', picked.amountCents)),
+      (sourceType ? pickedCounterCat(picked.catId, ledger, sourceType, picked.amountCents) : autoSubFor('transfer', picked.amountCents)),
     needsReview: 0,
   });
 }

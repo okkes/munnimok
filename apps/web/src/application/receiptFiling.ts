@@ -6,6 +6,7 @@ import { receiptsFiling } from '@/domain/receiptCats';
 import { inOtherCurrency } from '@/domain/storeReceipts';
 import { txTitle } from '@/lib/text';
 import { logActivity } from './activity';
+import { linePreferencesOf } from './linePreferenceRows';
 import { isLinkedTo, spaceReceipts } from './receiptLinks';
 import { receiptConverter } from './receiptMatching';
 
@@ -28,7 +29,7 @@ export async function fileByReceipt(
   if (tx.needsReview === 0 && !!tx.catId && tx.catId !== UNCATEGORIZED_ID) return false;
   const foreign = links.filter((link) => inOtherCurrency(link, tx.currency)).map((link) => link.date);
   const convert = foreign.length > 0 ? await receiptConverter(store, foreign) : undefined;
-  const filing = receiptsFiling(tx, links, known, convert);
+  const filing = receiptsFiling(tx, links, { known, preferences: await linePreferencesOf(store, spaceId) }, convert);
   if (!filing) return false;
   const primary = filing.cats.reduce((best, entry) => (entry.amountCents > best.amountCents ? entry : best), filing.cats[0]);
   await repo.batch(async () => {

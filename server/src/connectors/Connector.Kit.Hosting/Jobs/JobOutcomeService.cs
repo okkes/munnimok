@@ -38,6 +38,11 @@ public sealed class JobOutcomeService(
     internal static readonly IReadOnlySet<ErrorCode> PagesTheOperator =
         new HashSet<ErrorCode> { ErrorCode.Internal, ErrorCode.ProviderChanged, ErrorCode.ReconciliationFailed };
 
+    /// <summary>Whether a job has its outcome already, whatever it is.</summary>
+    public Task<bool> HasEndedAsync(string jobId, CancellationToken ct) =>
+        db.Jobs.AnyAsync(
+            j => j.Id == jobId && (j.State == JobState.Succeeded || j.State == JobState.Failed || j.State == JobState.Expired), ct);
+
     public async Task<JobOutcome> SucceedAsync(string jobId, string? leaseOwner, JobResultRequest result, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(result);

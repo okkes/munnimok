@@ -223,12 +223,19 @@ export interface BudgetStatus {
   limitCents: number;
   /** limit − spent (negative = over) */
   leftCents: number;
-  /** spent / limit; 0 when the limit is 0 */
+  /** spent / limit (`spentRatio`) */
   ratio: number;
   /** a payment in another currency is in the figures, converted */
   estimated: boolean;
   /** payments in another currency without a rate, left out of this period and of the carried leftover */
   missing: string[];
+}
+
+/** how much of the limit is spent; anything spent of a budget set to nothing is past every limit */
+export function spentRatio(spent: number, limit: number): number {
+  if (limit > 0) return spent / limit;
+  // finite, so two of them still sort
+  return spent > 0 ? Number.MAX_VALUE : 0;
 }
 
 export function budgetStatus(
@@ -252,7 +259,7 @@ export function budgetStatus(
     carriedCents: carry.cents,
     limitCents: limit,
     leftCents: limit - spent,
-    ratio: limit > 0 ? spent / limit : 0,
+    ratio: spentRatio(spent, limit),
     estimated: now.estimated || carry.estimated,
     missing: missingAcross([now, carry]),
   };

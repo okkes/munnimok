@@ -12,7 +12,9 @@ import { MunniDB } from '@/db/schema';
 import { normalizeReimbursements } from '@/application/catalogMaintenance';
 import { shownBalance } from '@/test/balances';
 import { fromAnotherDevice } from '@/test/lateData';
-import { refuseWrites } from '@/test/refusedWrites';
+import { hasOpenSheet } from '@/ui/Sheet';
+import { personHistory } from '@/test/personHistory';
+import { holdWrites, refuseWrites } from '@/test/refusedWrites';
 import { offeredIn, seedEveryKind } from '@/test/ledgers';
 import { settingsArrived } from '@/lib/settingsBus';
 
@@ -1216,7 +1218,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     db.close();
   }, 20_000);
 
-  it('#152 r2: the ◆ Funding pick asks WHICH funding account — candidates filtered, pick keeps the story', async () => {
+  it('#152 r2: the ◆ Funding pick asks WHICH shared account — candidates filtered, pick keeps the story', async () => {
     renderApp('/transactions/dm6');
     await screen.findByTestId('screen-tx-detail');
     const seed = new MunniDB('munni_demo');
@@ -1226,6 +1228,7 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
     await seedRepo.upsert('account', DEMO_SPACE_ID, 'fund1', {
       name: 'Family pot', type: 'funding', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0,
     });
+    await seedRepo.upsert('account', DEMO_SPACE_ID, 'pot-loan', { name: 'Loan', type: 'loan', source: 'manual', currency: 'EUR', balanceCents: 0, openingCents: 0 });
     seed.close();
 
     fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
@@ -1234,7 +1237,9 @@ describe('TxTypeSheet via detail (demo tx dm6, groceries expense)', () => {
 
     await screen.findByTestId('counter-pick-fund1', {}, { timeout: 8000 });
     expect(screen.queryByTestId('counter-default')).toBeNull();
-    expect(screen.queryByTestId('counter-pick-demo_save')).toBeNull();
+    // the account the other space uses may be the pot itself; a loan never is
+    expect(screen.getByTestId('counter-pick-demo_save')).toBeTruthy();
+    expect(screen.queryByTestId('counter-pick-pot-loan')).toBeNull();
     fireEvent.click(screen.getByTestId('counter-pick-fund1'));
     await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('fund1'));
     fireEvent.click(screen.getByTestId('part-cat-save'));
@@ -1804,7 +1809,7 @@ describe('ReimburseSection via detail (demo tx dm6, -€52.40)', () => {
       expect(expense?.cats?.find((s) => s.catId === 'reimbursed')).toBeUndefined();
       expect(credit?.cats?.find((s) => s.catId === 'reimbursed')).toBeUndefined();
     });
-  });
+  }, 20_000);
 
   it('#197 r2 (user: "include the other side too"): a split CREDIT funds per PART — the link carries creditPartId', async () => {
     const db = new MunniDB('munni_demo');
@@ -2173,6 +2178,33 @@ it('the sheet lists the person’s accounts outside the space under their own he
     fireEvent.click((await screen.findAllByTestId('part-cat-0')).at(-1)!);
     fireEvent.click((await screen.findAllByTestId('catpicker-savingDeposit')).at(-1)!);
     expect(within(await screen.findByTestId('counter-outside')).getByTestId('counter-pick-out-jar')).toBeTruthy();
+  }, 25_000);
+
+  it('money filed as Funding names the savings account of the other space, stays Funding, and leaves that space as it was', async () => {
+    await seedOutside();
+    const db = new MunniDB('munni_demo');
+    await fromAnotherDevice('munni_demo', async (repo) => {
+      // a savings account of the bank, shown in the other space alone: the bank itself calls it a checking account
+      await repo.upsert('account', 'feed-jar', 'out-save', { name: 'Shared Savings', type: 'checking', source: 'connector', currency: 'EUR', balanceCents: 0 });
+      await repo.upsert('accountLink', 'other-space', accountLinkId('other-space', 'feed-jar'), { feedSpaceId: 'feed-jar', accountId: 'out-save', type: 'savings', archived: 0 });
+      await repo.upsert('transaction', 'feed-jar', 'their-side', { accountId: 'out-save', date: isoDaysAgo(1), amountCents: 5_240, currency: 'EUR', merchant: 'Arrived' });
+      await repo.upsert('txMeta', 'other-space', txMetaId('other-space', 'their-side'), { txId: 'their-side', catId: 'savingDeposit', needsReview: 0 });
+    });
+    const theirs = async () => [await db.txMeta.where('spaceId').equals('other-space').toArray(), await db.transactions.filter((row) => row.accountId === 'out-save').toArray()];
+    const before = await theirs();
+    await askCounterFor('fundingOut');
+    const outside = await screen.findByTestId('counter-outside');
+    expect(screen.getByTestId('counter-outside-title').textContent).toBe('Not in this space');
+    expect(within(outside).getByTestId('counter-pick-out-save').textContent).toContain('Savings');
+    fireEvent.click(within(outside).getByTestId('counter-pick-out-save'));
+    expect(screen.queryByTestId('counter-fork')).toBeNull();
+    await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('out-save'));
+    fireEvent.click(screen.getAllByTestId('part-cat-save').at(-1)!);
+    await waitFor(async () => expect((await db.transactions.get('dm6'))?.linkedAccountId).toBe('out-save'));
+    expect((await db.transactions.get('dm6'))?.catId).toBe('fundingOut');
+    expect((await db.transactions.get('dm6'))?.transferPeerId ?? undefined).toBeUndefined();
+    expect(await theirs()).toEqual(before);
+    db.close();
   }, 25_000);
 
   it('a part that names an account outside the space says so, and gets no row and no counter transaction', async () => {
@@ -3789,6 +3821,151 @@ describe('a split of a linked payment: the pot holds what the parts say', () => 
     db.close();
   }, 20_000);
 
+describe('a counterparty another device sets while the category sheet is open on the payment’s page (demo tx dm6)', () => {
+  beforeEach(async () => {
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+  });
+  const saveButton = () => screen.getAllByTestId('part-cat-save').at(-1)!;
+  /** the sheet stands on `catId`, the ask it opened walked away from; then the other device names the savings account */
+  const pickThenElsewhere = async (catId: string, asks: boolean) => {
+    renderApp('/transactions/dm6');
+    fireEvent.click(await screen.findByTestId('tx-detail-cats-edit'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId(`catpicker-${catId}`));
+    if (asks) {
+      await screen.findByTestId('counter-accounts');
+      fireEvent.keyDown(window, { key: 'Escape' });
+    }
+    await fromAnotherDevice('munni_demo', (repo) => repo.upsert('transaction', DEMO_SPACE_ID, 'dm6', { linkedAccountId: 'demo_save', catId: 'savingDeposit' }));
+    await waitFor(() => expect(screen.getByTestId('tx-detail-linked-account').textContent).toContain('Demo Savings'));
+  };
+  const stored = async () => {
+    const db = new MunniDB('munni_demo');
+    const row = await db.transactions.get('dm6');
+    db.close();
+    return [row?.catId, row?.linkedAccountId ?? null];
+  };
+
+  it('is kept when it goes with the category confirmed', async () => {
+    await pickThenElsewhere('savingDeposit', true);
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(hasOpenSheet()).toBe(false), { timeout: 5000 });
+    expect(await stored()).toEqual(['savingDeposit', 'demo_save']);
+  }, 25_000);
+
+  it('holds the sheet and is named when it does not; the person keeps it, and the category follows it', async () => {
+    await pickThenElsewhere('groceries', false);
+    fireEvent.click(saveButton());
+    expect((await screen.findByTestId('part-cat-counter-conflict')).textContent).toContain('Demo Savings');
+    expect(hasOpenSheet()).toBe(true);
+    expect(await stored()).toEqual(['savingDeposit', 'demo_save']);
+    fireEvent.click(screen.getByTestId('part-cat-counter-keep'));
+    await waitFor(() => expect(screen.queryByTestId('part-cat-counter-conflict')).toBeNull());
+    expect(screen.getAllByTestId('part-cat-0').at(-1)!.textContent).toContain('Set aside');
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(hasOpenSheet()).toBe(false), { timeout: 5000 });
+    expect(await stored()).toEqual(['savingDeposit', 'demo_save']);
+  }, 25_000);
+
+  it('left out, the category is saved without it', async () => {
+    await pickThenElsewhere('groceries', false);
+    fireEvent.click(saveButton());
+    fireEvent.click(await screen.findByTestId('part-cat-counter-drop'));
+    fireEvent.click(saveButton());
+    await waitFor(async () => expect(await stored()).toEqual(['groceries', null]), { timeout: 5000 });
+  }, 25_000);
+});
+
+describe('a note typed and left by going straight back', () => {
+  const IDS = { payment: 'note-pay', part: 'note-split' } as const;
+
+  beforeEach(async () => {
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase('munni_demo');
+    renderApp('/home');
+    await screen.findByTestId('screen-home');
+    await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
+    const db = new MunniDB('munni_demo');
+    const repo = new Repo(new DexieBackend(db), new HlcClock('note-left'), { trackOutbox: false });
+    const payment = { accountId: 'demo_main', date: isoDaysAgo(1), amountCents: -3_000, currency: 'EUR', merchant: 'Lantern Books', catId: 'groceries', needsReview: 0 } as const;
+    await repo.upsert('transaction', DEMO_SPACE_ID, IDS.payment, { ...payment, importRef: 'bank-note-pay', notes: 'the stored note' });
+    await repo.upsert('transaction', DEMO_SPACE_ID, IDS.part, {
+      ...payment,
+      importRef: 'bank-note-split',
+      splits: [
+        { id: 'n1', catId: 'groceries', amountCents: 2_000, notes: 'the stored part note' },
+        { id: 'n2', catId: 'telecom', amountCents: 1_000 },
+      ],
+    });
+    db.close();
+    cleanup();
+  });
+
+  const openNote = async (kind: 'payment' | 'part') => {
+    const path = `/transactions/${IDS[kind]}${kind === 'part' ? '?part=n1' : ''}`;
+    const { history, personBack } = personHistory(['/budgets', path]);
+    renderApp(path, { history });
+    const testId = kind === 'payment' ? 'tx-detail-notes' : 'tx-part-notes';
+    const field = (await screen.findByTestId(testId)) as HTMLTextAreaElement;
+    const stored = async () => {
+      const db = new MunniDB('munni_demo');
+      const row = await db.transactions.get(IDS[kind]);
+      db.close();
+      return kind === 'payment' ? row?.notes : row?.splits?.[0].notes;
+    };
+    return { field, testId, stored, before: await stored(), type: (text: string) => fireEvent.change(field, { target: { value: text } }), back: () => act(async () => personBack()) };
+  };
+
+  it.each(['payment', 'part'] as const)('the note of a %s is stored before the page goes, and the page waits for that write alone', async (kind) => {
+    const note = await openNote(kind);
+    const letIn = holdWrites('transaction');
+    note.type('typed on the way out');
+    await note.back();
+    expect(screen.getByTestId(note.testId)).toBeTruthy();
+    expect(await note.stored()).toBe(note.before);
+    await letIn();
+    await screen.findByTestId('screen-budgets');
+    expect(await note.stored()).toBe('typed on the way out');
+  }, 20_000);
+
+  it.each(['payment', 'part'] as const)('the note of a %s the device cannot store holds the page; the next try stores it and goes', async (kind) => {
+    const note = await openNote(kind);
+    const mend = refuseWrites('transaction');
+    note.type('typed on the way out');
+    fireEvent.click(screen.getByTestId('tx-detail-back'));
+    expect((await screen.findByTestId(`${note.testId}-failed`)).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(note.field.value).toBe('typed on the way out');
+    expect(screen.queryByTestId('screen-budgets')).toBeNull();
+    await mend();
+    fireEvent.click(screen.getByTestId(`${note.testId}-failed-retry`));
+    await screen.findByTestId('screen-budgets');
+    expect(await note.stored()).toBe('typed on the way out');
+  }, 20_000);
+
+  it.each(['payment', 'part'] as const)('the note of a %s the device cannot store can be let go: the page goes and the stored one stands', async (kind) => {
+    const note = await openNote(kind);
+    refuseWrites('transaction');
+    note.type('typed on the way out');
+    await note.back();
+    fireEvent.click(await screen.findByTestId(`${note.testId}-failed-discard`));
+    await screen.findByTestId('screen-budgets');
+    expect(await note.stored()).toBe(note.before);
+  }, 20_000);
+
+  it('a tab of the bottom bar waits for the note too', async () => {
+    const note = await openNote('payment');
+    note.type('typed on the way out');
+    fireEvent.click(screen.getByTestId('tab-home'));
+    await screen.findByTestId('screen-home');
+    expect(await note.stored()).toBe('typed on the way out');
+  }, 20_000);
+});
+
 describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#857)', () => {
   beforeEach(() => {
     localStorage.clear();
@@ -3802,7 +3979,8 @@ describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#
     await (globalThis as { __munniBootChain?: Promise<unknown> }).__munniBootChain;
     await fromAnotherDevice('munni_demo', async (repo) => {
       await seedEveryKind(repo, DEMO_SPACE_ID);
-      await repo.upsert('transaction', DEMO_SPACE_ID, 'own', { accountId, date: DAY, amountCents, currency: 'EUR', merchant: 'Made up move', catId, needsReview: 0 });
+      // a title no account's name is found in: munni would name the other side itself
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'own', { accountId, date: DAY, amountCents, currency: 'EUR', merchant: 'Testbetaling', catId, needsReview: 0 });
     });
     cleanup();
     renderApp('/transactions/own');
@@ -3817,6 +3995,9 @@ describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#
     ['interest filed on a savings account', 'demo_save', 5_000, 'savingInterest', [...POTS, 'k-savings']],
     ['a savings account’s row nobody filed', 'demo_save', 5_000, 'uncategorized', [...POTS, 'k-savings']],
     ['money invested, on the brokerage account', 'k-brokerage', 5_000, 'investContribution', ['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-cash', 'k-credit', 'k-savings', 'out-checking']],
+    ['a repayment arriving on a credit card', 'k-credit', 5_000, 'loanRepayment', ['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-brokerage', 'k-cash', 'k-savings', 'out-checking']],
+    ['money taken off a credit card', 'k-credit', -5_000, 'debtBorrowed', ['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-brokerage', 'k-cash', 'k-savings', 'out-checking']],
+    ['the same repayment leaving the current account', 'demo_main', -5_000, 'loanRepayment', ['k-credit', 'k-loan', 'k-mortgage', 'out-loan']],
     ['a repayment on the loan itself', 'k-loan', 5_000, 'loanRepayment', [...POTS, 'demo_save', 'k-mortgage', 'k-savings', 'out-loan']],
   ])('%s: the accounts offered', async (_name, accountId, cents, catId, offered) => {
     await openOn(accountId, cents, catId);
@@ -3829,6 +4010,8 @@ describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#
     ['set aside from another savings account', 'demo_save', 5_000, 'savingDeposit', 'k-savings', 'savingDeposit', 'savingWithdraw'],
     ['taken out to be invested', 'demo_save', -5_000, 'savingWithdraw', 'k-brokerage', 'savingWithdraw', 'investContribution'],
     ['a loan repaid from a regular account', 'k-loan', 5_000, 'loanRepayment', 'demo_main', 'loanRepayment', 'loanRepayment'],
+    ['a card repaid from a regular account', 'k-credit', 5_000, 'loanRepayment', 'demo_main', 'loanRepayment', 'transferOut'],
+    ['a repayment to a card from a regular account', 'demo_main', -5_000, 'loanRepayment', 'k-credit', 'loanRepayment', 'transferIn'],
     ['money borrowed onto a savings account', 'k-loan', -5_000, 'debtBorrowed', 'demo_save', 'debtBorrowed', 'savingDeposit'],
   ])('%s: the pick keeps the row’s category and makes the other side with its own', async (_name, accountId, cents, catId, counterId, ownCat, legCat) => {
     await openOn(accountId, cents, catId);
@@ -3842,6 +4025,13 @@ describe('the counterparty of a payment on a pot’s or a loan’s own ledger (#
     expect(await db.transactions.get(legId)).toMatchObject({ accountId: counterId, amountCents: -cents, catId: legCat, linkedAccountId: accountId, transferPeerId: 'own' });
     expect([await shownBalance(db, accountId), await shownBalance(db, counterId)]).toEqual([before[0], before[1]! - cents]);
     db.close();
+  }, 20_000);
+
+  it('a card’s own interest has no account on the other side, and the ask says so', async () => {
+    await openOn('k-credit', -5_000, 'debtInterest');
+    expect((await screen.findByTestId('counter-empty')).textContent).toContain('no account stands on the other side');
+    expect(offeredIn(document)).toEqual([]);
+    expect(screen.queryByTestId('counter-full-setup')).toBeNull();
   }, 20_000);
 
   it('an account outside the space is named on a savings account’s row and gets no row of its own', async () => {

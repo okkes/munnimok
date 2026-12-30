@@ -46,7 +46,7 @@ account they came from.
 | Google or Apple sign-in | Only when you choose to sign in with them | That you are signing in to munni; they tell munni your e-mail address and name |
 | Your bank, through a licensed account-information provider **[CHECK: name the providers per environment — Enable Banking, GoCardless]** | Only for a bank you connect | Your consent, given at your bank. Access is read-only: munni can never move money |
 | A shop or registry you connect | Only for a party you connect | Your sign-in at that party, made by you |
-| Claude, by Anthropic (United States) | Only after you say yes to "Read receipts with AI", per device; you can switch it off again | The receipt photo and the names of your categories. munni's server passes the photo on and keeps nothing of it. **[CHECK: Anthropic's retention and training terms for the API account in use]** |
+| Claude, by Anthropic (United States) | Only after you say yes to "Read receipts with AI", per device; you can switch it off again | The receipt photo and the names of your categories. munni's server passes the photo on and does not keep it; what was read from it is kept there for at most 24 hours, so that an answer that got lost can be fetched again. **[CHECK: Anthropic's retention and training terms for the API account in use]** |
 | Brave Search | Only when you search the web for a picture | The words you search for. The picture you pick is fetched by munni's server, not by your device |
 | logo.dev **[CHECK]** | When munni looks up a brand logo | The brand's name or website |
 | Apple / Google push services | Only if you allow notifications | The notification's text **[CHECK: what the payload contains]** |
@@ -58,7 +58,11 @@ munni does not use analytics or advertising services.
 
 Your data is kept until you delete it or delete your account. Deleting your account removes your data from munni's
 server **[CHECK: within how many days; what happens to spaces you share and to split events you are part of]**.
-munni's server is backed up every night. A backup is encrypted and kept for seven days, so what you delete is gone from the backups a week later.
+munni's server is backed up every night, and once more before an update. A backup is encrypted, and the backups of the
+seven most recent days are kept: what you delete is gone from the backups about a week later, or a day or two after
+that when a night's backup failed, since an older one is only removed once a newer one has been checked.
+**[CHECK: the number of days, if it is changed in the setup wizard; and once a copy of the backups is kept outside
+the server, how long that copy keeps them]**
 A receipt photo sent to be read is not stored by munni's server.
 
 ## Where

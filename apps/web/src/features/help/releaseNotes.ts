@@ -12,6 +12,77 @@ export interface WhatsNewEntry {
 
 export const WHATS_NEW: WhatsNewEntry[] = [
   {
+    version: '5.48.0',
+    date: '2026-12-30',
+    items: [
+      {
+        en: 'A photo of a receipt is read once. If the answer gets lost on its way, or you close munni while it reads, munni asks for it again by itself as soon as there is a connection and the lines land on the receipt; the photo is not read or counted a second time.',
+        nl: 'Een foto van een bonnetje wordt één keer gelezen. Raakt het antwoord onderweg kwijt, of sluit je munni terwijl er gelezen wordt, dan vraagt munni er vanzelf opnieuw om zodra er verbinding is en komen de regels op het bonnetje; de foto wordt geen tweede keer gelezen of geteld.',
+        tr: 'Bir fiş fotoğrafı bir kez okunur. Yanıt yolda kaybolursa ya da okuma sürerken munni’yi kapatırsan, munni bağlantı gelir gelmez yanıtı kendiliğinden yeniden ister ve satırlar fişe yerleşir; fotoğraf ikinci kez okunmaz ve sayılmaz.',
+      },
+      {
+        en: 'When you file a receipt line under another category than the one suggested, the space remembers it: the same product from the same shop is suggested that way from then on, for everybody in the space and on all their devices. Other spaces keep their own, and nothing you already confirmed changes.',
+        nl: 'Als je een bonregel onder een andere categorie zet dan werd voorgesteld, onthoudt de space dat: hetzelfde product van dezelfde winkel wordt voortaan zo voorgesteld, voor iedereen in de space en op al hun apparaten. Andere spaces houden hun eigen keuzes, en wat je al bevestigd hebt verandert niet.',
+        tr: 'Bir fiş satırını önerilenden başka bir kategoriye koyduğunda alan bunu hatırlar: aynı mağazanın aynı ürünü bundan sonra öyle önerilir; alandaki herkes için ve tüm cihazlarında. Diğer alanlar kendi tercihlerini korur ve önceden onayladığın hiçbir şey değişmez.',
+      },
+      {
+        en: 'More picks are kept one by one: the accounts of Safe to spend and what it keeps aside from your plan, the accounts on Home’s balance card, the accounts behind Goals and Planning, and the main categories you switch off. What you tick or clear on two devices, also offline, all stands afterwards.',
+        nl: 'Meer keuzes worden één voor één bewaard: de rekeningen van Vrij te besteden en wat het opzij houdt uit je plan, de rekeningen op de saldokaart van Start, de rekeningen achter Doelen en Plannen, en de hoofdcategorieën die je uitzet. Wat je op twee apparaten aan- of uitvinkt, ook offline, blijft daarna allemaal staan.',
+        tr: 'Daha fazla seçim tek tek saklanıyor: Harcanabilir’in hesapları ve planından ayırdıkları, Ana sayfa’daki bakiye kartının hesapları, Hedefler ve Planlama’nın arkasındaki hesaplar ve kapattığın ana kategoriler. İki cihazda, çevrimdışıyken de, işaretlediğin ya da kaldırdığın her şey sonradan yerinde durur.',
+      },
+      {
+        en: 'An amount that can be read two ways says under the field how it was read (“Read as …”). In a currency with three decimals the field asks which of the two you mean before it saves. Zero is taken where it is a value, such as a budget or a balance.',
+        nl: 'Een bedrag dat op twee manieren gelezen kan worden, zegt onder het veld hoe het gelezen is (“Gelezen als …”). In een valuta met drie decimalen vraagt het veld welke van de twee je bedoelt voordat het opslaat. Nul wordt aangenomen waar het een waarde is, zoals bij een budget of een saldo.',
+        tr: 'İki şekilde okunabilen bir tutar, alanın altında nasıl okunduğunu söyler (“… olarak okundu”). Üç ondalıklı bir para biriminde alan, kaydetmeden önce ikisinden hangisini kastettiğini sorar. Sıfır, bir bütçe ya da bakiye gibi bir değer olduğu yerde kabul edilir.',
+      },
+      {
+        en: 'A field that saves by itself, like a payment’s note, no longer loses its text when you leave the page straight away. If your device could not store it, the page or sheet stays with what you typed and offers “Try again” and “Discard changes”.',
+        nl: 'Een veld dat vanzelf opslaat, zoals de notitie van een betaling, raakt zijn tekst niet meer kwijt als je de pagina meteen verlaat. Kon je apparaat het niet bewaren, dan blijft de pagina of het venster staan met wat je hebt getypt, met “Opnieuw proberen” en “Wijzigingen weggooien”.',
+        tr: 'Kendiliğinden kaydeden bir alan, örneğin bir ödemenin notu, sayfadan hemen ayrıldığında artık metnini kaybetmez. Cihazın saklayamadıysa sayfa ya da pencere yazdıklarınla açık kalır ve “Tekrar dene” ile “Değişiklikleri sil” seçeneklerini sunar.',
+      },
+      {
+        en: 'munni now tells a change that failed from one whose answer got lost. “Couldn’t confirm the change” means it may have arrived: munni looks as soon as the connection is back and says whether it went through, so nothing is done twice. A change that is kept on your device reads “Saved locally, waiting to sync.”',
+        nl: 'munni onderscheidt nu een wijziging die mislukt is van een waarvan het antwoord kwijtraakte. “Kon de wijziging niet bevestigen” betekent dat ze misschien wel is aangekomen: munni kijkt zodra er weer verbinding is en zegt of het gelukt is, zodat niets dubbel gebeurt. Een wijziging die op je apparaat staat, heet “Lokaal opgeslagen, wacht op sync.”',
+        tr: 'munni artık başarısız olan bir değişikliği, yanıtı kaybolan bir değişiklikten ayırıyor. “Değişiklik doğrulanamadı”, değişikliğin ulaşmış olabileceği anlamına gelir: munni bağlantı geri gelir gelmez bakar ve gerçekleşip gerçekleşmediğini söyler; böylece hiçbir şey iki kez yapılmaz. Cihazında duran bir değişiklik “Cihaza kaydedildi, eşitlenmeyi bekliyor.” diye görünür.',
+      },
+      {
+        en: 'When it was munni itself that could not reach a bank or shop, the card says so: munni tries again by itself and you are not asked to reconnect. A shop’s older receipts that stopped coming in go on at the next sync, without a new sign-in.',
+        nl: 'Als munni zelf een bank of winkel even niet kon bereiken, zegt de kaart dat: munni probeert het vanzelf opnieuw en je hoeft niet opnieuw te koppelen. Oudere bonnen van een winkel die niet meer binnenkwamen, gaan bij de volgende synchronisatie verder, zonder opnieuw in te loggen.',
+        tr: 'Bir bankaya ya da mağazaya ulaşamayan munni’nin kendisi olduğunda kart bunu söyler: munni kendiliğinden yeniden dener ve senden yeniden bağlanman istenmez. Bir mağazanın gelmeyi bırakan eski fişleri, yeniden giriş yapmadan bir sonraki senkronizasyonda devam eder.',
+      },
+      {
+        en: 'Which accounts are offered as the other side of a payment now depends on the account, the direction and the category together, the same on every screen. A repayment arriving on a credit card offers your current, savings and cash accounts. An account of another space can be the other side too, recognised by its account number or picked by hand: nothing is written in that space and each space keeps its own category.',
+        nl: 'Welke rekeningen als tegenrekening van een betaling worden aangeboden, hangt nu af van de rekening, de richting en de categorie samen, op elk scherm hetzelfde. Een aflossing die op een creditcard binnenkomt, biedt je betaal-, spaar- en contantrekeningen aan. Ook een rekening van een andere space kan de tegenrekening zijn, herkend aan het rekeningnummer of met de hand gekozen: in die space wordt niets geschreven en elke space houdt haar eigen categorie.',
+        tr: 'Bir ödemenin karşı tarafı olarak hangi hesapların sunulacağı artık hesaba, yöne ve kategoriye birlikte bağlı; her ekranda aynı. Kredi kartına gelen bir geri ödeme için vadesiz, tasarruf ve nakit hesapların sunulur. Başka bir alanın hesabı da karşı taraf olabilir; hesap numarasından tanınır ya da elle seçilir: o alana hiçbir şey yazılmaz ve her alan kendi kategorisini korur.',
+      },
+      {
+        en: 'The amount of a movement between two of your accounts can be changed from either side: in one currency both sides follow in the same save, in two currencies the other side keeps its amount. Where the bank stated the amount, or the entry is one part of a split, the form says why it cannot change there. A payment with reimbursements linked to it is not turned around until they are removed: the form says so, and “Manage reimbursements” opens them.',
+        nl: 'Het bedrag van een verplaatsing tussen twee van je rekeningen kun je vanaf beide kanten wijzigen: in één valuta volgen beide kanten in dezelfde opslag, bij twee valuta’s houdt de andere kant haar bedrag. Waar de bank het bedrag heeft opgegeven, of de boeking één deel van een splitsing is, zegt het formulier waarom het daar niet kan. Een betaling waaraan terugbetalingen hangen, draai je pas om als die eraf zijn: het formulier zegt dat, en “Terugbetalingen beheren” opent ze.',
+        tr: 'İki hesabın arasındaki bir hareketin tutarı her iki taraftan da değiştirilebilir: tek para biriminde iki taraf aynı kayıtta birlikte değişir, iki para biriminde diğer taraf kendi tutarını korur. Tutarı bankanın bildirdiği ya da kaydın bölünmüş bir ödemenin tek parçası olduğu yerde form, orada neden değiştirilemediğini söyler. Geri ödemeleri bağlı olan bir ödeme, onlar kaldırılmadan ters çevrilmez: form bunu söyler ve “Geri ödemeleri yönet” onları açar.',
+      },
+      {
+        en: 'Merging a manual account into its bank account takes along every entry the bank does not have, also the ones munni made for your payments. They stay linked and can still be matched with what the bank sends later, and the balance stays the bank’s number.',
+        nl: 'Een handmatige rekening samenvoegen met haar bankrekening neemt elke boeking mee die de bank niet heeft, ook de boekingen die munni voor je betalingen maakte. Ze blijven gekoppeld en kunnen nog worden gematcht met wat de bank later stuurt, en het saldo blijft het getal van de bank.',
+        tr: 'Manuel bir hesabı banka hesabıyla birleştirmek, bankada olmayan her kaydı, munni’nin ödemelerin için oluşturduklarını da, beraberinde götürür. Bağlantıları korunur ve bankanın sonradan gönderdikleriyle hâlâ eşleştirilebilirler; bakiye de bankanın rakamı olarak kalır.',
+      },
+      {
+        en: 'Archived events and goals, paid-off loans, ended recurring costs and other records of the past are as readable as live ones; a label or their section says they are over. A row you can pick reacts over its whole width and is comfortably high for a finger. A price per piece keeps the decimals it is quoted with.',
+        nl: 'Gearchiveerde evenementen en doelen, afgeloste leningen, beëindigde terugkerende kosten en andere gegevens van vroeger zijn net zo leesbaar als lopende; een label of hun sectie zegt dat ze voorbij zijn. Een rij die je kunt kiezen, reageert over de hele breedte en is ruim hoog genoeg voor een vinger. Een prijs per stuk houdt de decimalen waarmee hij wordt genoteerd.',
+        tr: 'Arşivlenmiş etkinlikler ve hedefler, kapanmış krediler, sona ermiş düzenli giderler ve geçmişe ait diğer kayıtlar güncel olanlar kadar okunaklı; bittiklerini bir etiket ya da bulundukları bölüm söyler. Seçebildiğin bir satır tüm genişliğiyle tepki verir ve parmak için rahat bir yüksekliktedir. Birim fiyat, kote edildiği ondalıkları korur.',
+      },
+      {
+        en: 'If the server is ever set back to an earlier state on purpose, changes that were still waiting on a device are no longer sent by themselves. Settings → Sync lists them per space, and you choose “Send these changes” or “Discard”. The owner of a shared space may be asked to check who has access.',
+        nl: 'Wordt de server ooit met opzet teruggezet naar een eerdere stand, dan worden wijzigingen die nog op een apparaat wachtten niet meer vanzelf verstuurd. Instellingen → Synchronisatie toont ze per space en jij kiest “Deze wijzigingen versturen” of “Weggooien”. De eigenaar van een gedeelde space kan worden gevraagd te controleren wie toegang heeft.',
+        tr: 'Sunucu bir gün bilerek önceki bir duruma döndürülürse, bir cihazda bekleyen değişiklikler artık kendiliğinden gönderilmez. Ayarlar → Senkronizasyon bunları alan alan listeler; “Bu değişiklikleri gönder” ya da “Sil” seçeneğini sen seçersin. Paylaşılan bir alanın sahibinden kimlerin erişimi olduğunu kontrol etmesi istenebilir.',
+      },
+      {
+        en: 'This update is needed on every device: an app from before asks you to update once before it syncs again. On a phone, install the new version from the store.',
+        nl: 'Deze update is op elk apparaat nodig: een app van daarvoor vraagt je één keer bij te werken voordat hij weer synchroniseert. Installeer op een telefoon de nieuwe versie uit de winkel.',
+        tr: 'Bu güncelleme her cihazda gerekli: önceki bir uygulama yeniden senkronize olmadan önce senden bir kez güncelleme ister. Telefonda yeni sürümü mağazadan yükle.',
+      },
+    ],
+  },
+  {
     version: '5.47.0',
     date: '2026-12-29',
     items: [

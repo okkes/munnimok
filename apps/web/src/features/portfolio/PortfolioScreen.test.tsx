@@ -121,6 +121,59 @@ describe('Portfolio (demo identity)', () => {
     await waitFor(() => expect(document.querySelectorAll('[data-testid^="pf-lot-del-"]')).toHaveLength(1));
   }, 15_000);
 
+  it('a worthless holding: its price can be nothing, and pieces can come for nothing; a dividend of nothing is refused', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    fireEvent.click(await createManualHolding('Old mine', '0', 'EUR'));
+    fireEvent.click(await screen.findByTestId('pfdetail-addlot'));
+    fireEvent.change(await screen.findByTestId('pf-lot-qty'), { target: { value: '3' } });
+    fireEvent.change(screen.getByTestId('pf-lot-price'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('pf-lotkind-dividend'));
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    expect((await screen.findByTestId('pf-lot-price-blocker')).textContent).toBe('Enter an amount above zero');
+    fireEvent.click(screen.getByTestId('pf-lotkind-buy'));
+    expect(screen.queryByTestId('pf-lot-price-blocker')).toBeNull();
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.lots.toArray()).map((lot) => [lot.quantity, lot.priceCents, lot.totalCents])).toEqual([[3, 0, 0]]));
+    expect((await db.holdings.toArray())[0].manualPriceCents).toBe(0);
+    db.close();
+  }, 15_000);
+
+  it('a price finer than the currency is typed, kept, shown again and worked with whole; a price to settle is not saved', async () => {
+    renderApp('/portfolio');
+    await screen.findByTestId('pf-empty');
+    fireEvent.click(await createManualHolding('Coin', '1234.5678'));
+    fireEvent.click(await screen.findByTestId('pfdetail-addlot'));
+    fireEvent.change(await screen.findByTestId('pf-lot-qty'), { target: { value: '0.123456' } });
+    const price = screen.getByTestId('pf-lot-price') as HTMLInputElement;
+    fireEvent.change(price, { target: { value: '1,234' } });
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    expect(price.getAttribute('aria-invalid')).toBe('true');
+    fireEvent.click(await screen.findByTestId('two-ways-pf-lot-price-fraction'));
+    expect(price.value).toBe('1.234');
+    fireEvent.change(price, { target: { value: '1000.0555' } });
+    fireEvent.click(screen.getByTestId('pf-lot-save'));
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    // 0.123456 × 1000.0555 is 123.4628…
+    await waitFor(async () => expect(await db.lots.toArray()).toMatchObject([{ quantity: 0.123456, priceCents: 100_006, priceExact: '1000.0555', totalCents: -12_346 }]));
+    expect((await db.holdings.toArray())[0]).toMatchObject({ manualPriceCents: 123_457, manualPriceExact: '1234.5678' });
+    await waitFor(() => expect(screen.getByTestId('pfdetail-value').textContent).toBe('€152.41'));
+    expect(screen.getByTestId('pfdetail-qty').textContent).toContain('0.123456');
+
+    fireEvent.click(screen.getByTestId('pfdetail-edit'));
+    const kept = (await screen.findByTestId('pf-manual-price')) as HTMLInputElement;
+    expect(kept.value).toBe('1234.5678');
+    fireEvent.change(kept, { target: { value: '50' } });
+    fireEvent.blur(kept);
+    expect(kept.value).toBe('50.00');
+    fireEvent.click(screen.getByTestId('pf-save'));
+    await waitFor(async () => expect((await db.holdings.toArray())[0]).toMatchObject({ manualPriceCents: 5000, manualPriceExact: null }));
+    db.close();
+  }, 20_000);
+
   it('a space kept in dollars shows its holdings in dollars and stores that on a new holding', async () => {
     renderApp('/portfolio');
     await screen.findByTestId('pf-empty');
@@ -463,7 +516,7 @@ describe('a holding’s form while another device changes the same holding', () 
     await elsewhere({ name: 'Their fund', assetClass: 'stock' });
     await waitFor(() => expect(value('name')).toBe('Their fund'));
     expect(screen.getByTestId('pf-live-price').textContent).toContain('IWDA.AS');
-    expect(await save()).toEqual(['manualPriceCents', 'priceKey', 'priceSource', 'symbol']);
+    expect(await save()).toEqual(['manualPriceCents', 'manualPriceExact', 'priceKey', 'priceSource', 'symbol']);
     expect(await row()).toMatchObject({ name: 'Their fund', assetClass: 'stock', priceSource: 'yahoo', priceKey: 'IWDA.AS', symbol: 'IWDA.AS', manualPriceCents: 5_000 });
     db.close();
   }, 20_000);
@@ -497,7 +550,7 @@ describe('a holding’s form while another device changes the same holding', () 
     expect(await db.activities.count()).toBe(lines);
     type('manual-price', '70');
     // a price is written with where it comes from: one choice
-    expect(await save()).toEqual(['manualPriceCents', 'priceKey', 'priceSource']);
+    expect(await save()).toEqual(['manualPriceCents', 'manualPriceExact', 'priceKey', 'priceSource']);
     expect(await row()).toMatchObject({ manualPriceCents: 7_000 });
     db.close();
   }, 20_000);

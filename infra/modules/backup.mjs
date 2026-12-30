@@ -8,7 +8,11 @@ import { join } from 'node:path';
 /** munni-nas-prod → NAS_PROD: the suffix of the stamps the poller reads (VERSION_, BACKUP_, RESTORE_) */
 export const stampKey = (stack) => stack.replace(/^munni-/, '').toUpperCase().replaceAll('-', '_');
 
-export const backupStatusFile = (stack) => `backup-status_${stack}.txt`;
+/** the last backup's status; with a kind, the last one of that kind: the night's and one somebody asked for never stand in for each other */
+export const BACKUP_KINDS = ['night', 'asked'];
+export const backupStatusFile = (stack, kind) => (BACKUP_KINDS.includes(kind) ? `backup-status-${kind}_${stack}.txt` : `backup-status_${stack}.txt`);
+/** is the NAS busy with a backup of this kind for this stack? A poller from before the kinds names none: that one counts */
+export const backupInWork = (now, stack, kind) => now.kind === 'backup' && now.stack === stack && (now.ref === kind || now.ref === null);
 export const restoreStatusFile = (stack) => `restore-status_${stack}.txt`;
 
 const text = (raw) => String(raw ?? '').split('\n').map((l) => l.replace(/\r$/, '')).filter(Boolean);
@@ -122,6 +126,8 @@ export function restoreRunMinutes(mode, limitMinutes) {
 
 /** 20261226031500: readable in the names a swap leaves behind (<database>__before_<id>) */
 export const requestId = (now = new Date()) => now.toISOString().replace(/\D/g, '').slice(0, 14);
+/** the stamp a backup is asked for with: the run's own, the same in every attempt, so a job started again follows its first request */
+export const backupStamp = (runId, now = new Date()) => (/^\d{4,18}$/.test(String(runId ?? '')) ? `run${runId}` : `${requestId(now)}.${runId ?? 'hand'}`);
 /** a run's request carries the run's own id, the same in every attempt: a job that is started again asks for
  *  nothing new. By hand there is no run, and the moment names it */
 export const restoreId = (runId, now = new Date()) => (/^\d{4,18}$/.test(String(runId ?? '')) ? `run${runId}` : requestId(now));

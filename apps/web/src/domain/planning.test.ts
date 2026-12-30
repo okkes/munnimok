@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { pickedFields } from '@/test/ticks';
 import type { AccountRow, BudgetRow, EventRow, GoalContributionRow, GoalRow, PlanSubjectRow, RecurringRow, TxView } from '@/db/types';
 import {
+  PLAN_POOL_SET,
   aheadColor,
   aheadSuggested,
   brokenSubjects,
@@ -164,7 +166,7 @@ describe('the pool', () => {
     expect(planPoolAccounts(accounts, null).map((a) => a.id)).toEqual(['c', 'cash', 'wallet']);
     expect(poolCents(accounts, null, LENS)).toBe(525_00);
     // a picked list stands as picked — the wallet stays out of it unless ticked
-    expect(poolCents(accounts, { planPoolAccountIds: ['sav', 'c'] }, LENS)).toBe(1500_00);
+    expect(poolCents(accounts, pickedFields(PLAN_POOL_SET, ['sav', 'c']), LENS)).toBe(1500_00);
   });
 
   describe('in more than one currency', () => {

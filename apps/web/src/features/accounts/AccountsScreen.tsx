@@ -407,7 +407,7 @@ function EchoRow({
     <button
       data-testid={`account-echo-${spaceId}-${account.id}`}
       onClick={() => (shared ? onOpenShared(echo) : flashJumpTarget(account.id))}
-      className={`m-tap flex w-full items-center gap-3 border-none bg-transparent px-4 py-3.5 text-left${shared ? '' : ' opacity-60'}`}
+      className="m-tap flex w-full items-center gap-3 border-none bg-transparent px-4 py-3.5 text-left"
     >
       <span className="shrink-0">
         {bankLogo ? (

@@ -2,6 +2,9 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { HlcClock } from '@/sync/hlc';
+import { MAINS_OFF_SET } from '@/domain/catalog';
+import { tickedIn } from '@/domain/tickSet';
+import { tickedFields } from '@/test/ticks';
 import { graphsOf, putGraphs } from '@/test/graphs';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
@@ -88,7 +91,7 @@ describe('#653: what a device still holds follows the catalog', () => {
     stores.push(store);
     const repo = new Repo(store, new HlcClock('catmoves'), { trackOutbox: false });
     await repo.upsert('space', SPACE, SPACE, {
-      name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', hiddenMains: ['own-main'],
+      name: 'P', kind: 'personal', currency: 'EUR', periodType: 'month', ...tickedFields(MAINS_OFF_SET, ['own-main', 'transport']),
     });
     await putGraphs(repo, SPACE, { spending: [{ id: 'g1', name: 'Food', catIds: ['own-main', 'softDrinks', 'coffee'] }, { id: 'g2', name: 'Fun', catIds: ['entertainment'] }] });
     await repo.upsert('space', OTHER_SPACE, OTHER_SPACE, { name: 'Q', kind: 'personal', currency: 'EUR', periodType: 'month' });
@@ -142,7 +145,7 @@ describe('#653: what a device still holds follows the catalog', () => {
     const link = await store.get('receiptLink', receiptLinkId(SPACE, 'r1'));
     expect(link?.picks?.['t-dairy'][0]).toMatchObject({ catId: 'groceryDairy', amountCents: 500 });
     const space = await store.get('space', SPACE);
-    expect(space?.hiddenMains).toEqual(['grocery']);
+    expect(tickedIn(space!, MAINS_OFF_SET)).toEqual(['grocery', 'transport']);
     expect((await graphsOf(store, SPACE)).spending).toEqual([{ id: 'g1', name: 'Food', catIds: ['coffee', 'grocery'] }, { id: 'g2', name: 'Fun', catIds: ['entertainment'] }]);
 
     // the tree itself: the main and the named subs are gone, the unnamed one sits under the catalog's main

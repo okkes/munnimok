@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Munni.Api.Auth;
 using Munni.Api.Data;
 using Munni.Api.Push;
+using Munni.Api.Requests;
 
 namespace Munni.Api.Splits;
 
@@ -17,15 +18,15 @@ internal static class SplitInviteEndpoints
     public static void MapSplitInvites(this RouteGroupBuilder group)
     {
         group.MapGet("/{splitId}/invites", ActiveLinkAsync);
-        group.MapPost("/{splitId}/invites", NewLinkAsync).RequireRateLimiting(Mutations);
+        group.MapPost("/{splitId}/invites", NewLinkAsync).WithOneEffect<NewLinkRequest>().RequireRateLimiting(Mutations);
         group.MapDelete("/{splitId}/invites", EndLinkAsync);
         group.MapGet("/invites/{token}", PeekAsync);
         group.MapPost("/invites/{token}/accept", AcceptAsync).RequireRateLimiting(Mutations);
         group.MapPost("/{splitId}/requests/{requestId:guid}/{answer}", AnswerRequestAsync).RequireRateLimiting(Mutations);
-        group.MapPost("/{splitId}/friend-invites", InviteFriendAsync).RequireRateLimiting(Mutations);
+        group.MapPost("/{splitId}/friend-invites", InviteFriendAsync).WithOneEffect<FriendInviteRequest>().RequireRateLimiting(Mutations);
         group.MapDelete("/{splitId}/friend-invites/{inviteId:guid}", CancelFriendInviteAsync);
         group.MapGet("/friend-invites", MyFriendInvitesAsync);
-        group.MapPost("/friend-invites/{inviteId:guid}/{answer}", AnswerFriendInviteAsync).RequireRateLimiting(Mutations);
+        group.MapPost("/friend-invites/{inviteId:guid}/{answer}", AnswerFriendInviteAsync).WithOneEffect().RequireRateLimiting(Mutations);
     }
 
     private static bool Works(SplitInvite link, DateTimeOffset now) =>

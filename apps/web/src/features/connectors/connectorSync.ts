@@ -10,6 +10,7 @@ import { dropBundle, keepBundle, readBundle } from './bundles';
 import { cachedManifest } from './catalogueCache';
 import { fetchedByServer } from './connectionRules';
 import { subscribeConnectorFrames } from './events';
+import { isMunniSide } from './manifestForm';
 import { useSyncActivity } from './syncActivity';
 import type { ErrorEnvelope, IngestedCounts, JobView } from './types';
 
@@ -273,7 +274,8 @@ async function refused(storage: StorageBackend, connectionId: string, err: Conne
 // goes to the bell. Not a pause the party asked for (the card says until when), and not a session that ended: for a
 // party that wants a sign-in for every sync that is how each sync ends, and the card asks for the sign-in
 async function tellFailed(storage: StorageBackend, connectionId: string, code: string): Promise<void> {
-  if (code === 'rate_limited' || SIGN_IN_CODES.has(code)) return;
+  // and nothing munni itself broke off: the next sync tries it again, and the person can do nothing about it
+  if (code === 'rate_limited' || SIGN_IN_CODES.has(code) || isMunniSide(code)) return;
   const meta = await metaOf(storage, connectionId);
   if (!meta) return;
   const hub = meta.kind === 'bank' ? 'accounts' : 'connections';

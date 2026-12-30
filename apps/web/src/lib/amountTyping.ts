@@ -1,7 +1,7 @@
 // an amount is typed as it is written: digits are whole units and the language's decimal mark starts the fraction, the same
 // in an empty field, over a selected amount and at a caret in the middle. The other mark is taken as well, since a phone's
-// keypad offers only its own region's: it starts a fraction too, until three digits follow it and it groups a thousand,
-// which is how the amount reader takes it
+// keypad offers only its own region's: it starts a fraction too, until three digits follow it. Then it groups a thousand,
+// or, in a currency with three decimals, is left for the person to settle (`openTwoWays`)
 import { minorUnits } from '@/domain/currency';
 import type { Lang } from '@/i18n';
 import { centsToInput, decimalMark, evalAmountCents, fieldCents, finerThanCurrency } from '@/lib/money';

@@ -13,6 +13,7 @@ import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
 import { publicOrigin } from '@/app/config';
 import { connectorApi, deviceClass, failureOf, relayAway } from './api';
+import { isUnreachable } from '@/lib/unreachable';
 import { ChallengeCard } from './ChallengeCard';
 import { rememberReturn } from './connectorReturn';
 import { noteSignInFailure, settleQuestion } from './connectorSync';
@@ -25,7 +26,7 @@ import {
   appProvidedConfig,
   approvalInApp,
   copyKey,
-  errorKey,
+  errorKeyNow,
   failedWith,
   formSteps,
   needsOwnComputer,
@@ -141,6 +142,8 @@ export function ConnectFlowSheet({
   const [savedLogin, setSavedLogin] = useState(false);
   const connectionId = useRef('');
   const attempt = useRef(0);
+  // a start whose answer got lost, with what it asked: in memory alone, as the typed fields are
+  const lostStart = useRef<{ key: string; asked: string } | null>(null);
   const stopFollowing = useRef<() => void>(() => {});
   const inFlight = useRef(false);
   const landed = useRef('');
@@ -387,6 +390,9 @@ export function ConnectFlowSheet({
       const device = reusing ? await store.connectorConnGet(reusing) : undefined;
       startedAt.current = new Date().toISOString();
       approvalSince.current = null;
+      const asked = JSON.stringify([inputs, config, savedLogin, agentId]);
+      const idempotencyKey = lostStart.current?.asked === asked ? lostStart.current.key : `${id}:${attempt.current}`;
+      lostStart.current = null;
       const { view } = await connectorApi.startLogin(provider, {
         connectionId: id,
         // #543: no inputs with a kept login — the connector opens the sealed one in their place
@@ -394,7 +400,11 @@ export function ConnectFlowSheet({
         config: Object.keys(config).length ? config : undefined,
         credentialBundle: device?.credentialBundle,
         preferAgent: ownComputer ? (agentId ?? undefined) : undefined,
-        idempotencyKey: `${id}:${attempt.current}`,
+        idempotencyKey,
+      }).catch((err: unknown) => {
+        // it may have begun: the same sign-in asked again joins it instead of signing in at the party a second time
+        if (isUnreachable(err)) lostStart.current = { key: idempotencyKey, asked };
+        throw err;
       });
       await handleView(view, id);
     });
@@ -719,7 +729,7 @@ export function ConnectFlowSheet({
           <div className="flex flex-col gap-3 pt-1" data-testid="connect-failed">
             <p className="text-[14px] font-medium text-ink">{t('connect.failedTitle')}</p>
             <p className="text-[13px] leading-relaxed text-negative" data-testid="connect-error">
-              {phase.waitedMinutes === undefined ? t(errorKey(phase.error.code)) : t('connect.approval.ended', { party: manifest.name, minutes: phase.waitedMinutes })}
+              {phase.waitedMinutes === undefined ? t(errorKeyNow(phase.error.code)) : t('connect.approval.ended', { party: manifest.name, minutes: phase.waitedMinutes })}
             </p>
             {phase.artifactsJobId && report !== 'pending' && (
               <ReportAsk testId="connect-report" answered={answerOf(report)} busy={busy} onAnswer={(share) => void answerReport(phase.artifactsJobId ?? '', share)} />

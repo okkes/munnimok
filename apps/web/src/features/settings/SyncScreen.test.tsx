@@ -2,8 +2,9 @@
 import 'fake-indexeddb/auto';
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { USER_TEST_DB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
+import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 import { MunniDB } from '@/db/schema';
+import { userStateSpaceId } from '@/domain/userState';
 import { encodeHlc } from '@/sync/hlc';
 import { resetApiCapabilitiesCache } from '@/lib/api';
 
@@ -104,6 +105,100 @@ describe('the Sync page (user identity, scripted server)', () => {
     expect(why).toContain('Too large for the server to keep.');
     expect(why).toContain('You have the most spaces the server keeps for one person. Delete a space you no longer use, then send it again.');
   }, 20_000);
+
+  describe('changes from before the server was set back', () => {
+    const heldOf = (ops: unknown[], more: object = {}) => ({ key: `heldOps_${SPACE}`, value: { ops, lacking: [], mine: true, ...more } });
+    const kept = () => inStore((db) => db.meta.get(`heldOps_${SPACE}`));
+
+    it('settings counts them and the page lists them per space by kind and time, never by row; sent, they go up and the history keeps the line', async () => {
+      await inStore(async (db) => {
+        await db.meta.put(heldOf([refusedOp('op-h1', 'transaction', 'tx-made-up-9'), refusedOp('op-h2', 'transaction', 'tx-made-up-9'), refusedOp('op-h3', 'goal', 'g-made-up-4')]));
+      });
+      const { server, api } = refusingServer();
+      server.accept = true;
+      renderAppAsUser('/settings', { api });
+      expect((await screen.findByTestId('settings-sync-held', {}, { timeout: 5000 })).textContent).toBe('Changes waiting for your decision: 2');
+      fireEvent.click(screen.getByTestId('settings-sync-row'));
+
+      const block = await screen.findByTestId('sync-page-held-changes', {}, { timeout: 5000 });
+      // two changes of one row are one to the person
+      expect(screen.getAllByTestId('sync-page-held-item')).toHaveLength(2);
+      expect(screen.getByTestId('sync-page-held-count').textContent).toBe('2 changes wait for your decision');
+      expect(block.textContent).toMatch(/Transaction.*Nov.*2026/);
+      expect(screen.getByTestId('sync-page-held-hint').textContent).toContain('Sending them brings back what was changed here');
+      for (const hidden of ['tx-made-up-9', 'g-made-up-4', SPACE, 'op-h1', 'made up']) expect(block.textContent).not.toContain(hidden);
+      expect(server.pushed.some((op) => op.entity === 'transaction')).toBe(false);
+
+      fireEvent.click(screen.getByTestId('sync-page-held-send'));
+      await waitFor(() => expect(screen.getByTestId('sync-page-held-outcome').textContent).toBe('The server accepted them.'), { timeout: 8000 });
+      await waitFor(() => expect(screen.queryByTestId('sync-page-held-changes')).toBeNull(), { timeout: 5000 });
+      expect(server.pushed.filter((op) => op.entity !== 'activity').map((op) => op.entity).sort()).toEqual(['goal', 'transaction', 'transaction']);
+      await waitFor(() => expect(server.pushed.some((op) => op.entity === 'activity' && op.fields.kind === 'syncHeldSend')).toBe(true), { timeout: 5000 });
+    }, 30_000);
+
+    it('sent and turned down by the server, they are said to be among the refused changes', async () => {
+      await inStore((db) => db.meta.put(heldOf([refusedOp('op-h1', 'transaction', 'tx-made-up-9')])));
+      const { api } = refusingServer();
+      renderAppAsUser('/settings/sync', { api });
+      fireEvent.click(await screen.findByTestId('sync-page-held-send', {}, { timeout: 5000 }));
+      await waitFor(() => expect(screen.getByTestId('sync-page-held-outcome').textContent).toBe('The server did not accept all of them. They are listed under the refused changes.'), { timeout: 8000 });
+      expect(await screen.findAllByTestId('sync-page-refused-item')).toHaveLength(1);
+    }, 20_000);
+
+    it('discard asks first: left, everything still waits; confirmed, it is gone and nothing of it was sent', async () => {
+      await inStore((db) => db.meta.put(heldOf([refusedOp('op-h1', 'transaction', 'tx-made-up-9')])));
+      const { server, api } = refusingServer();
+      server.accept = true;
+      renderAppAsUser('/settings/sync', { api });
+      fireEvent.click(await screen.findByTestId('sync-page-held-discard', {}, { timeout: 5000 }));
+      expect((await screen.findByTestId('sync-held-discard-body')).textContent).toBe('The changes are gone for good, and what they belong to becomes what the server has.');
+      fireEvent.click(screen.getByTestId('sync-held-discard-cancel'));
+      expect((await kept())?.value).toBeDefined();
+
+      fireEvent.click(screen.getByTestId('sync-page-held-discard'));
+      await waitFor(() => expect((screen.getByTestId('sync-held-discard-confirm') as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(screen.getByTestId('sync-held-discard-confirm'));
+      await waitFor(() => expect(screen.getByTestId('sync-page-held-outcome').textContent).toContain('Discarded.'), { timeout: 5000 });
+      await waitFor(() => expect(screen.queryByTestId('sync-page-held-changes')).toBeNull(), { timeout: 5000 });
+      expect(await kept()).toBeUndefined();
+      expect(server.pushed.some((op) => op.entity === 'transaction')).toBe(false);
+      await waitFor(async () => expect(await inStore((db) => db.activities.filter((line) => line.kind === 'syncHeldDrop').count())).toBe(1), { timeout: 5000 });
+    }, 30_000);
+
+    it('a space of somebody else’s that the server does not have cannot be sent, only discarded, and the sheet says it leaves; a long list opens', async () => {
+      const ops = Array.from({ length: 9 }, (_, n) => ({ ...refusedOp(`op-h${n}`, 'transaction', `tx-made-up-${n}`), spaceId: 's-made-up-trip' }));
+      await inStore((db) => db.meta.put({ key: 'heldOps_s-made-up-trip', value: { ops, lacking: [], mine: false, absent: true } }));
+      const { api } = refusingServer();
+      renderAppAsUser('/settings/sync', { api });
+      const send = (await screen.findByTestId('sync-page-held-send', {}, { timeout: 5000 })) as HTMLButtonElement;
+      expect(send.disabled).toBe(true);
+      expect(screen.getByTestId('sync-page-held-hint').textContent).toBe('The server does not have this for you right now. You can send the changes once it does.');
+      expect(screen.getAllByTestId('sync-page-held-item')).toHaveLength(6);
+      fireEvent.click(screen.getByTestId('sync-page-held-all'));
+      expect(screen.getAllByTestId('sync-page-held-item')).toHaveLength(9);
+      fireEvent.click(screen.getByTestId('sync-page-held-discard'));
+      expect((await screen.findByTestId('sync-held-discard-body')).textContent).toContain('it leaves this device with everything in it');
+    }, 20_000);
+
+    it('the person’s own marks are called that; a space that nothing names keeps the plain words', async () => {
+      const own = userStateSpaceId(USER_TEST_SUB);
+      const seen = (spaceId: string, id: string) => ({ ...refusedOp(`op-${id}`, 'txSeen', id), spaceId });
+      await inStore((db) =>
+        db.meta.bulkPut([
+          { key: `heldOps_${own}`, value: { ops: [seen(own, 'seen-made-up')], lacking: [], mine: true } },
+          { key: 'heldOps_s-made-up-gone', value: { ops: [seen('s-made-up-gone', 'seen-elsewhere')], lacking: [], mine: false, absent: true } },
+        ]),
+      );
+      const { api } = refusingServer();
+      renderAppAsUser('/settings/sync', { api });
+      await screen.findByTestId('sync-page-held-changes', {}, { timeout: 5000 });
+      await waitFor(() =>
+        expect(screen.getAllByTestId('sync-page-held-name').map((name) => name.textContent)).toEqual(
+          expect.arrayContaining(['Your own marks, such as what you have seen', 'Data without a name']),
+        ),
+      );
+    }, 20_000);
+  });
 
   it('what the device keeps until a put-back server has it again is listed by name; a device that keeps nothing shows no such list', async () => {
     await inStore((db) => db.meta.put({ key: 'awaitingServer', value: [{ spaceId: 's-made-up-trip', name: 'Trip' }, { spaceId: 'f-made-up-feed', name: '' }] }));

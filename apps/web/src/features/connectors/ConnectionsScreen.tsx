@@ -29,6 +29,7 @@ import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { BankPickerSheet } from './BankPickerSheet';
 import { ConnectionRole } from './ConnectionRole';
 import { CatalogueSheet } from './CatalogueSheet';
@@ -52,7 +53,7 @@ import { ReportAsk } from './ReportAsk';
 import { ConnectionSyncCard } from './ConnectionSyncCard';
 import { olderHistoryWaits } from './connectorSync';
 import { kindIcon, partyLogo, partyName } from './logos';
-import { errorKey } from './manifestForm';
+import { errorKey, isMunniSide } from './manifestForm';
 import type { BindingView, JobView, ProviderKind, ProviderManifest } from './types';
 import { useCatalogue, useRelayAccountLinks, useRelayBindingsRead, useShopHistories } from './useCatalogue';
 import { fetchedByServer, manageRouteFor, renewalOf } from './connectionRules';
@@ -126,14 +127,14 @@ function attentionLine(binding: BindingView | undefined, t: Translate): StateLin
 function relayLine(binding: BindingView | undefined, t: Translate, lang: Lang): StateLine | null {
   const attention = attentionLine(binding, t);
   if (attention || !binding?.scheduled) return attention;
-  if (binding.lastScheduleError) return { text: t('conn.state.scheduledError', { what: t(errorKey(binding.lastScheduleError)) }), warn: true };
+  if (binding.lastScheduleError) return { text: t('conn.state.scheduledError', { what: t(errorKey(binding.lastScheduleError)) }), warn: !isMunniSide(binding.lastScheduleError) };
   const text = binding.lastScheduledSyncAt ? t('conn.state.scheduled', { when: fmtTimeAgo(binding.lastScheduledSyncAt, lang) }) : t('conn.state.scheduledSoon');
   return { text, warn: false };
 }
 
 // no device fetches such a bank, so its own clock and sign-in say nothing about it
 function nightlyLine(binding: BindingView | undefined, last: string | undefined, t: Translate, lang: Lang): StateLine {
-  if (binding?.lastScheduleError) return { text: t('conn.state.nightlyError', { what: t(errorKey(binding.lastScheduleError)) }), warn: true };
+  if (binding?.lastScheduleError) return { text: t('conn.state.nightlyError', { what: t(errorKey(binding.lastScheduleError)) }), warn: !isMunniSide(binding.lastScheduleError) };
   return { text: last ? t('conn.state.nightly', { when: fmtTimeAgo(last, lang) }) : t('conn.state.nightlySoon'), warn: false };
 }
 
@@ -162,7 +163,7 @@ function deviceLine(view: ConnectionView, t: Translate, lang: Lang): StateLine {
   if (!hasBundle) return { text: t('conn.state.signIn'), warn: true };
   if (device.lastError?.code === 'rate_limited') return { text: pauseLine(device.lastError, t, lang), warn: false };
   // #640: a sync nobody watched (the one after a sign-in) failed and the row read "not synced yet"
-  if (device.lastError) return { text: t('conn.state.failed', { what: t(errorKey(device.lastError.code)) }), warn: true };
+  if (device.lastError) return { text: t('conn.state.failed', { what: t(errorKey(device.lastError.code)) }), warn: !isMunniSide(device.lastError.code) };
   const text = device.lastSyncAt ? t('conn.state.synced', { when: fmtTimeAgo(device.lastSyncAt, lang) }) : t('conn.state.neverSynced');
   return { text, warn: false };
 }
@@ -250,6 +251,8 @@ export function ConnectionHub({
   const [manageId, setManageId] = useState<string | null>(null);
   const [ask, setAsk] = useState<JobAsk | null>(null);
   const [reportAnswers, setReportAnswers] = useState<Record<string, 'yes' | 'no'>>({});
+  const cardWrite = useWriteFailure('connection-card');
+  const [cardFailed, setCardFailed] = useState<string | null>(null);
   const ranges = useFetchedRanges();
 
   const [, tick] = useReducer((n: number) => n + 1, 0);
@@ -531,6 +534,11 @@ export function ConnectionHub({
     );
   };
 
+  const writeOnCard = async (id: string, write: () => Promise<unknown>) => {
+    setCardFailed(null);
+    if (!(await cardWrite.run(write))) setCardFailed(id);
+  };
+
   const reportAsk = (view: ConnectionView) => {
     const jobId = pendingQuestionOf(view, bindings.get(view.meta.id));
     if (!jobId || !signedIn) return null;
@@ -560,11 +568,12 @@ export function ConnectionHub({
         <span className="block text-[11px] text-ink-3">{backfill.first ? t('conn.olderNextChosen', { date }) : t('conn.olderWaits', { date })}</span>
         <button
           data-testid={`conn-older-next-${view.meta.id}`}
-          onClick={() => void ops.setOlderFirst(view.meta.id, !backfill.first)}
+          onClick={() => void writeOnCard(view.meta.id, () => ops.setOlderFirst(view.meta.id, !backfill.first))}
           className="m-tap mt-1 border-none bg-transparent p-0 text-left text-[12px] font-medium text-accent-deep"
         >
           {backfill.first ? t('conn.olderNextUndo') : t('conn.olderNext')}
         </button>
+        <WriteFailedNote show={cardFailed === view.meta.id} testId={`conn-older-failed-${view.meta.id}`} className="px-0" />
       </div>
     );
   };

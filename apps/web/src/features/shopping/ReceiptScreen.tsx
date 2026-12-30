@@ -342,6 +342,7 @@ export function ReceiptScreen({
             )}
             {readable && aiReader && pictures && pictures.length > 0 && (
               <ReceiptAiRead
+                receiptId={receipt.id}
                 images={pictures}
                 hasItems={!!receipt.items?.length}
                 freshId={entry.linkId ?? receipt.id}

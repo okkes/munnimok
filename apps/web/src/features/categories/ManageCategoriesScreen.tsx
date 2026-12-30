@@ -6,6 +6,8 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { logActivity } from '@/application/activity';
+import { flipSpaceTick } from '@/application/ticks';
+import { MAINS_OFF_SET } from '@/domain/catalog';
 import { hapticNotify } from '@/lib/platform';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -14,6 +16,7 @@ import { ColorPicker } from '@/ui/ColorPicker';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { Collapse } from '@/ui/Collapse';
 import { Icon } from '@/ui/Icon';
+import { cardGround } from '@/ui/primitives';
 import { useUserInk } from '@/ui/userInk';
 import { IconPicker } from '@/ui/IconPicker';
 import { Sheet } from '@/ui/Sheet';
@@ -495,14 +498,7 @@ export function ManageCategoriesScreen() {
   };
 
   /** per-space main visibility: hidden mains leave every picker but data never blocks */
-  const toggleMainVisibility = async (id: string) => {
-    const space = await store.get('space', spaceId);
-    if (!space) return;
-    const next = new Set(space.hiddenMains ?? []);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    await repo.upsert('space', spaceId, spaceId, { hiddenMains: [...next] });
-  };
+  const toggleMainVisibility = (id: string) => flipSpaceTick(repo, spaceId, MAINS_OFF_SET, id);
 
   useEffect(() => {
     if (!dragging) return;
@@ -644,11 +640,11 @@ export function ManageCategoriesScreen() {
           // refused ones say why (#385, #389)
           const drop = lifted && !mainHidden ? dropStateOf(parent.id, lifted, cats.all) : null;
           return (
-            <div key={parent.id} data-cat-group={!dragging || drop === 'open' ? parent.id : undefined} className={mainHidden ? 'opacity-55' : ''}>
+            <div key={parent.id} data-cat-group={!dragging || drop === 'open' ? parent.id : undefined}>
               <Collapse open={!dragging}>
               {/* #651: one card per main, as wide as the list — its subs open inside it, inset under its icon */}
               <div className="pt-2.5">
-              <div className="overflow-hidden rounded-card border border-line bg-surface" data-testid={`cats-card-${parent.id}`}>
+              <div className={`overflow-hidden rounded-card border border-line ${cardGround(mainHidden)}`} data-testid={`cats-card-${parent.id}`}>
               <GroupHeader
                 parent={parent}
                 subCount={cats.childrenOf(parent.id).length}

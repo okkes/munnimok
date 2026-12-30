@@ -355,6 +355,12 @@ namespace Munni.Api.Migrations
                     b.Property<DateTimeOffset?>("ScheduleNotBefore")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("ScheduleRetries")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("ScheduleRetryAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("State")
                         .IsRequired()
                         .HasColumnType("text");
@@ -370,6 +376,28 @@ namespace Munni.Api.Migrations
                         .IsUnique();
 
                     b.ToTable("ConnectorSessions");
+                });
+
+            modelBuilder.Entity("Munni.Api.Connectors.HistoryRunCount", b =>
+                {
+                    b.Property<string>("Provider")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Month")
+                        .HasMaxLength(7)
+                        .HasColumnType("character varying(7)");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Provider", "Month", "Outcome");
+
+                    b.ToTable("HistoryRunCounts");
                 });
 
             modelBuilder.Entity("Munni.Api.Data.AppSetting", b =>
@@ -1199,6 +1227,36 @@ namespace Munni.Api.Migrations
                     b.ToTable("ExchangeRates");
                 });
 
+            modelBuilder.Entity("Munni.Api.Requests.RequestOutcome", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RequestKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("Asked")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("BodyJson")
+                        .HasColumnType("text");
+
+                    b.Property<int?>("Status")
+                        .HasColumnType("integer");
+
+                    b.HasKey("UserId", "RequestKey");
+
+                    b.HasIndex("At");
+
+                    b.ToTable("RequestOutcomes");
+                });
+
             modelBuilder.Entity("Munni.Api.Shopping.CachedProductCategory", b =>
                 {
                     b.Property<string>("Provider")
@@ -1241,6 +1299,36 @@ namespace Munni.Api.Migrations
                     b.HasKey("Provider", "ProductKey", "NameMark");
 
                     b.ToTable("ProductCategoryCache", (string)null);
+                });
+
+            modelBuilder.Entity("Munni.Api.Shopping.PhotoRead", b =>
+                {
+                    b.Property<string>("ReadId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Pictures")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("ReplyJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ReadId");
+
+                    b.HasIndex("At");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("PhotoReads");
                 });
 
             modelBuilder.Entity("Munni.Api.Shopping.ReceiptProvenance", b =>

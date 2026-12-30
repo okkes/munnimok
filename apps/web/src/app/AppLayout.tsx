@@ -11,6 +11,7 @@ import { useRecurringReminders } from '@/application/recurring';
 import { useConnectionKeepAlive } from '@/application/connections';
 import { useReceiptAutoCategorise } from '@/features/shopping/useCategoriser';
 import { useReceiptRunner } from '@/features/shopping/useReceiptRun';
+import { usePhotoReadsAgain } from '@/features/shopping/usePhotoReads';
 import { useReviewSuggestionTriggers } from '@/application/reviewSuggestions';
 import { collectBudgetAlerts } from '@/sync/swBudgets';
 import { osNotifyAllowed } from '@/application/spaceNotifications';
@@ -161,6 +162,7 @@ function StoreKeepAlive() {
   useConnectionKeepAlive();
   useReceiptAutoCategorise();
   useReceiptRunner();
+  usePhotoReadsAgain();
   return null;
 }
 

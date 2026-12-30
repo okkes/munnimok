@@ -121,6 +121,7 @@ var receiptAiEnabled = !string.IsNullOrEmpty(receiptAiKey);
 builder.Services.AddSingleton<ReceiptReadCounts>();
 builder.Services.AddSingleton<ReaderCatalogSource>();
 builder.Services.AddSingleton<ReaderUsage>();
+builder.Services.AddHostedService<ReceiptReadCleaner>();
 if (receiptAiEnabled)
 {
     builder.Services.AddSingleton<IReceiptReader>(services => new ClaudeReceiptReader(
@@ -253,10 +254,16 @@ if (app.Configuration.GetValue<bool>("Db:AutoMigrate"))
     // #841: the graphs of Trends leave the space row for rows of their own, once per database; after the category moves
     // above, which read them on the space row
     await GraphRowsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #865: a space's other picks leave their whole lists for a tick per member, once per database; after the category
+    // moves above, which read the switched-off mains as a list
+    await TickSetsFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // #734: invoices that came after their receipt were filed, but the receipt never named them, once per database
     await ReceiptInvoiceRepair.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
     // a reader model chosen by name moves to its successor, once per database
     await ReaderModelFold.RunOnceAsync(migrated, app.Logger, CancellationToken.None);
+    // #829: who lost access since a backup was made stays without it once the backup is put back; once per restore, last,
+    // when every row has the shape its own paths know, and before anybody is answered
+    await RestoreAccessCarry.RunAsync(scope.ServiceProvider, app.Logger, CancellationToken.None);
 }
 
 // the caller's address, from the environment's own proxy only (TrustedProxies), before anything reads it

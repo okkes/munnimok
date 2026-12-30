@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { AccountRow, RecurringRow, SpaceRow, SpendSetAside, TxView } from '@/db/types';
-import { isDefaultSpendPick, isSpendAccount, safeToSpend } from './safeToSpend';
+import { SET_ASIDES_SET, SPEND_ACCOUNTS_SET, isDefaultSpendPick, isSpendAccount, safeToSpend } from './safeToSpend';
 import type { SpaceLens } from './spaceLens';
 import { NO_RATES, datedBook } from '@/test/rateBooks';
+import { pickedFields, tickedFields } from '@/test/ticks';
 
 const account = (id: string, type: AccountRow['type'], balanceCents: number, over: Partial<AccountRow> = {}): AccountRow => ({
   id,
@@ -46,7 +47,7 @@ const tx = (over: Partial<TxView>): TxView => ({
   ...over,
 });
 
-type Space = Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccountIds' | 'spendSetAsides'>;
+type Space = Pick<SpaceRow, 'periodType' | 'periodDay' | 'spendAccounts' | `spendAccounts/${string}` | `setAsides/${string}`>;
 const MONTH: Space = { periodType: 'month', periodDay: 1 };
 const TODAY = '2026-07-10';
 const NO_PLAN = null;
@@ -82,11 +83,11 @@ describe('safe to spend — the accounts (#541)', () => {
   });
 
   it('a picked list wins — savings and a credit card count once picked, what is owed taking off', () => {
-    const result = run({ accounts: [main, wallet, savings, card], space: { ...MONTH, spendAccountIds: ['main', 'card'] } })!;
+    const result = run({ accounts: [main, wallet, savings, card], space: { ...MONTH, ...pickedFields(SPEND_ACCOUNTS_SET, ['main', 'card']) } })!;
     expect(result.accounts.map((a) => a.id)).toEqual(['main', 'card']);
     expect(result.balanceCents).toBe(130_000);
-    expect(isSpendAccount(savings, { spendAccountIds: ['savings'] })).toBe(true);
-    expect(isSpendAccount(carLoan, { spendAccountIds: ['car'] })).toBe(false);
+    expect(isSpendAccount(savings, pickedFields(SPEND_ACCOUNTS_SET, ['savings']))).toBe(true);
+    expect(isSpendAccount(carLoan, pickedFields(SPEND_ACCOUNTS_SET, ['car']))).toBe(false);
   });
 
   it('a pick that equals the default is no pick, so later accounts join by themselves', () => {
@@ -97,7 +98,7 @@ describe('safe to spend — the accounts (#541)', () => {
 
   it('says nothing without an account money is spent from; an emptied pick sums nothing', () => {
     expect(run({ accounts: [carLoan, account('broker', 'brokerage', 10_000)] })).toBeNull();
-    const emptied = run({ space: { ...MONTH, spendAccountIds: ['gone'] } })!;
+    const emptied = run({ space: { ...MONTH, ...pickedFields(SPEND_ACCOUNTS_SET, ['gone']) } })!;
     expect(emptied.accounts).toEqual([]);
     expect(emptied.balanceCents).toBe(0);
   });
@@ -158,14 +159,14 @@ describe('safe to spend — the hard facts', () => {
     expect(due.dues).toEqual([{ kind: 'loan', id: 'car', name: 'car', dates: ['2026-07-15'], cents: 25_000 }]);
     const paid = tx({ date: '2026-07-03', amountCents: -25_000, linkedAccountId: 'car' });
     expect(run({ accounts: [main, wallet, carLoan], txs: [paid] })!.dues).toEqual([]);
-    expect(run({ accounts: [main, card], space: { ...MONTH, spendAccountIds: ['main', 'card'] } })!.dues).toEqual([]);
+    expect(run({ accounts: [main, card], space: { ...MONTH, ...pickedFields(SPEND_ACCOUNTS_SET, ['main', 'card']) } })!.dues).toEqual([]);
     expect(run({ accounts: [main, card] })!.dues.map((d) => d.id)).toEqual(['card']);
   });
 
   it('a transfer to a picked account is no cost; a recurring payment to a loan with a plan is listed once, as the loan', () => {
     const toSavings = rec({ id: 'save', name: 'Savings', amountCents: 10_000, dueDay: 25, linkedAccountId: 'savings' });
     expect(run({ recurrings: [toSavings] })!.dues.map((d) => d.id)).toEqual(['save']);
-    expect(run({ recurrings: [toSavings], space: { ...MONTH, spendAccountIds: ['main', 'savings'] } })!.dues).toEqual([]);
+    expect(run({ recurrings: [toSavings], space: { ...MONTH, ...pickedFields(SPEND_ACCOUNTS_SET, ['main', 'savings']) } })!.dues).toEqual([]);
     const loanRec = rec({ id: 'carrec', name: 'Car payment', amountCents: 25_000, dueDay: 15, linkedAccountId: 'car' });
     expect(run({ accounts: [main, carLoan], recurrings: [loanRec] })!.dues.map((d) => d.id)).toEqual(['car']);
   });
@@ -185,7 +186,7 @@ describe('safe to spend — the plan’s set-asides', () => {
 
   it('only the picked set-asides come off; the rest stay on offer with their amounts', () => {
     const result = run({
-      space: { ...MONTH, spendSetAsides: ['goals', 'ahead'] },
+      space: { ...MONTH, ...tickedFields(SET_ASIDES_SET, ['goals', 'ahead']) },
       held: held({ goals: 20_000, events: 5_000, expenses: 40_000, ahead: 30_000 }),
     })!;
     expect(result.setAsides).toEqual([

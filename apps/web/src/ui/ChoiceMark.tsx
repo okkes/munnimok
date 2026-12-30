@@ -34,11 +34,17 @@ export function ChoiceMark(props: Readonly<{ of: 'several'; on: boolean | TickSt
   );
 }
 
-/** a checkbox that wears the mark; the real box lies over it unseen, so a tap, a label and the keyboard reach it as ever */
+/** For a mark that stands beside a row with a press of its own (the row opens, or is a button itself): as high as the
+ *  row and 44 px wide, with no dead strip between the two. Any other row with a mark is one control as a whole; the
+ *  stylesheet holds both to 44 px. */
+export const MARK_TARGET = 'm-tap flex w-11 shrink-0 items-center justify-center self-stretch border-none bg-transparent p-0';
+
+/** a checkbox that wears the mark; the real box lies over it unseen, so a tap, a label and the keyboard reach it as ever.
+ *  It reaches past the mark to 44 px, for the rows whose own press does something else */
 export function TickInput({ checked, ...input }: Readonly<Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'className' | 'checked'> & { checked: boolean }>) {
   return (
     <span className="relative inline-flex shrink-0 rounded-md has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-accent">
-      <input {...input} type="checkbox" data-quiet-focus checked={checked} className="absolute inset-0 m-0 h-full w-full opacity-0" />
+      <input {...input} type="checkbox" data-quiet-focus checked={checked} className="absolute -inset-3 m-0 h-11 w-11 opacity-0" />
       <ChoiceMark of="several" on={checked} />
     </span>
   );

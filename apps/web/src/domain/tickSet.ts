@@ -12,7 +12,8 @@ export type TickScope = 'all' | 'some';
 type Fields = Record<string, unknown>;
 type Stamped = Readonly<{ fieldVersions?: Readonly<Record<string, string>> }>;
 
-/** ends the stamp of a tick nobody set by hand: it was held by "everything", or by its main category, until that let go */
+/** ends the stamp of a tick nobody set by hand: it was held by "everything", by a rule, or by its main category, until
+ *  that let go */
 const HELD_MARK = 'w';
 
 export const tickField = (set: string, member: string): string => `${set}/${member}`;
@@ -69,11 +70,13 @@ function writer(row: Stamped, set: string) {
       writes.now[tickField(set, member)] = tick;
     },
     /** stamped behind its holder, two devices that each take another member out of one holder leave both out */
-    keep: (member: string, holder: string) => {
+    keep: (member: string, holder: string, tick: Tick = 1) => {
       const field = tickField(set, member);
-      const stamp = `${behindStamp(row.fieldVersions?.[holder] ?? FLOOR_STAMP)}${HELD_MARK}`;
-      if (stamp.length > STAMP_ROOM) writes.now[field] = 1;
-      else writes.held.set(stamp, { ...writes.held.get(stamp), [field]: 1 });
+      const [held, own] = [row.fieldVersions?.[holder] ?? FLOOR_STAMP, row.fieldVersions?.[field] ?? ''];
+      // a word the member got after its holder's would win over one right behind the holder
+      const stamp = `${behindStamp(own > held ? own : held)}${HELD_MARK}`;
+      if (stamp.length > STAMP_ROOM) writes.now[field] = tick;
+      else writes.held.set(stamp, { ...writes.held.get(stamp), [field]: tick });
     },
   };
 }
@@ -134,4 +137,64 @@ export function movedTicks(row: object, set: string, moves: ReadonlyMap<string, 
     ...Object.fromEntries(moved.map((member) => [tickField(set, member), null] as const)),
     ...Object.fromEntries(moved.map((member) => [tickField(set, moves.get(member) as string), 1] as const)),
   };
+}
+
+// ── a set that follows a rule until a person picks ─────────────────────────────────────────────────────────────────────
+// Its 'all' (or no word at all) is not everything on offer but what a rule takes, such as every savings account, later
+// ones too. A member's own word counts there as well, so a tick on one device and a return to the rule on another both
+// stand. A word taken back is null: the member is as the rule has it, also in a list another device made meanwhile
+
+const wordOn = (row: object | null | undefined, set: string, member: string): Tick | undefined => (row as Fields | null | undefined)?.[tickField(set, member)] as Tick | undefined;
+
+/** `byRule`: whether the rule takes this member */
+export function countsIn(row: object | null | undefined, set: string, member: string, byRule: boolean): boolean {
+  const word = wordOn(row, set, member);
+  if (word === 1 || word === 0) return word === 1;
+  return byRule && (word === null || (row as Fields | null | undefined)?.[set] !== 'some');
+}
+
+/** what a person made of such a set */
+export interface RuledChange {
+  /** the members that counted under their changes */
+  base: readonly string[];
+  draft: readonly string[];
+  /** the draft is what the rule takes: the set follows it again */
+  ruled: boolean;
+}
+
+function toRule(row: Stamped, set: string, changed: ReadonlySet<string>): TickWrites {
+  const { writes, put, keep } = writer(row, set);
+  const worded = [...membersAt(row, set, 0), ...membersAt(row, set, 1)];
+  if ((row as Fields)[set] === 'some' || worded.length > 0) writes.now[set] = 'all';
+  for (const member of worded) {
+    if (changed.has(member)) put(member, null);
+    // not touched by this person: another device's later word on it stands
+    else keep(member, tickField(set, member), null);
+  }
+  return writes;
+}
+
+export function ruledWrites(row: Stamped, set: string, { base, draft, ruled }: RuledChange): TickWrites {
+  const was = new Set(base);
+  const picked = new Set(draft);
+  const cleared = base.filter((member) => !picked.has(member));
+  const added = draft.filter((member) => !was.has(member));
+  if (ruled) return toRule(row, set, new Set([...cleared, ...added]));
+  const { writes, put, keep } = writer(row, set);
+  for (const member of cleared) put(member, 0);
+  for (const member of added) put(member, 1);
+  if ((row as Fields)[set] === 'some' || cleared.length + added.length === 0) return writes;
+  // from here on each member stands by itself: what the rule took keeps its place
+  writes.now[set] = 'some';
+  for (const member of draft) if (was.has(member) && wordOn(row, set, member) !== 1) keep(member, set);
+  return writes;
+}
+
+/** ids that became other ids, in such a set: a member's word goes along, and a cleared one's never over the other's own */
+export function movedWords(row: object, set: string, moves: ReadonlyMap<string, string>): Record<string, Tick> {
+  const out: Record<string, Tick> = {};
+  const words = [...moves].map(([from, to]) => ({ from, to, word: wordOn(row, set, from) ?? null })).filter(({ word }) => word !== null);
+  for (const { from } of words) out[tickField(set, from)] = null;
+  for (const { to, word } of words) if (word === 1 || (wordOn(row, set, to) ?? null) === null) out[tickField(set, to)] = word;
+  return out;
 }

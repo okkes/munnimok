@@ -27,7 +27,7 @@ import { RecurringYearChart, linkedPayments } from './RecurringYearChart';
 import { HelpButton } from '@/features/help/HelpButton';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Icon } from '@/ui/Icon';
-import { Pill, ProgressBar } from '@/ui/primitives';
+import { Pill, ProgressBar, cardGround } from '@/ui/primitives';
 import { readRecurringView, writeRecurringView } from './recurringView';
 import type { RecurringView } from './recurringView';
 
@@ -212,7 +212,7 @@ export function RecurringScreen() {
         <div className="m-cap mt-5 mb-1 px-1">
           {t(labelKey)} · {rows.length}
         </div>
-        <div className={`overflow-hidden rounded-card border border-line bg-surface ${labelKey === 'recurring.inactive' ? 'opacity-60' : ''}`}>
+        <div className={`overflow-hidden rounded-card border border-line ${cardGround(labelKey === 'recurring.inactive')}`} data-testid={`recurring-section-${labelKey.slice('recurring.'.length)}`}>
           {rows.map(renderRow)}
         </div>
       </>

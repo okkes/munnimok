@@ -2,7 +2,9 @@
 import { useLang } from '@/i18n';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
-import { POOL_TYPES, poolTotal } from '@/domain/planning';
+import type { SpaceRow } from '@/db/types';
+import { PLAN_POOL_SET, POOL_TYPES, poolTotal } from '@/domain/planning';
+import { newTicks } from '@/domain/tickSet';
 import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNote';
 import { Button } from '@/ui/Button';
 import { ChoiceMark } from '@/ui/ChoiceMark';
@@ -14,7 +16,7 @@ import type { MoneyFmt } from './SegmentSection';
 // a credit card pays like a checking account (#532), so it may join the pool
 const POOL_CANDIDATE_TYPES = new Set(['checking', 'cash', 'savings', 'credit']);
 
-// every checking and cash account until the space ticks its own set (a synced space fact, planPoolAccountIds)
+// every checking and cash account until the space ticks its own set (a synced space fact, planPool)
 // a ticked credit card brings its balance (owed takes off) and spending; paying it off then moves money inside the pool
 export function PoolSheet({
   open,
@@ -33,7 +35,7 @@ export function PoolSheet({
   const [ticks, toggle] = useFormTicks(useFormFill(open ? 'pool' : null), picked);
   const sameAsDefault = ticks.size === defaults.size && [...ticks].every((id) => defaults.has(id));
   // each balance at the newest rate into the space's currency; one without a rate is left out and counted
-  const total = poolTotal(candidates, { planPoolAccountIds: [...ticks] }, model.lens);
+  const total = poolTotal(candidates, newTicks(PLAN_POOL_SET, [...ticks]) as Partial<SpaceRow>, model.lens);
   const { failed, save } = useFormSave('plan-pool', open);
   return (
     <Sheet
@@ -44,7 +46,7 @@ export function PoolSheet({
       footer={
         <>
           <WriteFailedNote show={failed} testId="plan-pool-failed" className="pb-2" />
-          <Button className="w-full" data-testid="plan-pool-save" onClick={() => void save(() => ops.setPoolAccounts(sameAsDefault ? null : [...ticks]), () => onOpenChange(false))}>
+          <Button className="w-full" data-testid="plan-pool-save" onClick={() => void save(() => ops.setPoolAccounts({ base: [...picked], draft: [...ticks], ruled: sameAsDefault }), () => onOpenChange(false))}>
             {t('action.save')}
           </Button>
         </>

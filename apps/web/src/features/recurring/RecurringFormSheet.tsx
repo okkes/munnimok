@@ -13,6 +13,7 @@ import { propagateRecurringCategory, useRecurringOps } from '@/application/recur
 import { useSpaceAccounts } from '@/application/transactions';
 import { specialCatType } from '@/domain/categories';
 import { counterTypesFor } from '@/domain/txType';
+import { useCounterAccounts } from '@/application/accounts';
 import { AddAccountChooser } from '@/features/accounts/AddAccountChooser';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
 // #343: one account face app-wide: logo when set, else the type icon in the account's color
@@ -258,13 +259,15 @@ function debtHandoffFrom(form: FormState, currency: string, lang: Lang) {
   };
 }
 
+// a recurring cost names no ledger of its own: it is money leaving a regular account
+const costCounterTypes = (catId: string | undefined) => counterTypesFor(catId, undefined, 'debit');
+
 function counterChoicesFor<T extends { type: import('@/db/types').AccountType }>(
   catId: string | undefined,
   accounts: readonly T[] | undefined,
 ): T[] {
   if (!catId || !specialCatType(catId)) return [];
-  // a recurring cost names no ledger of its own: it is paid from a regular account
-  const allowed = counterTypesFor(catId, undefined);
+  const allowed = costCounterTypes(catId);
   return (accounts ?? []).filter((acct) => !allowed || allowed.includes(acct.type));
 }
 
@@ -302,7 +305,8 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
   const blockerNote = (field: typeof blocker, text: string) => (
     <FormBlockerNote show={attempted && blocker === field} text={text} testId="recform-save-blocker" className="px-1" />
   );
-  const counterChoices = counterChoicesFor(form?.catId, accounts);
+  const counterAccounts = useCounterAccounts();
+  const counterChoices = counterChoicesFor(form?.catId, counterAccounts);
   const { nameBad, amountBad, dateBad } = recformRings(attempted, form, currency, lang);
 
   const { failed, save: saveForm } = useFormSave('recurring-save', fill.opening);
@@ -408,7 +412,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               >
                 <Icon name="swap-horizontal" size={17} color="var(--m-accent-deep)" />
                 <span className={`min-w-0 flex-1 truncate${form.linkedAccountId ? '' : ' text-ink-3'}`}>
-                  {accounts?.find((a) => a.id === form.linkedAccountId)?.name ?? t('recurring.pickCounter')}
+                  {counterAccounts?.find((a) => a.id === form.linkedAccountId)?.name ?? t('recurring.pickCounter')}
                 </span>
                 <Icon name="pencil-outline" size={13} color="var(--m-ink-3)" />
               </button>
@@ -656,7 +660,14 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
               className="m-tap flex w-full items-center gap-3 rounded-input border border-line bg-surface px-4 py-3 text-left text-[14px] text-ink"
             >
               <LoanFace loan={acct} />
-              <span className="min-w-0 flex-1 truncate">{acct.name}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate">{acct.name}</span>
+                {acct.outside && (
+                  <span className="block truncate text-[11px] text-ink-3" data-testid={`recform-counter-outside-${acct.id}`}>
+                    {t('tx.counterOutsideMark')}
+                  </span>
+                )}
+              </span>
               {form?.linkedAccountId === acct.id && <Icon name="check" size={16} color="var(--m-accent-deep)" />}
             </button>
           ))}
@@ -691,7 +702,7 @@ export function RecurringFormSheet({ initial, onClose, onDeleted, onSaved, onAcc
       <AddAccountChooser
         open={counterChooserOpen}
         onOpenChange={setCounterChooserOpen}
-        manualTypes={counterTypesFor(form?.catId, undefined)}
+        manualTypes={costCounterTypes(form?.catId)}
         onCreated={(account) => {
           change({ linkedAccountId: account.id });
           setCounterChooserOpen(false);

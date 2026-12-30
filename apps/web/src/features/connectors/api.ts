@@ -1,6 +1,7 @@
 import { config } from '@/app/config';
 import { apiCapabilitiesKnown, apiFetch, getApiCapabilities } from '@/lib/api';
 import { isNativeApp } from '@/lib/platform';
+import { KEY_HEADER } from '@/lib/serverChange';
 import { isUnreachable } from '@/lib/unreachable';
 import type { DeviceClass } from './manifestForm';
 import type {
@@ -40,12 +41,12 @@ const AWAY: ReadonlySet<number> = new Set([502, 503, 504]);
 /** a look at a run that got no answer, or a gateway's: it says nothing about the run, whose own failure comes in its view */
 export const relayAway = (err: unknown): boolean => isUnreachable(err) || (err instanceof ConnectorError && AWAY.has(err.status));
 
-/** what a screen says when the relay could not be reached at all */
+/** what a screen says when munni itself could not be reached, or broke off: no party had a word in it */
 export const UNREACHABLE: ErrorEnvelope = {
-  code: 'provider_unavailable',
+  code: 'munni_unavailable',
   retriable: true,
-  userAction: 'retry',
-  messageKey: 'connect.error.provider_unavailable',
+  userAction: 'wait',
+  messageKey: 'connect.error.munni_unavailable',
 };
 
 /** what the person is told about a request that failed; `otherwise` for a fault of ours */
@@ -70,7 +71,8 @@ function envelopeOf(status: number, body: unknown, retryAfter: string | null): E
     const seconds = Number(retryAfter);
     return { code: 'rate_limited', retriable: true, userAction: 'wait', messageKey: 'connect.error.rate_limited', retryAfterSeconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null };
   }
-  if (status >= 500) return { code: 'provider_unavailable', retriable: true, userAction: 'retry', messageKey: 'connect.error.provider_unavailable' };
+  // the relay names a party's failure in its envelope: a 5xx without one is a gateway's or munni's own
+  if (status >= 500) return UNREACHABLE;
   const code = status === 404 ? 'unsupported_resource' : 'invalid_request';
   return { code, retriable: false, userAction: 'none', messageKey: `connect.error.${code}` };
 }
@@ -315,8 +317,9 @@ export const connectorApi = {
     await call<unknown>(`/private-agents/requests/${requestId}`, { method: 'DELETE' });
   },
 
-  /** gives the slot back — it wipes the sign-ins it keeps before the next person gets it */
-  async giveBackPrivateAgent(): Promise<void> {
-    await call<unknown>('/private-agents/mine', { method: 'DELETE' });
+  /** gives the slot back — it wipes the sign-ins it keeps before the next person gets it. `key`: given back twice, it
+   *  must not take a slot handed out in between */
+  async giveBackPrivateAgent(key: string): Promise<void> {
+    await call<unknown>('/private-agents/mine', { method: 'DELETE', headers: { [KEY_HEADER]: key } });
   },
 };

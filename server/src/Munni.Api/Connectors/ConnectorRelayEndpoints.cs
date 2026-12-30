@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Auth;
 using Munni.Api.Data;
+using Munni.Api.Requests;
 using Munni.Api.Validation;
 
 namespace Munni.Api.Connectors;
@@ -231,7 +232,7 @@ public static partial class ConnectorRelayEndpoints
             // agent_unavailable comes whether the party wanted the person's machine or munni's fleet; the app must not say
             // "start a household agent" when the fleet is missing (Albert Heijn without a pooled agent)
             var manifest = await relay.Catalogue.ProviderAsync(relay.Client, provider, ct);
-            return Relay(http, reply.Error is { } err ? reply with { Error = ForParty(err, manifest) } : reply);
+            return Relay(http, reply.Error is { } err ? reply with { Error = MunniSide.ForParty(err, manifest) } : reply);
         }
 
         var view = reply.Object;
@@ -239,7 +240,7 @@ public static partial class ConnectorRelayEndpoints
         var row = await BindAsync(relay.Db, userId, provider, request.ConnectionId, view, relay.Time, ct);
         await KeepAsync(relay, schedule, provider, row, view, ct);
         FollowWhileRunning(relay.Bridge, userId, subject, provider, sessionId, view);
-        return Results.Json(ConnectorJson.ToCamel(view), statusCode: (int)reply.Status);
+        return Results.Json(MunniSide.InView(ConnectorJson.ToCamel(view), relay.Catalogue.Known(provider)), statusCode: (int)reply.Status);
     }
 
     private static async Task<IResult> GetSession(
@@ -256,7 +257,7 @@ public static partial class ConnectorRelayEndpoints
         await TouchAsync(relay.Db, row, reply.Object, relay.Time, ct);
         await KeepAsync(relay, schedule, provider, row, reply.Object, ct);
         FollowWhileRunning(relay.Bridge, userId, subject, provider, sessionId, reply.Object);
-        return Results.Json(ConnectorJson.ToCamel(reply.Object));
+        return Results.Json(MunniSide.InView(ConnectorJson.ToCamel(reply.Object), relay.Catalogue.Known(provider)));
     }
 
     private static async Task<IResult> Answer(
@@ -412,7 +413,7 @@ public static partial class ConnectorRelayEndpoints
         group.MapGet("/private-agents/mine", PrivateAgentMine);
         group.MapPost("/private-agents/requests", PrivateAgentRequest);
         group.MapDelete("/private-agents/requests/{requestId}", PrivateAgentWithdraw);
-        group.MapDelete("/private-agents/mine", PrivateAgentGiveBack);
+        group.MapDelete("/private-agents/mine", PrivateAgentGiveBack).WithOneEffect();
     }
 
     private static async Task<IResult> PrivateAgentMine(HttpContext http, ConnectorRelay relay, CancellationToken ct)
@@ -620,17 +621,6 @@ public static partial class ConnectorRelayEndpoints
         return platform == "web" ? "web" : "native";
     }
 
-    // a pooled-class party's agent_unavailable carries the fleet's key (nothing the person can start); a party that needs
-    // the person's own machine keeps the connector's key ("start your agent")
-    internal static ConnectorError ForParty(ConnectorError error, JsonObject? manifest)
-    {
-        if (!string.Equals(error.Code, "agent_unavailable", StringComparison.Ordinal)) return error;
-        var cls = manifest?["agent"]?["class"]?.GetValue<string>();
-        return string.Equals(cls, "byo", StringComparison.Ordinal)
-            ? error
-            : error with { MessageKey = "connect.error.fleet_unavailable" };
-    }
-
     internal static IResult Relay(HttpContext http, ConnectorReply reply)
     {
         var error = reply.Error ?? new ConnectorError("internal", true, "retry", "connect.error.internal", null, null);
@@ -679,7 +669,8 @@ internal sealed class ConnectorReplyFilter : IEndpointFilter
         }
         catch (ConnectorReplyException ex)
         {
-            return ConnectorRelayEndpoints.Relay(http, ex.Reply);
+            var party = http.RequestServices.GetRequiredService<ConnectorCatalogue>().Known(http.Request.RouteValues["provider"] as string);
+            return ConnectorRelayEndpoints.Relay(http, ex.Reply.Error is { } error ? ex.Reply with { Error = MunniSide.ForParty(error, party) } : ex.Reply);
         }
         catch (HttpRequestException ex)
         {
@@ -702,5 +693,5 @@ internal sealed class ConnectorReplyFilter : IEndpointFilter
 
     private static IResult Unavailable(HttpContext http) => ConnectorRelayEndpoints.Envelope(
         http, StatusCodes.Status503ServiceUnavailable,
-        new ConnectorError("provider_unavailable", true, "retry", "connect.error.provider_unavailable", null, null));
+        MunniSide.Error);
 }

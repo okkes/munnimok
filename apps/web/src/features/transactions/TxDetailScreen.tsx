@@ -1,10 +1,10 @@
 import { localDate } from '@/domain/periods';
-import { ChoiceMark } from '@/ui/ChoiceMark';
+import { ChoiceMark, MARK_TARGET } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { useQuery } from '@/db/useQuery';
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router';
+import { useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { useLgViewport } from '@/lib/viewport';
 import { useSpaceAccount, useSpaceAccounts, useSpaceHistoryTransactions, useSpaceTransaction, useSpaceTransactions, useTxTransform } from '@/application/transactions';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
@@ -73,7 +73,7 @@ import { letCounterGo, pairWithExistingRow, releasePeerLeg } from '@/application
 import { asSpaceAccount, writeTxTransform, type SpaceAccount, type TxTransformFields } from '@/db/joined';
 import { useAccountUnread, useCounterAccounts } from '@/application/accounts';
 import type { Repo } from '@/db/repo';
-import { accountStamp, counterTypesFor, movementCatFor, movementCatOn } from '@/domain/txType';
+import { accountStamp, counterTypesFor, pickedCounterCat } from '@/domain/txType';
 import {
   catBulkTargets,
   catsBulkTargets,
@@ -87,7 +87,7 @@ import {
 import { resolveTxDetailBlocks } from './TxDetailCustomizeScreen';
 import type { TxDetailBlockId } from './TxDetailCustomizeScreen';
 import { TxRow } from '@/ui/TxRow';
-import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
+import { FieldSaveNote, WriteFailedNote, useFieldSave, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 import type { SpaceTx } from '@/application/transactions';
 import type { AccountRow, EventRow, RecurringRow, ReimbursementFx, TxSplit, TxSplitCat } from '@/db/types';
 
@@ -434,6 +434,7 @@ function EstimateLine({ t, lang, fx }: Readonly<{ t: TFunc; lang: ReturnType<typ
 
 /** desktop panes get a CLOSE (leave the detail); mobile keeps history-back */
 function DetailBackButton({ panes, onClose, t }: Readonly<{ panes: boolean; onClose: () => void; t: TFunc }>) {
+  const router = useRouter();
   if (panes) {
     return (
       <IconButton label={t('action.close')} testId="tx-detail-back" onClick={onClose}>
@@ -442,7 +443,7 @@ function DetailBackButton({ panes, onClose, t }: Readonly<{ panes: boolean; onCl
     );
   }
   return (
-    <IconButton label={t('action.back')} testId="tx-detail-back" onClick={() => window.history.back()}>
+    <IconButton label={t('action.back')} testId="tx-detail-back" onClick={() => router.history.back()}>
       <Icon name="chevron-left" size={24} />
     </IconButton>
   );
@@ -517,13 +518,13 @@ function DetailBulkBar({
           {targets.map((item) => {
             const checked = selected.has(item.id);
             return (
-              <div key={item.id} className="flex items-center gap-2 border-b border-line-2 last:border-0">
+              <div key={item.id} className="flex items-center border-b border-line-2 last:border-0">
                 <button
                   data-testid={`tx-detail-bulk-${item.id}`}
                   aria-label={cleanBankText(item.merchant)}
                   aria-pressed={checked}
                   onClick={() => toggleOne(item.id)}
-                  className="m-tap flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
+                  className={MARK_TARGET}
                 >
                   <ChoiceMark of="several" on={checked} />
                 </button>
@@ -1170,10 +1171,11 @@ function PartDetailBody({
   const [partMatchOpen, setPartMatchOpen] = useState(false);
   const partPairFailure = useWriteFailure('tx-pair');
   const partFailure = useWriteFailure('tx-part');
-  const partNoteFailure = useWriteFailure('tx-note');
+
   const { store, repo, spaceId } = useData();
 
   const sign = tx.amountCents < 0 ? -1 : 1;
+  const ledger = accounts?.find((a) => a.id === tx.accountId)?.type;
   const partDirection: 'debit' | 'credit' = tx.amountCents < 0 ? 'debit' : 'credit';
   const partEvent = activeEvents.find((e) => e.id === part.eventId);
   const fmtDay = dayFormat(lang);
@@ -1224,7 +1226,7 @@ function PartDetailBody({
         if (landed) void logActivity(store, repo, spaceId, 'txCategory', txTitle(tx));
       });
   const applyPartCounter = (picked: { id: string; type: AccountRow['type'] }, peer?: { txId: string }): void => {
-    const derived = movementCatFor(picked.type, partSigned);
+    const derived = pickedCounterCat(part.catId, ledger, picked.type, partSigned);
     const patch: Partial<TxSplit> = {
       catId: derived,
       txType: specialCatType(derived),
@@ -1359,11 +1361,11 @@ function PartDetailBody({
             key={`settled-${entry.catId}-${entry.amountCents}`}
             data-testid={`tx-part-cat-settled-${i}`}
             onClick={() => setSpreadOpen(true)}
-            className="m-tap flex w-full items-center gap-3 border-t border-line-2 bg-transparent px-4 py-3.5 text-left opacity-60"
+            className="m-tap flex w-full items-center gap-3 border-t border-line-2 bg-transparent px-4 py-3.5 text-left"
           >
             <Icon name={cats.byId(entry.catId).icon} size={20} color="var(--m-ink-4)" />
             <span className="min-w-0 flex-1 truncate text-[15px] text-ink-2">{catName(cats.byId(entry.catId), t)}</span>
-            <span className="m-num text-[13px] text-ink-3">{fmtCents(entry.amountCents, tx.currency, lang)}</span>
+            <span className="m-num text-[13px] text-ink-2">{fmtCents(entry.amountCents, tx.currency, lang)}</span>
             <Icon name="chevron-right" size={16} color="var(--m-ink-4)" />
           </button>
         ))}
@@ -1395,18 +1397,15 @@ function PartDetailBody({
       </button>
 
       <div className="mt-3 overflow-hidden rounded-card border border-line bg-surface">
-        <textarea
-          data-testid="tx-part-notes"
-          defaultValue={part.notes ?? ''}
-          placeholder={t('tx.notesPlaceholder')}
+        <NotesField
+          openOn={`${tx.id}/${part.id}`}
+          value={part.notes ?? ''}
+          onSave={(notes) => writePart({ notes: notes || undefined })}
+          testId="tx-part-notes"
           rows={2}
-          onBlur={(e) => {
-            const next = e.target.value.trim() || undefined;
-            if (next !== part.notes) void partNoteFailure.run(() => writePart({ notes: next }));
-          }}
           className="w-full resize-none bg-transparent px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
+          failedClassName="px-4 pb-1"
         />
-        <WriteFailedNote show={partNoteFailure.failed} testId="tx-part-notes-failed" className="px-4 pb-3" />
       </div>
 
       {/* links born here target THIS part; the whole pair still shows on the container */}
@@ -1499,7 +1498,7 @@ function PartDetailBody({
         excludeAccountId={tx.accountId}
         currentLinkedId={part.linkedAccountId}
         defaultFamily={specialCatType(part.catId) ? (defaultFamilyFor(part.catId) ?? undefined) : undefined}
-        counterTypes={counterTypesFor(part.catId, accounts?.find((a) => a.id === tx.accountId)?.type)}
+        counterTypes={counterTypesFor(part.catId, ledger, partDirection)}
         anchor={{ id: tx.id, amountCents: partSigned, date: tx.date }}
         onChoose={(picked, peer) => applyPartCounter(picked, peer)}
         onDetach={part.linkedAccountId ? removePartCounter : undefined}
@@ -2285,11 +2284,11 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     );
   const applySingleEntry = (entry: CatsApplyEntry) => void categoryFailure.run(() => writeSingleEntry(entry));
 
-  // the account's KIND names the category (bijection re-pick rule: doors overwrite deliberately);
+  // a movement the account can stand for stays; else the account's KIND names the category (doors overwrite deliberately);
   // a stamped row forces its movement sub (#228)
   const applyCounterPick = (picked: { id: string; type: AccountRow['type'] }, peer?: { txId: string }) =>
     applySingleEntry({
-      catId: movementCatOn(account?.type, picked.type, tx.amountCents),
+      catId: pickedCounterCat(tx.catId, account?.type, picked.type, tx.amountCents),
       amountCents: Math.abs(tx.amountCents),
       linkedAccountId: picked.id,
       ...(peer ? { transferPeerId: peer.txId } : {}),
@@ -2414,7 +2413,6 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
     counterSettled.current.add(item.id);
   };
   const saveNotes = async (notes: string) => {
-    if (notes === (tx.notes ?? '')) return;
     await transform(tx, { notes }, null); // 'note' is the richer line
     void logActivity(store, repo, spaceId, 'note', txTitle(tx));
   };
@@ -2659,11 +2657,13 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
                 <>
                   <div className="m-cap mt-5 mb-1 px-1">{t('tx.notes')}</div>
                   <NotesField
-                    txId={tx.id}
+                    openOn={tx.id}
                     value={tx.notes ?? ''}
                     onSave={saveNotes}
-                    placeholder={t('tx.notesPlaceholder')}
+                    testId="tx-detail-notes"
+                    rows={3}
                     className="w-full resize-none rounded-card border border-line bg-surface px-4 py-3 text-[14px] text-ink outline-none placeholder:text-ink-3"
+                    failedClassName="mt-1"
                   />
                 </>
               ) : null,
@@ -2719,7 +2719,7 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
         excludeAccountId={tx.accountId}
         currentLinkedId={tx.linkedAccountId}
         defaultFamily={!ownStamp && tx.catId && specialCatType(tx.catId) ? (defaultFamilyFor(tx.catId) ?? undefined) : undefined}
-        counterTypes={counterTypesFor(tx.catId, account?.type)}
+        counterTypes={counterTypesFor(tx.catId, account?.type, tx.amountCents < 0 ? 'debit' : 'credit')}
         anchor={{ id: tx.id, amountCents: tx.amountCents, date: tx.date }}
         onChoose={(picked, peer) => applyCounterPick(picked, peer)}
         onDetach={tx.linkedAccountId ? removeCounter : undefined}
@@ -2991,33 +2991,46 @@ export function TxDetailScreen({ backTo = '/transactions', openTx }: Readonly<{ 
 
 /** a note another person or device writes shows here until this person types; leaving the field saves only what they typed */
 function NotesField({
-  txId,
+  openOn,
   value,
   onSave,
-  placeholder,
+  testId,
+  rows,
   className,
+  failedClassName,
 }: Readonly<{
-  txId: string;
+  openOn: string;
   value: string;
   onSave: (notes: string) => Promise<void>;
-  placeholder: string;
+  testId: string;
+  rows: number;
   className: string;
+  failedClassName: string;
 }>) {
-  const fill = useFormFill(txId);
+  const { t } = useLang();
+  const fill = useFormFill(openOn);
   const [draft, setDraft, typed] = useFormField(fill, value);
-  const { failed, save } = useFormSave('tx-note', fill.opening);
+  const text = typed ? draft.trim() : value;
+  const save = useFieldSave('tx-note', {
+    openOn: fill.opening,
+    text,
+    stored: value,
+    write: () => onSave(text),
+    landed: fill.saved,
+    startOver: fill.startOver,
+  });
   return (
     <>
       <textarea
-        data-testid="tx-detail-notes"
+        data-testid={testId}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
-        onBlur={() => typed && void save(() => onSave(draft), fill.saved)}
-        placeholder={placeholder}
-        rows={3}
+        onBlur={save.blur}
+        placeholder={t('tx.notesPlaceholder')}
+        rows={rows}
         className={className}
       />
-      <WriteFailedNote show={failed} testId="tx-detail-notes-failed" className="mt-1" />
+      <FieldSaveNote save={save} testId={`${testId}-failed`} className={failedClassName} />
     </>
   );
 }

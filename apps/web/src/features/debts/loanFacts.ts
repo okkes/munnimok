@@ -15,7 +15,7 @@ export function loanFacts(account: AccountRow, t: TFunc, lang: Lang, money: (cen
   if (account.originalCents) facts.push({ key: 'original', label: t('debts.original'), value: money(account.originalCents) });
   // 0% is a term too: only an absent rate says nothing
   if (typeof account.interestPctYear === 'number') {
-    const pct = account.interestPctYear.toLocaleString(LOCALES[lang], { maximumFractionDigits: 3 });
+    const pct = account.interestPctYear.toLocaleString(LOCALES[lang], { maximumFractionDigits: 10 });
     facts.push({ key: 'interest', label: t('debts.interest'), value: t('debts.aprValue', { pct }) });
   }
   if (account.paymentCents) {

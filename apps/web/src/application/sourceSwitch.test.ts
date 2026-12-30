@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UnreachableError } from '@/lib/unreachable';
 import { MunniDB } from '@/db/schema';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
@@ -171,6 +172,8 @@ describe('making a standby the primary by hand', () => {
     expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('serverError');
     apiFetch.mockRejectedValueOnce(new TypeError('offline'));
     expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('offline');
+    apiFetch.mockRejectedValueOnce(new UnreachableError('POST /primary', 'limit', true, null));
+    expect(await makePrimary(a.store, a.repo, account, waiting)).toBe('unconfirmed');
     expect(await linesOf(a.store, SPACE)).toEqual([]);
   });
 });

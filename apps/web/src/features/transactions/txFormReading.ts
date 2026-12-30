@@ -5,7 +5,7 @@ import { UNCATEGORIZED_ID, isMovementCat, specialCatType } from '@/domain/catego
 import { canCountInBalance } from '@/domain/entryMatch';
 import { turnedFiling } from '@/domain/turnedFiling';
 import type { TurnedFiling } from '@/domain/turnedFiling';
-import { accountStamp, familyForCounter, movementCatOn } from '@/domain/txType';
+import { accountStamp, counterGoesWith, familyForCounter, movementCatOn } from '@/domain/txType';
 import { localToday } from '@/application/recurring';
 import { amountProblem } from '@/lib/amountProblem';
 import { fieldCents } from '@/lib/money';
@@ -25,6 +25,8 @@ export interface TxFormEntry {
   cats: TxSplitCat[] | null;
   adjustment: boolean;
   linkedAccountId: string | null;
+  /** that counterparty was set on another device after the category was confirmed here */
+  counterElsewhere: string | null;
 }
 
 /** what the form's entry is read against */
@@ -64,6 +66,17 @@ function counterSides(all: readonly SpaceAccount[] | undefined, linkedAccountId:
 function counterCat(ledger: AccountRow['type'] | undefined, linked: Pick<AccountRow, 'type'> | undefined, isExpense: boolean): string | null {
   if (!linked) return null;
   return movementCatOn(ledger, linked.type, isExpense ? -1 : 1);
+}
+
+/** #834: the counterparty set elsewhere that the category confirmed here cannot have. Nothing is said while the accounts are
+ *  still to load; one this device does not hold goes with a movement alone */
+function conflictingCounter(entry: TxFormEntry, facts: TxFormFacts, ledger: AccountRow['type'] | undefined, linked: SpaceAccount | undefined): string | undefined {
+  const id = entry.counterElsewhere;
+  if (!id || !facts.counterAccounts) return undefined;
+  if (entry.adjustment || (entry.cats?.length ?? 0) > 1) return id;
+  const direction = entry.isExpense ? 'debit' : 'credit';
+  const goes = linked ? counterGoesWith(entry.catId, ledger, linked.type, direction) : isMovementCat(entry.catId);
+  return goes ? undefined : id;
 }
 
 /** the money runs another way than it is stored, it stands on another account, or it is filed anew */
@@ -144,8 +157,11 @@ export function readForm(entry: TxFormEntry, facts: TxFormFacts) {
   const currency = facts.accounts?.find((a) => a.id === accountId)?.currency ?? row?.currency ?? 'EUR';
   const cents = fieldCents(entry.amount, currency, facts.lang);
   const { linkedAccount, bookedCounter } = counterSides(facts.counterAccounts, linkedAccountId);
-  // the counterparty's row may load after the form opened: the category is derived, never stored ahead of it
-  const { catId, cats, lost } = filingNow(entry, facts, { accountId, account, linked: linkedAccount });
+  const counterConflict = conflictingCounter(entry, facts, account?.type, linkedAccount);
+  // the counterparty's row may load after the form opened: the category is derived, never stored ahead of it. One that
+  // is still to be decided on says nothing about it
+  const filed = counterConflict ? { ...entry, linkedAccountId: null } : entry;
+  const { catId, cats, lost } = filingNow(filed, facts, { accountId, account, linked: counterConflict ? undefined : linkedAccount });
   // R1: a stamped account types its rows; R3: a special category pulls its type onto a standard row;
   // R2: a tracked counterparty = plain transfer
   const ownStamp = accountStamp(account?.type);
@@ -178,8 +194,9 @@ export function readForm(entry: TxFormEntry, facts: TxFormFacts) {
     adjustDelta,
     adjustNoop,
     counterMissing,
+    counterConflict,
     startGateBlocking,
-    valid: whole && lost === undefined && !counterMissing && !startGateBlocking && !bank.futureOnBank && !adjustNoop,
+    valid: whole && !counterConflict && lost === undefined && !counterMissing && !startGateBlocking && !bank.futureOnBank && !adjustNoop,
   };
 }
 

@@ -6,12 +6,13 @@ import { MunniDB } from '@/db/schema';
 import { Repo } from '@/db/repo';
 import { HlcClock } from '@/sync/hlc';
 import { OWN_CURRENCY, eventTotals } from '@/domain/events';
-import { mirroredSubjectId, planId, unplannedKey } from '@/domain/planning';
+import { PLAN_POOL_SET, mirroredSubjectId, planId, unplannedKey } from '@/domain/planning';
 import type { SubjectView } from '@/domain/planning';
 import { reimbSettleFields } from '@/domain/reimbursement';
 import { availabilityByCat, buildPlanning, loadPlanningData, segmentsOf, sortSubjects } from './planningModel';
 import { saveEvent } from '@/application/eventStore';
 import { NO_RATES, datedBook } from '@/test/rateBooks';
+import { pickedFields } from '@/test/ticks';
 
 const LENS = { currency: 'EUR', book: NO_RATES };
 
@@ -356,7 +357,7 @@ describe('planning model (#128)', () => {
     await repo.upsert('plan', SPACE, march, { kind: 'actual', periodStart: '2026-03-01' });
     let model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.unplannedOf(model.plan!).find((r) => r.kind === 'debt')).toMatchObject({ sourceId: 'card', cents: 5_000 });
-    await repo.upsert('space', SPACE, SPACE, { planPoolAccountIds: ['main', 'cash', 'card'] });
+    await repo.upsert('space', SPACE, SPACE, pickedFields(PLAN_POOL_SET, ['main', 'cash', 'card']));
     model = buildPlanning(await loadPlanningData(store, SPACE), LENS, TODAY);
     expect(model.poolCents).toBe(200_000 + 5_000 - 20_000);
     expect(model.unplannedOf(model.plan!).some((r) => r.kind === 'debt')).toBe(false);

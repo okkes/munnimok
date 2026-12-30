@@ -128,9 +128,16 @@ sequenceDiagram
   held it is written out right *behind* that field's stamp when it lets
   go, so two devices that each take another one out leave both out. The
   mechanism is `domain/tickSet.ts`; the graphs of Trends (`graph` rows,
-  read through `domain/graphs.ts`) and the accounts of "All expenses" (on
-  the space row) use it. A multi-select setting that is still one list
-  can take it with a fold like `GraphRowsFold` / `domain/graphFold.ts`.
+  read through `domain/graphs.ts`) and a space's own picks on the space
+  row use it: the accounts of "All expenses", of the balance band, of
+  Safe to spend and of the goals' and the planning pool, the set-asides
+  and the main categories switched off (#865). Where "all" is a rule (the
+  goals' pool: every savings account), a member's own word counts beside
+  the rule (`countsIn`, `ruledWrites`), so a tick on one device and a
+  return to the rule on another both stand. The old lists were moved by
+  `GraphRowsFold` / `domain/graphFold.ts` and `TickSetsFold` /
+  `domain/tickSetsFold.ts`; another setting that is still one list goes
+  the same way.
 - **Pages by size, not only by count** (#630): a pull answers at most
   1,000 ops and about 2 MB of them, a push carries at most 300 ops and
   about 2 MB — a receipt's photo or invoice is one op (a `receiptFile`

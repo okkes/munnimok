@@ -17,9 +17,9 @@ import { jwtES256, jwtRS256, validate } from '../modules/validate.mjs';
 import { buildAccount, buildCipher, encString, syncUserId, userKeysOf, vaultImport, vaultLogin, vaultPurge, vaultReadFolder, vaultRegister, vaultSync } from '../modules/vault.mjs';
 import { zipEntry, zipNames } from '../modules/zip.mjs';
 import { configChanges, documentDiff, pendingFrom } from '../modules/pending.mjs';
-import { BRANCH_RE, PLATFORM_IDS, backupWords, branchFor } from '../modules/stack.mjs';
+import { BRANCH_RE, NAS_CLOCK_FILE, PLATFORM_IDS, backupChange, backupWords, branchFor, nasClockWords, parseNasClock } from '../modules/stack.mjs';
 import { documentAsRead, documentStackConfig, fetchPlatformVariable, platformDocument, publishPlatform, pullPlatform, readApplied } from '../modules/config.mjs';
-import { proxyRules, systemInfo } from '../modules/dsm.mjs';
+import { proxyRules, readLiveFile, systemInfo } from '../modules/dsm.mjs';
 import { normalizeAgents, recommendAgents } from '../modules/agents.mjs';
 import { listUsers, setAdmin } from '../modules/logto.mjs';
 import { removeProjects } from '../modules/glitchtip.mjs';
@@ -164,6 +164,7 @@ function platformsView() {
     agentEgress: p.agentEgress,
     // only a NAS makes nights; a computer's own stacks have no backup script
     backupSays: p.delivery === 'synology' ? backupWords(p.backup) : null,
+    backup: p.delivery === 'synology' ? p.backup : null,
     // the branch this platform's runs check out (#416): the platform's choice, else by each stack's image channel
     branch: p.branch ?? null,
     sharedBranch: branchFor(p.branch, p.sharedChannel),
@@ -375,8 +376,31 @@ async function platformSaveEndpoint(req, res) {
   }
   // where the environments' pooled agents' traffic leaves from (#420): the platform's line
   if (body.agentEgressKind === 'residential' || body.agentEgressKind === 'datacenter') p.agentEgress = { ...p.agentEgress, kind: body.agentEgressKind };
+  // the night's hour and the days kept (#860): the platform file stays the one place they are written
+  if (body.backupHour !== undefined || body.backupKeep !== undefined) {
+    try { p.backup = backupChange(p.backup, { hour: body.backupHour, keep: body.backupKeep }); } catch (e) { return json(res, 400, { error: e.message.replace(/^backup settings: /, '') }); }
+  }
   const saved = savePlatform(p);
   return json(res, 200, { ok: true, platform: { ...saved, file: undefined } });
+}
+
+/** the clock a night's hour is read on (#860): the poller says its own zone in the live dir, so nobody has to guess it */
+async function nasClockEndpoint(res, url, netFetchImpl) {
+  const platform = String(url.searchParams.get('platform') ?? '');
+  let p;
+  try { p = loadPlatform(platform); } catch (e) { return json(res, 400, { error: e.message }); }
+  if (p.delivery !== 'synology') return json(res, 400, { error: `${platform} has no NAS: its stacks make no nightly backups` });
+  const v = wizardValues(platform);
+  const publishedPath = p.publishedPath ?? v.SYNOLOGY_PATH;
+  if (!v.SYNOLOGY_URL || !v.SYNOLOGY_USER || !v.SYNOLOGY_PASS || !publishedPath) return json(res, 200, { clock: null, says: null, why: 'the DSM account is not stored yet' });
+  try {
+    const { text } = await readLiveFile({ url: v.SYNOLOGY_URL, user: v.SYNOLOGY_USER, pass: v.SYNOLOGY_PASS }, { publishedPath, file: NAS_CLOCK_FILE, fetchImpl: netFetchImpl });
+    const clock = parseNasClock(text);
+    return json(res, 200, { clock, says: nasClockWords(clock), why: clock ? null : 'the NAS left no readable line about its clock' });
+  } catch {
+    // an older poller leaves no such line: every deploy brings the current poller script
+    return json(res, 200, { clock: null, says: null, why: 'the NAS has not said yet (its poller says it after the next deploy of any stack)' });
+  }
 }
 
 /** the host's memory → how many pooled agents the environments can afford (#420): DSM for a NAS, this computer for lcl */
@@ -2092,6 +2116,7 @@ export function createApp({ token, probeImpl = probe, runImpl = runToStream, val
     'POST /api/platforms/save': (req, res) => platformSaveEndpoint(req, res),
     'GET /api/connector-probe': (req, res) => connectorProbeEndpoint(res, url(req), netFetchImpl),
     'GET /api/agents/sizing': (req, res) => agentSizingEndpoint(res, url(req), netFetchImpl),
+    'GET /api/platforms/clock': (req, res) => nasClockEndpoint(res, url(req), netFetchImpl),
     'POST /api/config/publish': (req, res) => configPublishEndpoint(req, res),
     'POST /api/config/pull': (req, res) => configPullEndpoint(req, res),
     'GET /api/config/diff': (req, res) => configDiffEndpoint(res, url(req)),

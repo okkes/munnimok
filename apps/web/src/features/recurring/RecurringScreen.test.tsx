@@ -23,6 +23,7 @@ import { nl } from '@/i18n/nl';
 import { tr } from '@/i18n/tr';
 import { propagateRecurringCategory, reconcileRecurringLinks } from '@/application/recurring';
 import { mintId } from '@/domain/feedIds';
+import { seedEveryKind } from '@/test/ledgers';
 import { HlcClock } from '@/sync/hlc';
 import { Repo } from '@/db/repo';
 import { DexieBackend } from '@/db/backend';
@@ -167,6 +168,22 @@ describe('RecurringScreen (demo identity)', () => {
       { timeout: 5000 },
     );
     db.close();
+  }, 15_000);
+
+  it('#857: a recurring cost may name an account outside the space, marked as one', async () => {
+    renderApp('/recurring');
+    await screen.findByTestId('screen-recurring');
+    await fromAnotherDevice('munni_demo', (repo) => seedEveryKind(repo, 'demo_space'));
+    fireEvent.click(screen.getByTestId('recurring-add'));
+    fireEvent.change(await screen.findByTestId('recform-name'), { target: { value: 'Loan elsewhere' } });
+    fireEvent.click(screen.getByTestId('recform-cat'));
+    fireEvent.click(await screen.findByTestId('catpicker-loanRepayment'));
+    fireEvent.click(await screen.findByTestId('recform-counter'));
+    expect((await screen.findByTestId('recform-counter-outside-out-loan')).textContent).toBe('Not in this space');
+    expect(screen.queryByTestId('recform-counter-outside-k-loan')).toBeNull();
+    expect(screen.queryByTestId('recform-counter-acct-out-checking')).toBeNull();
+    fireEvent.click(screen.getByTestId('recform-counter-acct-out-loan'));
+    await waitFor(() => expect(screen.getByTestId('recform-counter').textContent).toContain('out-loan'));
   }, 15_000);
 
   it('#274: propagation carries the counterparty to linked rows — the manual pot leg mints', async () => {
@@ -686,6 +703,12 @@ describe('RecurringScreen (demo identity)', () => {
     fireEvent.click(screen.getByTestId('recform-save'));
     await screen.findByTestId('recmatch-list', {}, { timeout: 5000 });
     await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(4));
+    // the whole row picks, not the box alone
+    const row = within(screen.getByTestId('recmatch-list')).getByTestId('tx-row-nfx_1');
+    fireEvent.click(row);
+    await waitFor(() => expect((screen.getByTestId('recmatch-pick-nfx_1') as HTMLInputElement).checked).toBe(false));
+    fireEvent.click(row);
+    await waitFor(() => expect((screen.getByTestId('recmatch-pick-nfx_1') as HTMLInputElement).checked).toBe(true));
     for (const id of ['nfx_1', 'nfx_2', 'nfx_3']) fireEvent.click(screen.getByTestId(`recmatch-pick-${id}`));
     await waitFor(() => expect(document.querySelectorAll('[data-testid^="recmatch-pick-"]:checked')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('recmatch-apply'));

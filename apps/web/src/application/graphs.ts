@@ -1,9 +1,10 @@
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
-import type { EntityName, GraphRow } from '@/db/types';
+import type { GraphRow } from '@/db/types';
 import { ALL_EXPENSES_SET } from '@/domain/graphs';
 import { movedTicks, newTicks, tickWrites } from '@/domain/tickSet';
 import type { PickChange, TickWrites } from '@/domain/tickSet';
+import { writeTicks } from './ticks';
 
 // the only writer of Trends' graphs: a graph is a row, each of its ticks a field (domain/tickSet)
 
@@ -24,21 +25,6 @@ export interface GraphSave {
   offered: Readonly<Record<string, readonly string[]>>;
   /** the subs a ticked main category stands for */
   partsOf?: NonNullable<PickChange['partsOf']>;
-}
-
-/** fields one change carries at most: well under what the server takes */
-const FIELDS_PER_WRITE = 150;
-
-export function fieldPieces<T>(entries: readonly (readonly [string, T])[]): Record<string, T>[] {
-  const out: Record<string, T>[] = [];
-  for (let at = 0; at < entries.length; at += FIELDS_PER_WRITE) out.push(Object.fromEntries(entries.slice(at, at + FIELDS_PER_WRITE)));
-  return out;
-}
-
-async function writeTicks(repo: Repo, entity: EntityName, spaceId: string, entityId: string, { now, held }: TickWrites): Promise<void> {
-  const behind = [...held].flatMap(([hlc, fields]) => fieldPieces(Object.entries(fields)).map((part) => ({ entity, entityId, fields: part, hlc })));
-  await repo.upsertStamped(spaceId, behind);
-  for (const fields of fieldPieces(Object.entries(now))) await repo.upsert(entity, spaceId, entityId, fields as never);
 }
 
 async function nextPlace(store: StorageBackend, spaceId: string): Promise<number> {

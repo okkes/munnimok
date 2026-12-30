@@ -668,6 +668,23 @@ describe('AdminApp (bank connections)', () => {
     expect(screen.getByTestId('bank-connections-user-sub-bob')).toBeTruthy();
   });
 
+  it('shows per shop how the runs over older receipts ended, and nothing where there were none', async () => {
+    const figures = { provider: 'shop-one', started: 12, completed: 7, stoppedMunni: 2, stoppedShop: 1, stoppedSignIn: 1, stoppedLimit: 0, stoppedRemoved: 0, waiting: 3, deviceAway: 1 };
+    let shopHistory: (typeof figures)[] = [];
+    scriptFetch({ ...HAPPY_ROUTES(), 'GET /admin/bank-connections': () => ({ body: { all: false, total: 0, capped: false, connections: [], shopHistory } }) });
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-bank-connections'));
+    await screen.findByTestId('bank-connections-empty');
+    expect(screen.queryByTestId('shop-history')).toBeNull();
+
+    cleanup();
+    shopHistory = [figures];
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-bank-connections'));
+    const cells = [...(await screen.findByTestId('shop-history-shop-one')).querySelectorAll('td')].map((cell) => cell.textContent);
+    expect(cells.slice(1)).toEqual(['12', '7', '2', '1', '1', '0', '0', '3', '1']);
+  });
+
   it('Disconnect asks once and DELETEs; Clean up stale ends every stale row of that person after one confirm', async () => {
     const deleted: string[] = [];
     let rows = ROWS;

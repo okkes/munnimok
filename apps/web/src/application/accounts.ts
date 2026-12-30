@@ -2,7 +2,9 @@ import { useMemo } from 'react';
 import { useData } from '@/app/data';
 import { useSpaceAccounts } from '@/application/transactions';
 import { useQuery } from '@/db/useQuery';
-import { spaceAccountLinks, visibleTransactions, writeTxTransform, type SpaceAccount } from '@/db/joined';
+import { visibleTransactions, writeTxTransform, type SpaceAccount } from '@/db/joined';
+import { outsideAccounts } from './outsideAccounts';
+import type { OutsideAccount } from './outsideAccounts';
 import { UNCATEGORIZED_ID } from '@/domain/categories';
 import { shownBalanceCents } from '@/domain/manualBalance';
 import type { StorageBackend } from '@/db/backend';
@@ -45,25 +47,7 @@ export interface GlobalAccounts {
   sharedWithMe: GlobalAccount[];
 }
 
-export interface OutsideAccount {
-  account: SpaceAccount;
-  /** the space a hand-kept account lives in; absent for a bank or statement account, which lives in none */
-  spaceName?: string;
-}
-
-/** #815: the accounts on this device that a space does not show. A movement may name one as its other side, and nothing
- *  is booked on it from that space. Pots, wallets munni made, archived and merged accounts and those of a space that
- *  is gone are no counterparties */
-export async function outsideAccounts(store: StorageBackend, spaceId: string): Promise<OutsideAccount[]> {
-  const [spaces, accounts, links] = await Promise.all([store.allRows('space'), store.allRows('account'), spaceAccountLinks(store, spaceId)]);
-  const names = new Map(spaces.filter((space) => space.deleted === 0).map((space) => [space.id, space.name]));
-  const gone = new Set(spaces.filter((space) => space.deleted !== 0).map((space) => space.id));
-  const attached = new Set(links.map((link) => link.accountId));
-  return accounts
-    .filter((account) => account.deleted === 0 && account.spaceId !== spaceId && !attached.has(account.id) && !gone.has(account.spaceId))
-    .filter((account) => !account.archived && !account.defaultFor && !account.mergedInto && account.type !== 'funding')
-    .map((account) => ({ account: { ...account, outside: true as const }, spaceName: names.get(account.spaceId) }));
-}
+export { outsideAccounts } from './outsideAccounts';
 
 export function useOutsideAccounts(): OutsideAccount[] | undefined {
   const { store, spaceId } = useData();

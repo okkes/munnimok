@@ -16,6 +16,7 @@ import { Pill, Row } from '@/ui/primitives';
 import { useQuery } from '@/db/useQuery';
 import { Avatar } from '@/features/profile/ProfileScreen';
 import { Sheet } from '@/ui/Sheet';
+import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { onSettingsArrived, settingChanged } from '@/lib/settingsBus';
 import { globalWeekStart, setGlobalWeekStart } from '@/lib/weekStart';
 import type { WeekStart } from '@/db/types';
@@ -147,6 +148,7 @@ export function GlobalSettingsScreen() {
   const { theme, mode: themeMode, setMode: setThemeMode } = useTheme();
   const { store } = useData();
   const tipsOff = useTipsDisabled();
+  const tipsFailure = useWriteFailure('hide-tips');
   const [langSheetOpen, setLangSheetOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const identity = useSession((s) => s.identity);
@@ -296,9 +298,10 @@ export function GlobalSettingsScreen() {
                 {tipsOff ? 'ON' : 'OFF'}
               </Pill>
             }
-            onClick={() => void store.metaPut(TIPS_DISABLED_KEY, !tipsOff).then(settingChanged)}
+            onClick={() => void tipsFailure.run(() => store.metaPut(TIPS_DISABLED_KEY, !tipsOff).then(settingChanged))}
           />
         </div>
+        <WriteFailedNote show={tipsFailure.failed} testId="settings-tips-failed" className="mt-1" />
 
         {/* go-offline and account deletion live on the Profile screen: they are about identity */}
       </div>

@@ -3,7 +3,10 @@ import { useLang } from '@/i18n';
 import { useConnectionOps, useScansSpaces } from '@/application/connections';
 import { useReceiptOps } from '@/application/receipts';
 import type { ReceiptRow } from '@/db/types';
+import { outcomeOfError } from '@/lib/serverChange';
 import { Button } from '@/ui/Button';
+import { troubleSaysOr } from '@/ui/serverChange';
+import type { ChangeSaid } from '@/ui/serverChange';
 import { ReceiptAiConsentSheet } from './ReceiptAiRead';
 import { receiptAiChoice, receiptPhotoCleanup } from './receiptAi';
 import { useCategoriser } from './useCategoriser';
@@ -16,25 +19,28 @@ export function ShareScansDoor({ spaceId, spaceName }: Readonly<{ spaceId: strin
   const { t } = useLang();
   const ops = useConnectionOps();
   const shared = useScansSpaces();
-  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<ChangeSaid | null>(null);
   const share = async () => {
-    setState('busy');
+    setBusy(true);
+    setFailed(null);
     try {
       await ops.setScansSpaces([...new Set([...(shared ?? []), spaceId])]);
-      setState('idle');
-    } catch {
-      setState('failed');
+    } catch (err) {
+      setFailed(outcomeOfError(err));
+    } finally {
+      setBusy(false);
     }
   };
   return (
     <div className="flex flex-col gap-2 rounded-card border border-line bg-surface p-3" data-testid="receipt-unshared">
       <p className="text-[12px] leading-snug text-ink-3">{t('receipt.notShared', { space: spaceName })}</p>
-      <Button variant="outline" className="w-full" data-testid="receipt-share-scans" disabled={state === 'busy'} onClick={() => void share()}>
+      <Button variant="outline" className="w-full" data-testid="receipt-share-scans" disabled={busy} onClick={() => void share()}>
         {t('receipt.shareScans', { space: spaceName })}
       </Button>
-      {state === 'failed' && (
+      {failed && (
         <p className="text-center text-[12px] text-ink-3" data-testid="receipt-share-failed">
-          {t('receipt.shareFailed')}
+          {troubleSaysOr(t, failed, 'receipt.shareFailed')}
         </p>
       )}
     </div>

@@ -10,7 +10,7 @@ import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
 import { useRateBook } from '@/application/fxBook';
-import { useGoalOps, useGoals } from '@/application/goals';
+import { toggleGoalPoolAccount, useGoalOps, useGoals } from '@/application/goals';
 import { parseLocalDate } from '@/application/planningModel';
 import { useSpaceAccounts } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
@@ -31,7 +31,7 @@ import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedN
 import { TickInput } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { IconPicker } from '@/ui/IconPicker';
-import { ProgressBar, Tile } from '@/ui/primitives';
+import { ProgressBar, Tile, cardGround, Pill } from '@/ui/primitives';
 import { Sheet } from '@/ui/Sheet';
 import { WebcamCaptureSheet, useWebcamDoor } from '@/ui/WebcamCaptureSheet';
 import { AmountInput } from '@/ui/AmountInput';
@@ -298,7 +298,7 @@ function GoalPoolCard({
             </p>
           )}
           {candidates.map((a) => (
-            <label key={a.id} className="flex items-center gap-2 py-1.5 text-[13px]">
+            <label key={a.id} className="m-tap flex min-h-11 items-center gap-2 text-[13px]">
               <TickInput
                 data-testid={`goalpool-acct-${a.id}`}
                 checked={pool.has(a.id)}
@@ -334,15 +334,7 @@ export function GoalsScreen() {
   const overview = goalOverview(goals ?? [], accounts ?? [], { currency, book }, space);
   const negative = overview.unallocatedCents < 0;
   const today = localToday();
-  // #368: which savings accounts feed the goals — the row is read FRESH
-  // (two quick ticks from a render-stale object dropped the first write)
-  const togglePoolAccount = async (accountId: string) => {
-    const live = await store.get('space', spaceId);
-    if (!live) return;
-    const current = live.goalPoolAccountIds ?? poolAccounts(accounts ?? [], undefined).map((a) => a.id);
-    const next = current.includes(accountId) ? current.filter((id) => id !== accountId) : [...current, accountId];
-    await repo.upsert('space', spaceId, spaceId, { goalPoolAccountIds: next });
-  };
+  const togglePoolAccount = (accountId: string) => toggleGoalPoolAccount(repo, spaceId, accounts ?? [], accountId);
 
   return (
     <div className="m-fade flex h-full flex-col" data-testid="screen-goals">
@@ -426,7 +418,7 @@ export function GoalsScreen() {
                 key={goal.id}
                 data-testid={`goal-card-${goal.id}`}
                 onClick={() => void navigate({ to: '/goals/$goalId', params: { goalId: goal.id } })}
-                className={`m-tap w-full rounded-card border border-line bg-surface p-4 text-left ${goal.archived === 1 ? 'opacity-60' : ''}`}
+                className={`m-tap w-full rounded-card border border-line p-4 text-left ${cardGround(goal.archived === 1)}`}
               >
                 <div className="flex items-center gap-3">
                   {ownPicture(goal.picture) ? (
@@ -436,7 +428,10 @@ export function GoalsScreen() {
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline justify-between gap-2">
-                      <span className="truncate text-[15px] font-semibold text-ink">{goal.name}</span>
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate text-[15px] font-semibold text-ink">{goal.name}</span>
+                        {goal.archived === 1 && <Pill testId={`goal-archived-${goal.id}`}>{t('goals.archivedPill')}</Pill>}
+                      </span>
                       <span className="m-num shrink-0 text-[13px] font-semibold text-ink">
                         {balance(goal.allocatedCents)} / {money(goal.targetCents)}
                       </span>

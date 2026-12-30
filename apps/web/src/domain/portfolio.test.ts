@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { holdingPrice, holdingView, portfolioTotals, positionOf, quoteKey } from './portfolio';
 import type { RateBook } from './fx';
+import { keptPrice } from './unitPrice';
 import type { HoldingRow, LotRow, QuoteCacheRow } from '@/db/types';
 
 const lot = (partial: Partial<LotRow>): LotRow =>
@@ -61,7 +62,7 @@ describe('position math (average cost)', () => {
       quotes,
       NO_RATES,
     );
-    expect(dollar.price).toEqual({ cents: 20_000, currency: 'USD' });
+    expect(dollar.price).toEqual({ text: '200', currency: 'USD' });
     expect(dollar.valueCents).toBe(200_000); // $2,000
     expect(dollar.valueEstimated).toBe(false);
     expect(dollar.gainCents).toBe(50_000); // $500 over a $1,500 cost
@@ -93,14 +94,14 @@ describe('position math (average cost)', () => {
 
   it('a yen holding is valued in whole yen and converted into the space’s currency', () => {
     const yen = holdingView(holding({ id: 'h6', currency: 'JPY', manualPriceCents: 2_500 }), [lot({ holdingId: 'h6', quantity: 100, totalCents: -200_000 })], new Map(), NO_RATES);
-    expect(yen).toMatchObject({ price: { cents: 2_500, currency: 'JPY' }, valueCents: 250_000, gainCents: 50_000 });
+    expect(yen).toMatchObject({ price: { text: '2500', currency: 'JPY' }, valueCents: 250_000, gainCents: 50_000 });
     // ¥250,000 at 0.0062 is €1,550.00; the gain ¥50,000 is €310.00
     expect(portfolioTotals([yen], 'EUR', book({ 'JPY>EUR': 0.0062 }))).toMatchObject({ totalCents: 155_000, gainCents: 31_000, estimated: true });
   });
 
   it('a hand-typed price is in the holding’s currency, not the space’s', () => {
     const typed = holdingView(holding({ id: 'h7', currency: 'USD', manualPriceCents: 5_000 }), [lot({ holdingId: 'h7', quantity: 3, totalCents: -12_000 })], new Map(), NO_RATES);
-    expect(holdingPrice(typed.holding, new Map())).toEqual({ price: { cents: 5_000, currency: 'USD' } });
+    expect(holdingPrice(typed.holding, new Map())).toEqual({ price: { text: '50.00', currency: 'USD' } });
     expect(typed).toMatchObject({ valueCents: 15_000, gainCents: 3_000 });
     expect(portfolioTotals([typed], 'EUR', NO_RATES)).toMatchObject({ totalCents: 0, notCounted: 1 });
     expect(portfolioTotals([typed], 'USD', NO_RATES)).toMatchObject({ totalCents: 15_000, gainCents: 3_000, estimated: false });
@@ -113,22 +114,41 @@ describe('position math (average cost)', () => {
     expect(portfolioTotals([soldOut], 'EUR', NO_RATES)).toMatchObject({ totalCents: 0, notCounted: 0, unpricedCount: 0 });
   });
 
-  it('a quoted price is in minor units of the quote’s own currency; a quote naming no plain currency is not used', () => {
+  it.each([
+    // 0.123456 × 1234.5678 is 152.4148…
+    ['JPY', 152],
+    ['EUR', 15_241],
+    ['KWD', 152_415],
+  ])('0.123456 pieces at 1234.5678 are worth it to the last digit in %s, rounded once at the end', (currency, worth) => {
+    const kept = keptPrice('1234.5678', currency)!;
+    const typed = holding({ currency, manualPriceCents: kept.cents, manualPriceExact: kept.exact });
+    const pieces = [lot({ quantity: 0.12, totalCents: 0 }), lot({ quantity: 0.003456, totalCents: 0 })];
+    expect(holdingView(typed, pieces, new Map(), NO_RATES)).toMatchObject({ price: { text: '1234.5678', currency }, position: { qty: 0.123456 }, valueCents: worth });
+  });
+
+  it('a coin quoted far below a cent, and a thousandth of a millionth of one held, are both counted', () => {
+    const coin = (price: number) => new Map<string, QuoteCacheRow>([['coingecko:tiny', { key: 'coingecko:tiny', price, currency: 'USD', at: 'now' }]]);
+    const held = holding({ currency: 'USD', priceSource: 'coingecko', priceKey: 'tiny' });
+    expect(holdingView(held, [lot({ quantity: 2_000_000, totalCents: 0 })], coin(0.00001234), NO_RATES).valueCents).toBe(2468);
+    expect(holdingView(held, [lot({ quantity: 0.00000012, totalCents: 0 })], coin(90_000_000), NO_RATES)).toMatchObject({ position: { qty: 0.00000012 }, valueCents: 1080 });
+  });
+
+  it('a quoted price is kept as quoted, in the quote’s own currency; a quote naming no plain currency is not used', () => {
     const quote = (key: string, price: number, currency: string): [string, QuoteCacheRow] => [`yahoo:${key}`, { key: `yahoo:${key}`, price, currency, at: 'now' }];
     const quotes = new Map<string, QuoteCacheRow>([quote('Y', 1234.5, 'JPY'), quote('E', 12.34, 'EUR'), quote('K', 1.2345, 'KWD'), quote('P', 1234, 'GBp')]);
     const priced = (key: string, extra: Partial<HoldingRow> = {}) => holding({ priceSource: 'yahoo', priceKey: key, ...extra });
 
-    expect(holdingPrice(priced('Y'), quotes)?.price).toEqual({ cents: 1235, currency: 'JPY' });
-    expect(holdingPrice(priced('E'), quotes)?.price).toEqual({ cents: 1234, currency: 'EUR' });
-    expect(holdingPrice(priced('K'), quotes)?.price).toEqual({ cents: 1235, currency: 'KWD' });
+    expect(holdingPrice(priced('Y'), quotes)?.price).toEqual({ text: '1234.5', currency: 'JPY' });
+    expect(holdingPrice(priced('E'), quotes)?.price).toEqual({ text: '12.34', currency: 'EUR' });
+    expect(holdingPrice(priced('K'), quotes)?.price).toEqual({ text: '1.2345', currency: 'KWD' });
     // a price in pence is no price in pounds: the hand-typed price stands in, or nothing
     expect(holdingPrice(priced('P'), quotes)).toBeNull();
-    expect(holdingPrice(priced('P', { manualPriceCents: 900 }), quotes)?.price).toEqual({ cents: 900, currency: 'EUR' });
+    expect(holdingPrice(priced('P', { manualPriceCents: 900 }), quotes)?.price).toEqual({ text: '9.00', currency: 'EUR' });
 
     const valueOf = (key: string, currency: string) => holdingView(priced(key, { currency }), [lot({ quantity: 1.5, totalCents: 0 })], quotes, NO_RATES).valueCents;
-    expect(valueOf('Y', 'JPY')).toBe(1853);
+    expect(valueOf('Y', 'JPY')).toBe(1852);
     expect(valueOf('E', 'EUR')).toBe(1851);
-    expect(valueOf('K', 'KWD')).toBe(1853);
+    expect(valueOf('K', 'KWD')).toBe(1852);
   });
 
   it('quoteKey only exists for live sources', () => {

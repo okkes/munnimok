@@ -23,6 +23,7 @@ import { nextPeriod, periodHistory } from './periods';
 import type { Period } from './periods';
 import { sumIn } from './fx';
 import type { Money } from './fx';
+import { countsIn } from './tickSet';
 import { inLens } from './spaceLens';
 import type { SpaceLens } from './spaceLens';
 import { txSliceViews } from './txSlices';
@@ -115,16 +116,14 @@ export interface PlanTotal {
   /** amounts left out for want of a rate */
   notCounted: number;
 }
-type PoolSpace = Pick<SpaceRow, 'planPoolAccountIds'> | null | undefined;
+/** on the space row: the accounts that make the pool */
+export const PLAN_POOL_SET = 'planPool';
 
-/** the picked list, else every checking and cash account — the space's cash wallet included (#348, #546) */
+type PoolSpace = Partial<Pick<SpaceRow, 'planPool' | `planPool/${string}`>> | null | undefined;
+
+/** the picked accounts, else every checking and cash account — the space's cash wallet included (#348, #546) */
 export function planPoolAccounts<A extends PoolAccount>(accounts: readonly A[], space: PoolSpace): A[] {
-  const picked = space?.planPoolAccountIds;
-  return accounts.filter((a) => {
-    if (a.deleted !== 0 || a.archived === 1) return false;
-    if (picked) return picked.includes(a.id);
-    return POOL_TYPES.has(a.type);
-  });
+  return accounts.filter((a) => a.deleted === 0 && a.archived !== 1 && countsIn(space, PLAN_POOL_SET, a.id, POOL_TYPES.has(a.type)));
 }
 
 /** each balance at the newest rate; an account without one is left out and counted */

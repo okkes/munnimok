@@ -353,6 +353,20 @@ describe('the review card: prepared suggestions and every row standing', () => {
     await waitFor(() => expect(screen.getAllByTestId('part-cats-editor').at(-1)!.getAttribute('data-counter')).toBe('k-cash'));
   }, 30_000);
 
+  it('#861: a repayment arriving on a credit card names the account it came from and stays a repayment', async () => {
+    await land(async (repo) => {
+      await seedEveryKind(repo, DEMO_SPACE_ID);
+      await repo.upsert('transaction', DEMO_SPACE_ID, 'card-in', { ...flagged, accountId: 'k-credit', date: '2026-01-01', amountCents: 2500, merchant: 'Made up arrival', catId: 'loanRepayment' });
+    });
+    await openReview('Made up arrival');
+    const filed = screen.getByTestId('review-category-chip').textContent;
+    fireEvent.click(screen.getByTestId('review-counter-row'));
+    await waitFor(() => expect(offeredIn(document)).toEqual(['defaultacct_cash_demo_space', 'demo_main', 'demo_save', 'k-brokerage', 'k-cash', 'k-savings', 'out-checking']));
+    fireEvent.click(screen.getByTestId('counter-pick-demo_save'));
+    await waitFor(() => expect(screen.getByTestId('review-counter-row').textContent).toContain('Demo Savings'));
+    expect(screen.getByTestId('review-category-chip').textContent).toBe(filed);
+  }, 30_000);
+
   it('#506: the title is one tap from a web search for it', async () => {
     const open = vi.fn();
     vi.stubGlobal('open', open);

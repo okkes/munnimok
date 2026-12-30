@@ -9,7 +9,7 @@ import { useBudgets } from '@/application/budgets';
 import { useRateBook } from '@/application/fxBook';
 import { useSpaceTransactions } from '@/application/transactions';
 import { localToday } from '@/application/recurring';
-import { budgetFamily, budgetOptsFor, budgetPayments, budgetPeriodAt, budgetSpent, budgetStatus, cycleIndex, firstCycleIsShort } from '@/domain/budgets';
+import { budgetFamily, budgetOptsFor, budgetPayments, budgetPeriodAt, budgetSpent, budgetStatus, cycleIndex, firstCycleIsShort, spentRatio } from '@/domain/budgets';
 import type { Period } from '@/domain/periods';
 import { REIMBURSED_ID } from '@/domain/categories';
 import { netAmountCents } from '@/domain/reimbursement';
@@ -79,7 +79,7 @@ export function BudgetDetailScreen() {
 
   const { period, spent, estimated, missing, limit, list, perCat, history, historyStart, shortFirst, currentIndex, status, atStart } = view;
   const daysLeft = Math.max(0, Math.round((Date.parse(period.end) - Date.parse(today)) / 86_400_000)) + 1;
-  const ratio = limit > 0 ? spent / limit : 0;
+  const ratio = spentRatio(spent, limit);
   const over = ratio > 1;
   const color = budgetColor(ratio);
   const currency = space?.currency ?? 'EUR';

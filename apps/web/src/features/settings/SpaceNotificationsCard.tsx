@@ -8,6 +8,7 @@ import { getApiCapabilities } from '@/lib/api';
 import { isNativeApp } from '@/lib/platform';
 import { enablePush, pushEnabled, pushSupported, refreshPushRegistration, sendTestPush } from '@/lib/push';
 import type { PushEnableOutcome } from '@/lib/push';
+import { reportError } from '@/lib/report';
 import { Pill, Row } from '@/ui/primitives';
 
 // #549: ON = the space is not switched off AND this device is registered; the choice is the person's and reaches their
@@ -59,6 +60,9 @@ export function SpaceNotificationsCard() {
       }
       setDeviceOn(true);
       if (!spaceOn && !(await setSpaceNotify(store, spaceId, true))) setProblem('failed');
+    } catch (err) {
+      reportError('space-notify', err);
+      setProblem('failed');
     } finally {
       setBusy(false);
     }

@@ -3,15 +3,20 @@ import type { Repo } from '@/db/repo';
 import { isShownRow, partyTypeOf } from '@/db/joined';
 import type { AccountLinkRow, AccountRow, SpaceRow, TransactionRow } from '@/db/types';
 import { accountLinkId } from '@/domain/feedIds';
+import { BAND_ACCOUNTS_SET } from '@/domain/balanceBand';
+import { GOAL_POOL_SET } from '@/domain/goals';
 import { ACCOUNTS_SET, ALL_EXPENSES_SET } from '@/domain/graphs';
+import { PLAN_POOL_SET } from '@/domain/planning';
 import { CARD_MATCH_DAYS, isIngCardRow, matchRows } from '@/domain/rowMatch';
 import type { RowPair } from '@/domain/rowMatch';
-import { movedTicks } from '@/domain/tickSet';
+import { SPEND_ACCOUNTS_SET } from '@/domain/safeToSpend';
+import { movedTicks, movedWords } from '@/domain/tickSet';
 import { AttachRefused, attachAccount } from '@/features/accounts/feedGateway';
 import { cursorKey } from '@/sync/drain';
 import { moveServerAttachment, reconcileSpaceLinks } from './accountAttach';
 import { repointAccountReferences } from './accountRelease';
 import { logActivity } from './activity';
+import { moveUnmatchedRows, sendAfterMerge } from './mergedRows';
 import { moveGraphTicks } from './graphs';
 import { deleteReplacedRows, replacePairs, takeApart } from './rowReplace';
 import type { OldDataRemoved } from './rowReplace';
@@ -424,17 +429,14 @@ async function moveMirrors(store: StorageBackend, repo: Repo, moves: readonly Mo
   }
 }
 
-const LIST_KEYS = ['balanceBandAccounts', 'goalPoolAccountIds', 'planPoolAccountIds', 'spendAccountIds'] as const;
-
-const swapped = (ids: readonly string[], from: string, to: string): string[] => [...new Set(ids.map((id) => (id === from ? to : id)))];
+/** the space's picks that follow a rule until a person picks */
+const RULED_PICKS: readonly string[] = [GOAL_POOL_SET, PLAN_POOL_SET, SPEND_ACCOUNTS_SET];
 
 /** the space's own picks of accounts (the balance band, the pools, safe to spend, "All expenses") name the staying account */
 function settingsNaming(space: SpaceRow, from: string, to: string): Partial<SpaceRow> {
-  const fields: Record<string, unknown> = movedTicks(space, ALL_EXPENSES_SET, new Map([[from, to]]));
-  for (const key of LIST_KEYS) {
-    const ids = space[key];
-    if (ids?.includes(from)) fields[key] = swapped(ids, from, to);
-  }
+  const moves = new Map([[from, to]]);
+  const fields: Record<string, unknown> = { ...movedTicks(space, ALL_EXPENSES_SET, moves), ...movedTicks(space, BAND_ACCOUNTS_SET, moves) };
+  for (const set of RULED_PICKS) Object.assign(fields, movedWords(space, set, moves));
   return fields as Partial<SpaceRow>;
 }
 
@@ -499,6 +501,8 @@ async function foldLocally(store: StorageBackend, repo: Repo, plan: MergePlan, m
   await repo.upsert('account', old.spaceId, old.id, { mergedInto: stay.id, mergedFrom: plan.from ?? (null as never) });
   const replaced = await replacePairs(store, repo, plan.pairs.map(({ left, right }) => ({ left, right })));
   const unconfirmed = plan.replaceOverlap ? await markUnconfirmed(repo, plan.onlyOld) : 0;
+  // before the references: an entry that already waits on the staying account is found there by its payment
+  await moveUnmatchedRows(store, repo, old, stay);
   for (const space of await writableSpaces(store, repo)) await repointSpace(store, repo, space, old.id, stay.id);
   return { replaced: replaced.replaced.length, unconfirmed };
 }
@@ -541,7 +545,14 @@ export async function replacedPairs(store: StorageBackend, oldAccount: Pick<Acco
 }
 
 /** one pair apart: the old row shows again and each space's work on it goes back */
-export const takePairApart = (store: StorageBackend, repo: Repo, oldRowId: string): Promise<boolean> => takeApart(store, repo, oldRowId);
+export async function takePairApart(store: StorageBackend, repo: Repo, oldRowId: string): Promise<boolean> {
+  const twin = (await store.get('transaction', oldRowId))?.replacedBy;
+  return repo.together(async (set) => {
+    if (!twin || !(await takeApart(set.store, set, oldRowId))) return false;
+    await sendAfterMerge(set.store, set, oldRowId, twin);
+    return true;
+  });
+}
 
 /** "Delete the old data": the old account's hidden copies go for good (never one another space still holds work on) */
 export async function deleteOldData(store: StorageBackend, repo: Repo, oldAccount: AccountRow): Promise<OldDataRemoved> {

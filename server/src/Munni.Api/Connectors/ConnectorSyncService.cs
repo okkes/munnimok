@@ -47,10 +47,15 @@ public sealed class ConnectorSyncService(
 
     private static readonly HashSet<string> SettledJobStates = new(StringComparer.Ordinal) { "succeeded", "failed", "expired" };
 
+    /// <summary>Whether the running or last pass may have reached the party: true from the moment one of its records was
+    /// asked for, unless nobody was there to take that request.</summary>
+    internal bool PartyAsked { get; private set; }
+
     // the connector holds schedule and backfill to the provider's interval, each on its own clock
     public async Task<ConnectorOutcome> SyncAsync(
         Guid userId, string subject, string provider, ConnectorSyncRequest request, string deviceClass, CancellationToken ct, string trigger = "user")
     {
+        PartyAsked = false;
         var manifest = await catalogue.ProviderAsync(relay.Client, provider, ct);
         if (manifest is null) return UnknownProvider();
 
@@ -128,15 +133,7 @@ public sealed class ConnectorSyncService(
         // a connection that only stands by keeps none of its rows: the accounts pass before told which it reaches
         if (shape == TransactionShape && await Accounts.AccountSourceBook.StandsByOnlyAsync(relay.Db, run.UserId, run.Provider, run.Request.ConnectionId, ct)) return null;
 
-        var query = QueryFor(resource, run.Manifest, run.Request.Since, run.Request.Until);
-        var fetch = await relay.Client.GetAsync($"v1/{run.Provider}/{resourceId}{query}", new ConnectorCall
-        {
-            Subject = run.Subject,
-            Ticket = run.Ticket,
-            Trigger = run.Trigger,
-            DeviceClass = run.DeviceClass,
-        }, ct);
-
+        var fetch = await AskPartyAsync(run, resourceId, QueryFor(resource, run.Manifest, run.Request.Since, run.Request.Until), ct);
         if (fetch.Status == HttpStatusCode.Accepted) return Accepted(run, fetch.Object);
         if (!fetch.IsSuccess) throw new ConnectorReplyException(fetch);
 
@@ -159,6 +156,32 @@ public sealed class ConnectorSyncService(
             await ingest.SettlePendingAsync(run.UserId, run.Provider, run.Request.ConnectionId, carried, run.Pending, ct);
         }
         return null;
+    }
+
+    /// <summary>One fetch at the party; the mark that the party was asked is taken back where the call never reached it.</summary>
+    private async Task<ConnectorReply> AskPartyAsync(SyncRun run, string resourceId, string query, CancellationToken ct)
+    {
+        var before = PartyAsked;
+        PartyAsked = true;
+        ConnectorReply fetch;
+        try
+        {
+            fetch = await relay.Client.GetAsync($"v1/{run.Provider}/{resourceId}{query}", new ConnectorCall
+            {
+                Subject = run.Subject,
+                Ticket = run.Ticket,
+                Trigger = run.Trigger,
+                DeviceClass = run.DeviceClass,
+            }, ct);
+        }
+        catch (HttpRequestException ex) when (MunniSide.NeverArrived(ex))
+        {
+            PartyAsked = before;
+            throw;
+        }
+        // no agent took it, so no browser opened the party
+        if (MunniSide.ForParty(fetch.Error?.Code, run.Manifest) == MunniSide.Code && fetch.Error?.Code != MunniSide.Code) PartyAsked = before;
+        return fetch;
     }
 
     private async Task LandPageAsync(SyncRun run, string resourceId, string shape, JsonObject page, CancellationToken ct)
@@ -206,7 +229,7 @@ public sealed class ConnectorSyncService(
         if (!reply.IsSuccess) throw new ConnectorReplyException(reply);
 
         Follow(userId, subject, provider, reply.Object, jobId);
-        return new ConnectorOutcome(StatusCodes.Status200OK, ViewOf(reply.Object));
+        return new ConnectorOutcome(StatusCodes.Status200OK, ViewOf(provider, reply.Object));
     }
 
     public async Task<ConnectorOutcome> AnswerJobAsync(
@@ -220,7 +243,7 @@ public sealed class ConnectorSyncService(
         if (!reply.IsSuccess) throw new ConnectorReplyException(reply);
 
         Follow(userId, subject, provider, reply.Object, jobId);
-        return new ConnectorOutcome((int)reply.Status, ViewOf(reply.Object));
+        return new ConnectorOutcome((int)reply.Status, ViewOf(provider, reply.Object));
     }
 
     // a pass further down the walk that became a job answers 202 with THAT job's view, to follow and collect in turn
@@ -232,7 +255,7 @@ public sealed class ConnectorSyncService(
 
         var job = reply.Object;
         var state = job.Text(ConnectorRelayEndpoints.StateField);
-        var view = ViewOf(job);
+        var view = ViewOf(provider, job);
 
         if (state != "succeeded")
         {
@@ -411,9 +434,9 @@ public sealed class ConnectorSyncService(
         foreach (var spaceId in touched) events.Publish(spaceId);
     }
 
-    private static JsonObject ViewOf(JsonObject job)
+    private JsonObject ViewOf(string provider, JsonObject job)
     {
-        var view = (JsonObject)ConnectorJson.ToCamel(job)!;
+        var view = MunniSide.InView((JsonObject)ConnectorJson.ToCamel(job)!, catalogue.Known(provider));
         view.Remove("data");
         return view;
     }

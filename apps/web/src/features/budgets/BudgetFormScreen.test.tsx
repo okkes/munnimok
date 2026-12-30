@@ -51,6 +51,20 @@ describe('the budget form (#534)', () => {
     expect(chip(90).getAttribute('aria-pressed')).toBe('true');
   }, 15_000);
 
+  it('a budget set to nothing is one; an amount left empty is not', async () => {
+    renderApp('/budgets/new');
+    fireEvent.change(await screen.findByTestId('budgetform-name'), { target: { value: 'No more games' } });
+    fireEvent.click(await screen.findByTestId('budget-cat-entertainment'));
+    fireEvent.click(screen.getByTestId('budgetform-save'));
+    expect((await screen.findByTestId('budgetform-blocker')).textContent).toBe('Enter an amount first');
+    fireEvent.change(screen.getByTestId('budgetform-amount'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('budgetform-save'));
+    await screen.findByTestId('screen-budgets');
+    const db = new MunniDB('munni_demo');
+    await waitFor(async () => expect((await db.budgets.toArray()).filter((row) => row.name === 'No more games').map((row) => row.amountCents)).toEqual([0]));
+    db.close();
+  }, 15_000);
+
   it('a budget the device cannot store stays in its form with what was typed, which says so; the next press stores it', async () => {
     renderApp('/budgets/new');
     fireEvent.change(await screen.findByTestId('budgetform-name'), { target: { value: 'Fun' } });

@@ -1,246 +1,34 @@
 import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
-import { MunniDB } from '@/db/schema';
-import { DexieBackend } from '@/db/backend';
-import { Repo } from '@/db/repo';
 import { useEvicted } from '@/app/evicted';
-import { GenerationMovedError, SPACE_DELETED, SyncHttpError } from './backend';
-import type { PullResult, PushResult, ServerRestore, SnapshotPage, SpaceHead, SyncBackend } from './backend';
 import { cursorKey } from './drain';
 import { SyncEngine } from './engine';
 import { DELETED_HERE_KEY, GENERATION_KEY, NO_GENERATION, modeFor, readAwaiting, readRecovery, readRestoredNotice } from './generation';
-import { HlcClock, encodeHlc } from './hlc';
-import { DELETED_FIELD, applyOp } from './merge';
-import type { Op, SnapshotRow, SyncEnvelope } from './merge';
+import { encodeHlc } from './hlc';
+import { DELETED_FIELD } from './merge';
+import type { SnapshotRow, SyncEnvelope } from './merge';
 import { resentOpId, settleRow } from './recovery';
-import { SpaceAccess } from './spaceAccess';
-import type { SpaceRole } from './spaceAccess';
+import { Server, TRIP, device, forgetDevices, household } from '@/test/putBackServer';
+import type { Device } from '@/test/putBackServer';
 
 vi.mock('@/lib/report', () => ({ reportError: vi.fn(), reportWarning: vi.fn() }));
 vi.mock('@/lib/perf', () => ({
   measure: (_name: string, fn: (span: unknown) => unknown) => fn({ setAttribute: () => undefined, setAttributes: () => undefined }),
 }));
 
-type ServerRow = Record<string, unknown> & SyncEnvelope;
-
-/** everything a backup holds: the rows, the log, who may do what, and the restores it has been through */
-interface Database {
-  ops: (Op & { seq: number })[];
-  rows: Map<string, Map<string, ServerRow>>;
-  seen: Set<string>;
-  seq: number;
-  members: Map<string, Map<string, SpaceRole>>;
-  erased: Set<string>;
-  restores: ServerRestore[];
-}
-
-const rowKey = (entity: string, entityId: string) => `${entity}:${entityId}`;
-
-// a server that can be put back to a backup, as deploy/nas/restore.sh does it: the night's database with one more
-// restore row in it. It keeps to the real one's rules: an unknown space is made by its first push and is the pusher's,
-// a feed is never made by a push, and a request that names another database is refused before anything of it is kept
-class Server {
-  db: Database = { ops: [], rows: new Map(), seen: new Set(), seq: 0, members: new Map(), erased: new Set(), restores: [] };
-  private restored = 0;
-  snapshotPage = 100;
-  /** the snapshot request with this number (from 1) fails once, like a connection that drops */
-  snapshotFailsAt: number | null = null;
-  snapshotCalls = 0;
-  /** every request that was let in: "who verb space" */
-  requests: string[] = [];
-  /** false: no snapshot is offered, as to someone who reads a feed up to a point */
-  snapshots = true;
-  /** runs as a request arrives, before the server looks at it */
-  arriving: ((request: string) => void) | null = null;
-
-  generation(): string {
-    return this.db.restores.at(-1)?.id ?? NO_GENERATION;
-  }
-
-  backup(): Database {
-    return structuredClone(this.db);
-  }
-
-  putBack(night: Database, mode: 'recover' | 'rollback' = 'recover'): void {
-    this.db = structuredClone(night);
-    this.db.restores.push({ id: `20261226T0000${String(++this.restored).padStart(2, '0')}Z-night`, mode });
-  }
-
-  grant(spaceId: string, user: string, role: SpaceRole): void {
-    this.db.members.set(spaceId, new Map(this.db.members.get(spaceId) ?? []).set(user, role));
-  }
-
-  row(spaceId: string, entity: string, entityId: string): ServerRow | undefined {
-    return this.db.rows.get(spaceId)?.get(rowKey(entity, entityId));
-  }
-
-  opsOf(entityId: string): Op[] {
-    return this.db.ops.filter((op) => op.entityId === entityId);
-  }
-
-  head(spaceId: string): number {
-    return Math.max(0, ...this.db.ops.filter((op) => op.spaceId === spaceId).map((op) => op.seq));
-  }
-
-  apply(ops: readonly Op[]): void {
-    for (const op of ops) {
-      if (this.db.seen.has(op.opId)) continue;
-      this.db.seen.add(op.opId);
-      const rows = this.db.rows.get(op.spaceId) ?? new Map<string, ServerRow>();
-      this.db.rows.set(op.spaceId, rows);
-      rows.set(rowKey(op.entity, op.entityId), applyOp(rows.get(rowKey(op.entity, op.entityId)) ?? null, op).row);
-      this.db.ops.push({ ...op, seq: ++this.db.seq });
-    }
-  }
-
-  /** the server's own write, as a bank's payment arrives: stamped by the server, under an id of its own making */
-  write(spaceId: string, entity: string, entityId: string, fields: Record<string, unknown>, deleted = false): void {
-    const hlc = encodeHlc({ wallMs: tick(), counter: 0, deviceId: 'server' });
-    this.apply([{ opId: `server-${hlc}-${entityId}`, spaceId, entity, entityId, fields, hlc, ...(deleted ? { deleted } : {}) }]);
-  }
-
-  for(user: string): Transport {
-    return new Transport(this, user);
-  }
-}
-
-class Transport implements SyncBackend {
-  private expected: string | null = null;
-  private named: string | null = null;
-
-  constructor(
-    private readonly server: Server,
-    private readonly user: string,
-  ) {}
-
-  expect(generation: string | null): void {
-    this.expected = generation;
-  }
-
-  generation(): string | null {
-    return this.named;
-  }
-
-  async restores(): Promise<ServerRestore[]> {
-    return structuredClone(this.server.db.restores);
-  }
-
-  private answer(verb: string, spaceId = ''): void {
-    this.server.arriving?.(`${this.user} ${verb} ${spaceId}`.trim());
-    const current = this.server.generation();
-    this.named = current;
-    if (this.expected !== null && this.expected !== current) throw new GenerationMovedError(current);
-    this.server.requests.push(`${this.user} ${verb} ${spaceId}`.trim());
-  }
-
-  private role(spaceId: string): SpaceRole {
-    if (this.server.db.erased.has(spaceId)) throw new SyncHttpError(403, undefined, SPACE_DELETED);
-    const role = this.server.db.members.get(spaceId)?.get(this.user);
-    if (!role) throw new SyncHttpError(403);
-    return role;
-  }
-
-  async push(spaceId: string, _clientId: string, ops: Op[]): Promise<PushResult> {
-    this.answer('push', spaceId);
-    const { db } = this.server;
-    if (!db.members.has(spaceId) && !db.erased.has(spaceId) && !spaceId.startsWith('feed-')) db.members.set(spaceId, new Map([[this.user, 'owner']]));
-    const role = this.role(spaceId);
-    if (role === 'reader') throw new SyncHttpError(403);
-    this.server.apply(ops);
-    if (role === 'owner' && ops.some((op) => op.entity === 'space' && op.deleted)) {
-      db.erased.add(spaceId);
-      db.members.delete(spaceId);
-    }
-    return { lastSeq: this.server.head(spaceId) };
-  }
-
-  async pull(spaceId: string, since: number): Promise<PullResult> {
-    this.answer('pull', spaceId);
-    this.role(spaceId);
-    const ops = this.server.db.ops.filter((op) => op.spaceId === spaceId && op.seq > since);
-    return { ops, latestSeq: this.server.head(spaceId), nextSince: ops.at(-1)?.seq ?? since };
-  }
-
-  async snapshot(spaceId: string, after?: string): Promise<SnapshotPage | null> {
-    this.answer('snapshot', spaceId);
-    this.role(spaceId);
-    if (!this.server.snapshots) return null;
-    if (++this.server.snapshotCalls === this.server.snapshotFailsAt) {
-      this.server.snapshotFailsAt = null;
-      throw new TypeError('connection lost');
-    }
-    const rows = this.server.db.rows.get(spaceId) ?? new Map<string, ServerRow>();
-    const keys = [...rows.keys()].filter((key) => after === undefined || key > after).sort((a, b) => (a < b ? -1 : 1));
-    const page = keys.slice(0, this.server.snapshotPage);
-    return {
-      rows: page.map((key) => {
-        const { fieldVersions, deleted: _deleted, ...data } = rows.get(key) as ServerRow;
-        const at = key.indexOf(':');
-        return { entity: key.slice(0, at), entityId: key.slice(at + 1), data, fieldVersions };
-      }),
-      latestSeq: this.server.head(spaceId),
-      next: page.length < keys.length ? (page.at(-1) as string) : null,
-    };
-  }
-
-  async listSpaces(): Promise<string[]> {
-    return (await this.heads()).map((head) => head.spaceId);
-  }
-
-  async heads(): Promise<SpaceHead[]> {
-    this.answer('heads');
-    return [...this.server.db.members]
-      .filter(([, members]) => members.has(this.user))
-      .map(([spaceId, members]) => ({ spaceId, latestSeq: this.server.head(spaceId), role: members.get(this.user) as string }));
-  }
-}
-
-// one clock for every device and the server: a later write is later wherever it was made
-let wall = 1_000_000;
-const tick = () => ++wall;
-let dbCounter = 0;
-const dbs: MunniDB[] = [];
-
-function device(name: string, user: string, server: Server) {
-  const db = new MunniDB(`recovery_test_${name}_${dbCounter}`);
-  dbs.push(db);
-  const store = new DexieBackend(db);
-  const access = new SpaceAccess(store);
-  const repo = new Repo(store, new HlcClock(name, undefined, tick), { trackOutbox: true, readOnly: (spaceId: string) => access.isReadOnly(spaceId) });
-  const engine = new SyncEngine(store, repo, server.for(user), name, { access });
-  return { db, store, repo, engine };
-}
-type Device = ReturnType<typeof device>;
-
-const HOME = { name: 'Home', kind: 'shared' as const, currency: 'EUR', periodType: 'month' as const, periodDay: 1 };
-const TRIP = { ...HOME, name: 'Trip' };
-
-/** Ann's space "Home" with one account, on her phone and on Ben's, who may write in it */
-async function household(server: Server, ben: SpaceRole = 'contributor'): Promise<{ a: Device; b: Device }> {
-  const a = device('annPhone', 'ann', server);
-  await a.repo.upsert('space', 's1', 's1', HOME);
-  await a.repo.upsert('account', 's1', 'acc1', { name: 'Current', balanceCents: 100 });
-  await a.engine.syncAll();
-  server.grant('s1', 'ben', ben);
-  const b = device('benPhone', 'ben', server);
-  await b.engine.syncAll();
-  return { a, b };
-}
-
 const fieldsOf = async (d: Device, entity: 'account' | 'category', id: string) => (await d.store.get(entity, id)) as (Record<string, unknown> & SyncEnvelope) | undefined;
 
 describe('#829: a server put back from a backup', () => {
   let server: Server;
   beforeEach(() => {
-    dbCounter++;
     server = new Server();
     useEvicted.getState().clear();
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ capabilities: {}, protocol: CLIENT_PROTOCOL, minClientProtocol: 1 })));
   });
   afterEach(async () => {
     vi.unstubAllGlobals();
-    while (dbs.length) await (dbs.pop() as MunniDB).delete();
+    await forgetDevices();
   });
 
   it('a device sends back what the server took from it after the backup, and goes on from the put-back server’s place', async () => {
@@ -555,8 +343,8 @@ describe('#829: a server put back from a backup', () => {
     server.requests = [];
     await b.engine.syncAll();
 
-    // Ben's phone: nothing asked about it (a push would have made the space his), nothing erased, and he is told
-    expect(server.requests.filter((r) => r.startsWith('ben') && r.endsWith('s2'))).toEqual([]);
+    // Ben's phone: nothing sent for it (a push would have made the space his), nothing erased, and he is told
+    expect(server.requests.filter((r) => r === 'ben push s2')).toEqual([]);
     expect((await b.store.get('account', 'acc2'))?.name).toBe('Trip cash');
     expect(await readAwaiting(b.store)).toEqual([{ spaceId: 's2', name: 'Trip' }]);
     expect(await readRestoredNotice(b.store)).toMatchObject({ mode: 'recover', kept: ['Trip'] });
@@ -593,6 +381,7 @@ describe('#829: a server put back from a backup', () => {
     expect(server.row('feed-savings', 'account', 'facc')?.name).toBe('Savings');
 
     server.putBack(night);
+    await a.engine.syncAll();
     server.requests = [];
     for (let round = 0; round < 3; round++) await a.engine.syncAll();
 
@@ -713,7 +502,7 @@ describe('#829: a server put back from a backup', () => {
     expect(server.row('s1', 'category', 'c1')?.name).toBe('Food');
   });
 
-  it('a rollback is followed, not undone: nothing synced before comes back, the device goes back with the server, and only what still waited is sent', async () => {
+  it('a rollback is followed, not undone: nothing synced before comes back, the device goes back with the server, and what had not been sent waits for the person', async () => {
     const { a } = await household(server);
     const night = server.backup();
     await a.repo.upsert('account', 's1', 'acc1', { name: 'Renamed' });
@@ -729,9 +518,10 @@ describe('#829: a server put back from a backup', () => {
     server.putBack(night, 'rollback');
     await a.engine.syncAll();
 
-    expect(server.row('s1', 'account', 'acc1')).toMatchObject({ name: 'Current', color: '#123' });
+    expect(server.row('s1', 'account', 'acc1')).toMatchObject({ name: 'Current' });
+    expect(server.row('s1', 'account', 'acc1')?.color).toBeUndefined();
     expect(server.row('s1', 'category', 'c1')).toBeUndefined();
-    expect(server.row('s1', 'category', 'c9')?.name).toBe('Offline');
+    expect(server.row('s1', 'category', 'c9')).toBeUndefined();
     expect(server.db.members.has('s2')).toBe(false);
     expect(await fieldsOf(a, 'account', 'acc1')).toMatchObject({ name: 'Current', color: '#123' });
     expect(await a.store.get('category', 'c1')).toBeUndefined();
@@ -740,21 +530,6 @@ describe('#829: a server put back from a backup', () => {
     expect(await a.db.outbox.count()).toBe(0);
     expect(await readRecovery(a.store)).toBeNull();
     expect(await readRestoredNotice(a.store)).toMatchObject({ mode: 'rollback', sent: 0, taken: 2, removed: ['Trip'] });
-  });
-
-  it('a change that waited for a row the rollback took away goes with the row: it would arrive as a row of that one field', async () => {
-    const { a } = await household(server);
-    const night = server.backup();
-    await a.repo.upsert('category', 's1', 'c1', { name: 'Food' });
-    await a.engine.syncAll();
-    await a.repo.upsert('category', 's1', 'c1', { color: '#f00' });
-
-    server.putBack(night, 'rollback');
-    await a.engine.syncAll();
-
-    expect(await a.store.get('category', 'c1')).toBeUndefined();
-    expect(await a.db.outbox.count()).toBe(0);
-    expect(server.row('s1', 'category', 'c1')).toBeUndefined();
   });
 
   it('a space its owner deleted after the backup is deleted again when the backup brings it back — unless the server was rolled back on purpose', async () => {
@@ -812,6 +587,182 @@ describe('#829: a server put back from a backup', () => {
     expect((await a.store.get('account', 'acc2'))?.name).toBe('Trip cash');
     expect((await a.store.get('account', 'acc1'))?.name).toBe('Current');
   });
+
+  it('where the server stands with the access of the backup, the owner of a shared space is asked to look at it, and nobody else', async () => {
+    const { a, b } = await household(server);
+    const night = server.backup();
+    server.putBack(night, 'recover', 'carried');
+    await a.engine.syncAll();
+    expect(await readRestoredNotice(a.store)).toBeNull();
+    server.putBack(night, 'recover', 'as-of-backup');
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    expect(await readRestoredNotice(a.store)).toMatchObject({ mode: 'recover', sent: 0, checkAccess: true });
+    expect(await readRestoredNotice(b.store)).toBeNull();
+  });
+
+  describe('what was deleted stays deleted', () => {
+    it('a device that only received the delete brings it back when the one that deleted never returns, and the record never stands on its screen in between', async () => {
+      const { a, b } = await household(server);
+      const night = server.backup();
+      await a.repo.remove('account', 's1', 'acc1');
+      await a.engine.syncAll();
+      await b.engine.syncAll();
+      expect((await fieldsOf(b, 'account', 'acc1'))?.deleted).toBe(1);
+
+      server.putBack(night);
+      const seen = new Set<number>();
+      const putMany = b.store.putMany.bind(b.store);
+      vi.spyOn(b.store, 'putMany').mockImplementation(async (entity, rows) => {
+        for (const row of rows) if (row.id === 'acc1') seen.add(row.deleted as number);
+        await putMany(entity, rows);
+      });
+      server.arriving = () => void fieldsOf(b, 'account', 'acc1').then((row) => seen.add(row?.deleted ?? -1));
+      await b.engine.syncAll();
+      await b.engine.syncAll();
+      server.arriving = null;
+
+      expect([...seen]).toEqual([1]);
+      expect(server.row('s1', 'account', 'acc1')?.deleted).toBe(1);
+      const fresh = device('benLaptop', 'ben', server);
+      await fresh.engine.syncAll();
+      expect((await fieldsOf(fresh, 'account', 'acc1'))?.deleted).toBe(1);
+    });
+
+    it('a device that came after the delete knows of it from the server’s rows, and is enough to bring it back', async () => {
+      const { a } = await household(server);
+      const night = server.backup();
+      await a.repo.remove('account', 's1', 'acc1');
+      await a.engine.syncAll();
+      const later = device('annLaptop', 'ann', server);
+      await later.engine.syncAll();
+
+      server.putBack(night);
+      await later.engine.syncAll();
+
+      expect(server.row('s1', 'account', 'acc1')?.deleted).toBe(1);
+    });
+
+    it('set back on purpose, the record is back on every device, and none deletes it again by itself', async () => {
+      const { a, b } = await household(server);
+      const night = server.backup();
+      await a.repo.remove('account', 's1', 'acc1');
+      await a.engine.syncAll();
+      await b.engine.syncAll();
+
+      server.putBack(night, 'rollback');
+      server.requests = [];
+      for (let round = 0; round < 3; round++) for (const d of [a, b]) await d.engine.syncAll();
+
+      for (const d of [a, b]) expect(await fieldsOf(d, 'account', 'acc1')).toMatchObject({ name: 'Current', deleted: 0 });
+      expect(server.row('s1', 'account', 'acc1')?.deleted).toBe(0);
+      expect(server.requests.filter((request) => request.includes(' push '))).toEqual([]);
+    });
+
+    it('a space brought back on purpose is not deleted by a later restore either: the note of its delete is gone', async () => {
+      const { a } = await household(server);
+      await a.repo.upsert('space', 's2', 's2', TRIP);
+      await a.engine.syncAll();
+      const night = server.backup();
+      await a.repo.remove('space', 's2', 's2');
+      await a.engine.syncAll();
+      await a.engine.syncAll();
+      expect(await a.store.metaGet(DELETED_HERE_KEY)).toBeDefined();
+
+      server.putBack(night, 'rollback');
+      await a.engine.syncAll();
+      expect(await a.store.metaGet(DELETED_HERE_KEY)).toBeUndefined();
+      server.putBack(night);
+      await a.engine.syncAll();
+      await a.engine.syncAll();
+      expect(server.db.erased.has('s2')).toBe(false);
+      expect((await a.store.get('space', 's2'))?.name).toBe('Trip');
+    });
+
+    it.each([
+      ['recover', 'its owner’s', 'ann'],
+      ['recover', 'a member’s', 'ben'],
+      ['rollback', 'its owner’s', 'ann'],
+      ['rollback', 'a member’s', 'ben'],
+    ] as const)('a space deleted before the backup is not made again by a device that was away since, and leaves it: %s, %s device', async (mode, _whose, user) => {
+      const { a } = await household(server);
+      await a.repo.upsert('space', 's2', 's2', TRIP);
+      await a.repo.upsert('account', 's2', 'acc2', { name: 'Trip cash' });
+      await a.engine.syncAll();
+      server.grant('s2', 'ben', 'contributor');
+      const away = device('away', user, server);
+      await away.engine.syncAll();
+      await away.repo.upsert('account', 's2', 'acc2', { color: '#123' });
+      await a.repo.remove('space', 's2', 's2');
+      await a.engine.syncAll();
+      expect(server.db.erased.has('s2')).toBe(true);
+      server.putBack(server.backup(), mode);
+
+      await away.engine.syncAll();
+      await away.engine.syncAll();
+
+      expect(server.db.members.has('s2')).toBe(false);
+      expect(server.opsOf('acc2').some((op) => op.fields.color !== undefined)).toBe(false);
+      expect(await away.store.get('space', 's2')).toBeUndefined();
+      expect(await away.store.get('account', 'acc2')).toBeUndefined();
+      expect(await readAwaiting(away.store)).toEqual([]);
+      expect(await away.db.outbox.count()).toBe(0);
+      expect(useEvicted.getState().evicted).toMatchObject({ spaceName: 'Trip', deleted: true });
+    });
+  });
+
+  describe('a member who was taken out after the backup', () => {
+    async function removed(): Promise<{ a: Device; b: Device; night: ReturnType<Server['backup']> }> {
+      const { a, b } = await household(server);
+      const night = server.backup();
+      await b.repo.upsert('category', 's1', 'c1', { name: 'Ben’s' });
+      await b.engine.syncAll();
+      await a.engine.syncAll();
+      server.revoke('s1', 'ben');
+      await b.repo.upsert('category', 's1', 'c2', { name: 'Ben offline' });
+      return { a, b, night };
+    }
+
+    it('stays out where the server carried that over: nothing their device still holds is sent, and the others’ devices are untouched', async () => {
+      const { a, b, night } = await removed();
+      server.putBack(night);
+      server.revoke('s1', 'ben');
+      server.requests = [];
+      const before = await fieldsOf(a, 'account', 'acc1');
+      for (let round = 0; round < 2; round++) await b.engine.syncAll();
+
+      expect(server.requests.filter((request) => request.startsWith('ben push'))).toEqual([]);
+      expect(server.opsOf('c2')).toEqual([]);
+      expect(server.opsOf('c1')).toEqual([]);
+      expect(await readAwaiting(b.store)).toEqual([{ spaceId: 's1', name: 'Home' }]);
+      expect(await readRestoredNotice(b.store)).toMatchObject({ kept: ['Home'] });
+      await a.engine.syncAll();
+      expect(await fieldsOf(a, 'account', 'acc1')).toEqual(before);
+      expect(await fieldsOf(a, 'category', 'c2')).toBeUndefined();
+    });
+
+    it('is refused, told and let go where the server says so only as their device sends', async () => {
+      const { a, b, night } = await removed();
+      server.putBack(night);
+      // the server listed the space for them still, and has taken them out by the time the changes arrive
+      server.arriving = (request) => {
+        if (request === 'ben push s1') server.revoke('s1', 'ben');
+      };
+      await b.engine.syncAll();
+      server.arriving = null;
+      await b.engine.syncAll();
+
+      expect(server.opsOf('c1')).toEqual([]);
+      expect(server.opsOf('c2')).toEqual([]);
+      expect(await b.store.get('space', 's1')).toBeUndefined();
+      expect(await b.db.outbox.count()).toBe(0);
+      expect(useEvicted.getState().evicted).toMatchObject({ spaceName: 'Home' });
+      await a.engine.syncAll();
+      expect((await fieldsOf(a, 'account', 'acc1'))?.name).toBe('Current');
+      // Ann holds what Ben wrote while he was a member: that is hers to bring back
+      expect(server.row('s1', 'category', 'c1')?.name).toBe('Ben’s');
+    });
+  });
 });
 
 describe('#829: what becomes of one row', () => {
@@ -866,7 +817,7 @@ describe('#829: what becomes of one row', () => {
     expect(put).toMatchObject({ deleted: 0, fieldVersions: { amountCents: OLD } });
   });
 
-  it('after a rollback a row goes back field by field, and a row the server no longer has leaves unless all of it still waits', () => {
+  it('after a rollback a row goes back field by field, and a row the server no longer has leaves unless something of it still waits', () => {
     const back = { spaceId: 's1', mode: 'rollback' as const, writable: true };
     const row = local({ name: 'A', color: 'red' }, { name: NEW, color: stamp(500, 'phone') });
     expect(settleRow('account', row, held({ name: 'Before' }, { name: OLD }), { ...back, waiting: new Set([stamp(500, 'phone')]) }).put).toMatchObject({
@@ -874,7 +825,10 @@ describe('#829: what becomes of one row', () => {
       color: 'red',
       fieldVersions: { name: OLD, color: stamp(500, 'phone') },
     });
-    expect(settleRow('account', row, null, { ...back, waiting: new Set([stamp(500, 'phone')]) })).toEqual({ remove: true, ops: [], dropQueued: true });
+    expect(settleRow('account', row, null, { ...back, waiting: new Set([stamp(500, 'phone')]) })).toEqual({ hold: true, ops: [] });
+    expect(settleRow('account', row, null, back)).toEqual({ remove: true, ops: [] });
+    // taken back by one restore and standing here for its held changes, it is not sent by the next
+    expect(settleRow('account', row, null, { ...back, mode: 'recover', lacking: true })).toEqual({ ops: [] });
     expect(settleRow('account', row, null, { ...back, waiting: new Set([NEW, stamp(500, 'phone')]) })).toEqual({ ops: [] });
   });
 

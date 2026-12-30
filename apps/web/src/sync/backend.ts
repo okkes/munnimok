@@ -21,7 +21,12 @@ export const GENERATION_HEADER = 'X-Munni-Generation';
 export interface ServerRestore {
   id: string;
   mode: string;
+  /** whether access taken away since the backup was carried over; absent where the server does not say */
+  access?: string;
 }
+
+/** the server stands with the access of the backup: who was removed since may be back */
+export const ACCESS_AS_OF_BACKUP = 'as-of-backup';
 
 /** the server answers from another database than this device is in step with: nothing of the answer was read */
 export class GenerationMovedError extends Error {

@@ -17,7 +17,7 @@ import { NotCountedNote, markEstimated } from '@/features/currency/NotCountedNot
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { AppBar, IconButton } from '@/ui/AppBar';
 import { Button } from '@/ui/Button';
-import { ChoiceMark } from '@/ui/ChoiceMark';
+import { ChoiceMark, MARK_TARGET } from '@/ui/ChoiceMark';
 import { Icon } from '@/ui/Icon';
 import { MoreRows, PAGE_ROWS } from '@/ui/MoreRows';
 import { SearchField } from '@/ui/SearchField';
@@ -36,14 +36,8 @@ const toggled = (set: ReadonlySet<string>, id: string): Set<string> => {
 
 function PickRow({ tx, checked, testId, onToggle }: Readonly<{ tx: SpaceTx; checked: boolean; testId: string; onToggle: () => void }>) {
   return (
-    <div className="flex items-center gap-2">
-      <button
-        data-testid={testId}
-        aria-label={tx.merchant}
-        aria-pressed={checked}
-        onClick={onToggle}
-        className="m-tap ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-none bg-transparent p-0"
-      >
+    <div className="-ml-2 flex items-center">
+      <button data-testid={testId} aria-label={tx.merchant} aria-pressed={checked} onClick={onToggle} className={MARK_TARGET}>
         <ChoiceMark of="several" on={checked} />
       </button>
       <div className="min-w-0 flex-1">

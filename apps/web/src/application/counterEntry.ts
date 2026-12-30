@@ -3,10 +3,9 @@ import type { SpaceTx } from '@/db/joined';
 import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { clearCounterRow, showsFundedPurchases } from '@/domain/counterMatch';
-import { legacyMintId, mintId } from '@/domain/feedIds';
 import type { RateBook } from '@/domain/fx';
 import { pairWithExistingRow } from './counterPair';
-import { bookableCounter, legCurrency, legFigure, mintOn, planMintStep, planMirrorChange, planResizeStep } from './mirrorMint';
+import { bookableCounter, legCurrency, legFigure, mintIdsOn, mintOn, planMintStep, planMirrorChange, planResizeStep } from './mirrorMint';
 import type { MirrorSource } from './mirrorMint';
 
 export interface CounterAsk {
@@ -40,7 +39,7 @@ const stands = async (store: StorageBackend, peerId: string | undefined): Promis
 
 /** no entry was ever made for the two: one that was taken away, or let go on purpose, is not made again unasked */
 async function neverMade(store: StorageBackend, sourceId: string, accountId: string): Promise<boolean> {
-  const held = await store.getMany('transaction', [mintId(sourceId, accountId), legacyMintId(sourceId)]);
+  const held = await store.getMany('transaction', await mintIdsOn(store, sourceId, accountId));
   return !held.some((row) => row.accountId === accountId);
 }
 

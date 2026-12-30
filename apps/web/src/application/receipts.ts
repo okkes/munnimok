@@ -9,6 +9,8 @@ import { pictureHash, samePicture } from './receiptDuplicates';
 import { acceptProposal, attachReceiptTo, detachReceiptFrom, linkedTxIds, rejectProposal, releaseLink, removeLinksTo, writeReceiptLink } from './receiptLinks';
 import type { ReceiptRef } from './receiptLinks';
 import { matchReceiptEverywhere } from './receiptMatching';
+import { rememberCorrections } from './linePreferenceRows';
+import type { LineCorrection } from '@/domain/linePreferences';
 import { localToday } from './recurring';
 import { ensureScansFeed, shareScansLocally } from './storeFeed';
 import type { FigureSure, ReceiptLinkRow, ReceiptPick, ReceiptRow } from '@/db/types';
@@ -104,7 +106,9 @@ export interface ReceiptOps {
   /** #726: a second copy goes into the receipt it copies — onto the payments here it was on — and is gone itself; its
    *  scan's history line says it was scanned again */
   mergeInto: (copy: ReceiptRow, kept: ReceiptRow) => Promise<void>;
-  /** #567: kept so the sheet reopens as it was left and the next receipt learns from it */
+  /** what a person filed elsewhere than munni suggested is what this space's next such lines are suggested */
+  rememberCorrections: (corrections: readonly LineCorrection[]) => Promise<void>;
+  /** #567: kept so the sheet reopens as it was left */
   setPicks: (linkId: string, txId: string, picks: ReceiptPick[]) => Promise<void>;
   /** #806: the picks of each of a payment's receipts, kept together */
   setPicksOn: (txId: string, sets: readonly { linkId: string; picks: ReceiptPick[] }[]) => Promise<void>;
@@ -134,7 +138,7 @@ export interface ReceiptNote {
 }
 
 /** the receipt operations that change only what a space decided about a receipt (its link) */
-export type ReceiptLinkOps = Pick<ReceiptOps, 'acceptMatch' | 'rejectMatch' | 'linkReceipt' | 'unlinkReceipt' | 'remove' | 'swapReceipt' | 'holdReceipts' | 'setPicks' | 'setPicksOn'>;
+export type ReceiptLinkOps = Pick<ReceiptOps, 'acceptMatch' | 'rejectMatch' | 'linkReceipt' | 'unlinkReceipt' | 'remove' | 'swapReceipt' | 'holdReceipts' | 'setPicks' | 'setPicksOn' | 'rememberCorrections'>;
 
 /** #802: those operations on a set's Repo, so a step that must stand or fall whole (the review's Confirm) writes them in
  *  its own set; every read goes through the set, and the history lines they earn are handed to `notes` */
@@ -184,6 +188,7 @@ export function receiptLinkOpsIn(set: Repo, spaceId: string, notes: ReceiptNote[
       for (const linkId of held) if (!keep.has(linkId)) await release(linkId, txId);
     },
     setPicks: (linkId, txId, picks) => keepPicks(linkId, txId, picks),
+    rememberCorrections: (corrections) => rememberCorrections(set, spaceId, corrections),
     setPicksOn: async (txId, sets) => {
       for (const { linkId, picks } of sets) await keepPicks(linkId, txId, picks);
     },
@@ -208,6 +213,53 @@ export function logReceiptNotes(store: StorageBackend, repo: Repo, spaceId: stri
       .then((name) => logActivity(store, repo, spaceId, note.kind, name))
       .catch(() => undefined);
   }
+}
+
+/** an amount (typed or read) is what a scan is recognised by: it is offered to the payment it fits */
+async function offerScan(store: StorageBackend, repo: Repo, spaceId: string, receipt: ReceiptRef): Promise<void> {
+  const row = await store.get('receipt', receipt.id);
+  if (row?.deleted === 0 && row.totalCents !== null && row.totalCents > 0 && row.spaceId !== spaceId) await matchReceiptEverywhere(store, repo, row);
+}
+
+/** what a reading writes, for the space it was asked in: an answer fetched later lands there, whatever is on screen */
+export function receiptReadingOps(store: StorageBackend, repo: Repo, spaceId: string): Pick<ReceiptOps, 'setRead' | 'removePhoto'> {
+  return {
+    setRead: async (receipt, read) => {
+      // the total is the receipt's own from here on: a photo starts with its transaction's amount as a stand-in;
+      // a photo taken on a payment keeps that payment's shop and day, a scan has only what is printed
+      const scan = receipt.spaceId !== spaceId;
+      // the answers in the same write as their lines: no copy ever holds the one without the other
+      await repo.upsert('receipt', receipt.spaceId, receipt.id, {
+        items: read.items,
+        lineCats: read.lineCats,
+        reconciled: checked(read) ? read.reconciled : (null as never),
+        ...foundTotal(read),
+        ...(read.currency ? { currency: read.currency } : {}),
+        ...(scan && read.merchant ? { merchant: read.merchant } : {}),
+        ...(scan && read.date ? { date: read.date } : {}),
+        ...(read.time ? { time: read.time } : {}),
+        ...(read.number ? { number: read.number } : {}),
+      });
+      if (scan) void completeActivity(store, repo, scanActivityId(receipt.id), read.merchant);
+      // the lines are new, so picks made on the old ones point at other lines now — in every space that picked
+      const upkeep = repo.upkeep();
+      for (const link of await store.allRows('receiptLink')) {
+        if (link.deleted === 0 && link.receiptId === receipt.id && link.picks && Object.keys(link.picks).length > 0) {
+          await upkeep.upsert('receiptLink', link.spaceId, link.id, { picks: {} });
+        }
+      }
+      await offerScan(store, repo, spaceId, receipt);
+    },
+    removePhoto: async (receipt) => {
+      const row = await store.get('receipt', receipt.id);
+      const fileIds = receiptImageIds(row);
+      if (fileIds.length === 0) return;
+      await repo.batch(async () => {
+        await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: null as never, ...morePictures(undefined, row?.moreImageIds) });
+        await dropReceiptFiles(repo, receipt.spaceId, fileIds);
+      });
+    },
+  };
 }
 
 export function useReceiptOps(): ReceiptOps {
@@ -237,12 +289,8 @@ export function useReceiptOps(): ReceiptOps {
     const link = await store.get('receiptLink', receiptLinkId(spaceId, receipt.id));
     logOn('receiptRetake', link?.deleted === 0 ? linkedTxIds(link) : []);
   };
-  /** an amount (typed or read) is what a scan is recognised by: it is offered to the payment it fits */
-  const offer = async (receipt: ReceiptRef) => {
-    const row = await store.get('receipt', receipt.id);
-    if (row?.deleted === 0 && row.totalCents !== null && row.totalCents > 0 && row.spaceId !== spaceId) await matchReceiptEverywhere(store, repo, row);
-  };
   return {
+    ...receiptReadingOps(store, repo, spaceId),
     attachPhoto: async (tx, pictures) => {
       const images = await storedPictures(pictures);
       const hash = await pictureHash(images[0]);
@@ -267,41 +315,6 @@ export function useReceiptOps(): ReceiptOps {
     canEdit: (receipt) => repo.canWrite(receipt.spaceId),
     setItems: async (receipt, items) => {
       await repo.upsert('receipt', receipt.spaceId, receipt.id, { items });
-    },
-    setRead: async (receipt, read) => {
-      // the total is the receipt's own from here on: a photo starts with its transaction's amount as a stand-in;
-      // a photo taken on a payment keeps that payment's shop and day, a scan has only what is printed
-      const scan = receipt.spaceId !== spaceId;
-      // the answers in the same write as their lines: no copy ever holds the one without the other
-      await repo.upsert('receipt', receipt.spaceId, receipt.id, {
-        items: read.items,
-        lineCats: read.lineCats,
-        reconciled: checked(read) ? read.reconciled : (null as never),
-        ...foundTotal(read),
-        ...(read.currency ? { currency: read.currency } : {}),
-        ...(scan && read.merchant ? { merchant: read.merchant } : {}),
-        ...(scan && read.date ? { date: read.date } : {}),
-        ...(read.time ? { time: read.time } : {}),
-        ...(read.number ? { number: read.number } : {}),
-      });
-      if (scan) void completeActivity(store, repo, scanActivityId(receipt.id), read.merchant);
-      // the lines are new, so picks made on the old ones point at other lines now — in every space that picked
-      const upkeep = repo.upkeep();
-      for (const link of await store.allRows('receiptLink')) {
-        if (link.deleted === 0 && link.receiptId === receipt.id && link.picks && Object.keys(link.picks).length > 0) {
-          await upkeep.upsert('receiptLink', link.spaceId, link.id, { picks: {} });
-        }
-      }
-      await offer(receipt);
-    },
-    removePhoto: async (receipt) => {
-      const row = await store.get('receipt', receipt.id);
-      const fileIds = receiptImageIds(row);
-      if (fileIds.length === 0) return;
-      await repo.batch(async () => {
-        await repo.upsert('receipt', receipt.spaceId, receipt.id, { imageId: null as never, ...morePictures(undefined, row?.moreImageIds) });
-        await dropReceiptFiles(repo, receipt.spaceId, fileIds);
-      });
     },
     replacePhotos: async (receipt, pictures) => {
       const images = await storedPictures(pictures);
@@ -328,6 +341,7 @@ export function useReceiptOps(): ReceiptOps {
       }
     },
     setPicks: (linkId, txId, picks) => linkChange((ops) => ops.setPicks(linkId, txId, picks)),
+    rememberCorrections: (corrections) => linkChange((ops) => ops.rememberCorrections(corrections), corrections.length > 1),
     setPicksOn: (txId, sets) => linkChange((ops) => ops.setPicksOn(txId, sets), sets.length > 1),
     linkReceipt: (receipt, txId) => measure('receipts.attach', () => linkChange((ops) => ops.linkReceipt(receipt, txId))),
     unlinkReceipt: (linkId, txId) => linkChange((ops) => ops.unlinkReceipt(linkId, txId), true),
@@ -368,7 +382,7 @@ export function useReceiptOps(): ReceiptOps {
       // a total a person typed is stated
       await repo.upsert('receipt', receipt.spaceId, receipt.id, { ...facts, ...(facts.totalCents === undefined ? {} : { totalSure: null as never }) });
       void completeActivity(store, repo, scanActivityId(receipt.id), facts.merchant);
-      await offer(receipt);
+      await offerScan(store, repo, spaceId, receipt);
     },
     acceptMatch: (link) => linkChange((ops) => ops.acceptMatch(link)),
     rejectMatch: (link) => linkChange((ops) => ops.rejectMatch(link)),

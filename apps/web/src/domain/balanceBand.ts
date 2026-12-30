@@ -1,5 +1,6 @@
 import type { AccountRow, SpaceRow } from '@/db/types';
 import { SPEND_TYPES, isSpendAccount } from './safeToSpend';
+import { tickField } from './tickSet';
 
 // the Home balance band's meaning per space: networth (default), cash (liquid types), spendable (safe-to-spend number
 // over its accounts, #541), custom (hand-picked); only custom takes toggles here
@@ -10,7 +11,10 @@ export const BAND_MODES: readonly BalanceBandMode[] = ['networth', 'cash', 'spen
 /** account types that are money in hand; the balance trend reads the same set */
 export const LIQUID_TYPES: ReadonlySet<AccountRow['type']> = new Set<AccountRow['type']>(['checking', 'savings', 'cash']);
 
-type BandSpace = Pick<SpaceRow, 'balanceBandMode' | 'balanceBandAccounts' | 'spendAccountIds'>;
+/** on the space row: the accounts the picked mode sums, a tick each */
+export const BAND_ACCOUNTS_SET = 'bandAccounts';
+
+type BandSpace = Pick<SpaceRow, 'balanceBandMode' | `bandAccounts/${string}` | 'spendAccounts' | `spendAccounts/${string}`>;
 type BandAccount = Pick<AccountRow, 'id' | 'type' | 'deleted' | 'archived'>;
 
 export const bandModeOf = (space: BandSpace | undefined): BalanceBandMode => space?.balanceBandMode ?? 'networth';
@@ -27,10 +31,10 @@ export function bandEligible(mode: BalanceBandMode, account: Pick<AccountRow, 't
   return true;
 }
 
-/** #142: premade sums ignore stored exclusions; only custom reads its hand-picked list */
+/** #142: premade sums ignore stored exclusions; only custom reads its hand-picked accounts */
 export function bandIncludes(mode: BalanceBandMode, account: BandAccount, space: BandSpace | undefined): boolean {
   if (!bandEligible(mode, account)) return false;
-  if (mode === 'custom') return (space?.balanceBandAccounts ?? []).includes(account.id);
+  if (mode === 'custom') return space?.[tickField(BAND_ACCOUNTS_SET, account.id) as `bandAccounts/${string}`] === 1;
   if (mode === 'spendable') return isSpendAccount(account, space);
   return true;
 }

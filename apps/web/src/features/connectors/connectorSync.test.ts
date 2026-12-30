@@ -172,6 +172,16 @@ describe('syncConnection — one pass through the relay', () => {
     expect(await readInbox(backend)).toHaveLength(1);
   });
 
+  it("what munni's own side broke off is no failure of the party's: no bell, no sign-in asked, and the row says whose it was", async () => {
+    for (const code of ['munni_unavailable', 'internal']) {
+      vi.spyOn(connectorApi, 'sync').mockRejectedValue(new ConnectorError(503, envelope(code, { retriable: true, userAction: 'wait' })));
+      expect((await syncConnection(backend, repo, CONN)).status).toBe('error');
+      expect(await backend.connectorConnGet(CONN)).toMatchObject({ state: 'active', lastError: { code } });
+    }
+    expect(await readInbox(backend)).toHaveLength(0);
+    expect(await readBundle(backend, CONN)).toBeTruthy();
+  });
+
   it("munni's own limit (a bare 429 with Retry-After) is a pause to wait out like a party's: no failure in the bell, the session untouched", async () => {
     localStorage.setItem('munni_session', JSON.stringify({ kind: 'user', sub: 'paced-user', testAuth: true }));
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 429, headers: { 'Retry-After': '10' } }));

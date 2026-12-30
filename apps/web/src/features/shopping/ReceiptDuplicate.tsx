@@ -14,7 +14,7 @@ import { betterReading } from '@/domain/receiptDuplicates';
 import type { ReceiptFacts, Sameness } from '@/domain/receiptDuplicates';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
-import type { ReceiptReadOutcome } from './ReceiptAiRead';
+import type { ReceiptReadOutcome } from './receiptAi';
 import { receiptFigureText } from './ReceiptFigure';
 import { ReceiptPeekSheet } from './ReceiptPeekSheet';
 import { keepRead } from './keepRead';

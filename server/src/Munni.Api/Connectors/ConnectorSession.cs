@@ -32,6 +32,12 @@ public class ConnectorSession
     // a party's retry_after on a rate-limited refusal (§15): the scheduler waits it out
     public DateTimeOffset? ScheduleNotBefore { get; set; }
 
+    // munni's own side broke off the turn's fetch: tried again at this moment, inside the same turn
+    public DateTimeOffset? ScheduleRetryAt { get; set; }
+
+    // the tries spent of this turn; 0 when the last fetch reached the party
+    public int ScheduleRetries { get; set; }
+
     // #460: the older history a scheduled pass left; the next backfill pass asks from BackfillSince up to this day.
     // null when nothing is left
     public DateOnly? BackfillUntil { get; set; }

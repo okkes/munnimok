@@ -30,7 +30,7 @@ import { linkWalkStep, offerLinkWalk } from './linkWalk';
 import { useReimburseLinks } from './useReimburseLinks';
 import type { LinkEntry } from './useReimburseLinks';
 import { AmountInput } from '@/ui/AmountInput';
-import { ChoiceMark } from '@/ui/ChoiceMark';
+import { ChoiceMark, MARK_TARGET } from '@/ui/ChoiceMark';
 import { CounterAmountField } from '@/ui/CounterAmountField';
 import { WriteFailedNote, useWriteFailure } from '@/ui/WriteFailedNote';
 import { AppBar, IconButton } from '@/ui/AppBar';
@@ -469,7 +469,7 @@ export function ReimburseLinkPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tx, picks, anchorIsExpense, partId, allTxs, cats]);
 
-  const errorUnder = (key: string) => <FormBlockerNote show={error?.key === key} text={error?.text ?? ''} testId="reimb-amount-error" className="pb-2 pl-9" />;
+  const errorUnder = (key: string) => <FormBlockerNote show={error?.key === key} text={error?.text ?? ''} testId="reimb-amount-error" className="pb-2 pl-11" />;
 
   /** what stops one pick from being saved; an over-the-ceiling amount says the max: silently shrinking taught nothing (#233) */
   const pickProblem = (pick: Pick): { key: string; text: string } | null => {
@@ -523,14 +523,14 @@ export function ReimburseLinkPicker({
             aria-label={part ? `${name} · ${catName(cats.byId(part.catId), t)}` : name}
             data-testid={`${testId}-check`}
             onClick={() => toggle(row, part)}
-            className="m-tap flex w-9 shrink-0 items-center justify-center border-none bg-transparent"
+            className={MARK_TARGET}
           >
             <ChoiceMark of="several" on={picked} />
           </button>
           <div className="min-w-0 flex-1">{face}</div>
         </div>
         {pick && withInput && (
-          <div className="flex items-center gap-2 pb-2 pl-9">
+          <div className="flex items-center gap-2 pb-2 pl-11">
             <AmountInput
               testId={amountTestId(key)}
               entry="decimal"
@@ -549,7 +549,7 @@ export function ReimburseLinkPicker({
         {withInput && errorUnder(key)}
         {pick?.counter && withInput && (
           <CounterAmountField
-            className="pb-2 pl-9"
+            className="pb-2 pl-11"
             testId={counterTestId(key)}
             currency={row.currency}
             value={pick.counter.text}

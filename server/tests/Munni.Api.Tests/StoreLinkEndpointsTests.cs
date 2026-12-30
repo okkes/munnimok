@@ -18,11 +18,11 @@ public class StoreLinkEndpointsTests : IClassFixture<FeedsApiFactory>
 
     public StoreLinkEndpointsTests(FeedsApiFactory factory) => _factory = factory;
 
-    private HttpClient ClientFor(string sub)
+    private HttpClient ClientFor(string sub, string device = "test-device")
     {
         var client = _factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-User-Sub", sub);
-        client.DefaultRequestHeaders.Add("X-Munni-Device", "test-device");
+        client.DefaultRequestHeaders.Add("X-Munni-Device", device);
         return client;
     }
 
@@ -108,6 +108,52 @@ public class StoreLinkEndpointsTests : IClassFixture<FeedsApiFactory>
         Assert.True((await owner.DeleteAsync($"/spaces/{spaceId}/stores/{feed}")).IsSuccessStatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync($"/sync/{feed}/pull?since=0")).StatusCode);
         Assert.Empty(await member.GetFromJsonAsync<List<StoreLinkDto>>($"/spaces/{spaceId}/stores") ?? []);
+    }
+
+    private const string Picture = "data:image/jpeg;base64,ZmFrZQ==";
+
+    private static SyncOpDto PictureRow(string spaceId, string fileId) =>
+        new(Guid.NewGuid().ToString(), spaceId, "receiptFile", fileId,
+            new() { ["ownerId"] = JsonSerializer.SerializeToElement("r1"), ["dataUrl"] = JsonSerializer.SerializeToElement(Picture) }, "000000100-0000-dev");
+
+    /// <summary>What a device gets of a picture, by the log and by the snapshot a new device starts from; null: refused.</summary>
+    private static async Task<(string? Pulled, string? Bootstrapped)> PictureAsync(HttpClient device, string spaceId, string fileId)
+    {
+        var pull = await device.GetAsync($"/sync/{spaceId}/pull?since=0");
+        var snapshot = await device.GetAsync($"/sync/{spaceId}/bootstrap");
+        if (pull.StatusCode == HttpStatusCode.Forbidden && snapshot.StatusCode == HttpStatusCode.Forbidden) return (null, null);
+        var ops = (await pull.Content.ReadFromJsonAsync<PullResponse>())!.Ops;
+        var rows = (await snapshot.Content.ReadFromJsonAsync<BootstrapResponse>())!.Rows;
+        return (ops.Single(op => op.EntityId == fileId).Fields["dataUrl"].GetString(), rows.Single(row => row.EntityId == fileId).Data.GetProperty("dataUrl").GetString());
+    }
+
+    /// <summary>A person who keeps the pictures of their receipts finds them on every device; so does a member of a
+    /// space that reads those receipts, and nobody else.</summary>
+    [Fact]
+    public async Task A_kept_picture_reaches_every_device_of_who_may_see_the_receipt_and_nobody_else()
+    {
+        var (_, spaceId, owner, ownerSub) = await ShopAsync();
+        var scans = ImportIds.PersonalFeedSpaceId(ImportIds.ScansFeedRef, ownerSub);
+        Assert.True((await owner.PostAsJsonAsync("/feeds", new RegisterFeedRequest(scans, ImportIds.ScansFeedRef))).IsSuccessStatusCode);
+        // one picture with a scan of their own, one taken on a payment of the space
+        Assert.True((await owner.PostAsJsonAsync($"/sync/{scans}/push", new PushRequest("dev1", [PictureRow(scans, "scan-picture")]))).IsSuccessStatusCode);
+        Assert.True((await owner.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [PictureRow(spaceId, "payment-picture")]))).IsSuccessStatusCode);
+        var memberSub = $"member_{Guid.NewGuid():N}";
+        await AddMemberAsync(spaceId, memberSub, SpaceRoles.Reader);
+        var member = ClientFor(memberSub);
+        var stranger = ClientFor($"stranger_{Guid.NewGuid():N}");
+
+        var second = ClientFor(ownerSub, "second-device");
+        Assert.Equal((Picture, Picture), await PictureAsync(second, scans, "scan-picture"));
+        Assert.Equal((Picture, Picture), await PictureAsync(second, spaceId, "payment-picture"));
+        Assert.Equal((Picture, Picture), await PictureAsync(member, spaceId, "payment-picture"));
+        // a member sees another person's scans only while the space reads them
+        Assert.Equal((null, null), await PictureAsync(member, scans, "scan-picture"));
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsJsonAsync($"/spaces/{spaceId}/stores", new AttachStoreRequest(scans))).StatusCode);
+        Assert.Equal((Picture, Picture), await PictureAsync(member, scans, "scan-picture"));
+
+        Assert.Equal((null, null), await PictureAsync(stranger, scans, "scan-picture"));
+        Assert.Equal((null, null), await PictureAsync(stranger, spaceId, "payment-picture"));
     }
 
     [Fact]

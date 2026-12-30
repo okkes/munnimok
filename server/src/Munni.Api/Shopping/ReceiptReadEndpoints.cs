@@ -8,8 +8,9 @@ using Munni.Api.Sync;
 
 namespace Munni.Api.Shopping;
 
-/// the reader answers from munni's own list: a category list an app still sends is not read
-public sealed record ReceiptReadRequest(IReadOnlyList<string>? Images);
+/// <summary>The reader answers from munni's own list: a category list an app still sends is not read. <c>ReadId</c>: the
+/// device's id of this one read; asked again under it with the same pictures, the first answer comes back.</summary>
+public sealed record ReceiptReadRequest(IReadOnlyList<string>? Images, string? ReadId = null);
 
 /// ok: the receipt. limited: this person's reads for today are used up. capped: the environment's reads for the month
 /// are used up (both back at Until). unreadable: no receipt made of the photos. unavailable: the reader did not answer.
@@ -36,7 +37,8 @@ public sealed record ReceiptReadSettings(int? DailyPerUser, int? MonthlyCap, str
 /// limit), when each is back, and what one read of a receipt's lines costs at most, where that can be told.</summary>
 public sealed record ReceiptAllowance(int? DayLeft, DateTimeOffset DayBack, int? MonthLeft, DateTimeOffset MonthBack, ReadCost? Cost);
 
-/// #567: the provider's key never leaves the server, every read is counted, nothing of the photo is kept here
+/// #567: the provider's key never leaves the server, every read is counted, no photo is kept here; what a photo's reading
+/// came to is kept for a day at most (PhotoReads)
 public static class ReceiptReadEndpoints
 {
     public const string DailyLimitKey = "receiptAi.dailyPerUser";
@@ -88,6 +90,7 @@ public static class ReceiptReadEndpoints
 
         if (!enabled) return;
         app.MapPost("/receipts/read", ReadAsync).RequireAuthorization();
+        app.MapDelete("/receipts/read/{readId}", TakenAsync).RequireAuthorization();
         app.MapPost("/receipts/lines", LinesAsync).RequireAuthorization();
         app.MapGet("/receipts/allowance", AllowanceAsync).RequireAuthorization();
     }
@@ -176,12 +179,30 @@ public static class ReceiptReadEndpoints
     {
         var photos = Photos(request.Images);
         if (photos is null) return Results.BadRequest();
+        var user = http.GetUserId();
+        if (request.ReadId is not { } readId) return Results.Ok(await ReadPhotosAsync(photos, user, null, services, ct));
+        if (!ReceiptReadOutcomes.IsReadId(readId)) return Results.BadRequest();
 
+        // a second arrival while the first is still being read waits for that answer
+        using var turn = await KeyedLock.AcquireAsync($"photo-read:{readId}", ct);
+        var pictures = PhotoReads.MarkOf(photos);
+        if (await PhotoReads.KnownAsync(services.Db, user, readId, pictures, services.Counts.Now, ct) is { } known) return known;
+        // the device may be gone before the answer is: the read is paid for by then, so it is finished and kept
+        return Results.Ok(await ReadPhotosAsync(photos, user, new IdentifiedRead(readId, pictures), services, CancellationToken.None));
+    }
+
+    private static async Task<IResult> TakenAsync(string readId, HttpContext http, AppDbContext db, CancellationToken ct)
+    {
+        await PhotoReads.TakenAsync(db, http.GetUserId(), readId, ct);
+        return Results.NoContent();
+    }
+
+    private static async Task<ReceiptReadReply> ReadPhotosAsync(IReadOnlyList<ReceiptPhoto> photos, Guid user, IdentifiedRead? identified, ReaderServices services, CancellationToken ct)
+    {
         var db = services.Db;
         var month = services.Counts.MonthKey;
-        var user = http.GetUserId();
         var (refused, until) = await SpendAsync(db, services.Counts, month, user, ct);
-        if (refused is not null) return Results.Ok(new ReceiptReadReply(refused, null, until));
+        if (refused is not null) return new ReceiptReadReply(refused, null, until);
 
         var catalog = await services.Catalogs.CurrentAsync(db, ct);
         ReadReceipt? read;
@@ -194,14 +215,16 @@ public static class ReceiptReadEndpoints
         {
             LogFailure(services, "read", e);
             services.Counts.Refund(user);
-            return Results.Ok(new ReceiptReadReply(Unavailable, null, null));
+            return new ReceiptReadReply(Unavailable, null, null);
         }
 
         // the provider was asked and answered: that read is paid for, whatever it says
+        var receipt = ReceiptReadCheck.Normalize(read, catalog);
+        var reply = receipt is null ? new ReceiptReadReply("unreadable", null, null) : new ReceiptReadReply(Ok, receipt, null);
+        if (identified is not null) PhotoReads.Keep(db, user, identified.ReadId, identified.Asked, reply, services.Counts.Now);
         await CountMonthAsync(db, month, ct);
         await ReaderAverages.SaveDueAsync(db, services.Usage, ct);
-        var receipt = ReceiptReadCheck.Normalize(read, catalog);
-        return Results.Ok(receipt is null ? new ReceiptReadReply("unreadable", null, null) : new ReceiptReadReply(Ok, receipt, null));
+        return reply;
     }
 
     /// <summary>The lines of a receipt munni holds, categorised with the whole receipt as context. Only who may write

@@ -10,6 +10,7 @@ import type { LineCat, ReceiptItem } from '@/db/types';
 import { receiptLinkId } from '@/domain/feedIds';
 import { lineMark } from '@/domain/receiptLineCats';
 import { RATES_META_KEY } from '@/lib/rates';
+import { rememberCorrections } from './linePreferenceRows';
 import { fileByReceipt } from './receiptFiling';
 
 const SPACE = 'space_filing';
@@ -82,6 +83,30 @@ describe('a payment filed by its receipt', () => {
     expect(tx.cats?.find((entry) => entry.catId === 'sweets')?.amountCents).toBe(722);
     expect(tx.cats?.some((entry) => entry.catId === 'coffee')).toBe(false);
     expect(tx.needsReview).toBe(1);
+  });
+
+  it('what the space’s people corrected such a line to files the next one; a payment that was verified, and another space, keep what they have', async () => {
+    const elsewhere = 'other-space';
+    await rememberCorrections(repo, SPACE, [{ shop: 'Albert Heijn', item: 'Chocolade', catId: 'coffee' }]);
+    await payment('done', -2310);
+    await receipt('r-done', 'done', 2310);
+    await payment('next', -2310, { needsReview: 1 });
+    await receipt('r-next', 'next', 2310);
+
+    expect(await fileByReceipt(store, repo, SPACE, 'done', known)).toBe(false);
+    expect((await viewed('done')).catId).toBe('groceries');
+    expect(await fileByReceipt(store, repo, SPACE, 'next', known)).toBe(true);
+    expect((await viewed('next')).cats?.find((entry) => entry.catId === 'coffee')?.amountCents).toBe(722);
+    // the reader's answer is as it was given
+    expect((await store.get('receipt', 'r-next'))?.lineCats).toEqual(LINES.lineCats);
+
+    await repo.upsert('space', elsewhere, elsewhere, { name: 'Other', kind: 'personal', currency: 'EUR', periodType: 'month', periodDay: 1 } as never);
+    await repo.upsert('account', elsewhere, 'wallet-2', { name: 'Wallet', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('transaction', elsewhere, 'there', { accountId: 'wallet-2', date: '2026-11-12', amountCents: -2310, currency: 'EUR', merchant: 'Albert Heijn', needsReview: 1, catId: 'groceries', txType: 'expense' } as never);
+    await repo.upsert('receipt', elsewhere, 'r-there', { source: 'photo', date: '2026-11-12', totalCents: 2310, merchant: 'Albert Heijn', ...LINES } as never);
+    await repo.upsert('receiptLink', elsewhere, receiptLinkId(elsewhere, 'r-there'), { receiptId: 'r-there', feedSpaceId: elsewhere, txId: 'there', auto: 0 });
+    expect(await fileByReceipt(store, repo, elsewhere, 'there', known)).toBe(true);
+    expect((await visibleTransactions(store, elsewhere)).find((tx) => tx.id === 'there')?.cats?.some((entry) => entry.catId === 'sweets')).toBe(true);
   });
 
   it('every line under one category is a plain category, no spread', async () => {

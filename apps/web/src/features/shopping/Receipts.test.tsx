@@ -435,6 +435,14 @@ describe('Receipts (demo identity)', () => {
     });
     // #648: the photo is kept unless the person chose otherwise — using its lines leaves it alone
     expect((await repo.store.get('receipt', link.receiptId))?.imageId).toBeTruthy();
+
+    // the shop's next receipt with that product: the space's own word stands before the reader's, which is kept as said
+    const { writeReceiptLink } = await import('@/application/receiptLinks');
+    const shop = (await repo.store.get('receipt', link.receiptId))?.merchant;
+    const items = [{ name: 'CHOCOLADE', totalCents: 500 }];
+    const lineCats = { '0': { of: lineMark(items[0]), s: 'cat' as const, k: 'groceries', v: 'c1' } };
+    await repo.upsert('receipt', 'demo_space', 'r-next', { source: 'photo', date: '2026-11-13', totalCents: 500, merchant: shop, items, lineCats });
+    await writeReceiptLink(repo, 'demo_space', { id: 'r-next', spaceId: 'demo_space' }, 'dm102', false);
     db.close();
 
     // opened again later, the sheet starts from what was kept
@@ -443,7 +451,14 @@ describe('Receipts (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('receipt-categorise', {}, { timeout: 5000 }));
     expect((await screen.findByTestId('receiptcats-cat-1')).textContent).toBe('Eating out › Treats');
     expect(screen.getByTestId('receiptcats-placed').textContent).toContain('7.22');
-  }, 20_000);
+
+    cleanup();
+    renderApp('/transactions/dm102');
+    await waitFor(() => expect(screen.getByTestId('receipt-card-item-cat-0').textContent).toBe('Eating out › Treats'), { timeout: 5000 });
+    const after = await demoRepo();
+    expect((await after.repo.store.get('receipt', 'r-next'))?.lineCats).toEqual(lineCats);
+    after.db.close();
+  }, 25_000);
 
   it('a scan made on no payment is kept in the space’s currency, so its figures name one from the start', async () => {
     renderApp('/home');
@@ -815,6 +830,37 @@ describe('Receipts (demo identity)', () => {
       expect(links.find((l) => l.receiptId === FIT_D)?.txId ?? null).toBeNull();
     }, { timeout: 5000 });
     check.close();
+  }, 30_000);
+
+  it('#842: a "no" to what munni asked that the device cannot store says so, and the question stands until it is stored', async () => {
+    await openFirstTx();
+    cleanup();
+    await (globalThis as { __munniSuggestPass?: Promise<unknown> }).__munniSuggestPass;
+    const { db, repo } = await demoRepo();
+    const ASKED = 'rcp2:ah:demo_conn_ah:na';
+    const payment = { accountId: 'demo_main', currency: 'EUR', merchant: 'AH Noshop', catId: 'groceries' } as const;
+    await repo.upsert('transaction', 'demo_space', 'no-a', { ...payment, date: '2026-03-02', amountCents: -1250, needsReview: 1 });
+    await repo.upsert('transaction', 'demo_space', 'no-b', { ...payment, date: '2026-03-09', amountCents: -3100, needsReview: 0 });
+    const feed = await seedShopReceipt(repo, 'demo_conn_ah', 'ah', ASKED, { date: '2026-03-09', totalCents: 3100, merchant: 'Albert Heijn' });
+    await seedLink(repo, ASKED, feed, { proposedTxId: 'no-b' });
+    db.close();
+    renderApp('/transactions/no-a');
+    fireEvent.click(await screen.findByTestId('tx-detail-category-row'));
+    fireEvent.click(await screen.findByTestId('part-cat-0'));
+    fireEvent.click(await screen.findByTestId('catpicker-hobby'));
+    fireEvent.click(screen.getByTestId('part-cat-save'));
+    await screen.findByTestId('tx-detail-bulk-offer', {}, { timeout: 5000 });
+    fireEvent.click(screen.getByTestId('tx-detail-bulk-apply'));
+    await screen.findByTestId('receipt-queue-context', {}, { timeout: 5000 });
+    const { refuseWrites } = await import('@/test/refusedWrites');
+    const mend = refuseWrites('receiptLink');
+    fireEvent.click(await screen.findByTestId('receipt-queue-reject', {}, { timeout: 5000 }));
+    expect((await screen.findByTestId('receipt-queue-reject-failed')).textContent).toBe('Not saved: nothing was changed. Try again.');
+    expect(screen.getByTestId('receipt-queue-reject')).toBeTruthy();
+    await mend();
+    fireEvent.click(screen.getByTestId('receipt-queue-reject'));
+    await waitFor(() => expect(screen.queryByTestId('receipt-queue-reject')).toBeNull(), { timeout: 5000 });
+    expect(screen.queryByTestId('receipt-queue-reject-failed')).toBeNull();
   }, 30_000);
 
   it('#806: the bulk walk ticks several receipts and attaches them together, turning down what munni asked about', async () => {
@@ -2161,7 +2207,7 @@ describe('Receipts (demo identity)', () => {
   it('#748: a reading that lands after the person went on to the next scan goes into the receipt kept before, and leaves them on the scan screen', async () => {
     const restore = await readAs();
     const receiptAi = await import('./receiptAi');
-    const reply = await receiptAi.readReceiptPhotos([]);
+    const reply = await receiptAi.readReceiptPhotos([], 'read-1');
     let land = () => {};
     vi.mocked(receiptAi.readReceiptPhotos).mockImplementation(
       () =>
@@ -2172,7 +2218,9 @@ describe('Receipts (demo identity)', () => {
     await seedKeptScan({ time: '14:32', number: '1187', reconciled: true, items: [{ name: 'Line 1', totalCents: 450 }] });
     try {
       const { router } = renderApp('/scan');
+      const before = vi.mocked(receiptAi.readReceiptPhotos).mock.calls.length;
       await scanAndRead('second');
+      await waitFor(() => expect(vi.mocked(receiptAi.readReceiptPhotos).mock.calls).toHaveLength(before + 1));
       fireEvent.click(screen.getByTestId('receipt-scan-next'));
       await screen.findByTestId('screen-receipt-scan');
       land();

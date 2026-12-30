@@ -1032,6 +1032,37 @@ describe('AccountsScreen (demo identity)', () => {
     await waitFor(() => expect(screen.getByText('Wallet')).toBeTruthy());
   }, 15_000);
 
+  it('nothing is a balance: a loan of which nothing is owed is added, one without a balance is not, and a balance is corrected to nothing', async () => {
+    renderApp('/spaces/demo_space/accounts');
+    fireEvent.click(await screen.findByTestId('space-accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual'));
+    fireEvent.click(await screen.findByTestId('chooser-accttype-loan'));
+    fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Kitchen loan' } });
+    fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+    expect(await screen.findByText('Enter an amount first')).toBeTruthy();
+    fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+    const { MunniDB } = await import('@/db/schema');
+    const db = new MunniDB('munni_demo');
+    const loan = () => db.accounts.filter((a) => a.name === 'Kitchen loan').first();
+    await waitFor(async () => expect((await loan())?.openingCents).toBe(0));
+
+    fireEvent.click(await screen.findByTestId('space-accounts-add'));
+    fireEvent.click(await screen.findByTestId('chooser-manual'));
+    fireEvent.click(await screen.findByTestId('chooser-accttype-cash'));
+    fireEvent.change(screen.getByTestId('chooser-acctform-name'), { target: { value: 'Jar' } });
+    fireEvent.change(screen.getByTestId('chooser-acctform-balance'), { target: { value: '12.50' } });
+    fireEvent.click(screen.getByTestId('chooser-acctform-save'));
+    fireEvent.click(await screen.findByText('Jar'));
+    fireEvent.change(await screen.findByTestId('acctedit-balance'), { target: { value: '0' } });
+    fireEvent.click(screen.getByTestId('acctedit-save'));
+    const jar = await db.accounts.filter((a) => a.name === 'Jar').first();
+    expect(jar?.openingCents).toBe(1250);
+    await waitFor(async () => expect(await shownBalance(db, jar!.id)).toBe(0));
+    db.close();
+  }, 25_000);
+
   it('a new account names the currency of its balance, and another currency picked keeps the typed balance as typed', async () => {
     renderApp('/accounts');
     await screen.findByTestId('accounts-space-head-demo_space');
@@ -2501,6 +2532,18 @@ describe('the sheet of an attached account while another device changes the same
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(await screen.findByTestId('sheet-discard')).toBeTruthy();
     await mend();
+    expect((await row()).name).toBe('Main bank');
+    db.close();
+  }, 20_000);
+
+  it('a name the device cannot store holds a way out of the sheet as well; letting it go closes the sheet and goes there', async () => {
+    const { db, row } = await openSheet();
+    refuseWrites('account');
+    type('My bank');
+    fireEvent.click(await screen.findByTestId('account-attach-here'));
+    fireEvent.click(await screen.findByTestId('attach-name-failed-discard'));
+    expect(await screen.findByTestId('screen-space-accounts')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('attach-name')).toBeNull());
     expect((await row()).name).toBe('Main bank');
     db.close();
   }, 20_000);

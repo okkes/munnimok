@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import 'fake-indexeddb/auto';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApp } from '@/test/harness';
+import { personHistory } from '@/test/personHistory';
 import { refuseWrites } from '@/test/refusedWrites';
 
 describe('PeriodSettingsScreen (demo identity)', () => {
@@ -56,6 +57,36 @@ describe('PeriodSettingsScreen (demo identity)', () => {
     await waitFor(() => expect(sunday.getAttribute('aria-pressed')).toBe('true'));
     expect(screen.queryByTestId('period-failed')).toBeNull();
   });
+
+  it('a start day typed and left at once is stored; one the device cannot store holds the page until it is let go', async () => {
+    const { MunniDB } = await import('@/db/schema');
+    const stored = async () => {
+      const db = new MunniDB('munni_demo');
+      const day = (await db.spaces.get('demo_space'))?.periodDay;
+      db.close();
+      return day;
+    };
+    const { history, personBack } = personHistory(['/settings', '/spaces/demo_space/period', '/spaces/demo_space/period']);
+    renderApp('/spaces/demo_space/period', { history });
+    const day = (await screen.findByTestId('space-period-day')) as HTMLInputElement;
+    const before = await stored();
+    refuseWrites('space');
+    fireEvent.change(day, { target: { value: '17' } });
+    fireEvent.click(screen.getByTestId('tab-home'));
+    expect(await screen.findByTestId('space-period-day-failed')).toBeTruthy();
+    expect(day.value).toBe('17');
+    fireEvent.click(screen.getByTestId('space-period-day-failed-discard'));
+    await screen.findByTestId('screen-home');
+    expect(await stored()).toBe(before);
+    vi.restoreAllMocks();
+
+    personBack();
+    const again = await screen.findByTestId('space-period-day');
+    fireEvent.change(again, { target: { value: '17' } });
+    fireEvent.click(screen.getByTestId('tab-home'));
+    await screen.findByTestId('screen-home');
+    expect(await stored()).toBe(17);
+  }, 20_000);
 
   it('monthly start day is free while typing and clamps + persists on blur', async () => {
     await openFromSettings();

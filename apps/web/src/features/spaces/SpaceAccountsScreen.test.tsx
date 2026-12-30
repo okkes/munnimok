@@ -594,7 +594,7 @@ describe('SpaceAccountsScreen (#284 reader gating · #308/#310 attach flow)', ()
     await screen.findByTestId('space-attach-types', {}, { timeout: 10_000 });
     fireEvent.click(screen.getByTestId('space-attach-save'));
     const failed = await screen.findByTestId('space-attach-failed', {}, { timeout: 10_000 });
-    expect(failed.textContent).toBe('The account could not be attached. Check your connection and try again.');
+    expect(failed.textContent).toBe("Couldn't confirm the change. Check your connection and try again.");
     expect(asked).toBe(1);
     expect(screen.queryByTestId('space-attach-waiting')).toBeNull();
     await waitFor(() => expect((screen.getByTestId('space-attach-save') as HTMLButtonElement).disabled).toBe(false));

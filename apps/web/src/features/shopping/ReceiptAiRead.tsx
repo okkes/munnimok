@@ -1,28 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { LOCALES, useLang } from '@/i18n';
-import type { FigureSure, LineCat, ReceiptItem } from '@/db/types';
+import { useData } from '@/app/data';
+import { holdPhotoRead, isPending, notePhotoReadLost, openPhotoRead, pendingPhotoReads, settlePhotoRead } from '@/application/photoReads';
+import { useQuery } from '@/db/useQuery';
 import { Button } from '@/ui/Button';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
-import { itemsFromRead, readReceiptPhotos, readTotal, receiptAiChoice, setReceiptAiChoice, takeFreshPhoto, useFreshPhoto } from './receiptAi';
-import type { ReadReceipt, ReceiptReadReply } from './receiptAi';
-
-export interface ReceiptReadOutcome {
-  items: ReceiptItem[];
-  /** the reader's answer per line, written with the lines */
-  lineCats: Record<string, LineCat>;
-  reconciled: boolean;
-  /** null: the reading found no total */
-  totalCents: number | null;
-  totalSure?: FigureSure;
-  currency?: string;
-  /** the shop and the day as printed — a receipt kept without a transaction has no other source for them */
-  merchant?: string;
-  date?: string;
-  /** #726: what tells two equal purchases apart */
-  time?: string;
-  number?: string;
-}
+import { outcomeOf, photoReadTaken, readReceiptPhotos, receiptAiChoice, setReceiptAiChoice, takeFreshPhoto, useFreshPhoto } from './receiptAi';
+import type { ReceiptReadOutcome, ReceiptReadReply, ReceiptReadState } from './receiptAi';
 
 /** #567: the one-time notice naming what goes to the reader; "no" is remembered. One answer covers photos and lines,
  *  so the notice names what the place it is asked from would send: `lines` where no photo is involved */
@@ -55,17 +40,6 @@ export function ReceiptAiConsentSheet({
   );
 }
 
-const outcomeOf = (receipt: ReadReceipt): ReceiptReadOutcome => ({
-  ...itemsFromRead(receipt, new Date().toISOString()),
-  reconciled: receipt.reconciled === true,
-  ...readTotal(receipt),
-  ...(receipt.currency ? { currency: receipt.currency } : {}),
-  ...(receipt.merchant ? { merchant: receipt.merchant } : {}),
-  ...(receipt.date ? { date: receipt.date } : {}),
-  ...(receipt.time ? { time: receipt.time } : {}),
-  ...(receipt.number ? { number: receipt.number } : {}),
-});
-
 /** what a reading that came to nothing says; nothing for one that worked */
 function useReadFailure(reply: ReceiptReadReply | null): string | undefined {
   const { t, lang } = useLang();
@@ -82,32 +56,55 @@ function useReadFailure(reply: ReceiptReadReply | null): string | undefined {
 
 export interface ReceiptReading {
   busy: boolean;
-  reply: ReceiptReadReply | null;
+  /** what the last reading came to, where that is something to tell */
+  state: ReceiptReadState | undefined;
   failure: string | undefined;
   read: (images: readonly string[]) => Promise<void>;
 }
 
-/** shared with the retake (#721), which reads the pictures it has just stored rather than the ones on screen */
-export function useReceiptReading(onRead: (outcome: ReceiptReadOutcome) => Promise<void>): ReceiptReading {
+/** shared with the retake (#721), which reads the pictures it has just stored rather than the ones on screen. Every try
+ *  goes out under the id kept for these pictures, so a read whose answer was lost is never paid twice */
+export function useReceiptReading(receiptId: string, onRead: (outcome: ReceiptReadOutcome) => Promise<void>): ReceiptReading {
+  const { t } = useLang();
+  const { store, spaceId } = useData();
   const [busy, setBusy] = useState(false);
   const [reply, setReply] = useState<ReceiptReadReply | null>(null);
   const reading = useRef(false);
   const failure = useReadFailure(reply);
+  // read from the device, not from this visit: it stands after a restart, and goes when the answer arrives by itself
+  const lost = useQuery(store, async () => (await pendingPhotoReads(store))[receiptId]?.lost === 1, [receiptId]) === true;
+  const ask = async (images: readonly string[]) => {
+    const pending = await openPhotoRead(store, receiptId, spaceId);
+    await holdPhotoRead(receiptId, async () => {
+      // its answer arrived by itself while this one waited its turn
+      if (!(await isPending(store, pending))) return;
+      const answer = await readReceiptPhotos(images, pending.id);
+      try {
+        if (answer.state === 'lost') return await notePhotoReadLost(store, pending);
+        if (answer.state === 'ok' && answer.receipt) await onRead(outcomeOf(answer.receipt));
+        await settlePhotoRead(store, pending);
+      } catch {
+        // a reading that could not be written is one that did not arrive: the read stands, and is asked for again
+        return await notePhotoReadLost(store, pending).catch(() => undefined);
+      }
+      setReply(answer);
+      if (answer.state === 'ok' || answer.state === 'unreadable') photoReadTaken(pending.id);
+    });
+  };
   const read = async (images: readonly string[]) => {
     if (reading.current) return;
     reading.current = true;
     setBusy(true);
     setReply(null);
     try {
-      const answer = await readReceiptPhotos(images);
-      setReply(answer);
-      if (answer.state === 'ok' && answer.receipt) await onRead(outcomeOf(answer.receipt));
+      await ask(images);
     } finally {
       reading.current = false;
       setBusy(false);
     }
   };
-  return { busy, reply, failure, read };
+  if (lost && !busy) return { busy, state: 'lost', failure: t('receipt.ai.lost'), read };
+  return { busy, state: reply?.state, failure, read };
 }
 
 /** #721: a reading takes the place of lines a person may have corrected by hand — said before it happens */
@@ -142,6 +139,7 @@ export function ReplaceReadingAsk({
 
 // #648: `freshId` names a photo taken a moment ago — with the standing order on, it is read without the button
 export function ReceiptAiRead({
+  receiptId,
   images,
   hasItems,
   onRead,
@@ -149,6 +147,7 @@ export function ReceiptAiRead({
   variant = 'button',
   testIdPrefix = 'receipt-ai',
 }: Readonly<{
+  receiptId: string;
   images: readonly string[];
   hasItems: boolean;
   onRead: (outcome: ReceiptReadOutcome) => Promise<void>;
@@ -163,7 +162,7 @@ export function ReceiptAiRead({
   const [confirming, setConfirming] = useState(false);
   // the person's say, mirrored so the off-switch shows and hides without a reload
   const [agreed, setAgreed] = useState(() => receiptAiChoice() === 'yes');
-  const { busy, reply, failure: failed, read: readImages } = useReceiptReading(onRead);
+  const { busy, state, failure: failed, read: readImages } = useReceiptReading(receiptId, onRead);
   const fresh = useFreshPhoto(freshId);
   const read = () => readImages(images);
 
@@ -218,7 +217,7 @@ export function ReceiptAiRead({
         <p
           className={`text-center text-[12px] leading-snug text-ink-3 ${variant === 'row' ? 'border-t border-line-2 px-4 py-2' : ''}`}
           data-testid={`${testIdPrefix}-note`}
-          data-state={reply?.state}
+          data-state={state}
         >
           {failed}
         </p>

@@ -43,7 +43,8 @@ import { parseLocalDate } from '@/application/planningModel';
 import { forecastSafeToSpend, safeToSpendColor } from './useSafeToSpend';
 import { HiddenFiguresSheet } from '@/features/privacy/HiddenFiguresSheet';
 import { MASK, SENSITIVE_KINDS } from '@/features/privacy/sensitive';
-import { BAND_MODES, bandEditable, bandEligible, bandIncludes, bandModeOf } from '@/domain/balanceBand';
+import { flipSpaceTick } from '@/application/ticks';
+import { BAND_ACCOUNTS_SET, BAND_MODES, bandEditable, bandEligible, bandIncludes, bandModeOf } from '@/domain/balanceBand';
 import { expenseSeries, finishedAverage, inSpaceAt, windowTally } from '@/domain/trends';
 import { Bars } from '@/ui/charts/Bars';
 import { Sheet } from '@/ui/Sheet';
@@ -384,15 +385,11 @@ export function HomeScreen() {
   const [hiddenInfoOpen, setHiddenInfoOpen] = useState(false);
 
   const bandFailure = useWriteFailure('home-band');
+  const marksIncluded = !bandEditable(bandMode) && (accounts ?? []).some((a) => !bandIncludes(bandMode, a, space));
   // #142: only Picked accounts takes toggles
   const toggleBandAccount = async (accountId: string) => {
     if (!canEdit || !bandEditable(bandMode)) return;
-    // read the row fresh: two quick toggles from the render-stale space object dropped the first write
-    const live = await store.get('space', spaceId);
-    if (!live) return;
-    const current = live.balanceBandAccounts ?? [];
-    const next = current.includes(accountId) ? current.filter((id) => id !== accountId) : [...current, accountId];
-    await repo.upsert('space', spaceId, spaceId, { balanceBandAccounts: next });
+    await flipSpaceTick(repo, spaceId, BAND_ACCOUNTS_SET, accountId);
   };
 
   // no account to spend from yet: a dash beats a wrong number
@@ -568,16 +565,24 @@ export function HomeScreen() {
                   </div>
                   <div className="mt-2 flex flex-col gap-1" data-testid="home-balance-accounts">
                     {(accounts ?? []).map((a) => {
-                      // #541: under Safe to spend the accounts it sums read bright, the rest dimmed
                       const included = bandIncludes(bandMode, a, space);
+                      const picking = canEdit && bandEditable(bandMode);
+                      // #856: the row is its box's label, so a finger meets the whole row and never the 16 px box alone
+                      const Row = picking && bandEligible(bandMode, a) ? 'label' : 'div';
                       return (
-                        <div
+                        <Row
                           key={a.id}
                           data-testid={`band-row-${a.id}`}
                           data-included={included ? '1' : '0'}
-                          className={`flex items-center gap-2 text-[13px] ${included ? 'opacity-90' : 'opacity-45'}`}
+                          className={`flex items-center gap-2 text-[13px] ${picking ? 'min-h-11' : ''}`}
                         >
-                          {canEdit && bandEditable(bandMode) && bandEligible(bandMode, a) && (
+                          {/* #541: the accounts the figure sums wear a check where the rows carry no box of their own */}
+                          {marksIncluded && (
+                            <span className="inline-flex w-4 shrink-0" data-testid={`band-mark-${a.id}`}>
+                              {included && <Icon name="check" size={16} color="currentColor" />}
+                            </span>
+                          )}
+                          {Row === 'label' && (
                             <input
                               data-testid={`band-acct-${a.id}`}
                               type="checkbox"
@@ -595,7 +600,7 @@ export function HomeScreen() {
                             )}
                           </span>
                           <span className="m-num">{fmtSensitive(a.balanceCents, a.currency)}</span>
-                        </div>
+                        </Row>
                       );
                     })}
                   </div>

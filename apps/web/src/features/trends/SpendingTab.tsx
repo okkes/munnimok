@@ -133,7 +133,8 @@ export function SpendingTab({
                 <Icon name={def.icon} size={19} color={def.color} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[14px] font-semibold text-ink">{graph.name}</span>
-                  {graph.accountIds && (
+                  {/* the names come with the accounts: drawn before them the line is empty, and the title moves when it fills */}
+                  {graph.accountIds && loadedAccounts && (
                     <span className="block truncate text-[11px] text-ink-3" data-testid={`trends-graph-accounts-${graph.id}`}>
                       {accountsText(accounts, graph.accountIds)}
                     </span>

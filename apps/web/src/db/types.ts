@@ -37,23 +37,27 @@ export interface SpaceRow extends SyncEnvelope {
   /** #577: phone bar features after Home, in order (navFeatures ids; an unknown one is skipped); absent/null = default bar */
   navTabs?: string[] | null;
   /** main categories switched off for this space (picker filtering only — data never blocks) */
-  hiddenMains?: string[];
+  [main: `mainsOff/${string}`]: Tick | undefined;
   // #390 r4: copy offers from other spaces this space declined: per main (`main:<name>` it lacks, `into:<id>` that would
   // gain subs) the sub names then on offer; an offer returns when it brings a name not among them
   copyDeclined?: Record<string, string[]>;
   /** what the big number is; absent = 'networth' (every account summed) */
   balanceBandMode?: 'networth' | 'cash' | 'spendable' | 'custom';
-  balanceBandAccounts?: string[];
-  /** #368: the savings accounts that feed the goals; absent = every savings account */
-  goalPoolAccountIds?: string[];
-  /** #128: the accounts whose balances make the planning pool; absent = every checking and cash account */
-  planPoolAccountIds?: string[];
-  /** #541: the accounts safe to spend sums; absent or null = every checking
-   *  and cash account (null, not undefined, clears it — JSON drops an
-   *  undefined field on the way to the server) */
-  spendAccountIds?: string[] | null;
-  /** #541: the plan's set-asides safe to spend takes off as well; absent = none */
-  spendSetAsides?: SpendSetAside[];
+  /** the accounts the picked mode sums, a set synced member by member (domain/tickSet) */
+  [account: `bandAccounts/${string}`]: Tick | undefined;
+  /** #368: the savings accounts that feed the goals, a set synced member by member that follows a rule until a person
+   *  picks (domain/tickSet); absent or 'all' = every savings account */
+  goalPool?: TickScope;
+  [account: `goalPool/${string}`]: Tick | undefined;
+  /** #128: the accounts whose balances make the planning pool, a set like goalPool; absent or 'all' = every checking and
+   *  cash account */
+  planPool?: TickScope;
+  [account: `planPool/${string}`]: Tick | undefined;
+  /** #541: the accounts safe to spend sums, a set like goalPool; absent or 'all' = every checking and cash account */
+  spendAccounts?: TickScope;
+  [account: `spendAccounts/${string}`]: Tick | undefined;
+  /** #541: the plan's set-asides safe to spend takes off as well, a set synced member by member (domain/tickSet) */
+  [kind: `setAsides/${string}`]: Tick | undefined;
   /** #531: the accounts the built-in "All expenses" card reads, a set synced member by member (domain/tickSet); absent
    *  = every account */
   allExpenses?: TickScope;
@@ -917,6 +921,17 @@ export interface ReceiptLinkRow extends SyncEnvelope, MinorUnitMark {
   rejectedTxIds?: string[];
 }
 
+/** What a space files a kind of receipt line under, once a person of it chose another category than munni suggested. The
+ *  names as they stood on the receipt; what counts as the same line is worked out on reading (domain/linePreferences) */
+export interface LinePreferenceRow extends SyncEnvelope {
+  id: string; // correctionRowId(spaceId, shop and line)
+  spaceId: string;
+  /** '' = a receipt that named no shop */
+  shop: string;
+  item: string;
+  catId: string;
+}
+
 /** a link read together with the receipt it names: what every screen draws */
 export interface LinkedReceipt
   extends ReceiptLinkRow,
@@ -940,6 +955,8 @@ export interface HoldingRow extends SyncEnvelope, MinorUnitMark {
   /** yahoo ticker or coingecko coin id, depending on priceSource */
   priceKey?: string;
   manualPriceCents?: number;
+  /** the typed price per piece in major units, "1234.5678", where minor units cannot hold it (`exactPrice`) */
+  manualPriceExact?: string | null;
   archived?: 0 | 1;
 }
 
@@ -951,6 +968,8 @@ export interface LotRow extends SyncEnvelope, MinorUnitMark {
   date: string;
   quantity?: number;
   priceCents?: number;
+  /** as a holding's `manualPriceExact` */
+  priceExact?: string | null;
   /** signed total in cents: buys negative cash, sells/dividends positive */
   totalCents: number;
 }
@@ -1127,7 +1146,8 @@ export type EntityName =
   | 'eventTx'
   | 'eventFile'
   | 'eventSplit'
-  | 'graph';
+  | 'graph'
+  | 'linePreference';
 
 // every entity this build knows: the sync engine skips ops of any other
 // (an older device may push retired ones, a server log replays them)
@@ -1162,6 +1182,7 @@ export const ENTITY_NAMES: readonly EntityName[] = [
   'eventFile',
   'eventSplit',
   'graph',
+  'linePreference',
 ];
 
 export interface EntityRowMap {
@@ -1194,5 +1215,6 @@ export interface EntityRowMap {
   eventTx: EventTxRow;
   eventFile: EventFileRow;
   graph: GraphRow;
+  linePreference: LinePreferenceRow;
   eventSplit: EventSplitRow;
 }

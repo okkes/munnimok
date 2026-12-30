@@ -13,6 +13,7 @@ import { Icon } from '@/ui/Icon';
 
 const PROBLEM_KEYS: Record<Exclude<PrimaryOutcome, 'ok'>, TranslationKey> = {
   offline: 'acct.src.failed',
+  unconfirmed: 'change.unconfirmed',
   refused: 'acct.src.refused',
   serverError: 'acct.src.serverError',
   notLive: 'acct.src.notLive',
@@ -44,6 +45,8 @@ export function AccountConnections({ account, canChoose }: Readonly<{ account: A
     setBusy(false);
     if (outcome !== 'ok') {
       setProblem(PROBLEM_KEYS[outcome]);
+      // the roles as the server holds them say whether it took it
+      if (outcome === 'unconfirmed') void engine?.syncAll().catch(() => undefined);
       return;
     }
     setAsking(null);

@@ -148,6 +148,53 @@ public class CategoryMovesTests : IClassFixture<FeedsApiFactory>
         Assert.Equal(0, await RepairAsync(spaceId));
     }
 
+    [Fact]
+    public async Task A_space_that_keeps_its_switched_off_mains_as_ticks_switches_the_new_main_off_too()
+    {
+        const string hlc = "000000200-0000-dev1";
+        var client = ClientFor($"catmoves_{Guid.NewGuid():N}");
+        var (off, chosen) = ($"space_{Guid.NewGuid():N}", $"space_{Guid.NewGuid():N}");
+        foreach (var (spaceId, ticks) in new[]
+        {
+            (off, new Dictionary<string, object> { ["name"] = "Home", ["mainsOff/consumption"] = 1, ["mainsOff/transport"] = 1 }),
+            // somebody already said the new one stays on
+            (chosen, new Dictionary<string, object> { ["name"] = "Home", ["mainsOff/consumption"] = 1, ["mainsOff/grocery"] = 0 }),
+        })
+        {
+            (await client.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Op(spaceId, "space", spaceId, hlc, ticks)]))).EnsureSuccessStatusCode();
+        }
+
+        Assert.Equal(1, await RepairAsync(off));
+        Assert.Equal(0, await RepairAsync(chosen));
+
+        var space = Data(off, "space", off);
+        Assert.Equal(1, space.GetProperty("mainsOff/grocery").GetInt32());
+        Assert.Equal(1, space.GetProperty("mainsOff/consumption").GetInt32());
+        Assert.Equal($"{hlc}~", Stamp(off, "space", off, "mainsOff/grocery"));
+        Assert.Equal(0, Data(chosen, "space", chosen).GetProperty("mainsOff/grocery").GetInt32());
+        Assert.Equal(0, await RepairAsync(off));
+    }
+
+    [Fact]
+    public async Task The_mains_a_space_kept_as_a_list_are_repaired_first_and_then_moved_to_ticks()
+    {
+        var spaceId = $"space_{Guid.NewGuid():N}";
+        var client = ClientFor($"catmoves_{Guid.NewGuid():N}");
+        (await client.PostAsJsonAsync($"/sync/{spaceId}/push", new PushRequest("dev1", [Op(spaceId, "space", spaceId, "000000100-0000-dev1", new { name = "Home", hiddenMains = OldMain })]))).EnsureSuccessStatusCode();
+
+        Assert.Equal(1, await RepairAsync(spaceId));
+        using (var scope = _factory.Services.CreateScope())
+        {
+            await TickSetsFold.FoldAsync(scope.ServiceProvider.GetRequiredService<AppDbContext>(), CancellationToken.None);
+        }
+
+        var space = Data(spaceId, "space", spaceId);
+        Assert.Equal(JsonValueKind.Null, space.GetProperty("hiddenMains").ValueKind);
+        Assert.Equal(1, space.GetProperty("mainsOff/consumption").GetInt32());
+        Assert.Equal(1, space.GetProperty("mainsOff/grocery").GetInt32());
+        Assert.Equal(0, await RepairAsync(spaceId));
+    }
+
     /// <summary>The app's categoryMoves.test.ts pins the same id, stamp and contents for the same row: whichever writes
     /// second changes nothing.</summary>
     [Fact]

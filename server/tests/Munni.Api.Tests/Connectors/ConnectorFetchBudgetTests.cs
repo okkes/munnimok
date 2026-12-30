@@ -201,6 +201,99 @@ public class ConnectorFetchBudgetTests(BankBudgetApiFactory factory) : IClassFix
         Assert.Equal(HttpStatusCode.BadRequest, own.StatusCode);
     }
 
+    // the control plane gone before the bank was asked, and gone with the question: one costs the bank's day nothing
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task A_fetch_munnis_own_side_broke_off_is_tried_again_and_counts_only_what_may_have_reached_the_bank(bool arrived, int counted)
+    {
+        Alone();
+        var who = arrived ? "budget-cut" : "budget-unasked";
+        var (sessionId, _) = await ConsentConnect.ConnectAsync(factory, who, $"conn-{who}");
+        var night = new DateTimeOffset(2026, 10, 21, 1, 0, 0, TimeSpan.Zero);
+        var day = new DateOnly(2026, 10, 21);
+        var clock = new ConnectorUnitTests.TestClock(night.AddDays(-1));
+        var scheduler = Scheduler(clock);
+        // the accounts are known only once a run reached them
+        Assert.Equal(1, await scheduler.RunOnceAsync(CancellationToken.None));
+        Patch(sessionId, row => row.LastScheduledSyncAt = night.AddDays(-1));
+        clock.Advance(TimeSpan.FromDays(1));
+
+        factory.Between = request => request.RequestUri!.AbsolutePath.EndsWith("/accounts", StringComparison.Ordinal)
+            ? throw (arrived ? new TaskCanceledException("timed out") : new HttpRequestException(HttpRequestError.ConnectionError, "refused"))
+            : null;
+        try
+        {
+            await scheduler.CycleAsync(CancellationToken.None);
+            var row = Session(sessionId);
+            Assert.Equal(("active", MunniSide.Code, 1), (row.State, row.LastScheduleError, row.ScheduleRetries));
+            Assert.NotNull(row.KeptBundle);
+            Assert.Equal(night.AddDays(-1), row.LastScheduledSyncAt);
+            Assert.InRange(row.ScheduleRetryAt!.Value - clock.GetUtcNow(), TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1.2));
+            Assert.Equal(row.ScheduleRetryAt.Value - clock.GetUtcNow(), scheduler.NextPause());
+            Assert.Equal(counted, Spent(day));
+
+            // not before its moment, and three times at most in one turn
+            Assert.Equal(0, await scheduler.RunOnceAsync(CancellationToken.None));
+            foreach (var tries in new[] { 2, 3, 0 })
+            {
+                clock.Advance(Session(sessionId).ScheduleRetryAt!.Value - clock.GetUtcNow());
+                Assert.Equal(1, await scheduler.RunOnceAsync(CancellationToken.None));
+                Assert.Equal(tries, Session(sessionId).ScheduleRetries);
+            }
+            row = Session(sessionId);
+            Assert.Null(row.ScheduleRetryAt);
+            Assert.Equal(clock.GetUtcNow(), row.LastScheduledSyncAt);
+            Assert.Equal(counted * 4, Spent(day));
+            Assert.Equal("active", row.State);
+        }
+        finally
+        {
+            factory.Between = null;
+        }
+    }
+
+    [Fact]
+    public async Task A_try_that_gets_through_ends_the_turn_and_takes_the_error_off_the_connection()
+    {
+        Alone();
+        var (sessionId, _) = await ConsentConnect.ConnectAsync(factory, "budget-back", "conn-budget-back");
+        var clock = new ConnectorUnitTests.TestClock(new DateTimeOffset(2026, 10, 22, 1, 0, 0, TimeSpan.Zero));
+        var scheduler = Scheduler(clock);
+        factory.Between = request => request.RequestUri!.AbsolutePath.EndsWith("/resume", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.BadGateway)
+            : null;
+        await scheduler.CycleAsync(CancellationToken.None);
+        factory.Between = null;
+        Assert.Equal(MunniSide.Code, Session(sessionId).LastScheduleError);
+
+        clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(1, await scheduler.RunOnceAsync(CancellationToken.None));
+
+        var row = Session(sessionId);
+        Assert.Equal((null, null, 0), (row.LastScheduleError, row.ScheduleRetryAt, row.ScheduleRetries));
+        Assert.Equal(clock.GetUtcNow(), row.LastScheduledSyncAt);
+        Assert.Equal(1, Spent(new DateOnly(2026, 10, 22)));
+        Assert.Equal(TimeSpan.FromHours(1), scheduler.NextPause());
+    }
+
+    [Fact]
+    public async Task A_try_that_has_to_wait_for_the_banks_next_day_does_not_keep_the_schedule_awake()
+    {
+        Alone();
+        var (sessionId, _) = await ConsentConnect.ConnectAsync(factory, "budget-late", "conn-budget-late");
+        var clock = new ConnectorUnitTests.TestClock(new DateTimeOffset(2026, 10, 23, 1, 0, 0, TimeSpan.Zero));
+        var scheduler = Scheduler(clock);
+        Patch(sessionId, row =>
+        {
+            row.ScheduleRetryAt = clock.GetUtcNow().AddMinutes(-1);
+            row.ScheduleNotBefore = clock.GetUtcNow().AddHours(20);
+        });
+
+        Assert.Equal(0, await scheduler.RunOnceAsync(CancellationToken.None));
+        Assert.Equal(TimeSpan.FromHours(1), scheduler.NextPause());
+    }
+
     private static async Task AssertFetchedByServerAsync(HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);

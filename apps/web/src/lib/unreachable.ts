@@ -3,12 +3,13 @@
 /** why nothing came back: the time limit ran out, or the connection was refused, lost or cut off */
 export type UnreachableWhy = 'limit' | 'network';
 
-/** the server could not be reached: expected, and worth another try. It says nothing about whether the request was
- *  carried out: a request without an id of its own is not sent again by itself */
+/** the server could not be reached: expected, and worth another try. `sent`: the request may have arrived, so whether it
+ *  was carried out is not known; false only where the device had no network and nothing can have left it */
 export class UnreachableError extends Error {
   constructor(
     readonly work: string,
     readonly why: UnreachableWhy,
+    readonly sent: boolean,
     cause: unknown,
   ) {
     super(`could not reach the server (${why}): ${work}`, { cause });
@@ -26,6 +27,8 @@ function whyOf(err: unknown): UnreachableWhy | null {
 
 /** a request that ran into its limit, was cut off or found no network, however the engine words it */
 export const isUnreachable = (err: unknown): boolean => whyOf(err) !== null;
+
+const offline = (): boolean => typeof navigator !== 'undefined' && navigator.onLine === false;
 
 const BODILESS: ReadonlySet<number> = new Set([204, 205, 304]);
 
@@ -47,6 +50,7 @@ export async function reach(
   ask: () => Promise<Response>,
   { own, stream = false }: { own?: AbortSignal | null; stream?: boolean } = {},
 ): Promise<Response> {
+  const offlineAtStart = offline();
   try {
     const response = await ask();
     const answer = stream ? response : await wholeAnswer(response);
@@ -57,7 +61,7 @@ export async function reach(
     const why = whyOf(err);
     if (!why) throw err;
     noteMiss(work, why);
-    throw new UnreachableError(work, why, err);
+    throw new UnreachableError(work, why, !(offlineAtStart && offline() && why === 'network'), err);
   }
 }
 
@@ -93,7 +97,7 @@ function noteThrough(work: string): void {
 
 function noteMiss(work: string, why: UnreachableWhy): void {
   // a device that knows it is offline has no trouble with the server
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if (offline()) {
     spells.clear();
     return;
   }

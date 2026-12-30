@@ -301,10 +301,34 @@ public sealed class ControlPlaneClient
         using (response) EnsureSuccess(response, "trace");
     }
 
-    public async Task ResultAsync(string jobId, JobResultRequest result, CancellationToken ct)
+    /// a result as it is kept and posted: packed once, so what is offered later is what was offered first
+    public static byte[] Pack(JobResultRequest result) => JsonSerializer.SerializeToUtf8Bytes(result, AgentJson.Options);
+
+    /// success is the control plane's word that it has the result; asking twice is answered the same
+    public async Task ResultAsync(string jobId, byte[] packed, CancellationToken ct)
     {
-        using var response = await PostAsync(JobPath(jobId, "result"), result, ct).ConfigureAwait(false);
-        EnsureSuccess(response, "result");
+        ArgumentNullException.ThrowIfNull(packed);
+
+        var path = JobPath(jobId, "result");
+        using var content = new ByteArrayContent(packed);
+        content.Headers.ContentType = new MediaTypeHeaderValue("application/json") { CharSet = "utf-8" };
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _factory.CreateClient(_clientName).PostAsync(path, content, ct).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            throw new ControlPlaneException(ex.StatusCode, $"POST {path} did not reach the control plane", ex);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            throw new ControlPlaneException(
+                HttpStatusCode.RequestTimeout, $"POST {path} timed out before the control plane answered", ex);
+        }
+
+        using (response) EnsureSuccess(response, "result");
     }
 
     /// answers the state the control plane recorded: a job the queue put back must not have its session signed out

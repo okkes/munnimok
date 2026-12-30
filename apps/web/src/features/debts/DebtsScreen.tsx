@@ -36,7 +36,7 @@ import { Button } from '@/ui/Button';
 import { Collapse } from '@/ui/Collapse';
 import { Icon } from '@/ui/Icon';
 import { Picture } from '@/ui/Picture';
-import { ProgressBar, Tile } from '@/ui/primitives';
+import { ProgressBar, Tile, cardGround } from '@/ui/primitives';
 import { paymentLabelKey } from './loanFacts';
 import { Sheet } from '@/ui/Sheet';
 import { TxRow } from '@/ui/TxRow';
@@ -220,7 +220,7 @@ export function DebtsScreen() {
         key={account.id}
         data-testid={`debt-card-${account.id}`}
         onClick={() => void navigate({ to: '/debts/$debtId', params: { debtId: account.id } })}
-        className={`m-tap w-full rounded-card border border-line bg-surface p-4 text-left ${account.archived === 1 ? 'opacity-60' : ''}`}
+        className={`m-tap w-full rounded-card border border-line p-4 text-left ${cardGround(account.archived === 1)}`}
       >
         <div className="flex items-center gap-3">
           <LoanTile account={account} />

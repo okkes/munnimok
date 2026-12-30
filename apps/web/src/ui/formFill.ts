@@ -8,6 +8,8 @@ export interface FormFill {
   readonly saves: number;
   /** a form that stays open after its save calls this: what was typed then makes way for the stored value that follows */
   readonly saved: () => void;
+  /** what was typed is let go: every field shows what is stored */
+  readonly startOver: () => void;
 }
 
 interface Typed<T> {
@@ -28,7 +30,8 @@ export function useFormFill(key: string | null): FormFill {
   if (at.key !== key) setAt({ key, opening });
   const [saves, setSaves] = useState(0);
   const saved = useCallback(() => setSaves((n) => n + 1), []);
-  return useMemo(() => ({ opening, saves, saved }), [opening, saves, saved]);
+  const startOver = useCallback(() => setAt((prev) => ({ ...prev, opening: prev.opening + 1 })), []);
+  return useMemo(() => ({ opening, saves, saved, startOver }), [opening, saves, saved, startOver]);
 }
 
 function isTheirs<T>(typed: Typed<T> | null, form: FormFill, stored: T): typed is Typed<T> {

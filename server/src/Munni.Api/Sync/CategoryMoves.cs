@@ -11,7 +11,8 @@ namespace Munni.Api.Sync;
 /// (1) a sub the catalog merged into another is replaced wherever a row names it — the app does the same for what a
 /// device still holds (apps/web/src/application/categoryMoves.ts);
 /// (2) a budget, a plan subject and a trend graph that listed the old main as a whole keep counting the two subs that
-/// left it, and a space that hid the old main hides the new one too — nothing changes what it counts.
+/// left it, and a space that hid the old main hides the new one too — nothing changes what it counts. At a start the
+/// hidden mains are still a list here: TickSetsFold, which runs after, makes them ticks. A row that has them is read so.
 /// Each field is stamped right behind the value it replaces, so a later write of a device keeps its say
 public static class CategoryMoves
 {
@@ -39,6 +40,9 @@ public static class CategoryMoves
     private static readonly string[] IdLists = [CatIds, ExcludeCatIds, HiddenMains];
     private static readonly string MergedMark = "\"softDrinks\"";
     private static readonly string OldMainMark = $"\"{OldMain}\"";
+    private const string OldMainOff = $"{TickSetsFold.MainsOff}/{OldMain}";
+    private const string NewMainOff = $"{TickSetsFold.MainsOff}/{NewMain}";
+    private static readonly string OldMainOffMark = $"\"{OldMainOff}\"";
 
     public static async Task<int> RunOnceAsync(AppDbContext db, ILogger logger, CancellationToken ct)
     {
@@ -57,7 +61,7 @@ public static class CategoryMoves
     {
         var spaceIds = await db.EntityRows.AsNoTracking()
             .Where(r => !r.Deleted && Entities.Contains(r.Entity)
-                && (r.DataJson.Contains(MergedMark) || (Listing.Contains(r.Entity) && r.DataJson.Contains(OldMainMark))))
+                && (r.DataJson.Contains(MergedMark) || (Listing.Contains(r.Entity) && (r.DataJson.Contains(OldMainMark) || r.DataJson.Contains(OldMainOffMark)))))
             .Select(r => r.SpaceId)
             .Distinct()
             .ToListAsync(ct);
@@ -72,7 +76,7 @@ public static class CategoryMoves
         if (space is null) return 0;
         var rows = await db.EntityRows
             .Where(r => r.SpaceId == spaceId && !r.Deleted && Entities.Contains(r.Entity)
-                && (r.DataJson.Contains(MergedMark) || (Listing.Contains(r.Entity) && r.DataJson.Contains(OldMainMark))))
+                && (r.DataJson.Contains(MergedMark) || (Listing.Contains(r.Entity) && (r.DataJson.Contains(OldMainMark) || r.DataJson.Contains(OldMainOffMark)))))
             .ToListAsync(ct);
         // who lists what, read before anything moves: a sub another budget (or another subject of the plan) names is that one's
         var listed = await ListedAsync(db, spaceId, ct);
@@ -128,16 +132,25 @@ public static class CategoryMoves
             Merge(field, ref after);
             Cover(row, field, data, ref after, listed);
             if (JsonNode.DeepEquals(before, after)) continue;
-            ops.Add(new SyncOpDto(
-                ImportIds.OpId($"repair:category-moves:{row.SpaceId}:{row.Entity}:{row.EntityId}:{field}"),
-                row.SpaceId,
-                row.Entity,
-                row.EntityId,
-                new Dictionary<string, JsonElement> { [field] = JsonSerializer.SerializeToElement(after) },
-                ReceiptFeeds.Behind(stamp)));
+            ops.Add(OpOn(row, field, after, stamp));
+        }
+        // a word on the new main, either way, is a person's own
+        if (row.Entity == SpaceEntity && IsTicked(data[OldMainOff]) && data[NewMainOff] is null && stamps.TryGetValue(OldMainOff, out var ticked))
+        {
+            ops.Add(OpOn(row, NewMainOff, JsonValue.Create(1), ticked));
         }
         return ops;
     }
+
+    private static SyncOpDto OpOn(EntityRow row, string field, JsonNode value, string stamp) => new(
+        ImportIds.OpId($"repair:category-moves:{row.SpaceId}:{row.Entity}:{row.EntityId}:{field}"),
+        row.SpaceId,
+        row.Entity,
+        row.EntityId,
+        new Dictionary<string, JsonElement> { [field] = JsonSerializer.SerializeToElement(value) },
+        ReceiptFeeds.Behind(stamp));
+
+    private static bool IsTicked(JsonNode? node) => node is JsonValue value && value.TryGetValue<int>(out var tick) && tick == 1;
 
     /// (1) a merged id is replaced: as a "catId" value anywhere in the field, and as an entry of a list of ids
     private static void Merge(string field, ref JsonNode node)

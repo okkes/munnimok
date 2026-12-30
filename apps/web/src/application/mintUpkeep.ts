@@ -4,6 +4,7 @@ import type { TransactionRow, TxMetaRow } from '@/db/types';
 import { legacyMintId, mintId, txMetaId } from '@/domain/feedIds';
 import { compareHlc } from '@/sync/hlc';
 import { DELETED_FIELD } from '@/sync/merge';
+import { moveRowsLeftBehind } from './mergedRows';
 import { goneWrite, moveWrites } from './receiptFeeds';
 
 // the entry munni makes on a hand-kept account for a payment is one movement of money. Its id names the payment and the
@@ -87,8 +88,9 @@ async function endUnnamedEntries(store: StorageBackend, repo: Repo, rows: readon
   return ended;
 }
 
-/** returns how many entries it ended */
+/** returns how many entries it ended, and how many rows a merge from before left behind it sent after their account */
 export async function settleCounterEntries(store: StorageBackend, repo: Repo): Promise<number> {
+  const moved = await moveRowsLeftBehind(store, repo);
   const folded = await foldOldEntries(store, repo, await store.allRows('transaction'));
-  return folded + (await endUnnamedEntries(store, repo, await store.allRows('transaction')));
+  return moved + folded + (await endUnnamedEntries(store, repo, await store.allRows('transaction')));
 }

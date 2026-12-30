@@ -83,6 +83,9 @@ describe('reviewDraft', () => {
     const regular = withLinkedAccount(staged, { id: 'a-chk', type: 'checking' }, catalog, -1000);
     expect(regular).toMatchObject({ linkedAccountId: 'a-chk', txType: 'transfer', catId: 'transferOut' });
     expect(withLinkedAccount(linked, null, catalog).linkedAccountId).toBeUndefined();
+    const repaid = { catId: 'loanRepayment', txType: 'debtPayment' as const };
+    expect(withLinkedAccount(repaid, { id: 'a-card', type: 'credit' }, catalog, -1000)).toEqual({ ...repaid, linkedAccountId: 'a-card' });
+    expect(withLinkedAccount(repaid, { id: 'a-chk', type: 'checking' }, catalog, 1000, 'credit')).toEqual({ ...repaid, linkedAccountId: 'a-chk' });
   });
 
   it('clearing splits keeps the primary category', () => {

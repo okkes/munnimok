@@ -171,14 +171,15 @@ export function BudgetFormScreen() {
   const { amountCents, periodMaxCents } = amountsIn(currency);
   const capped = carryOver && carryMode === 'cap';
   const amountsFit = (sums: { amountCents: number; periodMaxCents: number }): boolean =>
-    sums.amountCents > 0 && (!capped || sums.periodMaxCents > sums.amountCents);
+    sums.amountCents >= 0 && (!capped || sums.periodMaxCents > sums.amountCents);
   // until the space's currency is known, a typed amount and a stored one cannot be held against each other: the save does it
-  const amountsPass = space ? amountsFit({ amountCents, periodMaxCents }) : amountCents > 0;
+  const amountsPass = space ? amountsFit({ amountCents, periodMaxCents }) : amountCents >= 0;
   const valid = name.trim().length > 0 && catIds.length > 0 && !!anchor && amountsPass;
   const [attempted, setAttempted] = useState(false);
   const { failed, save: saveForm } = useFormSave('budget-save', fill.opening);
-  const amountWrong = amountCents > 0 ? null : amountProblem(amount, { currency, lang });
-  const capWrong = periodMaxCents > amountCents ? null : amountProblem(carryCap, { currency, lang, allows: () => false });
+  // a budget set to nothing is one: the category is not to be spent on at all
+  const amountWrong = amountCents >= 0 ? null : amountProblem(amount, { currency, lang, allows: 'zeroToo' });
+  const capWrong = periodMaxCents > amountCents ? null : (amountProblem(carryCap, { currency, lang }) ?? 'range');
   const [blockerField, blockerText] = ((): [string, string] => {
     if (!attempted || valid) return ['', ''];
     if (!name.trim()) return ['name', t('form.needName')];

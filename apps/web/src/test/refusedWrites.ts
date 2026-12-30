@@ -3,6 +3,41 @@ import { onTestFinished, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import type { EntityName } from '@/db/types';
 
+/** Refuses what the device keeps for itself under `key`, until the returned function lets it through again. */
+export function refuseMeta(key: string): () => void {
+  const { metaPut } = DexieBackend.prototype;
+  const spy = vi.spyOn(DexieBackend.prototype, 'metaPut').mockImplementation(async function (this: DexieBackend, of, value) {
+    if (of === key) throw new DOMException('the device is full', 'QuotaExceededError');
+    await metaPut.call(this, of, value);
+  });
+  const mend = () => spy.mockRestore();
+  onTestFinished(mend);
+  return mend;
+}
+
+/** Holds every write that may touch a row of `entity`, as a slow device does, until the returned function lets them in. */
+export function holdWrites(entity: EntityName): () => Promise<void> {
+  const { transact } = DexieBackend.prototype;
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  // the wait stands before the storage transaction opens: a browser ends one that waits for anything else
+  const spy = vi.spyOn(DexieBackend.prototype, 'transact').mockImplementation(async function (this: DexieBackend, tables, work) {
+    if (tables.includes(entity)) await held;
+    await transact.call(this, tables, work);
+  });
+  onTestFinished(() => {
+    release();
+    spy.mockRestore();
+  });
+  return () =>
+    act(async () => {
+      release();
+      await held;
+    });
+}
+
 /**
  * Refuses every write of a row of `entity` as a full device does, until the returned function lets them through again.
  * It refuses the row itself, inside the storage transaction, so what the same set wrote before it is rolled back for real;

@@ -1,4 +1,4 @@
-import { TickInput } from '@/ui/ChoiceMark';
+import { MARK_TARGET, TickInput } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
@@ -137,12 +137,10 @@ function MatchRow({
   const { tx, preAnchor } = candidate;
   return (
     <div className="flex items-stretch gap-2 border-b border-line-2 py-1 last:border-0">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
-        <TickInput
-          data-testid={`loanmatch-pick-${tx.id}`}
-          checked={picked}
-          onChange={onPick}
-        />
+      <div className="flex min-w-0 flex-1 items-center">
+        <label className={`${MARK_TARGET} -ml-3`}>
+          <TickInput data-testid={`loanmatch-pick-${tx.id}`} aria-label={txTitle(tx)} checked={picked} onChange={onPick} />
+        </label>
         <span className="min-w-0 flex-1">
           <TxRow tx={tx} showDate onClick={onPick} />
         </span>

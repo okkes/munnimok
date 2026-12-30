@@ -9,7 +9,7 @@ import { initDraft, withCategory, withCats, withLinkedAccount, withType } from '
 import type { DraftCatalog, ReviewDraft } from './reviewDraft';
 import { resolveSplitsFor } from './splits';
 import { standardTypeFor } from './txKind';
-import { accountStamp } from './txType';
+import { accountStamp, counterTypesFor } from './txType';
 import type { AccountRow, AccountType, TxSplit, TxSplitCat, TxType } from '@/db/types';
 
 // #565: prepared the moment the row lands, never while the card opens (application/reviewSuggestions.ts runs it)
@@ -58,13 +58,13 @@ export function fileRememberedCounter(
   accounts: readonly { id: string; type: AccountType }[] | undefined,
   cats: DraftCatalog,
   amountCents: number,
-  ownStamp?: TxType,
+  ledger?: AccountType,
 ): ReviewDraft | null {
   if (!draft?.linkedAccountId || draft.splits?.length || draft.cats?.length) return draft;
   if (draft.catId && draft.catId !== UNCATEGORIZED_ID) return draft;
   const account = accounts?.find((a) => a.id === draft.linkedAccountId);
   if (!account) return draft;
-  return withLinkedAccount(draft, { id: account.id, type: account.type }, cats, amountCents, ownStamp);
+  return withLinkedAccount(draft, { id: account.id, type: account.type }, cats, amountCents, ledger);
 }
 
 /** the hidden 'uncategorized' builtin keeps Confirm armed for transfers */
@@ -73,10 +73,10 @@ export function applyOwnCounterDefault(
   ownCounter: { id: string; type: AccountType } | undefined,
   cats: DraftCatalog,
   amountCents: number,
-  ownStamp?: TxType,
+  ledger?: AccountType,
 ): ReviewDraft | null {
   if (!baseDraft || !ownCounter || baseDraft.linkedAccountId) return baseDraft;
-  const linked = withLinkedAccount(baseDraft, { id: ownCounter.id, type: ownCounter.type }, cats, amountCents, ownStamp);
+  const linked = withLinkedAccount(baseDraft, { id: ownCounter.id, type: ownCounter.type }, cats, amountCents, ledger);
   return linked.catId ? linked : withCategory(linked, 'uncategorized', cats);
 }
 
@@ -86,13 +86,13 @@ export function resolveTransferPrediction(
   tx: (ClueTx & { accountId: string; amountCents: number }) | undefined,
   accounts: readonly ClueAccount[] | undefined,
   cats: DraftCatalog,
-  ownStamp?: TxType,
+  ledger?: AccountType,
 ): ReviewDraft | null {
-  if (!draft || !tx || ownStamp) return draft;
+  if (!draft || !tx || accountStamp(ledger)) return draft;
   if (draft.linkedAccountId || draft.splits?.length || draft.cats?.length) return draft;
   if (defaultFamilyFor(draft.catId) !== 'transfer') return draft;
   const match = matchCounterAccount(tx, accounts ?? [], tx.accountId);
-  if (match) return withLinkedAccount(draft, { id: match.id, type: match.type }, cats, tx.amountCents, ownStamp);
+  if (match) return withLinkedAccount(draft, { id: match.id, type: match.type }, cats, tx.amountCents, ledger);
   return { ...withType({ ...draft, linkedAccountId: undefined }, standardTypeFor(tx.amountCents), cats), catId: UNCATEGORIZED_ID };
 }
 
@@ -108,23 +108,28 @@ export function suggestLoanCounter(
   tx: (ClueTx & { accountId: string; amountCents: number }) | undefined,
   accounts: readonly LoanAccount[] | undefined,
   cats: DraftCatalog,
-  ownStamp?: TxType,
+  ledger?: AccountType,
 ): ReviewDraft | null {
-  if (!draft || !tx || ownStamp) return draft;
+  if (!draft || !tx || accountStamp(ledger)) return draft;
   if (draft.linkedAccountId || draft.splits?.length || draft.cats?.length) return draft;
   const debtFiled = specialCatType(draft.catId) === 'debtPayment' && isMovementCat(draft.catId);
   // money coming IN is a loan's business only when it was filed as one
   if (tx.amountCents > 0 && !debtFiled) return draft;
-  const loan = loanFor(tx, accounts ?? [], debtFiled);
-  return loan ? withLinkedAccount(draft, { id: loan.id, type: loan.type }, cats, tx.amountCents, ownStamp) : draft;
+  // filed as a debt's movement, only an account the table lets stand there is asked about: what arrives on a card as a
+  // repayment comes from no loan
+  const direction = tx.amountCents < 0 ? 'debit' : 'credit';
+  const kinds = debtFiled ? counterTypesFor(draft.catId, ledger, direction) : undefined;
+  const loan = loanFor(tx, accounts ?? [], debtFiled, kinds);
+  return loan ? withLinkedAccount(draft, { id: loan.id, type: loan.type }, cats, tx.amountCents, ledger) : draft;
 }
 
 function loanFor<A extends LoanAccount>(
   tx: ClueTx & { accountId: string; amountCents: number },
   accounts: readonly A[],
   debtFiled: boolean,
+  kinds: readonly AccountType[] | undefined,
 ): A | undefined {
-  const loans = accounts.filter((a) => a.id !== tx.accountId && a.archived !== 1 && !a.defaultFor && isDebtAccount(a));
+  const loans = accounts.filter((a) => a.id !== tx.accountId && a.archived !== 1 && !a.defaultFor && isDebtAccount(a) && (!kinds || kinds.includes(a.type)));
   const key = merchantKey(tx.merchant);
   // a loan with a payment plan takes only the payments that fit it; one in another currency is not compared here
   const paidIn = accounts.find((a) => a.id === tx.accountId)?.currency ?? '';
@@ -153,13 +158,13 @@ export interface SuggestContext {
 }
 
 export function suggestDraft(tx: SuggestTx, ctx: SuggestContext): ReviewDraft {
-  const ownStamp = accountStamp(ctx.sourceType);
+  const ledger = ctx.sourceType;
   // a remembered counterparty means a movement: an ordinary category the
   // prediction names would only stand beside it, so its kind files instead
   const ordinaryBesideCounter = !!tx.linkedAccountId && !!ctx.prediction && !specialCatType(ctx.prediction.catId);
   const base = initDraft(tx, ordinaryBesideCounter ? undefined : ctx.prediction?.catId, ctx.cats);
-  const owned = applyOwnCounterDefault(base, ctx.ownCounter, ctx.cats, tx.amountCents, ownStamp);
-  const resolved = fileRememberedCounter(resolveTransferPrediction(owned, tx, ctx.accounts, ctx.cats, ownStamp), ctx.accounts, ctx.cats, tx.amountCents, ownStamp);
-  const withLoan = suggestLoanCounter(resolved, tx, ctx.accounts, ctx.cats, ownStamp);
+  const owned = applyOwnCounterDefault(base, ctx.ownCounter, ctx.cats, tx.amountCents, ledger);
+  const resolved = fileRememberedCounter(resolveTransferPrediction(owned, tx, ctx.accounts, ctx.cats, ledger), ctx.accounts, ctx.cats, tx.amountCents, ledger);
+  const withLoan = suggestLoanCounter(resolved, tx, ctx.accounts, ctx.cats, ledger);
   return applyPredictedSpread(withLoan, ctx.prediction, tx) ?? base;
 }

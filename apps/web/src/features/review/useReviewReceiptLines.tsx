@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { ReceiptEntry } from '@/application/receiptLinks';
 import type { ReceiptOps } from '@/application/receipts';
-import { UNCATEGORIZED_ID } from '@/domain/categories';
+import { correctionsOf } from '@/domain/linePreferences';
+import type { LineReading } from '@/domain/linePreferences';
 import { leftoverCat, picksSpread, picksStandAll, receiptLines, suggestedPicks, txMoneyOf, unpricedLines } from '@/domain/receiptCats';
 import type { TxMoney } from '@/domain/receiptCats';
 import { foreignTotal, inOtherCurrency, knownTotal } from '@/domain/storeReceipts';
@@ -14,6 +15,7 @@ import type { Catalog } from '@/features/categories/useCategories';
 import { ReceiptCatsSheet } from '@/features/shopping/ReceiptCatsSheet';
 import type { CatsPicks, CatsReceipt } from '@/features/shopping/ReceiptCatsSheet';
 import { photoGoes, receiptWho } from '@/features/shopping/ReceiptSection';
+import { useLineReading } from '@/features/shopping/useLineReading';
 import { Icon } from '@/ui/Icon';
 import type { ReceiptFiled } from './useReceiptFiled';
 
@@ -26,13 +28,15 @@ export const keepsFiling = (filedOn: readonly string[], receipts: readonly Pick<
 
 const largest = (entries: readonly TxSplitCat[]): TxSplitCat => entries.reduce((best, e) => (e.amountCents > best.amountCents ? e : best), entries[0]);
 
+const suggestionsOf = (receipt: ReceiptRow, reading: LineReading): Map<number, string> => new Map(suggestedPicks(receipt, reading).map((pick) => [pick.line, pick.catId]));
+
 /** mounted only while open: the card need not keep the sheet's state */
 function LinesSheet({
   shown,
   currency,
   money,
   initialOf,
-  cats,
+  reading,
   onClose,
   onApply,
 }: Readonly<{
@@ -40,13 +44,12 @@ function LinesSheet({
   currency: string;
   money: TxMoney;
   initialOf: (receiptId: string) => readonly ReceiptPick[];
-  cats: Catalog;
+  reading: LineReading;
   onClose: () => void;
   onApply: (groups: CatsPicks[]) => void;
 }>) {
   const { t } = useLang();
   const receipts = useMemo((): CatsReceipt[] => {
-    const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
     return shown.map((receipt) => ({
       key: receipt.id,
       header: { who: receiptWho(receipt, t), date: receipt.date, totalCents: knownTotal(receipt), totalSure: receipt.totalSure },
@@ -54,11 +57,11 @@ function LinesSheet({
       lineCats: receipt.lineCats,
       receiptCents: foreignTotal(receipt, currency),
       initial: initialOf(receipt.id),
-      suggestions: new Map(suggestedPicks(receipt, known).map((pick) => [pick.line, pick.catId])),
+      suggestions: suggestionsOf(receipt, reading),
     }));
     // initialOf is read as it stands when the sheet mounts: the sheet owns its lines while open
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, cats, currency, t]);
+  }, [shown, reading, currency, t]);
   return (
     <ReceiptCatsSheet
       open
@@ -110,6 +113,7 @@ export function useReviewReceiptLines(args: {
   const { tx, receipts, entries } = args;
   const { t } = useLang();
   const [open, setOpen] = useState(false);
+  const reading = useLineReading(args.cats);
   // the draft the lines refined stays with them: reopened, the sheet leaves the rest where it left it the first time
   const [filedState, setFiledState] = useState<{ filed: ReceiptFiled; base: ReviewDraft; receipts: readonly ReceiptRow[] } | null>(null);
 
@@ -131,17 +135,21 @@ export function useReviewReceiptLines(args: {
   // several receipts are read together only in the payment's own currency
   const oneMoney = shown.length === 1 || shown.every((receipt) => !inOtherCurrency(receipt, tx?.currency));
   const files =
-    args.mayFile && !args.base?.splits?.length && !!tx && !!base && shown.length > 0 && oneMoney && tx.amountCents < 0 && base.txType === 'expense' &&
+    !!reading && args.mayFile && !args.base?.splits?.length && !!tx && !!base && shown.length > 0 && oneMoney && tx.amountCents < 0 && base.txType === 'expense' &&
     !base.linkedAccountId && lineCount > 0 && money.netCents > 0;
 
   const apply = (groups: CatsPicks[]) => {
-    if (!base || shown.length === 0) return;
+    if (!base || !reading || shown.length === 0) return;
     const picks = groups.flatMap((group) => group.picks);
     const spread = picksSpread(picks, money.netCents, leftoverCat(picks, args.cats));
     if (spread.length === 0) return;
     const full = args.settledEntry ? [...spread, args.settledEntry] : spread;
     const sets = groups.map((group) => ({ receiptId: group.key, picks: group.picks }));
-    setFiledState({ filed: { draft: { ...withCats(base, full), catId: largest(spread).catId }, sets }, base, receipts: shown });
+    // against what the payment held before the card: a correction made on it stands when its sheet is opened once more
+    const corrections = shown.flatMap((receipt) =>
+      correctionsOf(receipt, sets.find((set) => set.receiptId === receipt.id)?.picks ?? [], stand ? (storedOf(receipt.id) ?? []) : [], suggestionsOf(receipt, reading)),
+    );
+    setFiledState({ filed: { draft: { ...withCats(base, full), catId: largest(spread).catId }, sets, corrections }, base, receipts: shown });
     args.onFiled();
   };
 
@@ -161,8 +169,8 @@ export function useReviewReceiptLines(args: {
   ) : null;
 
   const sheet =
-    open && files && tx ? (
-      <LinesSheet shown={shown} currency={tx.currency} money={money} initialOf={initialOf} cats={args.cats} onClose={() => setOpen(false)} onApply={apply} />
+    open && files && tx && reading ? (
+      <LinesSheet shown={shown} currency={tx.currency} money={money} initialOf={initialOf} reading={reading} onClose={() => setOpen(false)} onApply={apply} />
     ) : null;
 
   return {

@@ -68,7 +68,7 @@ public static class AdminBankConnectionEndpoints
         return session.State != "active" && session.KeptBundle is null;
     }
 
-    private static async Task<IResult> List(AppDbContext db, bool all = false)
+    private static async Task<IResult> List(AppDbContext db, TimeProvider time, CancellationToken ct, bool all = false)
     {
         var sessions = await db.ConnectorSessions.OrderBy(s => s.CreatedAt).ToListAsync();
         if (!all) sessions = sessions.Where(s => IsOpenBankingParty(s.Provider)).ToList();
@@ -91,7 +91,7 @@ public static class AdminBankConnectionEndpoints
             .OrderBy(r => r.UserName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(r => r.CreatedAt)
             .ToList();
-        return Results.Ok(new { all, total, capped = total > Cap, connections = rows });
+        return Results.Ok(new { all, total, capped = total > Cap, connections = rows, shopHistory = await HistoryRunCounts.ReadAsync(db, time.GetUtcNow(), ct) });
     }
 
     // best effort at the control plane: an away party cannot keep a row the operator asked to be rid of.

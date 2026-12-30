@@ -1,9 +1,9 @@
-import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isMovementCat, stampMovementSub } from './categories';
+import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isMovementCat, specialCatType, stampMovementSub } from './categories';
 import { defaultFamilyFor } from './defaultAccounts';
 import { primaryCatId } from './splits';
 import { standardTypeFor } from './txKind';
 import type { TxKind } from './txKind';
-import { categoryConflictsWithType, familyForCounter, movementCatFor } from './txType';
+import { accountStamp, categoryConflictsWithType, familyForCounter, movementCatFor, pickedCounterCat } from './txType';
 import type { AccountType, TxSplit, TxSplitCat, TxType } from '@/db/types';
 
 // every control edits this staged draft; only Confirm writes. Every transition re-applies the coherence rules,
@@ -88,15 +88,18 @@ export function withFamilyCategory(draft: ReviewDraft, amountCents: number): Rev
 
 // #133: the counter account names the family (a savings counter means saving, not a blanket transfer);
 // a conflicting or placeholder category files under the family's sign-picked sub
+// a movement the account can stand for stays as filed: a card paid off is "Repaid" as well as a transfer
 // a stamped row (R1) keeps its stamp: the movement sub is forced from the special account's side (Q8)
 export function withLinkedAccount(
   draft: ReviewDraft,
   account: { id: string; type: AccountType } | null,
   catalog: DraftCatalog,
   amountCents?: number,
-  ownStamp?: TxType,
+  /** the type of the account the payment itself is on */
+  ledger?: AccountType,
 ): ReviewDraft {
   if (!account) return { ...draft, linkedAccountId: undefined };
+  const ownStamp = accountStamp(ledger);
   if (ownStamp) {
     return {
       ...draft,
@@ -105,9 +108,15 @@ export function withLinkedAccount(
       ...(amountCents === undefined ? {} : { catId: stampMovementSub(ownStamp, amountCents) }),
     };
   }
+  if (amountCents !== undefined && staysFiled(draft, account.type, amountCents, ledger)) {
+    return { ...draft, linkedAccountId: account.id, txType: specialCatType(draft.catId) ?? draft.txType };
+  }
   const next = withType({ ...draft, linkedAccountId: account.id }, familyForCounter(account.type), catalog);
   return amountCents === undefined ? next : withCounterCategory(next, account.type, amountCents);
 }
+
+const staysFiled = (draft: ReviewDraft, counterType: AccountType, amountCents: number, ledger: AccountType | undefined): boolean =>
+  !!draft.catId && !draft.splits?.length && !draft.cats?.length && pickedCounterCat(draft.catId, ledger, counterType, amountCents) === draft.catId;
 
 // a placeholder category files the sub the counter's kind means (ATM pair for cash wallets)
 // a deliberate category is never touched

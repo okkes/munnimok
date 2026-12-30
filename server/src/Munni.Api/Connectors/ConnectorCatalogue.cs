@@ -32,13 +32,19 @@ public sealed class ConnectorCatalogue
         }
     }
 
+    /// <summary>A party as the last catalogue read told it; null before the first one. Asks nobody.</summary>
+    public JsonObject? Known(string? providerId) => Find(Volatile.Read(ref _document), providerId);
+
     public async Task<JsonObject?> ProviderAsync(ConnectorClient client, string providerId, CancellationToken ct)
     {
         var (_, document) = await GetAsync(client, ct);
-        return document["providers"] is JsonArray providers
+        return Find(document, providerId);
+    }
+
+    private static JsonObject? Find(JsonObject? document, string? providerId) =>
+        document?["providers"] is JsonArray providers
             ? providers.OfType<JsonObject>().FirstOrDefault(p => string.Equals(p.Text("id"), providerId, StringComparison.Ordinal))
             : null;
-    }
 }
 
 public sealed class ConnectorReplyException(ConnectorReply reply) : Exception($"connector answered {(int)reply.Status}")

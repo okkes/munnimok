@@ -30,6 +30,13 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
     /// <summary>Cycles the loop ran.</summary>
     internal int Cycles => Volatile.Read(ref _cycles);
 
+    /// <summary>Between the tries of a fetch that munni's own side broke off, inside the same turn; after the last one the
+    /// connection waits for its next turn. A standstill of the machine lasts minutes, not hours.</summary>
+    internal static readonly IReadOnlyList<TimeSpan> RetryPauses = [TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15)];
+
+    // what broke off for everybody at once does not come back for everybody at once
+    private const double RetrySpread = 0.2;
+
     /// <summary>A rate-limited refusal without a retry-after: the party's day, as the api's fetch service stood down.</summary>
     internal static readonly TimeSpan RateLimitStandDown = TimeSpan.FromHours(12);
 
@@ -46,6 +53,13 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
     private const string DayFormat = "yyyy-MM-dd";
 
     private sealed record Pass(string? Since, string? Until, string Trigger);
+
+    // a fetch the database dropped out of could not be written down: kept here until the database is back
+    private sealed record BrokenOff(string SessionId, DateTimeOffset? Before, int Retries, DateOnly? CountedOn);
+
+    private readonly List<BrokenOff> _owed = [];
+    private DateTimeOffset? _nextRetry;
+    private int _cycleRetries;
 
     private sealed record Cycle(ConnectorRelay Relay, ConnectorSyncService Sync, int RunsPerDay);
 
@@ -66,9 +80,23 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         {
             await CycleAsync(stoppingToken);
             Interlocked.Increment(ref _cycles);
-            await _wake.WaitAsync(Cadence, stoppingToken);
+            await _wake.WaitAsync(NextPause(), stoppingToken);
         }
     }
+
+    /// <summary>Until the next cycle: the hour, or sooner while something munni's own side broke off is to be tried again.</summary>
+    internal TimeSpan NextPause()
+    {
+        if (_nextRetry is not { } at) return Cadence;
+        var wait = at - time.GetUtcNow();
+        if (wait < TimeSpan.Zero) return TimeSpan.Zero;
+        return wait < Cadence ? wait : Cadence;
+    }
+
+    private DateTimeOffset? RetryAt(int retries) =>
+        retries > RetryPauses.Count
+            ? null
+            : time.GetUtcNow() + RetryPauses[retries - 1] * (1 + Random.Shared.NextDouble() * RetrySpread); // NOSONAR(S2245) a spread of moments, not a secret
 
     public override void Dispose()
     {
@@ -83,12 +111,13 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
             await RunOnceAsync(stoppingToken);
             outage.Answered();
             _unreachableCycles = 0;
+            _cycleRetries = 0;
         }
         // a call that timed out is an OperationCanceledException too, and one that leaves this loop stops the whole api:
         // only the host's own stop may
         catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
         {
-            NoteCycleFailure(ex);
+            NoteCycleFailure(ex, retry: _cycleRetries > 0);
         }
     }
 
@@ -102,14 +131,21 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         ex is HttpRequestException or System.Net.Sockets.SocketException or TaskCanceledException or TimeoutException
         || (ex is ConnectorReplyException reply && (int)reply.Reply.Status is 502 or 503 or 504);
 
-    internal void NoteCycleFailure(Exception ex)
+    /// <param name="retry">A try between two hourly cycles.</param>
+    internal void NoteCycleFailure(Exception ex, bool retry = false)
     {
-        if (outage.Note(ex, ScheduleWork)) return;
+        var away = outage.Note(ex, ScheduleWork);
+        // a cycle that could not begin is tried again as a fetch is; what is no outage waits for the hour as ever
+        _nextRetry = away || IsTransport(ex) ? RetryAt(++_cycleRetries) : null;
+        if (_nextRetry is null) _cycleRetries = 0;
+        if (away) return;
         if (!IsTransport(ex))
         {
             logger.LogError(ex, "connector schedule cycle failed");
             return;
         }
+        // the count that pages is of the hourly cycles: the tries between them are the same silence
+        if (retry) return;
         _unreachableCycles++;
         if (_unreachableCycles == UnreachableCyclesBeforeError)
         {
@@ -133,6 +169,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         // two days back: a bank day ahead of UTC or behind it stays countable
         await BankFetchBudget.PruneAsync(relay.Db, DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime).AddDays(-2), ct);
         await TakeOverAsync(scope.ServiceProvider, relay.Db, ct);
+        await SettleOwedAsync(relay.Db, ct);
         var due = await relay.Db.ConnectorSessions
             .Where(s => s.KeptBundle != null && s.State == "active")
             .OrderBy(s => s.LastScheduledSyncAt)
@@ -153,7 +190,35 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
                 : await UnbudgetedAsync(cycle, row, manifest, zone, ct);
             if (started) ran++;
         }
+        // one whose moment passed was held back by something else, its bank's day or a standby: the hour looks at it again
+        var now = time.GetUtcNow();
+        _nextRetry = due.Where(s => s is { State: "active", KeptBundle: not null } && s.ScheduleRetryAt > now).Min(s => s.ScheduleRetryAt);
         return ran;
+    }
+
+    // the runs the database dropped out of, written down now that it is back
+    private async Task SettleOwedAsync(AppDbContext db, CancellationToken ct)
+    {
+        foreach (var owed in _owed.ToList())
+        {
+            if (await db.ConnectorSessions.FirstOrDefaultAsync(s => s.Id == owed.SessionId, ct) is { } row)
+            {
+                if (owed.CountedOn is { } day) await BankFetchBudget.CountAsync(db, row, day, ct);
+                TryAgain(row, owed.Before, owed.Retries);
+                await db.SaveChangesAsync(ct);
+            }
+            _owed.Remove(owed);
+        }
+    }
+
+    /// <summary>The turn is not over: munni's own side broke it off. The connection's last fetch stays the one before, so
+    /// the next try asks the same days; after the last try the turn is spent like one that failed.</summary>
+    private void TryAgain(ConnectorSession row, DateTimeOffset? before, int retries)
+    {
+        row.LastScheduleError = MunniSide.Code;
+        row.ScheduleRetryAt = RetryAt(retries);
+        row.ScheduleRetries = row.ScheduleRetryAt is null ? 0 : retries;
+        row.LastScheduledSyncAt = row.ScheduleRetryAt is null ? time.GetUtcNow() : before;
     }
 
     // a primary whose sign-in ended hands the account to a standby that can still fetch, before anything is due
@@ -230,6 +295,7 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         if (manifest["unattended_fetch"]?.GetValue<bool>() != true) return false;
         var now = time.GetUtcNow();
         if (row.ScheduleNotBefore is { } notBefore && now < notBefore) return false;
+        if (row.ScheduleRetryAt is { } retry) return now >= retry;
         if (row.LastScheduledSyncAt is not { } last) return true;
         var limits = manifest["limits"] as JsonObject;
         var interval = limits?["min_interval_seconds"]?.GetValue<int>() ?? 0;
@@ -259,18 +325,34 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         var since = row.LastScheduledSyncAt is { } last
             ? DateOnly.FromDateTime(last.UtcDateTime).AddDays(-1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
             : null;
+        var before = row.LastScheduledSyncAt;
+        var retries = row.ScheduleRetries + 1;
         row.LastScheduledSyncAt = time.GetUtcNow();
         row.ScheduleNotBefore = null;
-        await MainPassAsync(cycle, row, subject, since, ct);
+        row.ScheduleRetryAt = null;
+        row.ScheduleRetries = 0;
+        var brokenOff = false;
+        try
+        {
+            brokenOff = await MainPassAsync(cycle, row, subject, since, ct);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && outage.IsAway(ex))
+        {
+            _owed.Add(new BrokenOff(row.Id, before, retries, cycle.Sync.PartyAsked ? day : null));
+            throw;
+        }
 
-        if (day is { } counted)
+        if (brokenOff) TryAgain(row, before, retries);
+        // only what may have reached the bank costs one of its fetches of the day
+        if (day is { } counted && (!brokenOff || cycle.Sync.PartyAsked))
         {
             await BankFetchBudget.CountAsync(cycle.Relay.Db, row, counted, ct);
         }
         await cycle.Relay.Db.SaveChangesAsync(ct);
     }
 
-    private async Task MainPassAsync(Cycle cycle, ConnectorSession row, string subject, string? since, CancellationToken ct)
+    /// <summary>True when munni's own side broke the pass off.</summary>
+    private async Task<bool> MainPassAsync(Cycle cycle, ConnectorSession row, string subject, string? since, CancellationToken ct)
     {
         try
         {
@@ -293,6 +375,10 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
                 // the person will find it in the hub; the connector expires it by itself
                 row.LastScheduleError = "mfa_timeout";
             }
+            else if (MunniSide.ForParty(end.Code, cycle.Relay.Catalogue.Known(row.Provider)) == MunniSide.Code)
+            {
+                return true;
+            }
             else if (end.Code is { } code)
             {
                 // the picture a failed run left behind waits on the person: the hub asks (#441 L1)
@@ -300,14 +386,20 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
                 Refused(row, code, end.RetryAfter);
             }
         }
-        // a database out of reach ends the cycle instead, and leaves no error on a connection that is not at fault. The next
-        // run asks from a day before this one, as after any run that failed: the party was asked, so not sooner
+        catch (Exception ex) when (!ct.IsCancellationRequested && IsTransport(ex))
+        {
+            logger.LogWarning(ex, "scheduled connector sync of {Provider} was broken off: the control plane did not answer", row.Provider);
+            DropUnsavedWrites(cycle.Relay.Db);
+            return true;
+        }
+        // a database out of reach ends the cycle instead (RunAsync)
         catch (Exception ex) when (!ct.IsCancellationRequested && !outage.IsAway(ex))
         {
             logger.LogError(ex, "scheduled connector sync of {Provider} failed", row.Provider);
             DropUnsavedWrites(cycle.Relay.Db);
             row.LastScheduleError = InternalCode;
         }
+        return false;
     }
 
     // the whole cycle shares one context: a pass's writes that failed to save stay tracked and would fail every later save
@@ -353,28 +445,22 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
         var deadline = time.GetUtcNow() + JobPatience;
         while (time.GetUtcNow() < deadline)
         {
-            var job = await sync.JobAsync(row.UserId, subject, row.Provider, jobId, ct);
-            var state = job.Body["state"]?.GetValue<string>();
+            var job = await LookAsync(sync, row, subject, jobId, ct);
+            var state = job?.Body["state"]?.GetValue<string>();
             switch (state)
             {
                 case "succeeded":
                 {
-                    var call = new ConnectorCollectCall(new ConnectorCollectRequest(row.KeptBundle!, pass.Since, pass.Until), pass.Trigger);
-                    var collected = await sync.CollectAsync(row.UserId, subject, row.Provider, jobId, call, ct);
-                    if (collected.Status == StatusCodes.Status202Accepted && collected.Body["jobId"]?.GetValue<string>() is { } next)
-                    {
-                        jobId = next;
-                        break;
-                    }
-                    return collected.Status >= 400
-                        ? new PassEnd(Code: CodeOf(collected.Body) ?? InternalCode, RetryAfter: RetryAfterOf(collected.Body))
-                        : new PassEnd(collected.Body);
+                    var (end, next) = await CollectAsync(sync, row, subject, jobId, pass, ct);
+                    if (end is not null) return end;
+                    jobId = next!;
+                    break;
                 }
                 case "awaiting_input":
                     return new PassEnd(Asked: true);
                 case "failed" or "expired":
                     return new PassEnd(
-                        Code: CodeOf(job.Body) ?? (state == "expired" ? "challenge_expired" : InternalCode),
+                        Code: CodeOf(job!.Body) ?? (state == "expired" ? "challenge_expired" : InternalCode),
                         RetryAfter: RetryAfterOf(job.Body),
                         JobFailed: true,
                         ArtifactsJobId: job.Body["artifactsJobId"]?.GetValue<string>());
@@ -384,6 +470,33 @@ public sealed class ConnectorScheduleService(IServiceScopeFactory scopeFactory, 
             }
         }
         return new PassEnd(TimedOut: true);
+    }
+
+    /// <summary>One look at a run; null when the look got no answer.</summary>
+    private async Task<ConnectorOutcome?> LookAsync(ConnectorSyncService sync, ConnectorSession row, string subject, string jobId, CancellationToken ct)
+    {
+        try
+        {
+            return await sync.JobAsync(row.UserId, subject, row.Provider, jobId, ct);
+        }
+        // a control plane that restarts goes on with its jobs: the look is missed, not the run
+        catch (Exception ex) when (IsTransport(ex) && !ct.IsCancellationRequested)
+        {
+            if (logger.IsEnabled(LogLevel.Debug)) logger.LogDebug(ex, "a look at a scheduled run of {Provider} got no answer", row.Provider);
+            return null;
+        }
+    }
+
+    /// <summary>Collects a run that succeeded: how the pass ended, or the run that goes on for it.</summary>
+    private static async Task<(PassEnd? End, string? Next)> CollectAsync(
+        ConnectorSyncService sync, ConnectorSession row, string subject, string jobId, Pass pass, CancellationToken ct)
+    {
+        var call = new ConnectorCollectCall(new ConnectorCollectRequest(row.KeptBundle!, pass.Since, pass.Until), pass.Trigger);
+        var collected = await sync.CollectAsync(row.UserId, subject, row.Provider, jobId, call, ct);
+        if (collected.Status == StatusCodes.Status202Accepted && collected.Body["jobId"]?.GetValue<string>() is { } next) return (null, next);
+        return collected.Status >= 400
+            ? (new PassEnd(Code: CodeOf(collected.Body) ?? InternalCode, RetryAfter: RetryAfterOf(collected.Body)), null)
+            : (new PassEnd(collected.Body), null);
     }
 
     // declared to the connector as backfill: it holds it to the party's interval on its own clock; a refusal leaves it

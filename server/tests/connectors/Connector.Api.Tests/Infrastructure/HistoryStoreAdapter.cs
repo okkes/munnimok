@@ -25,7 +25,7 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
     private static readonly ProviderManifest Contract = Build();
 
     private static readonly ConcurrentDictionary<string, int> Issued = new(StringComparer.Ordinal);
-    private static readonly ConcurrentDictionary<string, (int AfterReads, ErrorCode Code)> Refusals = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (int AfterReads, ErrorCode Code, int Times)> Refusals = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, TaskCompletionSource> Gates = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<string, ConcurrentQueue<ResourceRequest>> Reads = new(StringComparer.Ordinal);
 
@@ -33,8 +33,8 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
     public static IReadOnlyList<ResourceRequest> ReadsOf(string sessionId) =>
         Reads.TryGetValue(sessionId, out var reads) ? [.. reads] : [];
 
-    /// <summary>The fetch that follows so many reads of the session ends on this code, once.</summary>
-    public static void Refuse(string sessionId, int afterReads, ErrorCode code) => Refusals[sessionId] = (afterReads, code);
+    /// <summary>The fetch that follows so many reads of the session ends on this code, once, or as often as its job is tried.</summary>
+    public static void Refuse(string sessionId, int afterReads, ErrorCode code, int times = 1) => Refusals[sessionId] = (afterReads, code, times);
 
     /// <summary>Holds the session's fetches until the returned source is completed.</summary>
     public static TaskCompletionSource Hold(string sessionId) =>
@@ -65,7 +65,8 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
         if (Gates.TryGetValue(ctx.SessionId, out var gate)) await gate.Task.WaitAsync(ct);
         if (Refusals.TryGetValue(ctx.SessionId, out var refusal) && ReadsOf(ctx.SessionId).Count == refusal.AfterReads)
         {
-            Refusals.TryRemove(ctx.SessionId, out _);
+            if (refusal.Times > 1) Refusals[ctx.SessionId] = refusal with { Times = refusal.Times - 1 };
+            else Refusals.TryRemove(ctx.SessionId, out _);
             throw new ConnectorException(refusal.Code, "refused by the test");
         }
 

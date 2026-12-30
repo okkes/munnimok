@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { PhotoAnswer } from '@/application/photoReads';
 import type { LinesAnswer, LinesReply } from '@/application/receiptCategorise';
 import type { Allowance } from '@/application/receiptRun';
 import type { FigureSure, LineCat, ReceiptItem } from '@/db/types';
@@ -44,9 +45,10 @@ export interface ReadReceipt {
 /**
  * ok; limited = this person's reads for today are used up; capped = the
  * month's for everybody; unreadable = the reader made no receipt of the
- * photo; unavailable = no answer to give.
+ * photo; unavailable = no answer to give; lost = no answer arrived, which
+ * says nothing about whether the photo was read: it is asked for again.
  */
-export type ReceiptReadState = 'ok' | 'limited' | 'capped' | 'unreadable' | 'unavailable';
+export type ReceiptReadState = 'ok' | 'limited' | 'capped' | 'unreadable' | 'unavailable' | 'lost';
 
 export interface ReceiptReadReply {
   state: ReceiptReadState;
@@ -55,14 +57,50 @@ export interface ReceiptReadReply {
   until: string | null;
 }
 
-const UNAVAILABLE: ReceiptReadReply = { state: 'unavailable', receipt: null, until: null };
+const NO_READING: Omit<ReceiptReadReply, 'state'> = { receipt: null, until: null };
+/** refusals that say nothing of the read itself: the same one can be asked for again */
+const ASK_AGAIN: ReadonlySet<number> = new Set([401, 408, 425, 426, 429]);
 
 /** #567: the photos go to munni's API, which has a vision model read them and checks every figure itself; the reader
- *  answers from munni's own list, so nothing of a space goes with them */
-export async function readReceiptPhotos(images: readonly string[]): Promise<ReceiptReadReply> {
-  const res = await apiFetch('/receipts/read', { method: 'POST', body: JSON.stringify({ images }) }).catch(() => null);
-  if (!res?.ok) return UNAVAILABLE;
-  return (await res.json()) as ReceiptReadReply;
+ *  answers from munni's own list, so nothing of a space goes with them. `readId` is the same for every try of one read:
+ *  the server answers a second try from the first */
+export async function readReceiptPhotos(images: readonly string[], readId: string): Promise<ReceiptReadReply> {
+  const res = await apiFetch('/receipts/read', { method: 'POST', body: JSON.stringify({ images, readId }) }).catch(() => null);
+  if (!res || res.status >= 500 || ASK_AGAIN.has(res.status)) return { state: 'lost', ...NO_READING };
+  if (!res.ok) return { state: 'unavailable', ...NO_READING };
+  // a connection cut inside the answer is an answer that did not arrive
+  return ((await res.json().catch(() => null)) as ReceiptReadReply | null) ?? { state: 'lost', ...NO_READING };
+}
+
+/** the reading is on its receipt: the server need not keep it for the rest of the day. It lets go of it by itself where
+ *  this does not arrive */
+export function photoReadTaken(readId: string): void {
+  void apiFetch(`/receipts/read/${readId}`, { method: 'DELETE' }).catch(() => undefined);
+}
+
+export interface ReceiptReadOutcome {
+  items: ReceiptItem[];
+  /** the reader's answer per line, written with the lines */
+  lineCats: Record<string, LineCat>;
+  reconciled: boolean;
+  /** null: the reading found no total */
+  totalCents: number | null;
+  totalSure?: FigureSure;
+  currency?: string;
+  /** the shop and the day as printed — a receipt kept without a transaction has no other source for them */
+  merchant?: string;
+  date?: string;
+  /** #726: what tells two equal purchases apart */
+  time?: string;
+  number?: string;
+}
+
+/** a read asked for again by itself: no screen is there to say what came of it */
+export async function askPhotoAgain(images: readonly string[], readId: string): Promise<PhotoAnswer<ReceiptReadOutcome>> {
+  const reply = await readReceiptPhotos(images, readId);
+  if (reply.state === 'ok' && reply.receipt) return { state: 'read', reading: outcomeOf(reply.receipt) };
+  if (reply.state === 'lost') return { state: 'lost' };
+  return { state: reply.state === 'unavailable' ? 'away' : 'none' };
 }
 
 const figure = (cents: number | null | undefined): number | null => (typeof cents === 'number' ? cents : null);
@@ -96,6 +134,18 @@ export function itemsFromRead(receipt: ReadReceipt, at: string): { items: Receip
   const lineCats = Object.fromEntries(receipt.lines.map((line, index) => [String(index), answeredLineCat(items[index], line, undefined, version, at)]));
   return { items, lineCats };
 }
+
+/** what a reading says of its receipt, as the receipt keeps it */
+export const outcomeOf = (receipt: ReadReceipt): ReceiptReadOutcome => ({
+  ...itemsFromRead(receipt, new Date().toISOString()),
+  reconciled: receipt.reconciled === true,
+  ...readTotal(receipt),
+  ...(receipt.currency ? { currency: receipt.currency } : {}),
+  ...(receipt.merchant ? { merchant: receipt.merchant } : {}),
+  ...(receipt.date ? { date: receipt.date } : {}),
+  ...(receipt.time ? { time: receipt.time } : {}),
+  ...(receipt.number ? { number: receipt.number } : {}),
+});
 
 const NOT_THERE: ReadonlySet<number> = new Set([400, 403, 404]);
 

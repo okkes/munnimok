@@ -204,7 +204,8 @@ public class ConnectorUnitTests
 
         var gone = await client.GetAsync("v1/mock/gone", new ConnectorCall { Subject = "u_a" }, CancellationToken.None);
         Assert.Equal(HttpStatusCode.BadGateway, gone.Status);
-        Assert.Equal("provider_unavailable", gone.Error!.Code);
+        // no envelope: a gateway speaking for a control plane that is away, never the party
+        Assert.Equal(MunniSide.Code, gone.Error!.Code);
         Assert.True(gone.Error.Retriable);
     }
 
@@ -253,12 +254,12 @@ public class ConnectorUnitTests
         var unavailable = new ConnectorError("agent_unavailable", true, "start_your_agent", "connect.error.agent_unavailable", null, null);
         var pooled = (JsonObject)JsonNode.Parse("""{"id":"ah","agent":{"required":true,"class":"pooled"}}""")!;
         var byo = (JsonObject)JsonNode.Parse("""{"id":"asn-persistent","agent":{"required":true,"class":"byo"}}""")!;
-        Assert.Equal("connect.error.fleet_unavailable", ConnectorRelayEndpoints.ForParty(unavailable, pooled).MessageKey);
-        Assert.Equal("connect.error.agent_unavailable", ConnectorRelayEndpoints.ForParty(unavailable, byo).MessageKey);
+        Assert.Equal(MunniSide.Error, MunniSide.ForParty(unavailable, pooled));
+        Assert.Equal("connect.error.agent_unavailable", MunniSide.ForParty(unavailable, byo).MessageKey);
         // no manifest: nothing says the person's own machine was wanted
-        Assert.Equal("connect.error.fleet_unavailable", ConnectorRelayEndpoints.ForParty(unavailable, null).MessageKey);
+        Assert.Equal(MunniSide.Code, MunniSide.ForParty(unavailable, null).Code);
         var other = new ConnectorError("rate_limited", true, "wait", "connect.error.rate_limited", null, 60);
-        Assert.Same(other, ConnectorRelayEndpoints.ForParty(other, pooled));
+        Assert.Same(other, MunniSide.ForParty(other, pooled));
     }
 
     [Fact]

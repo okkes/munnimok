@@ -1,4 +1,5 @@
 import { apiFetch } from '@/lib/api';
+import { ServerSaidNo } from '@/lib/serverChange';
 import { readSessionIdentity } from '@/app/session';
 import { receiptFeedId, receiptFeedRef, scansFeedId, SCANS_FEED_REF, storeConnLinkId, storeFeedId } from '@/domain/feedIds';
 import type { StorageBackend } from '@/db/backend';
@@ -94,14 +95,14 @@ export async function ensureScansFeed(store: StorageBackend): Promise<string | n
 export async function shareFeed(spaceId: string, feedSpaceId: string): Promise<void> {
   if (neverSyncs()) return;
   const res = await apiFetch(`/spaces/${spaceId}/stores`, { method: 'POST', body: JSON.stringify({ feedSpaceId }) });
-  if (!res.ok) throw new Error(`sharing the feed failed (${res.status})`);
+  if (!res.ok) throw new ServerSaidNo('sharing the feed', res.status);
 }
 
 /** the space stops reading the feed; the server removes the space's row for it and its links to the feed's receipts */
 export async function unshareFeed(spaceId: string, feedSpaceId: string): Promise<void> {
   if (neverSyncs()) return;
   const res = await apiFetch(`/spaces/${spaceId}/stores/${feedSpaceId}`, { method: 'DELETE' });
-  if (!res.ok) throw new Error(`unsharing the feed failed (${res.status})`);
+  if (!res.ok) throw new ServerSaidNo('unsharing the feed', res.status);
 }
 
 /** the feed and everything in it, gone from the server (its spaces follow through the oplog) */

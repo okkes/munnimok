@@ -1,4 +1,4 @@
-import { TickInput } from '@/ui/ChoiceMark';
+import { MARK_TARGET, TickInput } from '@/ui/ChoiceMark';
 import { SelectAllRow } from '@/ui/SelectAllRow';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLang } from '@/i18n';
@@ -140,16 +140,15 @@ export function RecurringMatchSheet({ recId, onClose }: Readonly<{ recId: string
       )}
       <div className="flex flex-col" data-testid="recmatch-list">
         {candidates.map((tx) => (
-          <label key={tx.id} className="flex items-center gap-2 border-b border-line-2 py-1 last:border-0">
-            <TickInput
-              data-testid={`recmatch-pick-${tx.id}`}
-              checked={picked.has(tx.id)}
-              onChange={() => toggle(tx.id)}
-            />
+          <div key={tx.id} className="flex items-center border-b border-line-2 py-1 last:border-0">
+            <label className={`${MARK_TARGET} -ml-3`}>
+              <TickInput data-testid={`recmatch-pick-${tx.id}`} aria-label={txTitle(tx)} checked={picked.has(tx.id)} onChange={() => toggle(tx.id)} />
+            </label>
+            {/* the row is a button of its own, so a label around both never heard its tap */}
             <span className="min-w-0 flex-1">
-              <TxRow tx={tx} showDate />
+              <TxRow tx={tx} showDate onClick={() => toggle(tx.id)} />
             </span>
-          </label>
+          </div>
         ))}
       </div>
       <WriteFailedNote show={linkFailure.failed} testId="recmatch-failed" className="mt-3" />

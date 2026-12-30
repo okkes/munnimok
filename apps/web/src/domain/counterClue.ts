@@ -21,6 +21,8 @@ export interface ClueAccount {
   bankId?: string;
   defaultFor?: string;
   archived?: 0 | 1;
+  /** the space does not show it: its number names it, a word of its name does not */
+  outside?: true;
 }
 
 /** generic words and email hosts: an account named "Savings account" must not claim every row saying "savings" */
@@ -72,6 +74,7 @@ export function matchCounterAccount<A extends ClueAccount>(
   let best: A | undefined;
   let bestStrength = 0;
   for (const account of candidates) {
+    if (account.outside) continue;
     const strength = clueStrength(account, haystack, paypalRow);
     if (strength > bestStrength) {
       best = account;

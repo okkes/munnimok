@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { localDate } from '@/domain/periods';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { LOCALES, useLang } from '@/i18n';
+import { decimalToInput } from '@/lib/money';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
 import { ReadOnlyNote } from '@/features/spaces/ReadOnlyNote';
@@ -125,7 +126,7 @@ export function DebtDetailScreen() {
                   {t('debts.estimatedPlan', { amount: money(estimate.paymentCents), days: estimate.everyDays })}
                 </span>
               )}
-              {account.interestPctYear !== undefined && <span>{account.interestPctYear}% {t('debts.aprShort')}</span>}
+              {account.interestPctYear !== undefined && <span>{decimalToInput(account.interestPctYear, lang)}% {t('debts.aprShort')}</span>}
               {projection && (
                 <span data-testid="debtdetail-projection">
                   {t('debts.projection', {

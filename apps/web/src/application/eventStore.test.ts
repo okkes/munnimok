@@ -176,6 +176,12 @@ describe('where an event lives', () => {
     await repo.remove('space', 'family', 'family');
     // still queued: kept until the server has it, unless nothing will ever be sent again
     expect(await dropUnlinkedScopes(store)).toBe(0);
+    // the same for a change held since the server was set back
+    const scope = (await db.eventInfos.get('fair'))?.spaceId as string;
+    const ops = await store.outboxBySpace(scope);
+    await store.outboxDeleteBySpace(scope);
+    await store.metaPut(`heldOps_${scope}`, { ops, lacking: [], mine: true });
+    expect(await dropUnlinkedScopes(store)).toBe(0);
     expect(await dropUnlinkedScopes(store, { keepQueued: false })).toBe(1);
     expect((await eventsOfSpace(store, 'home')).map((event) => event.id)).toEqual(['trip']);
     expect(await db.eventInfos.get('fair')).toBeUndefined();

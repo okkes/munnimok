@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { FocusEvent } from 'react';
 import { useLang } from '@/i18n';
 import type { PlanRow } from '@/db/types';
 import type { PlanningModel, PlanningOps } from '@/application/planning';
@@ -8,7 +9,9 @@ import { Button } from '@/ui/Button';
 import { DangerConfirmSheet } from '@/ui/DangerConfirmSheet';
 import { Icon } from '@/ui/Icon';
 import { Sheet } from '@/ui/Sheet';
-import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
+import { useFormField, useFormFill } from '@/ui/formFill';
+import { FieldSaveNote, WriteFailedNote, useFieldSave, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
+import type { FieldSave } from '@/ui/WriteFailedNote';
 
 function brokenCount(model: PlanningModel, blueprint: PlanRow): number {
   return brokenSubjects(model.subjectsOf(blueprint), {
@@ -21,38 +24,73 @@ function brokenCount(model: PlanningModel, blueprint: PlanRow): number {
   }).length;
 }
 
+interface Renaming {
+  /** the blueprint whose name is being typed */
+  id: string | null;
+  name: string;
+  setName: (name: string) => void;
+  save: FieldSave;
+  /** the pencil: opens a name, and on the open one takes what was typed */
+  press: (id: string) => void;
+  /** the field is left */
+  leave: (event?: FocusEvent) => void;
+}
+
+/** one name at a time, held by the sheet: closing it over a name waits for that name */
+function useRenaming(blueprints: readonly PlanRow[], ops: PlanningOps, sheet: { open: boolean; close: () => void }): Renaming {
+  const [id, setId] = useState<string | null>(null);
+  const form = useFormFill(id);
+  const stored = blueprints.find((blueprint) => blueprint.id === id)?.name ?? '';
+  const [name, setName] = useFormField(form, stored);
+  const typed = name.trim();
+  const write = id !== null && typed ? () => ops.renameBlueprint(id, typed) : null;
+  const save = useFieldSave('plan-blueprint-rename', {
+    openOn: form.opening,
+    text: typed || stored,
+    stored,
+    write,
+    landed: () => setId(null),
+    startOver: () => {
+      form.startOver();
+      setId(null);
+    },
+    sheet,
+  });
+  const leave = (event?: FocusEvent) => {
+    save.blur(event);
+    if (!typed || typed === stored) setId(null);
+  };
+  const press = (pressed: string) => {
+    if (id === null) setId(pressed);
+    else leave();
+  };
+  return { id, name, setName, save, press, leave };
+}
+
 function BlueprintRow({
   blueprint,
   model,
   ops,
   target,
   alsoAhead,
+  renaming,
   onDelete,
-}: Readonly<{ blueprint: PlanRow; model: PlanningModel; ops: PlanningOps; target: PlanRow; alsoAhead: boolean; onDelete: () => void }>) {
+}: Readonly<{ blueprint: PlanRow; model: PlanningModel; ops: PlanningOps; target: PlanRow; alsoAhead: boolean; renaming: Renaming; onDelete: () => void }>) {
   const { t } = useLang();
-  const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(blueprint.name ?? '');
-  const renameSave = useFormSave('plan-blueprint-rename', renaming);
   const using = useWriteFailure('plan-blueprint');
   const broken = brokenCount(model, blueprint);
   const count = model.subjectsOf(blueprint).length;
-  const rename = () =>
-    renameSave.save(
-      async () => {
-        if (name.trim()) await ops.renameBlueprint(blueprint.id, name.trim());
-      },
-      () => setRenaming(false),
-    );
+  const open = renaming.id === blueprint.id;
   return (
     <div className="border-b border-line-2 px-4 py-3 last:border-0" data-testid={`plan-bp-row-${blueprint.id}`}>
       <div className="flex items-center gap-2">
-        {renaming ? (
+        {open ? (
           <input
             data-testid={`plan-bp-rename-input-${blueprint.id}`}
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={() => void rename()}
-            onKeyDown={(e) => e.key === 'Enter' && void rename()}
+            value={renaming.name}
+            onChange={(e) => renaming.setName(e.target.value)}
+            onBlur={renaming.leave}
+            onKeyDown={(e) => e.key === 'Enter' && renaming.leave()}
             className="h-9 min-w-0 flex-1 rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none"
           />
         ) : (
@@ -64,7 +102,9 @@ function BlueprintRow({
         <button
           data-testid={`plan-bp-rename-${blueprint.id}`}
           aria-label={t('plan.blueprints.rename')}
-          onClick={() => setRenaming((v) => !v)}
+          // leaving the open name would close it before the press lands, and the press would open it again
+          onMouseDown={(e) => open && e.preventDefault()}
+          onClick={() => renaming.press(blueprint.id)}
           className="m-tap flex h-9 w-9 items-center justify-center rounded-full border-none bg-transparent text-ink-3"
         >
           <Icon name="pencil-outline" size={18} />
@@ -78,7 +118,8 @@ function BlueprintRow({
           <Icon name="delete-outline" size={18} />
         </button>
       </div>
-      <WriteFailedNote show={renameSave.failed || using.failed} testId={`plan-bp-failed-${blueprint.id}`} className="mt-1" />
+      {open && <FieldSaveNote save={renaming.save} testId={`plan-bp-rename-failed-${blueprint.id}`} className="mt-1" />}
+      <WriteFailedNote show={using.failed} testId={`plan-bp-failed-${blueprint.id}`} className="mt-1" />
       {broken > 0 && (
         <p className="mt-1 flex items-center gap-2 text-[11px] text-warning" data-testid={`plan-bp-broken-${blueprint.id}`}>
           {t('plan.blueprints.broken', { n: broken })}
@@ -108,6 +149,7 @@ export function BlueprintsSheet({
   const [deleting, setDeleting] = useState<PlanRow | null>(null);
   const { failed, save: saveForm } = useFormSave('plan-blueprint-save', open);
   const removing = useFormSave('plan-blueprint-remove', deleting);
+  const renaming = useRenaming(model.blueprints, ops, { open, close: () => onOpenChange(false) });
   const save = (overrideId?: string) => {
     if (!name.trim()) return;
     void saveForm(
@@ -124,7 +166,13 @@ export function BlueprintsSheet({
   };
   return (
     <>
-      <Sheet open={open} onOpenChange={onOpenChange} title={t('plan.blueprints.title')} size="tall">
+      <Sheet
+        open={renaming.save.open}
+        onOpenChange={(next) => (next ? onOpenChange(true) : renaming.save.leave())}
+        title={t('plan.blueprints.title')}
+        size="tall"
+        dirty={renaming.save.failed}
+      >
         <div className="flex flex-col gap-3" data-testid="plan-blueprints">
           <p className="text-[12px] text-ink-3">{t('plan.blueprints.hint')}</p>
           {model.subjectsOf(plan).length > 0 && (
@@ -169,7 +217,7 @@ export function BlueprintsSheet({
               </p>
             )}
             {model.blueprints.map((blueprint) => (
-              <BlueprintRow key={blueprint.id} blueprint={blueprint} model={model} ops={ops} target={plan} alsoAhead={alsoAhead} onDelete={() => setDeleting(blueprint)} />
+              <BlueprintRow key={blueprint.id} blueprint={blueprint} model={model} ops={ops} target={plan} alsoAhead={alsoAhead} renaming={renaming} onDelete={() => setDeleting(blueprint)} />
             ))}
           </div>
         </div>

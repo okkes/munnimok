@@ -1,7 +1,9 @@
-import type { EntityName, GraphRow, SpaceRow } from '@/db/types';
+import type { GraphRow, SpaceRow } from '@/db/types';
 import { importOpId } from './feedIds';
 import { ACCOUNTS_SET, ALL_EXPENSES_SET, CATS_SET, KINDS_SET } from './graphs';
-import { newTicks, tickField } from './tickSet';
+import { behind, hasMoved, isFolded, leftTicks, listStamp, texts } from './rowFold';
+import type { FoldWrite } from './rowFold';
+import { newTicks } from './tickSet';
 
 // Builds before kept Trends' graphs as whole lists on the space row. Each graph becomes a row, each of its ticks a field.
 // The server's GraphRowsFold writes the very same changes, with the same ids and stamps (right behind the list they
@@ -12,24 +14,8 @@ const OLD_ALL_EXPENSES = 'allExpensesAccountIds';
 /** a graph's fields in one change; the server cuts them at the same place */
 const PIECE = 150;
 
-export interface FoldWrite {
-  entity: EntityName;
-  entityId: string;
-  fields: Record<string, unknown>;
-  hlc: string;
-  opId?: string;
-  deleted?: boolean;
-}
-
 type Chart = GraphRow['chart'];
 type Old = Record<string, unknown>;
-
-const behind = (stamp: string): string => `${stamp}~`;
-/** the mark of a fold: nothing else ends a stamp this way */
-const isFolded = (stamp: string | undefined): stamp is string => stamp?.endsWith('~') === true;
-
-const texts = (value: unknown): string[] | null =>
-  Array.isArray(value) ? [...new Set(value.filter((entry): entry is string => typeof entry === 'string'))] : null;
 
 const PARTS: Readonly<Record<Chart, (old: Old) => Record<string, unknown>>> = {
   spending: (old) => ({
@@ -82,8 +68,7 @@ function listWrites(space: SpaceRow, chart: Chart): FoldWrite[] {
 /** null was a choice there ("every account"), so its own stamp says whether it moved, not its value */
 function allExpensesWrites(space: SpaceRow): FoldWrite[] {
   const stamp = space.fieldVersions[OLD_ALL_EXPENSES];
-  const moved = space.fieldVersions[ALL_EXPENSES_SET];
-  if (!stamp || (isFolded(stamp) && moved !== undefined && moved >= stamp)) return [];
+  if (!stamp || hasMoved(space, OLD_ALL_EXPENSES, ALL_EXPENSES_SET)) return [];
   const picked = texts((space as unknown as Old)[OLD_ALL_EXPENSES]);
   return [spaceWrite(space, OLD_ALL_EXPENSES, newTicks(ALL_EXPENSES_SET, picked), behind(stamp))];
 }
@@ -95,18 +80,6 @@ export const foldWrites = (space: SpaceRow): FoldWrite[] => [
   ...listWrites(space, 'recurring'),
   ...allExpensesWrites(space),
 ];
-
-/** the ticks of one row that an older list left and the newest one no longer has */
-function leftTicks(row: SpaceRow | GraphRow, sets: readonly string[], newest: string): Record<string, null> {
-  const prefixes = sets.map((set) => tickField(set, ''));
-  const left = Object.entries(row).filter(
-    ([field, value]) => value === 1 && prefixes.some((prefix) => field.startsWith(prefix)) && isFolded(row.fieldVersions[field]) && row.fieldVersions[field] < newest,
-  );
-  return Object.fromEntries(left.map(([field]) => [field, null]));
-}
-
-/** stamped as the newest list itself: ahead of what an older one left, behind what the newest one wrote */
-const listStamp = (folded: string): string => folded.slice(0, -1);
 
 /**
  * A device that was behind made its rows from an older list: a graph or a tick the newest one no longer had came back

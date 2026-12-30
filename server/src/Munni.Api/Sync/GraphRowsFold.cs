@@ -1,8 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Microsoft.EntityFrameworkCore;
 using Munni.Api.Accounts;
 using Munni.Api.Data;
+using static Munni.Api.Sync.SpaceRowFold;
 
 namespace Munni.Api.Sync;
 
@@ -18,7 +18,6 @@ public static class GraphRowsFold
 {
     public const string SettingKey = "fold:graph-rows:2026-12-27";
 
-    private const string SpaceEntity = "space";
     private const string GraphEntity = "graph";
     private const string Spending = "spending";
     private const string Cashflow = "cashflow";
@@ -33,12 +32,8 @@ public static class GraphRowsFold
     private const string Kinds = "kinds";
     private const string Luxury = "luxury";
     private const string SkipGoals = "skipGoalSpending";
-    private const string All = "all";
-    private const string Some = "some";
     /// a graph's fields in one change; the app cuts them at the same place
     private const int Piece = 150;
-    /// rows per save: the whole table does not fit the memory a NAS gives the api
-    private const int Batch = 50;
 
     private static readonly string SpendingMark = $"\"{OldSpending}\"";
     private static readonly string CashflowMark = $"\"{OldCashflow}\"";
@@ -64,41 +59,12 @@ public static class GraphRowsFold
     public static async Task<GraphRowsFoldCounts> FoldAsync(AppDbContext db, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(db);
-        // keys alone first: the rows themselves are read a batch at a time
-        var keys = await db.EntityRows.AsNoTracking()
-            .Where(r => r.Entity == SpaceEntity && !r.Deleted
-                && (r.DataJson.Contains(SpendingMark) || r.DataJson.Contains(CashflowMark) || r.DataJson.Contains(RecurringMark) || r.DataJson.Contains(AllExpensesMark)))
-            .OrderBy(r => r.SpaceId).ThenBy(r => r.EntityId)
-            .Select(r => new RowKey(r.SpaceId, r.EntityId))
-            .ToListAsync(ct);
-        var (spaces, changes) = (0, 0);
-        foreach (var batch in keys.Chunk(Batch))
-        {
-            foreach (var key in batch)
-            {
-                var accepted = await FoldRowAsync(db, key, ct);
-                if (accepted > 0) spaces++;
-                changes += accepted;
-            }
-            await db.SaveChangesAsync(ct);
-            db.ChangeTracker.Clear();
-        }
+        var (spaces, changes) = await SpaceRowFold.FoldAsync(
+            db,
+            r => r.DataJson.Contains(SpendingMark) || r.DataJson.Contains(CashflowMark) || r.DataJson.Contains(RecurringMark) || r.DataJson.Contains(AllExpensesMark),
+            OpsFor,
+            ct);
         return new GraphRowsFoldCounts(spaces, changes);
-    }
-
-    private sealed record RowKey(string SpaceId, string EntityId);
-
-    private static async Task<int> FoldRowAsync(AppDbContext db, RowKey key, CancellationToken ct)
-    {
-        var row = await db.EntityRows.FindAsync([key.SpaceId, SpaceEntity, key.EntityId], ct);
-        if (row is null || row.Deleted || row.EntityId != row.SpaceId) return 0;
-        var data = JsonNode.Parse(row.DataJson) as JsonObject ?? new JsonObject();
-        var stamps = JsonSerializer.Deserialize<Dictionary<string, string>>(row.FieldVersionsJson) ?? new();
-        var ops = OpsFor(row.SpaceId, data, stamps);
-        if (ops.Count == 0 || await db.Spaces.FindAsync([row.SpaceId], ct) is not { } space) return 0;
-        // an op the space already holds (a device moved the row first) moved nothing
-        var (_, accepted) = await new SyncWriter(db).ApplyAsync(space, null, ops);
-        return accepted;
     }
 
     // ── the shapes both writers agree on ───────────────────────────────────────────────────────────────────────────────
@@ -139,7 +105,7 @@ public static class GraphRowsFold
     private static SyncOpDto? AllExpensesOp(string spaceId, JsonObject data, IReadOnlyDictionary<string, string> stamps)
     {
         if (!stamps.TryGetValue(OldAllExpenses, out var stamp) || stamp.Length == 0) return null;
-        if (stamp.EndsWith('~') && stamps.TryGetValue(AllExpenses, out var moved) && string.CompareOrdinal(moved, stamp) >= 0) return null;
+        if (SpaceRowFold.HasMoved(stamps, OldAllExpenses, AllExpenses)) return null;
         return SpaceOp(spaceId, OldAllExpenses, Ticks(AllExpenses, Texts(data[OldAllExpenses])), ReceiptFeeds.Behind(stamp));
     }
 
@@ -167,22 +133,6 @@ public static class GraphRowsFold
         }
         return fields;
     }
-
-    /// a set as the app keeps it (apps/web/src/domain/tickSet.ts); null = everything, what comes later included
-    private static List<KeyValuePair<string, object?>> Ticks(string set, List<string>? picked)
-    {
-        if (picked is null) return [new(set, All)];
-        return [new(set, Some), .. picked.Select(member => new KeyValuePair<string, object?>($"{set}/{member}", 1))];
-    }
-
-    private static Dictionary<string, JsonElement> Fields(IEnumerable<KeyValuePair<string, object?>> fields) =>
-        fields.ToDictionary(f => f.Key, f => JsonSerializer.SerializeToElement(f.Value), StringComparer.Ordinal);
-
-    private static List<string>? Texts(JsonNode? node) =>
-        node is JsonArray list ? [.. list.Select(Text).OfType<string>().Distinct(StringComparer.Ordinal)] : null;
-
-    private static string? Text(JsonNode? node) =>
-        node is JsonValue value && value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
 
     private static bool IsTrue(JsonNode? node) => node is JsonValue value && value.GetValueKind() == JsonValueKind.True;
 }

@@ -1,5 +1,5 @@
 import type { TransactionRow, TxSplitCat } from '@/db/types';
-import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, stampMovementSub } from '@/domain/categories';
+import { REIMBURSED_ID, UNCATEGORIZED_ID, autoSubFor, isValueStory, stampMovementSub } from '@/domain/categories';
 import { catsAtAmount } from '@/domain/txSlices';
 import { centsToInput } from '@/lib/money';
 import type { Lang } from '@/i18n';
@@ -14,6 +14,12 @@ export interface TxFiling {
   fromCounter: boolean;
   cats: TxSplitCat[] | null;
   adjustment: boolean;
+  /** the counterparty the payment had when the person confirmed the category and gave no answer of their own about it */
+  beside?: string | null;
+  /** the confirmed category lets that counterparty go */
+  letsGo?: boolean;
+  /** the counterparty the payment had when the person marked it a balance correction */
+  correctedBeside?: string | null;
 }
 
 /** the fields a person can set on the transaction form */
@@ -71,7 +77,27 @@ export function valuesOnRow(values: TxFormValues, touched: TxFormTouched, row: T
   };
 }
 
-export const formEntry = ({ filing, ...values }: TxFormValues): TxFormEntry => ({
+export interface HeldValues {
+  values: TxFormValues;
+  touched: TxFormTouched;
+  /** a counterparty another device set since the category was confirmed: it has to go with that category */
+  elsewhere: string | null;
+}
+
+/** #834: confirming a category answers for the counterparty that stood beside it and for no other: one set elsewhere
+ *  meanwhile is no change of the person's, so it is kept or asked about, never replaced */
+export function heldCounter(values: TxFormValues, touched: TxFormTouched): HeldValues {
+  const { filing, linkedAccountId } = values;
+  const beside = filing.adjustment ? filing.correctedBeside : filing.beside;
+  const asIs = { values, touched, elsewhere: null };
+  if (!touched.filing || touched.linkedAccountId || beside === undefined) return asIs;
+  if (linkedAccountId !== beside) return { ...asIs, elsewhere: linkedAccountId };
+  if (filing.adjustment || !filing.letsGo) return asIs;
+  return { ...asIs, values: { ...values, linkedAccountId: null }, touched: { ...touched, linkedAccountId: true } };
+}
+
+export const formEntry = ({ values: { filing, ...values }, elsewhere }: Omit<HeldValues, 'touched'>): TxFormEntry => ({
+  counterElsewhere: elsewhere,
   amount: values.amount,
   isExpense: values.isExpense,
   merchant: values.merchant,
@@ -98,8 +124,10 @@ function filedCatId(values: TxFormValues, reading: TxFormReading): string {
   // #269: an adjustment is its category
   if (values.filing.adjustment) return 'balanceAdjustment';
   const { catId, ownStamp, signed, effectiveType } = reading;
-  // Q8: a stamped row naming a counterparty is a movement: the category is forced from the special account's own side
-  const forced = ownStamp && (values.linkedAccountId || catId === UNCATEGORIZED_ID) ? stampMovementSub(ownStamp, signed) : undefined;
+  // Q8: a stamped row naming a counterparty is a movement: the category is forced from the special account's own side;
+  // interest, fees and the like stay what the person filed
+  const names = !!values.linkedAccountId && !isValueStory(catId);
+  const forced = ownStamp && (names || catId === UNCATEGORIZED_ID) ? stampMovementSub(ownStamp, signed) : undefined;
   if (forced) return forced;
   // an uncategorized transfer-family row files under the family's sign-picked sub, not the hidden placeholder
   const family = catId === UNCATEGORIZED_ID && !values.filing.cats?.length ? autoSubFor(effectiveType, signed) : undefined;

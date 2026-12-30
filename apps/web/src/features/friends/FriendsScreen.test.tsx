@@ -37,12 +37,12 @@ describe('FriendsScreen', () => {
           sentPending: [],
           receivedPending: [{ id: 'r1', fromUserId: CARA, fromName: 'Cara', toUserId: ME, toName: null }],
         }),
-        'POST /friends/requests/r1/accept': () => new Response('{}', { status: 500 }),
+        'POST /friends/requests/r1/accept': () => new Response('{}', { status: 403 }),
       },
     });
 
     fireEvent.click(await screen.findByTestId('friends-accept-r1'));
-    expect(await screen.findByTestId('friends-action-failed')).toBeTruthy();
+    expect((await screen.findByTestId('friends-action-failed')).textContent).toBe('The server did not accept this. Nothing was changed.');
     expect(screen.getByTestId('friends-accept-r1')).toBeTruthy();
   }, 15_000);
 
@@ -66,6 +66,58 @@ describe('FriendsScreen', () => {
     expect(await screen.findByTestId('friends-action-failed')).toBeTruthy();
     expect((screen.getByTestId('friends-add-input') as HTMLInputElement).value).toBe(CARA);
     expect(screen.getByTestId(`friends-row-${BOB}`)).toBeTruthy();
+  }, 15_000);
+
+  // the server took the request and its answer got lost, or it never got it: only its own list can tell
+  const askWithLostAnswer = async (took: boolean) => {
+    let away = false;
+    const sent: string[] = [];
+    const answers: (() => unknown)[] = [
+      () => {
+        away = true;
+        if (took) sent.push(CARA);
+        throw new DOMException('signal timed out', 'TimeoutError');
+      },
+    ];
+    const posted = vi.fn(() => {
+      const answer = answers.shift();
+      if (answer) return answer();
+      sent.push(CARA);
+      return {};
+    });
+    renderAppAsUser('/friends', {
+      api: {
+        'GET /me': () => ({ userId: ME, displayName: 'Me' }),
+        'GET /friends': () => {
+          if (away) throw new TypeError('Failed to fetch');
+          return { friends: [], sentPending: sent.map((id) => ({ id: 's1', fromUserId: ME, fromName: null, toUserId: id, toName: 'Cara' })), receivedPending: [] };
+        },
+        'POST /friends/requests': posted,
+      },
+    });
+    fireEvent.change(await screen.findByTestId('friends-add-input'), { target: { value: CARA } });
+    fireEvent.click(screen.getByTestId('friends-add-send'));
+    expect((await screen.findByTestId('friends-action-failed')).textContent).toBe("Couldn't confirm the change. Check your connection and try again.");
+    away = false;
+    act(() => void window.dispatchEvent(new Event('online')));
+    return posted;
+  };
+
+  it('a request that arrived although its answer got lost is found and not sent again', async () => {
+    const posted = await askWithLostAnswer(true);
+    await waitFor(() => expect(screen.getByTestId('friends-action-failed').textContent).toBe('The change went through after all.'));
+    expect(await screen.findByTestId('friends-sent')).toBeTruthy();
+    expect((screen.getByTestId('friends-add-input') as HTMLInputElement).value).toBe('');
+    expect(posted).toHaveBeenCalledTimes(1);
+  }, 15_000);
+
+  it('a request that never arrived is offered again, and pressing sends it', async () => {
+    const posted = await askWithLostAnswer(false);
+    await waitFor(() => expect(screen.getByTestId('friends-action-failed').textContent).toBe('The change did not arrive. You can try again.'));
+    fireEvent.click(screen.getByTestId('friends-add-send'));
+    expect(await screen.findByTestId('friends-sent')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId('friends-action-failed')).toBeNull());
+    expect(posted).toHaveBeenCalledTimes(2);
   }, 15_000);
 
   it('lists friends and pending requests; accept and remove round-trip', async () => {

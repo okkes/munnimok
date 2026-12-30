@@ -13,6 +13,7 @@ import { Icon } from '@/ui/Icon';
 import { usePictureSource } from '@/ui/PictureSource';
 import { Chip } from '@/ui/primitives';
 import { ScrollRow } from '@/ui/ScrollRow';
+import { ChangeNote, useServerChange } from '@/ui/serverChange';
 import { Sheet } from '@/ui/Sheet';
 
 const DATE_INPUT = 'mt-1 h-12 w-full appearance-none rounded-input border border-line bg-surface px-3 text-[14px] text-ink outline-none';
@@ -42,8 +43,7 @@ export function SplitFormSheet({
   // the space's currency may be read after the form opens: it shows until one is picked
   const [currency, setCurrency] = useFormField(useFormFill(open ? (editing?.id ?? 'new') : null), editing?.currency ?? defaultCurrency);
   const [attempted, setAttempted] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const change = useServerChange();
   const uploadRef = useRef<HTMLInputElement>(null);
   // one id per form: the server knows an event by it, so a save tried again after a lost answer is the same event
   const newId = useRef(uuidv7());
@@ -57,7 +57,7 @@ export function SplitFormSheet({
     setTo(editing?.endDate ?? '');
 
     setAttempted(false);
-    setFailed(false);
+    change.clear();
     // deliberately only on open: the sheet owns its fields while open
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing?.id]);
@@ -79,18 +79,17 @@ export function SplitFormSheet({
       setAttempted(true);
       return;
     }
-    setBusy(true);
-    setFailed(false);
     const facts: SplitFacts = { name: name.trim(), currency, picture, startDate: from || null, endDate: to || null };
     const id = editing?.id ?? newId.current;
-    const saved = editing ? await api.update(id, facts) : await api.create(id, facts, spaceId);
-    setBusy(false);
-    if (!saved) {
-      setFailed(true);
-      return;
-    }
-    onOpenChange(false);
-    onSaved(id);
+    // the id makes both harmless to send twice
+    await change.run({
+      intent: `save:${id}`,
+      send: () => (editing ? api.update(id, facts) : api.create(id, facts, spaceId)),
+      landed: () => {
+        onOpenChange(false);
+        onSaved(id);
+      },
+    });
   };
 
   return (
@@ -165,12 +164,8 @@ export function SplitFormSheet({
         </div>
 
         {!editing && <p className="text-[12px] text-ink-3">{t('splits.createHint')}</p>}
-        {failed && (
-          <p className="text-[12px] text-negative" data-testid="splitform-failed">
-            {t('splits.saveFailed')}
-          </p>
-        )}
-        <Button data-testid="split-create" disabled={busy} onClick={() => void save()}>
+        <ChangeNote said={change.said} testId="splitform-failed" />
+        <Button data-testid="split-create" disabled={change.busy} onClick={() => void save()}>
           {t(editing ? 'action.save' : 'action.create')}
         </Button>
       </div>

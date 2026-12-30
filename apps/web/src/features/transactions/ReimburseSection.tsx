@@ -114,7 +114,8 @@ function ConfirmEstimate({ figures, testId, onConfirm }: Readonly<{ figures: Pai
   );
 }
 
-export function ReimburseSection({ tx }: { tx: SpaceTx }) {
+/** `manageOnly`: over a form, where a tap away would lose what was typed: the links are read and taken off, nothing else */
+export function ReimburseSection({ tx, manageOnly = false }: Readonly<{ tx: SpaceTx; manageOnly?: boolean }>) {
   const { t, lang } = useLang();
   const navigate = useNavigate();
 
@@ -139,7 +140,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
       <>
         <div className="m-cap mt-5 mb-1 flex items-center justify-between px-1">
           <span>{t('reimb.reimburses')}</span>
-          {giveable > 0 && (
+          {giveable > 0 && !manageOnly && (
             <button
               data-testid="reimb-add-out"
               onClick={openPicker}
@@ -158,6 +159,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
                 <button
                   data-testid={`reimb-reverse-${expense.id}`}
                   onClick={() => openTx(expense.id)}
+                  disabled={manageOnly}
                   className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
                 >
                   <Icon name="cash-refund" size={20} color="var(--m-accent)" />
@@ -212,7 +214,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
     <>
       <div className="m-cap mt-5 mb-1 flex items-center justify-between px-1">
         <span>{t('reimb.section')}</span>
-        {open > 0 && (
+        {open > 0 && !manageOnly && (
           <button
             data-testid="reimb-add"
             onClick={openPicker}
@@ -232,6 +234,7 @@ export function ReimburseSection({ tx }: { tx: SpaceTx }) {
               <button
                 data-testid={`reimb-row-${linked.id}`}
                 onClick={() => openTx(linked.id)}
+                disabled={manageOnly}
                 className="m-tap flex min-w-0 flex-1 items-center gap-3 border-none bg-transparent p-0 text-left"
               >
                 <Icon name="cash-refund" size={20} color="var(--m-accent)" />

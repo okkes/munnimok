@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Munni.Api.Auth;
 using Munni.Api.Data;
 using Munni.Api.Push;
+using Munni.Api.Requests;
 
 namespace Munni.Api.Splits;
 
@@ -16,10 +17,10 @@ internal static class SplitSettleEndpoints
     {
         group.MapGet("/{splitId}/settlement", PreviewAsync);
         group.MapPost("/{splitId}/settle", SettleAsync).RequireRateLimiting(Social.SocialEndpoints.MutationsPolicy);
-        group.MapPost("/{splitId}/reopen", ReopenAsync);
+        group.MapPost("/{splitId}/reopen", ReopenAsync).WithOneEffect();
         group.MapPost("/{splitId}/payments/{paymentId:guid}/paid", PaidAsync);
         group.MapPost("/{splitId}/archive", ArchiveAsync);
-        group.MapPost("/{splitId}/delete", DeleteAsync).RequireRateLimiting(Social.SocialEndpoints.MutationsPolicy);
+        group.MapPost("/{splitId}/delete", DeleteAsync).WithOneEffect().RequireRateLimiting(Social.SocialEndpoints.MutationsPolicy);
         group.MapDelete("/{splitId}/delete", KeepAsync);
     }
 

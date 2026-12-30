@@ -172,6 +172,15 @@ public class ConnectorScheduleTests(ConnectorApiFactory factory) : IClassFixture
             Assert.Equal("active", row.State);
             Assert.Contains("work=connector-schedule", Assert.Single(told.At(LogLevel.Warning)));
             Assert.Empty(lines.At(LogLevel.Error));
+
+            // nothing could be written down then: the turn goes on once the database is back, asking the same days
+            Assert.InRange(service.NextPause(), TimeSpan.FromSeconds(50), TimeSpan.FromMinutes(1.2));
+            await PatchAsync(sessionId, s => s.LastScheduledSyncAt = DateTimeOffset.UtcNow);
+            await service.RunOnceAsync(CancellationToken.None);
+            var back = factory.Read(db => db.ConnectorSessions.Single(s => s.Id == sessionId));
+            Assert.Equal((MunniSide.Code, 1), (back.LastScheduleError, back.ScheduleRetries));
+            Assert.True(back.LastScheduledSyncAt < DateTimeOffset.UtcNow.AddDays(-39), "the broken-off run counted as the last fetch");
+            Assert.NotNull(back.ScheduleRetryAt);
         }
         finally
         {

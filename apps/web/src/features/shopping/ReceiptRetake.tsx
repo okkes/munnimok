@@ -25,7 +25,7 @@ export function ReceiptRetake({ entry, aiReader }: Readonly<{ entry: ReceiptEntr
   const { clear } = shots;
   const [waiting, setWaiting] = useState<File[] | null>(null);
   const [saving, setSaving] = useState(false);
-  const reading = useReceiptReading((outcome) => keepRead(receiptOps, fileByReceipt, entry, outcome));
+  const reading = useReceiptReading(entry.data.id, (outcome) => keepRead(receiptOps, fileByReceipt, entry, outcome));
   const receipt = entry.data;
   const readsNow = aiReader && receiptAiChoice() === 'yes';
 
@@ -61,7 +61,7 @@ export function ReceiptRetake({ entry, aiReader }: Readonly<{ entry: ReceiptEntr
         {reading.busy ? t('receipt.ai.busy') : t('receipt.retake.door')}
       </Button>
       {reading.failure && (
-        <p className="text-center text-[12px] leading-snug text-ink-3" data-testid="receipt-retake-note" data-state={reading.reply?.state}>
+        <p className="text-center text-[12px] leading-snug text-ink-3" data-testid="receipt-retake-note" data-state={reading.state}>
           {reading.failure}
         </p>
       )}

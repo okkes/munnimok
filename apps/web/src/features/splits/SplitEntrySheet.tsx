@@ -19,8 +19,9 @@ import { FormBlockerNote } from '@/ui/FormBlockerNote';
 import { Icon } from '@/ui/Icon';
 import { Chip } from '@/ui/primitives';
 import { ScrollRow } from '@/ui/ScrollRow';
+import { ChangeNote, useServerChange } from '@/ui/serverChange';
 import { Sheet } from '@/ui/Sheet';
-import { memberName } from './splitsCore';
+import { entryStands, memberName } from './splitsCore';
 
 const INPUT = 'h-12 w-full rounded-input border border-line bg-surface px-4 text-[15px] text-ink outline-none placeholder:text-ink-3';
 const MODES: readonly SplitShareMode[] = ['equal', 'exact', 'percent'];
@@ -314,8 +315,7 @@ export function SplitEntrySheet({
   const { t, lang } = useLang();
   const [draft, setDraft] = useState<Draft>(() => startDraft(entry, seed, members, currency, lang));
   const [attempted, setAttempted] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const change = useServerChange();
   const [confirmDelete, setConfirmDelete] = useState(false);
   // one id per draft: the server knows an entry by it, so a save tried again after a lost answer is the same entry
   const newId = useRef(uuidv7());
@@ -325,7 +325,7 @@ export function SplitEntrySheet({
     newId.current = uuidv7();
     setDraft(startDraft(entry, seed, members, currency, lang));
     setAttempted(false);
-    setFailed(false);
+    change.clear();
     setConfirmDelete(false);
     // deliberately only on open: the sheet owns its fields while open
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -349,8 +349,6 @@ export function SplitEntrySheet({
       setAttempted(true);
       return;
     }
-    setBusy(true);
-    setFailed(false);
     const body: SplitEntryDraft = {
       id: entry?.id ?? newId.current,
       kind: 'expense',
@@ -366,14 +364,16 @@ export function SplitEntrySheet({
       sourceTxId: seed?.sourceTxId ?? entry?.sourceTxId ?? null,
       sourceSpaceId: seed?.sourceSpaceId ?? entry?.sourceSpaceId ?? null,
     };
-    const saved = entry ? await api.changeEntry(splitId, body) : await api.addEntry(splitId, body);
-    setBusy(false);
-    if (!saved) {
-      setFailed(true);
-      return;
-    }
-    onOpenChange(false);
-    onSaved(body, false);
+    await change.run({
+      intent: `save:${body.id}`,
+      send: () => (entry ? api.changeEntry(splitId, body) : api.addEntry(splitId, body)),
+      // the server knows an entry by its id: a change of one is harmless to send twice
+      stands: entry ? undefined : () => entryStands(api, splitId, body.id),
+      landed: () => {
+        onOpenChange(false);
+        onSaved(body, false);
+      },
+    });
   };
 
   const remove = async () => {
@@ -382,15 +382,14 @@ export function SplitEntrySheet({
       setConfirmDelete(true);
       return;
     }
-    setBusy(true);
-    const removed = await api.deleteEntry(splitId, entry.id);
-    setBusy(false);
-    if (!removed) {
-      setFailed(true);
-      return;
-    }
-    onOpenChange(false);
-    onSaved({ id: entry.id, kind: 'expense', paidByUserId: entry.paidByUserId, description: entry.description, amountCents: entry.amountCents, date: entry.date, shareMode: entry.shareMode, shares: [], sourceTxId: entry.sourceTxId, sourceSpaceId: entry.sourceSpaceId }, true);
+    await change.run({
+      intent: `delete:${entry.id}`,
+      send: () => api.deleteEntry(splitId, entry.id),
+      landed: () => {
+        onOpenChange(false);
+        onSaved({ id: entry.id, kind: 'expense', paidByUserId: entry.paidByUserId, description: entry.description, amountCents: entry.amountCents, date: entry.date, shareMode: entry.shareMode, shares: [], sourceTxId: entry.sourceTxId, sourceSpaceId: entry.sourceSpaceId }, true);
+      },
+    });
   };
 
   const day = new Date(`${draft.date}T12:00:00`).toLocaleDateString(LOCALES[lang], { day: 'numeric', month: 'long', year: 'numeric' });
@@ -457,18 +456,14 @@ export function SplitEntrySheet({
 
         <ReceiptField api={api} splitId={splitId} entry={entry} receipt={draft.receipt} editable={editable} onChange={(receipt) => patch({ receipt })} />
 
-        {failed && (
-          <p className="text-[12px] text-negative" data-testid="splitentry-failed">
-            {t('splits.saveFailed')}
-          </p>
-        )}
+        <ChangeNote said={change.said} testId="splitentry-failed" />
         {editable && (
-          <Button data-testid="split-entry-save" disabled={busy} onClick={() => void save()}>
+          <Button data-testid="split-entry-save" disabled={change.busy} onClick={() => void save()}>
             {t('action.save')}
           </Button>
         )}
         {editable && entry && (
-          <Button variant="danger" data-testid="split-entry-delete" disabled={busy} onClick={() => void remove()}>
+          <Button variant="danger" data-testid="split-entry-delete" disabled={change.busy} onClick={() => void remove()}>
             {t(confirmDelete ? 'splits.entry.deleteConfirm' : 'splits.entry.delete')}
           </Button>
         )}

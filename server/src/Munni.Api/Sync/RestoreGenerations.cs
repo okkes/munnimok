@@ -1,10 +1,12 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Data;
 
 namespace Munni.Api.Sync;
 
-/// <summary>One time the database was put back from a backup: its name and what devices are to do about it.</summary>
-public sealed record ServerRestore(string Id, string Mode);
+/// <summary>One time the database was put back from a backup: its name, what devices are to do about it, and whether who
+/// has access was taken over from the database it replaced or stands as the backup had it.</summary>
+public sealed record ServerRestore(string Id, string Mode, string Access = RestoreGenerations.AsOfBackup);
 
 /// <summary>What a device is told about the database it syncs with: the restore it stands at, and every restore on
 /// record, oldest first.</summary>
@@ -23,6 +25,20 @@ public static class RestoreGenerations
     /// <summary>The rows live in the settings table, which every backup holds: a restore needs no table of its own, so
     /// the procedure can write its row into a database older than this code.</summary>
     public const string KeyPrefix = "restore:";
+
+    /// <summary>The database a restore set aside, named by the restore procedure beside its own row.</summary>
+    public const string BeforePrefix = "restore-before:";
+
+    /// <summary>What <see cref="RestoreAccessCarry"/> took over from it: written once, when it is done.</summary>
+    public const string CarriedPrefix = "restore-carried:";
+
+    /// <summary>Everybody who lost access between the backup and the restore is without it again.</summary>
+    public const string Carried = "carried";
+
+    /// <summary>All or part of who has access stands as it did that night: somebody has to look at it.</summary>
+    public const string AsOfBackup = "as-of-backup";
+
+    private const string OwnersPrefix = "restore-owners:";
 
     /// <summary>The devices send back what they still hold and the server lost.</summary>
     public const string Recover = "recover";
@@ -50,7 +66,31 @@ public static class RestoreGenerations
         ArgumentNullException.ThrowIfNull(db);
         var newest = await Rows(db).OrderByDescending(s => s.Key).Take(Listed).ToListAsync(ct);
         newest.Reverse();
-        return newest.ConvertAll(s => new ServerRestore(s.Key[KeyPrefix.Length..], ModeOf(s.Value)));
+        var carried = await db.AppSettings.AsNoTracking().Where(s => s.Key.StartsWith(CarriedPrefix)).ToDictionaryAsync(s => s.Key[CarriedPrefix.Length..], s => s.Value, ct);
+        return newest.ConvertAll(s =>
+        {
+            var id = s.Key[KeyPrefix.Length..];
+            return new ServerRestore(id, ModeOf(s.Value), AccessOf(carried.GetValueOrDefault(id)));
+        });
+    }
+
+    private static string AccessOf(string? carried) =>
+        carried is not null && JsonSerializer.Deserialize<AccessCarried>(carried) is { Whole: true } ? Carried : AsOfBackup;
+
+    /// <summary>A space made after the backup is not on this server; its owner's device makes it again, and nobody
+    /// else's may. False when that is kept already. The caller saves.</summary>
+    internal static async Task<bool> KeepForOwnersAsync(AppDbContext db, string spaceId, IReadOnlyList<Guid> owners, CancellationToken ct)
+    {
+        if (await db.AppSettings.FindAsync([OwnersPrefix + spaceId], ct) is not null) return false;
+        db.AppSettings.Add(new AppSetting { Key = OwnersPrefix + spaceId, Value = string.Join(',', owners) });
+        return true;
+    }
+
+    /// <summary>Whether a push may make this space: true for every space no restore is known to have lost.</summary>
+    internal static async Task<bool> MayMakeAsync(AppDbContext db, string spaceId, Guid userId, CancellationToken ct = default)
+    {
+        var owners = await db.AppSettings.AsNoTracking().Where(s => s.Key == OwnersPrefix + spaceId).Select(s => s.Value).FirstOrDefaultAsync(ct);
+        return owners is null || owners.Split(',').Contains(userId.ToString(), StringComparer.Ordinal);
     }
 
     internal static string ModeOf(string? value) =>

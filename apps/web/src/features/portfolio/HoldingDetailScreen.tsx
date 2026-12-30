@@ -1,8 +1,11 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from '@tanstack/react-router';
 import { localDate } from '@/domain/periods';
-import { mulDecimal } from '@/domain/currency';
+import { minorFactor, mulDecimal } from '@/domain/currency';
+import type { HoldingView } from '@/domain/portfolio';
+import { keptPrice } from '@/domain/unitPrice';
 import { LOCALES, useLang } from '@/i18n';
+import type { Lang } from '@/i18n';
 import { usePortfolio, usePortfolioOps } from '@/application/portfolio';
 import { useData } from '@/app/data';
 import { useCanEdit } from '@/app/useCanEdit';
@@ -11,6 +14,7 @@ import { useQuery } from '@/db/useQuery';
 import type { LotRow } from '@/db/types';
 import { fieldCents, fmtCents, parseDecimal } from '@/lib/money';
 import { amountProblem, amountSays } from '@/lib/amountProblem';
+import { fmtWorkedPrice, readUnitPrice } from '@/lib/unitPrice';
 import { FormBlockerNote, blockerRing } from '@/ui/FormBlockerNote';
 import { useDisplayMoney } from '@/features/currency/useDisplayMoney';
 import { MASK } from '@/features/privacy/sensitive';
@@ -23,19 +27,24 @@ import { HoldingFormSheet, holdingValueText } from './PortfolioScreen';
 import { usePortfolioOpen } from './portfolioGate';
 import { AmountInput } from '@/ui/AmountInput';
 import { DecimalInput } from '@/ui/DecimalInput';
+import { UnitPriceInput } from '@/ui/UnitPriceInput';
 import { WriteFailedNote, useFormSave, useWriteFailure } from '@/ui/WriteFailedNote';
 
 const LOT_KINDS = ['buy', 'sell', 'dividend', 'fee'] as const;
 const LOT_ICON: Record<string, string> = { buy: 'tray-arrow-down', sell: 'tray-arrow-up', dividend: 'cash-plus', fee: 'cash-minus' };
 
 /** a trade's worth in minor units from the quantity as typed, so no float rounds it; null past what an amount can hold */
-function tradeCents(priceCents: number, quantityText: string, currency: string): number | null {
+function tradeCents(price: string, quantityText: string, currency: string): number | null {
   try {
-    return mulDecimal(priceCents, quantityText.trim().replace(',', '.'), currency);
+    return mulDecimal(price, quantityText.trim().replace(',', '.'), currency);
   } catch {
     return null;
   }
 }
+
+/** what a piece cost on average: a price, so it keeps the decimals that say something */
+const averageCost = ({ position, holding }: HoldingView, lang: Lang): string =>
+  fmtWorkedPrice(position.costCents / minorFactor(holding.currency) / position.qty, holding.currency, lang);
 
 export function HoldingDetailScreen() {
   const { t, lang } = useLang();
@@ -83,22 +92,24 @@ export function HoldingDetailScreen() {
 
   const writeLot = async () => {
     setLotAttempted(true);
-    const quantity = parseDecimal(qty) ?? Number.NaN;
-    const priceCents = fieldCents(unitPrice, view.holding.currency, lang);
-    if (priceCents === null || priceCents <= 0) return false;
-    if (isTrade && (!Number.isFinite(quantity) || quantity <= 0)) return false;
-    let totalCents = priceCents;
-    if (isTrade) {
-      const traded = tradeCents(priceCents, qty, view.holding.currency);
-      if (traded === null) return false;
-      totalCents = kind === 'buy' ? -traded : traded;
+    if (priceWrong) return false;
+    if (!isTrade) {
+      const totalCents = fieldCents(unitPrice, view.holding.currency, lang);
+      return totalCents === null ? false : ops.addLot(view.holding.id, { kind, date, totalCents });
     }
+    const quantity = parseDecimal(qty) ?? 0;
+    const { price } = readUnitPrice(unitPrice, view.holding.currency, lang);
+    const kept = price === null ? null : keptPrice(price, view.holding.currency);
+    const traded = price === null ? null : tradeCents(price, qty, view.holding.currency);
+    if (quantity <= 0 || !kept || traded === null) return false;
     return ops.addLot(view.holding.id, {
       kind,
       date,
-      quantity: isTrade ? quantity : undefined,
-      priceCents: isTrade ? priceCents : undefined,
-      totalCents,
+      quantity,
+      priceCents: kept.cents,
+      ...(kept.exact === null ? {} : { priceExact: kept.exact }),
+      // taken from nothing: a purchase that cost nothing totals 0, never -0
+      totalCents: kind === 'buy' ? 0 - traded : traded,
     });
   };
   const closeLot = () => {
@@ -109,7 +120,18 @@ export function HoldingDetailScreen() {
   };
   const isTrade = kind === 'buy' || kind === 'sell';
   const qtyBad = lotAttempted && isTrade && (parseDecimal(qty) ?? 0) <= 0;
-  const priceWrong = amountProblem(unitPrice, { currency: view.holding.currency, lang });
+  // pieces can come or go for nothing; money paid out is an amount
+  const priceWrong = isTrade ? readUnitPrice(unitPrice, view.holding.currency, lang).problem : amountProblem(unitPrice, { currency: view.holding.currency, lang });
+  const priceField = {
+    testId: 'pf-lot-price',
+    currency: view.holding.currency,
+    label: isTrade ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder'),
+    placeholder: isTrade ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder'),
+    value: unitPrice,
+    onValue: setUnitPrice,
+    invalid: lotAttempted && !!priceWrong,
+    className: `h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(lotAttempted && !!priceWrong)}`,
+  };
 
   const renderLot = (lot: LotRow) => (
     <div key={lot.id} className="flex items-center gap-3 border-b border-line-2 py-2.5 last:border-0" data-testid={`pf-lot-${lot.id}`}>
@@ -162,7 +184,7 @@ export function HoldingDetailScreen() {
             <span data-testid="pfdetail-qty">
               {hideSensitive ? MASK : view.position.qty} {t('pf.units')}
             </span>
-            {view.position.qty > 0 && <span>{t('pf.avgCost', { amount: money(Math.round(view.position.costCents / view.position.qty)) })}</span>}
+            {view.position.qty > 0 && <span>{t('pf.avgCost', { amount: averageCost(view, lang) })}</span>}
             {view.gainCents !== null && (
               <span className="m-num font-medium" style={{ color: view.gainCents >= 0 ? 'var(--m-accent-deep)' : 'var(--m-negative)' }} data-testid="pfdetail-gain">
                 {markEstimated(worth(view.gainCents, { sign: true }), view.valueEstimated)}
@@ -231,17 +253,7 @@ export function HoldingDetailScreen() {
             />
           )}
           <FormBlockerNote show={qtyBad} text={t('form.needFields')} testId="pf-lot-qty-blocker" />
-          <AmountInput
-            testId="pf-lot-price"
-            entry="decimal"
-            currency={view.holding.currency}
-            label={kind === 'buy' || kind === 'sell' ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder')}
-            value={unitPrice}
-            onValue={setUnitPrice}
-            invalid={lotAttempted && !!priceWrong}
-            placeholder={kind === 'buy' || kind === 'sell' ? t('pf.pricePlaceholder') : t('pf.totalPlaceholder')}
-            className={`h-11 w-full rounded-input border border-line bg-surface px-3 font-mono text-[14px] text-ink outline-none placeholder:text-ink-3${blockerRing(lotAttempted && !!priceWrong)}`}
-          />
+          {isTrade ? <UnitPriceInput {...priceField} /> : <AmountInput {...priceField} entry="decimal" />}
           <FormBlockerNote show={lotAttempted} text={amountSays(t, priceWrong)} testId="pf-lot-price-blocker" />
           <WriteFailedNote show={lotSave.failed} testId="pf-lot-save-failed" />
           <Button data-testid="pf-lot-save" onClick={() => void lotSave.save(writeLot, closeLot)}>

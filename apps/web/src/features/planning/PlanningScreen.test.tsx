@@ -6,11 +6,14 @@ import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
 import { MunniDB } from '@/db/schema';
 import { DEMO_SPACE_ID } from '@/db/seed';
-import { planId } from '@/domain/planning';
+import type { SpaceRow } from '@/db/types';
+import { PLAN_POOL_SET, planId } from '@/domain/planning';
+import { tickField, tickedIn } from '@/domain/tickSet';
 import { HlcClock } from '@/sync/hlc';
 import { renderApp } from '@/test/harness';
 import { fromAnotherDevice } from '@/test/lateData';
 import { refuseWrites } from '@/test/refusedWrites';
+import { pickedFields } from '@/test/ticks';
 import { saveEvent } from '@/application/eventStore';
 import { localToday } from '@/application/recurring';
 
@@ -487,6 +490,43 @@ describe('Planning (demo identity)', () => {
     await waitFor(() => expect(screen.getByTestId('plan-ahead-sheet-circle-count').textContent).toBe('1/3'), { timeout: 5000 });
   }, 25_000);
 
+  it('a blueprint’s new name is stored when the sheet is closed over it; one the device cannot store brings the sheet back', async () => {
+    await startEmptyPlan();
+    await addHousingSubject('100');
+    await screen.findByText('Housing');
+    const openSheet = async () => {
+      fireEvent.click(screen.getByTestId('plan-menu'));
+      fireEvent.click(await screen.findByTestId('plan-menu-blueprints'));
+      await screen.findByTestId('plan-blueprints');
+    };
+    await openSheet();
+    fireEvent.change(screen.getByTestId('plan-bp-name'), { target: { value: 'Normal' } });
+    fireEvent.click(screen.getByTestId('plan-bp-save'));
+    const row = await screen.findByTestId(/^plan-bp-row-/);
+    const id = row.dataset.testid!.slice('plan-bp-row-'.length);
+    const db = new MunniDB('munni_demo');
+    const named = async () => (await db.plans.get(id))?.name;
+
+    fireEvent.click(screen.getByTestId(`plan-bp-rename-${id}`));
+    fireEvent.change(screen.getByTestId(`plan-bp-rename-input-${id}`), { target: { value: 'Lean month' } });
+    const mend = refuseWrites('plan');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(await screen.findByTestId(`plan-bp-rename-failed-${id}`)).toBeTruthy();
+    expect((screen.getByTestId(`plan-bp-rename-input-${id}`) as HTMLInputElement).value).toBe('Lean month');
+    expect(await named()).toBe('Normal');
+    await mend();
+    fireEvent.click(screen.getByTestId(`plan-bp-rename-failed-${id}-retry`));
+    await waitFor(async () => expect(await named()).toBe('Lean month'));
+    await waitFor(() => expect(screen.queryByTestId(`plan-bp-rename-input-${id}`)).toBeNull());
+
+    await openSheet();
+    fireEvent.click(await screen.findByTestId(`plan-bp-rename-${id}`));
+    fireEvent.change(await screen.findByTestId(`plan-bp-rename-input-${id}`), { target: { value: 'Holiday month' } });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(async () => expect(await named()).toBe('Holiday month'));
+    db.close();
+  }, 25_000);
+
   it('“in the red” opens a review that walks the red subjects one by one — nothing moves until a source is picked; covered past its target the bar wears stripes (#557, #517)', async () => {
     await startEmptyPlan();
     fireEvent.click(screen.getByTestId('plan-segment-add-expenses'));
@@ -818,14 +858,14 @@ describe('a change made elsewhere while a plan’s sheet is open', () => {
     await screen.findByTestId('plan-pool');
     expect(pressed('plan-pool-demo_save')).toBe('false');
     await elsewhere(async (repo) => {
-      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { planPoolAccountIds: ['demo_main', 'demo_save'] });
+      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, pickedFields(PLAN_POOL_SET, ['demo_main', 'demo_save']));
     });
     await waitFor(() => expect(pressed('plan-pool-demo_save')).toBe('true'));
 
     fireEvent.click(screen.getByTestId('plan-pool-demo_main'));
     expect(pressed('plan-pool-demo_main')).toBe('false');
     await elsewhere(async (repo) => {
-      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { planPoolAccountIds: ['demo_main', 'jar'] });
+      await repo.upsert('space', DEMO_SPACE_ID, DEMO_SPACE_ID, { [tickField(PLAN_POOL_SET, 'demo_save')]: 0, [tickField(PLAN_POOL_SET, 'jar')]: 1 } as Partial<SpaceRow>);
       // last, so that its row on show says the change above is in as well
       await repo.upsert('account', DEMO_SPACE_ID, 'jar', { name: 'Jar', type: 'cash', source: 'manual', currency: 'EUR', balanceCents: 1_000 });
     });
@@ -836,7 +876,7 @@ describe('a change made elsewhere while a plan’s sheet is open', () => {
     expect(['demo_main', 'demo_save', 'jar'].map((id) => pressed(`plan-pool-${id}`))).toEqual(['false', 'false', 'true']);
 
     fireEvent.click(screen.getByTestId('plan-pool-save'));
-    await waitFor(async () => expect((await stored((db) => db.spaces.get(DEMO_SPACE_ID)))?.planPoolAccountIds).toEqual(['jar']));
+    await waitFor(async () => expect(tickedIn((await stored((db) => db.spaces.get(DEMO_SPACE_ID)))!, PLAN_POOL_SET)).toEqual(['jar']));
   }, 20_000);
 
   it('keeps a segment another device hid hidden when one is switched off here and saved', async () => {

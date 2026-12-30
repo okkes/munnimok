@@ -135,11 +135,11 @@ function EventPickRow({
           <img
             src={eventPicture(event)}
             alt=""
-            className={`h-9 w-9 shrink-0 rounded-lg object-cover ${archived ? 'opacity-60' : ''}`}
+            className="h-9 w-9 shrink-0 rounded-lg object-cover"
             style={eventPictureStyle(event)}
           />
           <span className="min-w-0 flex-1">
-            <span className={`block truncate text-[14px] ${archived ? 'text-ink-3' : 'text-ink'}`}>{event.name}</span>
+            <span className="block truncate text-[14px] text-ink">{event.name}</span>
             <span className="block truncate text-[12px] text-ink-3">{sub ? `${range} · ${sub}` : range}</span>
           </span>
           {archived && <Pill testId={`${testId}-archived`}>{t('events.archivedPill')}</Pill>}

@@ -13,6 +13,7 @@ import type {
   SplitStatus,
   SplitSummary,
 } from '@/application/splitsApi';
+import type { ChangeOutcome } from '@/lib/serverChange';
 
 /** #538: the demo shows splits too, kept in page memory (gone with the tab); the plan pairs largest with largest,
  * the server's search finds the fewest payments */
@@ -235,11 +236,11 @@ const entryOf = (draft: SplitEntryDraft, split: DemoSplit): SplitEntry => ({
   canEdit: true,
 });
 
-const change = async (splitId: string, ownerOnly: boolean, apply: (split: DemoSplit) => void): Promise<boolean> => {
+const change = async (splitId: string, ownerOnly: boolean, apply: (split: DemoSplit) => void): Promise<ChangeOutcome> => {
   const split = find(splitId);
-  if (!split || (ownerOnly && meIn(split)?.role !== 'owner')) return false;
+  if (!split || (ownerOnly && meIn(split)?.role !== 'owner')) return 'refused';
   apply(split);
-  return true;
+  return 'done';
 };
 
 const closeDoors = (split: DemoSplit): void => {
@@ -259,7 +260,7 @@ export const demoSplits: SplitsApi = {
       { id, ...facts, status: 'open', deleteAt: null, attachedEventId: null, members: [{ userId: ME, role: 'owner', state: 'active' }], entries: [], payments: [], requests: [], friendInvites: [], link: null, receipts: {} },
       ...splits,
     ];
-    return true;
+    return 'done';
   },
   update: (splitId, facts) => change(splitId, true, (split) => Object.assign(split, facts)),
   attach: (splitId, wiring) =>
@@ -268,7 +269,7 @@ export const demoSplits: SplitsApi = {
     }),
   leave: async (splitId) => {
     splits = splits.filter((split) => split.id !== splitId);
-    return true;
+    return 'done';
   },
   promote: (splitId, userId) =>
     change(splitId, true, (split) => {
@@ -283,7 +284,7 @@ export const demoSplits: SplitsApi = {
   link: async (splitId) => find(splitId)?.link ?? { token: null, expiresAt: null, maxUses: 0, uses: 0, needsApproval: false },
   newLink: async (splitId, options) => {
     const split = find(splitId);
-    if (!split) return null;
+    if (!split) return { outcome: 'refused', link: null };
     split.link = {
       token: `demo-link-${Date.now()}`,
       expiresAt: options.validDays ? new Date(Date.now() + options.validDays * 86_400_000).toISOString() : null,
@@ -291,7 +292,7 @@ export const demoSplits: SplitsApi = {
       uses: 0,
       needsApproval: options.needsApproval ?? false,
     };
-    return split.link;
+    return { outcome: 'done', link: split.link };
   },
   endLink: (splitId) =>
     change(splitId, true, (split) => {
@@ -307,13 +308,13 @@ export const demoSplits: SplitsApi = {
       if (asked && approve) split.members.push({ userId: asked.userId, role: 'contributor', state: 'active' });
     }),
   // the demo has no friends to ask
-  inviteFriend: async () => false,
+  inviteFriend: async () => 'refused',
   cancelFriendInvite: (splitId, inviteId) =>
     change(splitId, true, (split) => {
       split.friendInvites = split.friendInvites.filter((invite) => invite.id !== inviteId);
     }),
   invitations: async () => [],
-  answerInvitation: async () => false,
+  answerInvitation: async () => 'refused',
   addEntry: (splitId, draft) =>
     change(splitId, false, (split) => {
       split.entries.push(entryOf(draft, split));
@@ -364,13 +365,13 @@ export const demoSplits: SplitsApi = {
     }),
   deleteEvent: async (splitId) => {
     const split = find(splitId);
-    if (!split || meIn(split)?.role !== 'owner') return null;
+    if (!split || meIn(split)?.role !== 'owner') return { outcome: 'refused', gone: false };
     if (split.members.filter((member) => member.state === 'active').length <= 1) {
       splits = splits.filter((other) => other.id !== splitId);
-      return { deleted: true, deleteAt: null };
+      return { outcome: 'done', gone: true };
     }
     split.deleteAt = new Date(Date.now() + 7 * 86_400_000).toISOString();
-    return { deleted: false, deleteAt: split.deleteAt };
+    return { outcome: 'done', gone: false };
   },
   keep: (splitId) =>
     change(splitId, true, (split) => {

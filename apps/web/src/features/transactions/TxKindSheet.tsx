@@ -137,6 +137,8 @@ export function CounterpartySheet({
   const [forkFor, setForkFor] = useState<CounterForkTarget | null>(null);
 
   const pinsWallet = defaultFamily === 'cash';
+  // a card's own interest and fees
+  const nobody = counterTypes?.length === 0;
   const ledger = allAccounts?.find((a) => a.id === excludeAccountId)?.type;
   const candidates = useMemo(
     // the cash wallet lists as an ordinary row only where the ask takes cash among other kinds: pinned, that is its one face
@@ -193,9 +195,7 @@ export function CounterpartySheet({
   return (
     <>
     <Sheet open={open} onOpenChange={onOpenChange} title={t('tx.counterparty')} size="form">
-      <p className="pb-2 text-[12px] text-ink-3">
-        {t(counterHintKey(counterTypes, outside.length > 0))}
-      </p>
+      {!nobody && <p className="pb-2 text-[12px] text-ink-3">{t(counterHintKey(counterTypes, outside.length > 0))}</p>}
       {pinsWallet && (
         <button
           data-testid="counter-default"
@@ -247,7 +247,7 @@ export function CounterpartySheet({
           ))}
           {candidates.length === 0 && (
             <p className="px-4 py-3 text-[13px] text-ink-3" data-testid="counter-empty">
-              {t('tx.counterNoMatch')}
+              {t(nobody ? 'tx.counterNobody' : 'tx.counterNoMatch')}
             </p>
           )}
         </div>
@@ -296,17 +296,21 @@ export function CounterpartySheet({
           {t('tx.counterDetach')}
         </button>
       )}
-      <button
-        data-testid="counter-full-setup"
-        onClick={() => setChooserOpen(true)}
-        className="m-tap mt-2 flex w-full items-center gap-2 rounded-card border border-dashed border-line bg-transparent px-4 py-3 text-left text-[14px] font-medium text-accent-deep"
-      >
-        <Icon name="plus-circle-outline" size={18} />
-        {t('tx.counterFullSetup')}
-      </button>
-      <p className="px-1 pt-2 text-[12px] leading-snug text-ink-3" data-testid="counter-special-hint">
-        {t('tx.counterSpecialHint')}
-      </p>
+      {!nobody && (
+        <>
+          <button
+            data-testid="counter-full-setup"
+            onClick={() => setChooserOpen(true)}
+            className="m-tap mt-2 flex w-full items-center gap-2 rounded-card border border-dashed border-line bg-transparent px-4 py-3 text-left text-[14px] font-medium text-accent-deep"
+          >
+            <Icon name="plus-circle-outline" size={18} />
+            {t('tx.counterFullSetup')}
+          </button>
+          <p className="px-1 pt-2 text-[12px] leading-snug text-ink-3" data-testid="counter-special-hint">
+            {t('tx.counterSpecialHint')}
+          </p>
+        </>
+      )}
     </Sheet>
     {/* #241: SIBLINGS, not children: nested sheets portal before their parent and paint below it */}
     <AddAccountChooser
@@ -343,7 +347,8 @@ const counterRecords = (picked: AccountType, ledger: AccountType | undefined): T
 };
 
 function counterHintKey(counterTypes: readonly AccountType[] | undefined, withOutside: boolean) {
-  if (counterTypes?.length === 1 && counterTypes[0] === 'funding') return 'tx.counterFundingHint' as const;
+  // only the Funding pair may name a shared pot
+  if (counterTypes?.includes('funding')) return 'tx.counterFundingHint' as const;
   return withOutside ? ('tx.counterAccountHintBoth' as const) : ('tx.counterAccountHint' as const);
 }
 

@@ -326,6 +326,39 @@ test('platforms/save: the published path must be a folder inside a share; the co
   assert.equal((await post(app, '/api/platforms/save', { platform: 'nas', controlEnv: '' })).json().platform.controlEnv, undefined, 'an empty control env means the lowest slot again');
 });
 
+test('#860 platforms/save: the night\'s hour and the days kept are saved into the platform file and come back in words; a bad one is refused with the reason and saves nothing; the folder is not moved this way', async () => {
+  const view = async () => (await get(app, '/api/status')).json().platforms.find((p) => p.platform === 'nas');
+  const file = join(PLATFORMS, 'nas', 'platform.json');
+  const kept = readFileSync(file, 'utf8');
+  const before = (await view()).backup;
+  assert.deepEqual(Object.keys(before).sort(), ['folder', 'hour', 'keep']);
+  const ok = await post(app, '/api/platforms/save', { platform: 'nas', backupHour: 1, backupKeep: '21' });
+  assert.equal(ok.statusCode, 200);
+  assert.deepEqual(ok.json().platform.backup, { ...before, hour: 1, keep: 21 });
+  assert.match((await view()).backupSays, /from 01:00 on the NAS's clock; the last 21 days are kept/);
+  assert.equal(loadPlatform('nas').backup.keep, 21, 'what a stack is rendered from');
+  for (const [body, why] of [[{ backupHour: 24 }, /is not an hour \(0-23\)/], [{ backupKeep: 0 }, /is not a number of days \(1-365\)/], [{ backupKeep: 'a week' }, /is not a number of days/]]) {
+    const bad = await post(app, '/api/platforms/save', { platform: 'nas', ...body });
+    assert.equal(bad.statusCode, 400);
+    assert.match(bad.json().error, why);
+  }
+  assert.deepEqual((await view()).backup, { ...before, hour: 1, keep: 21 }, 'a refused save changed nothing');
+  await post(app, '/api/platforms/save', { platform: 'nas', backupFolder: '/elsewhere', backupHour: before.hour, backupKeep: before.keep });
+  assert.deepEqual((await view()).backup, before, 'back as it was, the folder untouched');
+  assert.equal((await view()).backup.folder, before.folder);
+  assert.equal((await get(app, '/api/status')).json().platforms.find((p) => p.platform === 'lcl').backup, null, 'a computer\'s own stacks have no nights');
+  writeFileSync(file, kept);
+});
+
+test('#860 platforms/clock: without the DSM account the wizard says why it cannot name the NAS\'s time zone; a platform without a NAS is refused', async () => {
+  const nas = await get(app, '/api/platforms/clock?platform=nas');
+  assert.equal(nas.statusCode, 200);
+  assert.deepEqual([nas.json().clock, nas.json().says], [null, null]);
+  assert.match(nas.json().why, /DSM account is not stored yet/);
+  assert.equal((await get(app, '/api/platforms/clock?platform=lcl')).statusCode, 400);
+  assert.equal((await get(app, '/api/platforms/clock?platform=moon')).statusCode, 400);
+});
+
 const PROD = () => loadStack('munni-lcl-prod');
 function fakeLogto({ users = [], admins = [] } = {}) {
   const calls = [];

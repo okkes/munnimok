@@ -209,6 +209,8 @@ public static class SyncEndpoints
         if (Accounts.FeedAccess.IsFeedShaped(spaceId)) return Results.Forbid();
         // #615: a space that was erased is never born again from a device that still held it
         if (await SpaceErasure.IsErasedAsync(db, spaceId)) return SpaceErasure.Gone();
+        // #829: a space a restore lost is its owner's to make again, whoever else still holds a copy of it
+        if (!await RestoreGenerations.MayMakeAsync(db, spaceId, userId)) return Results.Forbid();
         if (usage.SpaceRefusal(userId) is { } today) return today;
         var owned = await db.SpaceMembers.CountAsync(m =>
             m.UserId == userId && m.Role == Social.SpaceRoles.Owner && !db.FeedSpaces.Any(f => f.Id == m.SpaceId));

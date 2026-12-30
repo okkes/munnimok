@@ -73,9 +73,9 @@ export function CategoryPicker({ open, onOpenChange, selectedId, onPick, directi
   const [counterAcct, setCounterAcct] = useState<string | null>(null);
   // on a pot's or a loan's own ledger the table names the accounts, so an account it leaves out is no chip either
   const counterChips = useMemo(() => {
-    const offered = counterTypesFor(undefined, sourceAccountType);
+    const offered = counterTypesFor(undefined, sourceAccountType, direction ?? 'debit');
     return (counterAccounts ?? []).filter((a) => !offered || offered.includes(a.type));
-  }, [counterAccounts, sourceAccountType]);
+  }, [counterAccounts, sourceAccountType, direction]);
   const counterAcctType = counterChips.find((a) => a.id === counterAcct)?.type;
 
   const groups = useMemo(() => {

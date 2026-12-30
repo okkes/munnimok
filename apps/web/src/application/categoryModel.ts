@@ -10,6 +10,7 @@ import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import type { DefaultFamily } from '@/domain/defaultAccounts';
 import { accountStamp, counterTypesFor, fitToMatrix, movementCatFor } from '@/domain/txType';
 import { walletForAutoLink } from './defaultAccounts';
+import { reachableAccounts } from './outsideAccounts';
 
 /** a user rename counts as a title clue too (#228 r3) */
 const clueOf = (raw: TransactionRow, meta: TxMetaRow | undefined): ClueTx => ({
@@ -59,8 +60,9 @@ function resolveBarePot(
   accountId: string,
   catId: string | undefined,
   ledger: AccountType | undefined,
+  amountCents: number,
 ): string | undefined {
-  const kinds = counterTypesFor(catId, ledger);
+  const kinds = counterTypesFor(catId, ledger, amountCents < 0 ? 'debit' : 'credit');
   if (!kinds) return undefined;
   return matchCounterAccount(clue, candidates.filter((a) => kinds.includes(a.type)), accountId)?.id;
 }
@@ -81,7 +83,7 @@ async function barePartAccount(
 ): Promise<string | null | undefined> {
   if (family === 'cash') return walletForAutoLink(at.store, at.repo, at.spaceId);
   const candidates = await at.candidatesFor(at.spaceId);
-  return resolveBarePot(clue, candidates, at.raw.accountId, slice.catId, typeIn(candidates, at.raw.accountId));
+  return resolveBarePot(clue, candidates, at.raw.accountId, slice.catId, typeIn(candidates, at.raw.accountId), at.raw.amountCents);
 }
 
 async function foldBareParts(
@@ -135,7 +137,7 @@ export async function migrateBareSpecialRows(store: StorageBackend, repo: Repo):
   const candidatesFor = async (spaceId: string): Promise<SpaceAccount[]> => {
     const cached = candidatesBySpace.get(spaceId);
     if (cached) return cached;
-    const fresh = await visibleAccounts(store, spaceId);
+    const fresh = await reachableAccounts(store, spaceId);
     candidatesBySpace.set(spaceId, fresh);
     return fresh;
   };
@@ -194,7 +196,7 @@ export async function migrateBareSpecialRows(store: StorageBackend, repo: Repo):
     const targetId =
       family === 'cash'
         ? await walletForAutoLink(store, repo, spaceId)
-        : resolveBarePot(clueOf(raw, meta), candidates, raw.accountId, catId, typeIn(candidates, raw.accountId));
+        : resolveBarePot(clueOf(raw, meta), candidates, raw.accountId, catId, typeIn(candidates, raw.accountId), raw.amountCents);
     if (!targetId) return;
     // the link keeps the row's category (counterparty rule): the generated counter leg carries the money
     await writeTxTransform(repo, tx, { linkedAccountId: targetId });
