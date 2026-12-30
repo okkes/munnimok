@@ -76,6 +76,9 @@ public class ConnectorHistoryTests(HistoryApiFactory factory) : HistorySuite(fac
 
         // the person's own sign-in is in no row of the relay, also while the run goes on
         Assert.Null(shop.Row().KeptBundle);
+
+        // one database for the class: a run left going is counted by whichever test looks next
+        await FollowToTheEndAsync();
     }
 
     [Fact]
