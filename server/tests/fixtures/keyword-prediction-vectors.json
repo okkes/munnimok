@@ -25,6 +25,9 @@
     { "text": "McDonald's Zevenaar", "direction": "debit", "catId": "takeout" },
     { "text": "iDEAL/Zalando/bestelling", "direction": "debit", "catId": "clothing" },
     { "text": "surplus en daarna PLUS", "direction": "debit", "catId": "groceries" },
+    { "text": "PATHÉ DELFT", "direction": "debit", "catId": "movie" },
+    { "text": "CARRE AMSTERDAM", "direction": "debit", "catId": "concerts" },
+    { "text": "DİSCO WİNKEL ACTİON", "direction": "debit", "catId": "homeGoods" },
     { "text": "salaris juni", "direction": "credit", "catId": "salary" },
     { "text": "salaris juni", "direction": "debit", "catId": null },
     { "text": "", "direction": "debit", "catId": null }

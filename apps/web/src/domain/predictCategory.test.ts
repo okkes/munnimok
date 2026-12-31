@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { predictCategory, predictTx } from './predictCategory';
+import { predictCategory, predictTx, rulesFor, setPredictionCountry } from './predictCategory';
 import { ALL_KEYWORD_RULES } from './keyword-extras';
 import { CATEGORY_BY_ID } from './categories';
 import { buildMerchantMemory } from './merchantMemory';
@@ -42,6 +42,28 @@ describe('predictCategory', () => {
   it('#451: an outing is an activity — the hand-written rules read with the generated ones', () => {
     expect(predictCategory('ESCAPE ROOM DELFT', 'debit')).toBe('activities');
     expect(predictCategory('Bowling Scheveningen', 'debit')).toBe('activities');
+  });
+
+  it.each(['NL', 'TR', 'DE', undefined])('the words of every language count, whatever country the person lives in (%s)', (country) => {
+    setPredictionCountry(country);
+    try {
+      expect(predictCategory('Riverside Zoo Chester', 'debit')).toBe('activities');
+      expect(predictCategory('KAPALI HAYVANAT BAHÇESİ IZMIR', 'debit')).toBe('activities');
+      expect(predictCategory('Kaçış Odası Ankara', 'debit')).toBe('activities');
+      expect(predictCategory('Albert Heijn 1411', 'debit')).toBe('groceries');
+    } finally {
+      setPredictionCountry(undefined);
+    }
+  });
+
+  it('a word two languages file differently is read as the language of the person\'s country', () => {
+    const rules = [
+      { lang: 'nl' as const, catId: 'movie', keywords: ['zorbel'] },
+      { lang: 'tr' as const, catId: 'gift', keywords: ['zorbel'] },
+    ];
+    expect(predictCategory('Zorbel', 'debit', rulesFor(rules, 'TR'))).toBe('gift');
+    expect(predictCategory('Zorbel', 'debit', rulesFor(rules, 'BE'))).toBe('movie');
+    expect(predictCategory('Zorbel', 'debit', rulesFor(rules, undefined))).toBe('movie');
   });
 
   it('returns null when nothing matches', () => {

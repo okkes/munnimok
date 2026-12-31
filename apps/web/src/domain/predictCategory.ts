@@ -8,16 +8,21 @@ import { accountStamp, fitToMatrix } from './txType';
 import type { AccountType } from '@/db/types';
 
 // runs on-device so import works offline; rules are filtered by money direction
-// onboarding's country picks the keyword language; only Dutch sets exist, unknown countries fall back to them
-const COUNTRY_KEYWORD_LANG: Record<string, string> = { NL: 'nl', BE: 'nl' };
+// every language's words count, for people pay abroad and in shops of another language; the country only says which
+// language is heard first where two of them know the same word
+const COUNTRY_KEYWORD_LANG: Record<string, KeywordRule['lang']> = { NL: 'nl', BE: 'nl', TR: 'tr', GB: 'en', IE: 'en', US: 'en' };
 const FALLBACK_KEYWORD_LANG = 'nl';
+
+export function rulesFor(rules: readonly KeywordRule[], country: string | undefined): readonly KeywordRule[] {
+  const own = COUNTRY_KEYWORD_LANG[country?.toUpperCase() ?? ''] ?? FALLBACK_KEYWORD_LANG;
+  return [...rules.filter((r) => r.lang === own), ...rules.filter((r) => r.lang !== own)];
+}
 
 let activeRules: readonly KeywordRule[] = ALL_KEYWORD_RULES;
 
+/** the onboarding's country */
 export function setPredictionCountry(country?: string): void {
-  const keywordLang = COUNTRY_KEYWORD_LANG[country?.toUpperCase() ?? ''] ?? FALLBACK_KEYWORD_LANG;
-  const filtered = ALL_KEYWORD_RULES.filter((r) => r.lang === keywordLang);
-  activeRules = filtered.length ? filtered : ALL_KEYWORD_RULES.filter((r) => r.lang === FALLBACK_KEYWORD_LANG);
+  activeRules = rulesFor(ALL_KEYWORD_RULES, country);
 }
 
 export function predictCategory(

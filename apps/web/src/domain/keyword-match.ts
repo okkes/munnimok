@@ -6,6 +6,19 @@ const ABBREVIATION = 3;
  *  "tandartsenpraktijk"). A shorter one sits inside unrelated words too ("action" in "transaction") */
 const COMPOUND = 8;
 
+/** a bank writes capitals and drops the marks on letters: "PATHÉ" and "pathe", "BAHÇESİ" and "bahçesi" read the same */
+const plain = (text: string): string => text.normalize('NFD').replaceAll(/\p{Mn}/gu, '').toLowerCase().replaceAll('ı', 'i');
+
+// the rules are a fixed list read for every payment
+const plainKeywords = new Map<string, string>();
+function plainKeyword(keyword: string): string {
+  const known = plainKeywords.get(keyword);
+  if (known !== undefined) return known;
+  const made = plain(keyword);
+  plainKeywords.set(keyword, made);
+  return made;
+}
+
 const isLetter = (char: string): boolean => /\p{L}/u.test(char);
 const isDigit = (char: string): boolean => char >= '0' && char <= '9';
 
@@ -14,9 +27,10 @@ const isEdge = (beside: string | undefined, edge: string): boolean => !beside ||
 
 /** answers whether a keyword stands in the text */
 export function keywordFinder(text: string): (keyword: string) => boolean {
-  const haystack = text.toLowerCase();
+  const haystack = plain(text);
   const words = new Set(haystack.split(/\s+/));
-  return (keyword) => {
+  return (written) => {
+    const keyword = plainKeyword(written);
     if (keyword.length <= ABBREVIATION) return words.has(keyword);
     for (let at = haystack.indexOf(keyword); at >= 0; at = haystack.indexOf(keyword, at + 1)) {
       const opens = isEdge(haystack[at - 1], keyword[0]);

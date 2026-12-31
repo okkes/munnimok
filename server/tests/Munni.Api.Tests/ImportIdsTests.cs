@@ -83,6 +83,10 @@ public class KeywordPredictorTests
     }
 
     [Fact]
+    public void A_text_cut_in_the_middle_of_a_character_is_read_for_what_is_left() =>
+        Assert.Equal("transportFuel", KeywordPredictor.Predict("Shell De Lucht \uD83D", "debit")?.CatId);
+
+    [Fact]
     public void ReturnsNullWhenNothingMatches()
     {
         Assert.Null(KeywordPredictor.Predict("xyzzy qwerty", "debit"));
