@@ -32,11 +32,15 @@ public sealed class RestoreGuardTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         Directory.CreateDirectory(_root);
+        // on the server that is named, where there is one: what holds a connection back is part of the queue's own query
+        var server = Environment.GetEnvironmentVariable("MUNNI_TEST_POSTGRES");
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Connector:Mode"] = "Development",
-            ["Connector:Database:Provider"] = "Sqlite",
-            ["Connector:Database:ConnectionString"] = $"Data Source={Path.Combine(_root, "connector.db")}",
+            ["Connector:Database:Provider"] = string.IsNullOrEmpty(server) ? "Sqlite" : "Postgres",
+            ["Connector:Database:ConnectionString"] = string.IsNullOrEmpty(server)
+                ? $"Data Source={Path.Combine(_root, "connector.db")}"
+                : $"{server};Database=restore_guard_{Guid.NewGuid():N}",
         }).Build();
         var services = new ServiceCollection();
         services.AddConnectorPlatform(config, platform => platform.AddAdapter(new HistoryStoreAdapter()));
