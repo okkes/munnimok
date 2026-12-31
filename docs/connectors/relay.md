@@ -314,6 +314,16 @@ backup holds. Only its owner lifts it (`confirm` above, or a new sign-in
 on that connection that went through), or a later start that could read
 the database from before.
 
+The save that sets `HeldAt` also owes the control plane a **stop**
+(`OwedSteps`, `connector-stop`, on the same rounds as an end): a run over a
+shop's older receipts goes on from step to step by itself there, so it has to
+be told (contract.md, "Work that is held"). A connection its owner has kept by
+the time the stop goes out is not stopped, and one that ended takes its work
+along with its end. The row lets go of its run (`HistoryJobId`,
+`HistoryRunId`) and keeps `BackfillUntil`, so once it is kept the next sync
+starts a run from the last day that is in. Nothing is fetched at the keeping
+itself.
+
 `ConnectorGate` is asked wherever a fetch can start: a sync, each resource
 of a walk, a job's answer and its collect, a custody hand-over, the
 schedule. A session whose end is owed answers as one the control plane

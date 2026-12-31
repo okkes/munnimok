@@ -482,7 +482,7 @@ public sealed class ConnectionEndTests(ConnectionEndFactory factory) : IClassFix
     {
         var shop = await ConnectAsync("fresh-job", "conn-fresh-job", SlowShop);
         var jobId = await StartedJobAsync(shop);
-        factory.Write(db => ConnectorGate.Hold(db.ConnectorSessions.Single(s => s.Id == shop.SessionId), DateTimeOffset.UtcNow));
+        factory.Write(db => ConnectorGate.HoldAsync(db, db.ConnectorSessions.Single(s => s.Id == shop.SessionId), DateTimeOffset.UtcNow, Ct).GetAwaiter().GetResult());
 
         Assert.Equal((HttpStatusCode.Conflict, ConnectorGate.HeldCode), await CollectAsync(shop, jobId));
         Assert.Equal((HttpStatusCode.Conflict, ConnectorGate.HeldCode), await AnswerAsync(shop, jobId));
@@ -569,7 +569,7 @@ public sealed class ConnectionEndTests(ConnectionEndFactory factory) : IClassFix
         {
             var row = db.ConnectorSessions.Single(s => s.Id == sessionId);
             row.KeptBundle = null;
-            ConnectorGate.Hold(row, DateTimeOffset.UtcNow);
+            ConnectorGate.HoldAsync(db, row, DateTimeOffset.UtcNow, Ct).GetAwaiter().GetResult();
         });
         using var client = factory.ClientFor("fresh-custody");
         using var handed = await client.PostAsJsonAsync($"/connectors/{ConsentConnect.Provider}/custody", new { connectionId = "conn-custody", bundle }, Ct);

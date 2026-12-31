@@ -112,7 +112,7 @@ public sealed class RestoreAccessCarry(
         var unsure = sessions.Where(s => restoredAt is not { } at || s.CreatedAt <= at).ToList();
         // a connection made after the restore is told by its moment: none to hold now is none at any later start
         if (unsure.Count == 0 && restoredAt is not null) return;
-        foreach (var session in unsure) ConnectorGate.Hold(session, now);
+        foreach (var session in unsure) await ConnectorGate.HoldAsync(db, session, now, ct);
         db.AppSettings.Add(new AppSetting { Key = RestoreGenerations.HeldPrefix + generation, Value = now.ToString("O", CultureInfo.InvariantCulture) });
         await db.SaveChangesAsync(ct);
         logger.LogWarning("restore access: {Count} bank and shop connection(s) are on hold until their owner confirms or removes them: nothing can say which were removed since the backup", unsure.Count);
@@ -360,7 +360,7 @@ public sealed class RestoreAccessCarry(
                 return true;
             case HoldConnection { SessionId: var waiting }:
                 if (await db.ConnectorSessions.FindAsync([waiting], ct) is not { HeldAt: null } open) return false;
-                ConnectorGate.Hold(open, time.GetUtcNow());
+                await ConnectorGate.HoldAsync(db, open, time.GetUtcNow(), ct);
                 return true;
             case ExcludeAccount { AccountRefId: var id }:
                 if (await db.ConnectorAccountRefs.FindAsync([id], ct) is not { Excluded: false } reference) return false;

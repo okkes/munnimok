@@ -35,12 +35,15 @@ internal static class ConnectorGate
     public static Task<bool> IsOpenAsync(AppDbContext db, string sessionId, CancellationToken ct) =>
         db.ConnectorSessions.AsNoTracking().AnyAsync(s => s.Id == sessionId && s.HeldAt == null, ct);
 
-    /// <summary>Puts a connection on hold. The run over a shop's older receipts is let go: the days it had left stay on the
-    /// row, for a run of their own once the owner has spoken.</summary>
-    public static void Hold(ConnectorSession session, DateTimeOffset now)
+    /// <summary>Puts a connection on hold with the caller's save, and owes the control plane the stop of its work. The run over
+    /// a shop's older receipts is let go: the days it had left stay on the row, for a run of their own once the owner has
+    /// spoken.</summary>
+    public static async Task HoldAsync(AppDbContext db, ConnectorSession session, DateTimeOffset now, CancellationToken ct)
     {
         session.HeldAt ??= now;
         session.HistoryJobId = null;
+        session.HistoryRunId = null;
+        await ConnectorStops.OweAsync(db, session, now, ct);
     }
 
     private static ConnectorReplyException Refusal(HttpStatusCode status, string code) => new(new ConnectorReply(

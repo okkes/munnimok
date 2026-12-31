@@ -11,6 +11,9 @@ internal static class MunniSide
 
     private const string AgentUnavailable = "agent_unavailable";
 
+    // the control plane keeps the work of a connection back until this side has said that it stands
+    private const string WorkHeld = "work_held";
+
     public static ConnectorError Error { get; } = new(Code, true, "wait", $"connect.error.{Code}", null, null);
 
     /// <summary>A pooled party's missing browser is munni's fleet; only a party that needs the person's own machine keeps
@@ -33,10 +36,10 @@ internal static class MunniSide
     }
 
     /// <summary>Whether a failure is munni's own. No code at all is a run the control plane no longer knows.</summary>
-    public static bool IsOurs(string? code) => code is null or Code or "internal";
+    public static bool IsOurs(string? code) => code is null or Code or WorkHeld or "internal";
 
     private static bool OurAgent(string? code, JsonObject? manifest) =>
-        code == AgentUnavailable && manifest?["agent"]?["class"]?.GetValue<string>() != "byo";
+        code == WorkHeld || (code == AgentUnavailable && manifest?["agent"]?["class"]?.GetValue<string>() != "byo");
 
     /// <summary>A request that found nobody at the other end: whatever it asked was not begun.</summary>
     public static bool NeverArrived(Exception ex) =>

@@ -72,6 +72,8 @@ public sealed class ConnectorHistory(
         if (!await RereadAsync(row, ct)) return;
 
         var now = relay.Time.GetUtcNow();
+        // put on hold while the pass that brought its new receipts was going on
+        if (!await ConnectorGate.IsOpenAsync(relay.Db, row.Id, ct)) return;
         if (row.BackfillUntil is not { } until || row.HistoryJobId is not null || Rests(row, manifest, now)) return;
         if (ReceiptsOf(manifest) is not { } resource) return;
 
@@ -143,7 +145,7 @@ public sealed class ConnectorHistory(
         {
             // step by step: a sync that wants to start a run waits for one landing, never for a whole history
             using var held = await KeyedLock.AcquireAsync(LockOf(sessionId), ct);
-            if (!await RereadAsync(row, ct)) return false;
+            if (!await RereadAsync(row, ct) || !await ConnectorGate.IsOpenAsync(relay.Db, sessionId, ct)) return false;
             if ((row.HistoryJobId ?? await FindAsync(row, subject, ct)) is not { } jobId) return false;
             if (!await SettleAsync(row, jobId, subject, ct)) return true;
         }
