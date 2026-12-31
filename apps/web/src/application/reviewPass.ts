@@ -420,8 +420,10 @@ async function fingerprints(store: StorageBackend): Promise<{ inputs: string; ro
     store.allRows('recurring'),
     store.allRows('category'),
   ]);
-  inputs.push(`e:${stampOf(accounts, BALANCE_FIELDS)},${stampOf(accountLinks)},${stampOf(recurrings)},${stampOf(categories)}`);
-  inputs.push(`k:${(await storedCatalogDoc(store))?.version ?? ''}`);
+  inputs.push(
+    `e:${stampOf(accounts, BALANCE_FIELDS)},${stampOf(accountLinks)},${stampOf(recurrings)},${stampOf(categories)}`,
+    `k:${(await storedCatalogDoc(store))?.version ?? ''}`,
+  );
   return { inputs: `v${VERSION}|${inputs.join('|')}`, rows: rows.join('|') };
 }
 
