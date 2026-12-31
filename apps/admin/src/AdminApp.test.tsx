@@ -201,6 +201,56 @@ describe('AdminApp (test-auth mode)', () => {
     expect(empty?.getAttribute('colspan')).toBe(String(columns));
   });
 
+  it('suspends somebody after a second press, says so on their row, and gives the access back the same way', async () => {
+    let suspendedAt: string | null = null;
+    const change = (at: string | null) => () => {
+      suspendedAt = at;
+      return { body: { suspended: at !== null } };
+    };
+    const calls = scriptFetch({
+      ...HAPPY_ROUTES(),
+      'GET /admin/users': () => ({ body: USERS.map((u) => (u.sub === 'sub-bob' ? { ...u, suspendedAt, suspendedBy: suspendedAt && 'munni' } : u)) }),
+      'POST /admin/users/sub-bob/suspend': change('2026-12-31T10:00:00Z'),
+      'POST /admin/users/sub-bob/lift': change(null),
+    });
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-users'));
+
+    fireEvent.click(await screen.findByTestId('access-sub-bob'));
+    expect(calls).not.toContain('POST /admin/users/sub-bob/suspend');
+    fireEvent.click(screen.getByTestId('access-sub-bob-yes'));
+    expect((await screen.findByTestId('suspended-sub-bob')).textContent).toBe('suspended');
+    await waitFor(() => expect(screen.getByTestId('admin-notice').textContent).toContain('refuses all their devices'));
+    expect(screen.queryByTestId('suspended-sub-alice')).toBeNull();
+
+    await waitFor(() => expect((screen.getByTestId('access-sub-bob') as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByTestId('access-sub-bob'));
+    fireEvent.click(screen.getByTestId('access-sub-bob-yes'));
+    await waitFor(() => expect(screen.queryByTestId('suspended-sub-bob')).toBeNull());
+    expect(calls.filter((c) => c.startsWith('POST'))).toEqual(['POST /admin/users/sub-bob/suspend', 'POST /admin/users/sub-bob/lift']);
+  });
+
+  it('a suspension the server turned down is said and changes no row', async () => {
+    scriptFetch({ ...HAPPY_ROUTES(), 'POST /admin/users/sub-alice/suspend': () => ({ status: 400, body: { error: 'cannot suspend yourself here' } }) });
+    renderAdmin();
+    fireEvent.click(await screen.findByTestId('nav-users'));
+    fireEvent.click(await screen.findByTestId('access-sub-alice'));
+    fireEvent.click(screen.getByTestId('access-sub-alice-yes'));
+    expect((await screen.findByTestId('admin-error')).textContent).toBe('cannot suspend yourself here');
+    expect(screen.queryByTestId('suspended-sub-alice')).toBeNull();
+    expect(screen.queryByTestId('admin-notice')).toBeNull();
+  });
+
+  it.each([
+    ['access-suspended', 'access of this account is suspended'],
+    ['restore-settling', 'put back from a backup'],
+    ['database-unreachable', 'did not answer'],
+  ])('a server that says "not now" (%s) is named by its reason', async (error, line) => {
+    scriptFetch({ 'GET /admin/ping': () => ({ status: 503, body: { error } }) });
+    renderAdmin();
+    await waitFor(() => expect(screen.getByTestId('admin-unreachable').textContent).toContain(line));
+  });
+
   it('diagnose shows the sync chain; failures show a message; the screen survives a reload', async () => {
     scriptFetch({
       ...HAPPY_ROUTES(),

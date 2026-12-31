@@ -6,7 +6,7 @@ import { BankConnectionsScreen, type BankConnectionRow, type BankConnectionsDoc 
 import { ImageSearchScreen, type ImageSearchDoc } from './ImageSearchScreen';
 import { ReceiptReadingScreen, type ReceiptReadingDoc } from './ReceiptReadingScreen';
 import { DiagnosisPanel, type UserDiagnosis } from './DiagnosisPanel';
-import { outcomeLine, type DisconnectOutcome, type SessionRow } from './sessionBits';
+import { ConfirmButton, outcomeLine, whenText, type DisconnectOutcome, type SessionRow } from './sessionBits';
 
 interface AdminUser {
   id: string;
@@ -17,6 +17,10 @@ interface AdminUser {
   /** spaces the user is a member of — the IBAN-keyed bank feeds are counted apart */
   spaceCount: number;
   feedCount?: number;
+  /** since when the server refuses this person, on every device; null: it does not */
+  suspendedAt?: string | null;
+  /** where it was put on: this console, or the sign-in service's own */
+  suspendedBy?: 'munni' | 'sign-in' | null;
 }
 interface HealthInfo {
   build?: string;
@@ -27,6 +31,19 @@ function membershipLabel(u: AdminUser): string {
   const spaces = `${u.spaceCount} space${u.spaceCount === 1 ? '' : 's'}`;
   if (!u.feedCount) return spaces;
   return `${spaces} · ${u.feedCount} bank feed${u.feedCount === 1 ? '' : 's'}`;
+}
+
+/** the server's two ways of saying "not now" that an operator can do something about; any other answer is none of them */
+const NOT_NOW: Readonly<Record<string, string>> = {
+  'access-suspended': 'The access of this account is suspended. Another operator can give it back under Users, or in the sign-in service.',
+  'restore-settling':
+    'The server was put back from a backup and lets nobody in until it has taken away again what was taken away since. It goes on by itself; if this stays, the server’s log and the restore section of deploy/nas/README.md say what to do.',
+};
+
+async function notNowLine(ping: Response | null): Promise<string | null> {
+  if (ping?.status !== 503) return null;
+  const body = (await ping.json().catch(() => null)) as { error?: string } | null;
+  return NOT_NOW[body?.error ?? ''] ?? null;
 }
 
 async function readInvitations(res: Response | null): Promise<InvitationsDoc | string> {
@@ -171,6 +188,8 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
   const [unreachable, setUnreachable] = useState(false);
   // 'disconnected' = the api said 410 twice: this sign-in was ended from the account (Logged-in devices)
   const [disconnected, setDisconnected] = useState(false);
+  // why the server answers "not now", in words; the line about a server that did not answer would send them looking wrong
+  const [notNow, setNotNow] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [catalogRefusal, setCatalogRefusal] = useState<CatalogRefusal | null>(null);
@@ -210,6 +229,7 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
     setDisconnected(ping?.status === 410);
     if (ping?.status === 410) return;
     setDenied(ping?.status === 403);
+    setNotNow(await notNowLine(ping));
     setUnreachable(!ping || (!ping.ok && ping.status !== 403));
     if (!ping?.ok) return;
     const [usersRes, healthRes] = await Promise.all([
@@ -308,6 +328,19 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
     return outcome;
   };
 
+  const changeAccess = async (user: AdminUser) => {
+    const lift = !!user.suspendedAt;
+    setNotice(null);
+    const res = await act(() => call(`/admin/users/${encodeURIComponent(user.sub)}/${lift ? 'lift' : 'suspend'}`, { method: 'POST' }));
+    if (!res?.ok) return;
+    const who = user.displayName ?? user.sub;
+    setNotice(
+      lift
+        ? `${who} has access again. The sign-in service hears it within a minute, or once it is up; they may have to sign in again.`
+        : `${who} is suspended: the server refuses all their devices from now on. The sign-in service hears it within a minute, or once it is up.`,
+    );
+  };
+
   const cleanUpSessions = async (rows: BankConnectionRow[]) => {
     setBusy(true);
     setError(null);
@@ -396,7 +429,11 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
             )}
           </p>
         )}
-        {unreachable && <p className="denied">The admin API did not answer — is the environment running (and this origin allowed)?</p>}
+        {unreachable && (
+          <p className="denied" data-testid="admin-unreachable">
+            {notNow ?? 'The admin API did not answer — is the environment running (and this origin allowed)?'}
+          </p>
+        )}
         {disconnected && (
           <p className="denied" data-testid="admin-disconnected">
             This browser was disconnected from the account. Sign out and in again to use it.
@@ -475,6 +512,7 @@ export function AdminApp({ config, getToken, signOut, session }: Readonly<AdminA
           <UsersScreen
             users={users}
             busy={busy}
+            onChangeAccess={(user) => void changeAccess(user)}
             onDisconnect={disconnectSession}
             onDiagnose={async (sub) => {
               const res = await call(`/admin/users/${encodeURIComponent(sub)}/diagnosis`).catch(() => null);
@@ -559,11 +597,14 @@ function Tile({ label, value }: Readonly<{ label: string; value: string }>) {
 function UsersScreen({
   users,
   busy,
+  onChangeAccess,
   onDiagnose,
   onDisconnect,
 }: Readonly<{
   users: AdminUser[];
   busy: boolean;
+  /** suspends somebody who has access, gives it back to somebody suspended */
+  onChangeAccess: (user: AdminUser) => void;
   /** resolves to the diagnosis, or a human-readable failure line */
   onDiagnose: (sub: string) => Promise<UserDiagnosis | string>;
   /** the diagnosis is read again once it settles */
@@ -601,6 +642,11 @@ function UsersScreen({
         onChange={(e) => setQuery(e.target.value)}
       />
       <section className="card">
+        <p className="hint">
+          Suspend ends somebody&apos;s access to the server at once, on every device and in the consoles, whatever sign-in they still hold.
+          Nothing is erased, here or on their devices, and their devices send what waited once you give the access back. A suspension made
+          in the sign-in service&apos;s own console shows here within a minute, and goes when it is lifted there; one made here is lifted here.
+        </p>
         <table data-testid="admin-users">
           <thead>
             <tr>
@@ -614,7 +660,14 @@ function UsersScreen({
             {filtered.map((u) => (
               <tr key={u.id}>
                 <td>
-                  <div className="cell-title">{u.displayName ?? u.sub}</div>
+                  <div className="cell-title">
+                    {u.displayName ?? u.sub}
+                    {u.suspendedAt && (
+                      <span className="chip warn-chip" data-testid={`suspended-${u.sub}`} title={`since ${whenText(u.suspendedAt)}`}>
+                        {u.suspendedBy === 'munni' ? 'suspended' : 'suspended in the sign-in service'}
+                      </span>
+                    )}
+                  </div>
                   <div className="cell-sub">
                     {u.email ? `${u.email} · ` : ''}
                     {u.sub}
@@ -630,6 +683,16 @@ function UsersScreen({
                   >
                     {diag?.sub === u.sub ? 'Hide' : 'Diagnose'}
                   </button>
+                  <ConfirmButton
+                    // another question once it changed: an armed one must not stay armed for the opposite
+                    key={u.suspendedAt ? 'lift' : 'suspend'}
+                    label={u.suspendedAt ? 'Give access back' : 'Suspend'}
+                    question={u.suspendedAt ? 'Let them in again?' : 'Refuse all their devices?'}
+                    yes={u.suspendedAt ? 'Yes, give it back' : 'Yes, suspend'}
+                    testId={`access-${u.sub}`}
+                    disabled={busy}
+                    onConfirm={() => onChangeAccess(u)}
+                  />
                 </td>
               </tr>
             ))}
