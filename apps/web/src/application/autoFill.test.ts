@@ -586,6 +586,16 @@ describe('a fetched payment opens on the server\'s keyword guess only while this
     expect(await pass()).toBe(0);
   });
 
+  it('a guess a fold moved to another category is still a guess', async () => {
+    const { store, seed, fetched, pass, row } = await bankFixture();
+    await fetched('b1', 'homeGoods');
+    const id = txMetaId(SPACE, 'b1');
+    await seed.upsertStamped(SPACE, [{ entity: 'txMeta', entityId: id, fields: { catId: 'coffee' }, hlc: `${SERVER_FLOOR}~`, asWritten: true }]);
+    expect((await store.get('txMeta', id))?.catId).toBe('coffee');
+    await pass();
+    expect((await row('b1')).catId).toBe('groceries');
+  });
+
   it('money coming in: the same', async () => {
     const { land, fetched, pass, row } = await bankFixture();
     const client = { merchant: 'Example Works', amountCents: 90_000 };
