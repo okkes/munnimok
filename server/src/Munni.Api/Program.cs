@@ -47,6 +47,7 @@ builder.Services.AddHostedService<Munni.Api.Social.AccountErasureService>();
 builder.Services.AddOwedSteps();
 // nobody is let in on a restored database before it is settled
 builder.Services.AddRestoreGate();
+builder.Services.AddAccessSuspensions();
 
 builder.Services.AddOpenApi();
 

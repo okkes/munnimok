@@ -7,7 +7,8 @@ namespace Munni.Api.Admin;
 
 // FeedCount (IBAN-keyed feed spaces from bank connections) is counted apart from SpaceCount:
 // "3 spaces" would read as three duplicates of one personal space
-public sealed record AdminUserDto(Guid Id, string Sub, string? DisplayName, string? Email, DateTimeOffset CreatedAt, int SpaceCount, int FeedCount = 0);
+public sealed record AdminUserDto(Guid Id, string Sub, string? DisplayName, string? Email, DateTimeOffset CreatedAt, int SpaceCount, int FeedCount = 0,
+    DateTimeOffset? SuspendedAt = null, string? SuspendedBy = null);
 
 /// <summary>Every route requires the token's `admin` scope; who is an admin is decided in Logto, never here.</summary>
 public static class AdminEndpoints
@@ -23,6 +24,7 @@ public static class AdminEndpoints
         group.MapDelete("/users/{sub}", DeleteUser);
         group.MapGet("/users/{sub}/diagnosis", UserDiagnosis);
 
+        AdminAccessEndpoints.Map(group);
         // invitation-only sign-up: the portal's invitations ride the group's scope gate and route guard
         AdminInvitationEndpoints.Map(group);
         AdminBankConnectionEndpoints.Map(group);
@@ -37,7 +39,7 @@ public static class AdminEndpoints
         var feeds = memberships.Where(m => feedIds.Contains(m.SpaceId)).GroupBy(m => m.UserId).ToDictionary(g => g.Key, g => g.Count());
         return Results.Ok(users
             .OrderBy(u => u.CreatedAt)
-            .Select(u => new AdminUserDto(u.Id, u.Sub, u.DisplayName, u.Email, u.CreatedAt, spaces.GetValueOrDefault(u.Id), feeds.GetValueOrDefault(u.Id)))
+            .Select(u => new AdminUserDto(u.Id, u.Sub, u.DisplayName, u.Email, u.CreatedAt, spaces.GetValueOrDefault(u.Id), feeds.GetValueOrDefault(u.Id), u.SuspendedAt, u.SuspendedBy))
             .ToList());
     }
 

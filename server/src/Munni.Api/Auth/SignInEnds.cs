@@ -42,7 +42,11 @@ public sealed class SignInEnds(AppDbContext db, ILogtoManagement logto, TimeProv
             DetailJson = JsonSerializer.Serialize(detail),
         }, now, ct);
         if (detail.What == Role) await OperatorEnds.NoteAsync(db, detail.Id, null, ct);
+        // no longer a matter of the service having heard it: whatever token they hold is refused here from this save on
+        if (detail.What is Person or DeletedPerson) await AccessSuspensions.SuspendAsync(db, detail.Id, AccessSuspensions.BySignIn, now, ct);
     }
+
+    internal static bool IsAboutPerson(string key, string sub) => key == $"{Person}:{sub}" || key == $"{DeletedPerson}:{sub}";
 
     public async Task<StepAnswer> TryAsync(OwedStep step, CancellationToken ct)
     {
@@ -74,20 +78,25 @@ public sealed class SignInEnds(AppDbContext db, ILogtoManagement logto, TimeProv
     }
 
     /// <summary>Null when it is done; the service's status when it refused. What it no longer knows is done.</summary>
-    private static async Task<HttpStatusCode?> AskAsync(LogtoSession session, Detail detail, CancellationToken ct)
+    private async Task<HttpStatusCode?> AskAsync(LogtoSession session, Detail detail, CancellationToken ct)
     {
+        if (detail.What is Person or DeletedPerson) return await SuspendAsync(session, detail, ct);
         var id = Uri.EscapeDataString(detail.Id);
+        using var request = detail.What == Role
+            ? session.Request(HttpMethod.Delete, $"/api/users/{id}/roles/{Uri.EscapeDataString(detail.Value!)}")
+            : session.Request(HttpMethod.Put, $"{AdminInvitationEndpoints.TokensPath}/{id}/status", new { status = detail.Value });
+        using var response = await session.Http.SendAsync(request, ct);
+        return response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound ? null : response.StatusCode;
+    }
+
+    private async Task<HttpStatusCode?> SuspendAsync(LogtoSession session, Detail detail, CancellationToken ct)
+    {
+        // an operator gave the access back while this waited
+        if (await AccessSuspensions.StandingAsync(db, detail.Id, ct) != true) return null;
         // an account an invitation made and nobody signed in to goes as it went before; any other is suspended, because a
         // missing row alone erases nothing
         if (detail.What == DeletedPerson && await InvitationEndpoints.RemoveUnusedPersonAsync(session, detail.Id, ct)) return null;
-        using var request = detail.What switch
-        {
-            Role => session.Request(HttpMethod.Delete, $"/api/users/{id}/roles/{Uri.EscapeDataString(detail.Value!)}"),
-            Person or DeletedPerson => session.Request(HttpMethod.Patch, $"/api/users/{id}/is-suspended", new { isSuspended = true }),
-            _ => session.Request(HttpMethod.Put, $"{AdminInvitationEndpoints.TokensPath}/{id}/status", new { status = detail.Value }),
-        };
-        using var response = await session.Http.SendAsync(request, ct);
-        return response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound ? null : response.StatusCode;
+        return await SignInStandings.TellAsync(session, db, detail.Id, ct);
     }
 }
 

@@ -34,6 +34,8 @@ public class AdminApiFactory : MunniApiFactory
                 services.Remove(d);
             }
             services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(_databaseName));
+            // it asks the sign-in service every minute: a stand-in for one is asked by its own test alone
+            foreach (var hosted in services.Where(d => d.ImplementationType == typeof(SuspensionPass)).ToList()) services.Remove(hosted);
         });
     }
 }

@@ -399,6 +399,8 @@ public static class SyncEndpoints
         var (id, reader) = events.Subscribe();
         try
         {
+            // suspended between the door and here: the word that ends a stream went out before this one listened
+            if (await db.Users.AsNoTracking().AnyAsync(u => u.Id == userId && u.SuspendedAt != null, http.RequestAborted)) return;
             await http.Response.WriteAsync(": connected\n\n", http.RequestAborted);
             await http.Response.Body.FlushAsync(http.RequestAborted);
             while (!http.RequestAborted.IsCancellationRequested && life.Elapsed < lifetime)
@@ -416,6 +418,7 @@ public static class SyncEndpoints
                     // no events for a while: the keepalive comment holds proxies open
                 }
 
+                if (evt is { UserId: { } ended, Json: null } && ended == userId) return;
                 var frame = FrameFor(evt, userId, mySpaces);
                 if (frame is null) continue;
                 await http.Response.WriteAsync(frame, http.RequestAborted);

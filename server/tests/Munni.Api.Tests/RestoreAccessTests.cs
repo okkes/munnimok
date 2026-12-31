@@ -727,6 +727,40 @@ public sealed class RestoreAccessStoryTests : IDisposable
     }
 
     [Theory, MemberData(nameof(BothModes))]
+    public async Task Somebody_suspended_after_the_backup_is_suspended_again_and_a_lift_is_not_carried(string mode)
+    {
+        var (ada, _) = await SharedTripAsync();
+        var cas = _day.ClientFor("cas");
+        await IdOf(cas);
+        Task<int> Suspend(string sub, DateTimeOffset? at) => _day.InDb(async db =>
+        {
+            var user = await db.Users.SingleAsync(u => u.Sub == sub, Ct);
+            (user.SuspendedAt, user.SuspendedBy) = (at, at is null ? null : Munni.Api.Auth.AccessSuspensions.ByMunni);
+            return await db.SaveChangesAsync(Ct);
+        });
+        await Suspend("cas", DateTimeOffset.UtcNow);
+        await BackupAsync();
+        await Suspend("cas", null);
+        await Suspend("bo", DateTimeOffset.UtcNow);
+        await IdOf(_day.ClientFor("dee"));
+        await Suspend("dee", DateTimeOffset.UtcNow);
+
+        var carried = await RestoreAsync(mode);
+
+        Assert.Equal(2, carried.Done[AccessKinds.Suspensions]);
+        Assert.True(carried.Whole);
+        // dee came after the night and has no row in it
+        foreach (var name in new[] { "bo", "cas", "dee" })
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, (await _night.ClientFor(name).GetAsync("/sync/heads", Ct)).StatusCode);
+        }
+        await Done(_night.ClientFor("ada").GetAsync("/sync/heads", Ct));
+        // the sign-in service may have been put back too: it is told, also when it is away now
+        Assert.Equal(2, await _night.InDb(db => db.OwedSteps.CountAsync(s => s.Kind == Munni.Api.Auth.SignInStandings.StepKind, Ct)));
+        Assert.Equal(await IdOf(ada), await IdOf(_night.ClientFor("ada")));
+    }
+
+    [Theory, MemberData(nameof(BothModes))]
     public async Task An_invitation_withdrawn_after_the_backup_cannot_be_used(string mode)
     {
         var (ada, bo) = await SharedTripAsync();
@@ -1161,6 +1195,7 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
             CreatedAt = DateTimeOffset.UtcNow, NextAttemptAt = DateTimeOffset.UtcNow, FinishedAt = DateTimeOffset.UtcNow,
         });
         (await db.UserDevices.SingleAsync(Ct)).RevokedAt = DateTimeOffset.UtcNow;
+        db.Users.Add(new User { Id = Guid.NewGuid(), Sub = "dee", SuspendedAt = DateTimeOffset.UtcNow, SuspendedBy = Munni.Api.Auth.AccessSuspensions.ByMunni });
         db.RevokedGrants.Add(new RevokedGrant { GrantId = "grant-lost", UserId = _ada, RevokedAt = DateTimeOffset.UtcNow });
         db.RemoveRange(db.SplitInvites);
         db.RemoveRange(db.ConnectorSessions);
@@ -1243,6 +1278,8 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
             Assert.Contains(SpaceErasure.GoneError, await (await bo.GetAsync($"/sync/{Club}/pull?since=0", Ct)).Content.ReadAsStringAsync(Ct));
             Assert.Equal(HttpStatusCode.Gone, (await ClientOf(host, "ada", "lost").GetAsync("/sync/heads", Ct)).StatusCode);
             Assert.Equal([Trip], (await ClientOf(host, "ada").GetFromJsonAsync<List<SpaceHead>>("/sync/heads", Ct))!.Select(h => h.SpaceId));
+            // suspended since the night, and new since: the first request makes the row and is refused on it
+            for (var i = 0; i < 2; i++) Assert.Equal(HttpStatusCode.ServiceUnavailable, (await ClientOf(host, "dee").GetAsync("/sync/heads", Ct)).StatusCode);
             var told = (await ClientOf(host, "ada").GetFromJsonAsync<RestoreGenerationResponse>("/sync/generation", Ct))!;
             Assert.Equal([new ServerRestore(Generation, RestoreGenerations.Recover, RestoreGenerations.AsOfBackup)], told.Restores);
         }
@@ -1254,7 +1291,7 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
             Assert.False(await db.Users.AnyAsync(u => u.Id == _cas, Ct));
             Assert.False(await db.ConnectorSessions.AnyAsync(Ct));
             // no control plane is configured here: its end waits for one
-            Assert.Equal("ses-1", (await db.OwedSteps.SingleAsync(Ct)).Key);
+            Assert.Equal("ses-1", (await db.OwedSteps.SingleAsync(s => s.Kind == ConnectorEnds.StepKind, Ct)).Key);
             Assert.True(await db.SplitInvites.AnyAsync(Ct));
             var carried = JsonSerializer.Deserialize<AccessCarried>((await db.AppSettings.SingleAsync(s => s.Key == RestoreGenerations.CarriedPrefix + Generation, Ct)).Value)!;
             Assert.Equal([AccessKinds.Notifications, AccessKinds.SplitInvitations], carried.Unread);

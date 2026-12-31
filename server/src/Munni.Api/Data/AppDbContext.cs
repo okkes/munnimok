@@ -93,6 +93,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.HasKey(x => x.Id);
             e.HasIndex(x => x.Sub).IsUnique();
+            e.Property(x => x.SuspendedBy).HasMaxLength(AccessSuspensions.MaxBy);
         });
         modelBuilder.Entity<Space>(e => e.HasKey(x => x.Id));
         modelBuilder.Entity<SpaceMember>(e =>
@@ -496,6 +497,10 @@ public class User
     public string? NotificationsClearedScopes { get; set; }
     /// <summary>#700: the settings the person carries from device to device — a JSON map from a setting's name to its value and the moment it was chosen</summary>
     public string? Settings { get; set; }
+    /// <summary>#878: since when this person's remote access is suspended; null: it is not. Every request reads it here</summary>
+    public DateTimeOffset? SuspendedAt { get; set; }
+    /// <summary>where it was put on: <see cref="AccessSuspensions.ByMunni"/> or <see cref="AccessSuspensions.BySignIn"/></summary>
+    public string? SuspendedBy { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

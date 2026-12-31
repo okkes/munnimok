@@ -194,7 +194,11 @@ public class GrantsApiFactory : DevicesApiFactory
         builder.UseSetting("Logto:M2mAppSecret", "m2m-secret");
         builder.UseSetting("Auth:Authority", "https://logto.test/oidc");
         builder.ConfigureServices(services =>
-            services.AddHttpClient(LogtoManagement.ClientName).ConfigurePrimaryHttpMessageHandler(() => Logto));
+        {
+            services.AddHttpClient(LogtoManagement.ClientName).ConfigurePrimaryHttpMessageHandler(() => Logto);
+            // it asks the sign-in service every minute: a stand-in for one is asked by its own test alone
+            foreach (var hosted in services.Where(d => d.ImplementationType == typeof(SuspensionPass)).ToList()) services.Remove(hosted);
+        });
     }
 
     public T Read<T>(Func<AppDbContext, T> query)

@@ -13,7 +13,7 @@ public sealed record DeviceDto(
     bool Revoked);
 public sealed record RenameDeviceRequest(string Name);
 public sealed record DeviceStandingRequest(string Sub, string DeviceId);
-public sealed record DeviceStanding(bool Revoked);
+public sealed record DeviceStanding(bool Revoked, bool Suspended);
 
 // disconnect = wipe: a revoked device wipes itself on its next request.
 // enforcement and last-seen stamping live in UserResolution.TouchDeviceAsync and DeviceGrants.AdmitAsync
@@ -26,15 +26,16 @@ public static class DeviceEndpoints
         group.MapPatch("/{deviceId}", Rename).WithValidation<RenameDeviceRequest>();
         group.MapPost("/{deviceId}/revoke", Revoke);
         // a disconnected device's sign-in is ended, so it can no longer ask as itself whether it has to erase: it asks
-        // with the two ids only its account and it hold, and the answer says nothing but that
+        // with the two ids only its account and it hold, and the answer says nothing but that, and whether the account's
+        // access is suspended: signing in again would not help then
         app.MapPost("/devices/standing", Standing).AllowAnonymous().WithValidation<DeviceStandingRequest>();
     }
 
     private static async Task<IResult> Standing(DeviceStandingRequest request, AppDbContext db)
     {
-        var userId = await db.Users.Where(u => u.Sub == request.Sub).Select(u => (Guid?)u.Id).FirstOrDefaultAsync();
-        var device = userId is { } id ? await db.UserDevices.FindAsync(id, request.DeviceId) : null;
-        return Results.Ok(new DeviceStanding(device?.RevokedAt is not null));
+        var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Sub == request.Sub);
+        var device = user is null ? null : await db.UserDevices.FindAsync(user.Id, request.DeviceId);
+        return Results.Ok(new DeviceStanding(device?.RevokedAt is not null, device is not null && user?.SuspendedAt is not null));
     }
 
     private static async Task<IResult> List(AppDbContext db, HttpContext http)

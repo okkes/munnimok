@@ -14,6 +14,9 @@ public sealed record AccessState
     public IReadOnlySet<string>? Spaces { get; init; }
     public IReadOnlySet<string>? ErasedSpaces { get; init; }
     public IReadOnlySet<string>? EventScopes { get; init; }
+
+    /// <summary>Whose remote access is suspended, by their sign-in name, with where it was put on; null reads as nobody.</summary>
+    public IReadOnlyDictionary<string, string>? Suspended { get; init; }
     public IReadOnlyList<ErasureFact>? Erasures { get; init; }
     public IReadOnlyList<MemberFact>? Members { get; init; }
     public IReadOnlyList<DeviceFact>? Devices { get; init; }
@@ -68,6 +71,7 @@ public sealed record SplitAskFact(Guid Id, string Status, DateTimeOffset Since);
 public static class AccessKinds
 {
     public const string Accounts = "accounts";
+    public const string Suspensions = "suspensions";
     public const string Memberships = "memberships";
     public const string Roles = "roles";
     public const string Spaces = "spaces";
@@ -93,6 +97,7 @@ public abstract record AccessAction(string Kind);
 public sealed record HandOver(string SpaceId, Guid UserId) : AccessAction(AccessKinds.Roles);
 public sealed record RemoveMember(string SpaceId, Guid UserId) : AccessAction(AccessKinds.Memberships);
 public sealed record NarrowRole(string SpaceId, Guid UserId, string Role) : AccessAction(AccessKinds.Roles);
+public sealed record SuspendAgain(string Sub, string By) : AccessAction(AccessKinds.Suspensions);
 public sealed record EraseAccount(Guid UserId, bool DeleteIdentity) : AccessAction(AccessKinds.Accounts);
 /// <summary>The night never knew this person, and their deletion still owed a step outside this database.</summary>
 public sealed record FinishErasure(ErasureFact Erasure) : AccessAction(AccessKinds.Accounts);
@@ -195,6 +200,7 @@ public sealed class RestoreAccessRule
         rule.People();
         rule.Spaces();
         rule.SignIns();
+        rule.Suspensions();
         rule.Invitations();
         rule.Friendships();
         rule.OwnDevices();
@@ -356,6 +362,11 @@ public sealed class RestoreAccessRule
         _actions.AddRange((_before.Grants ?? []).Concat(named)
             .Where(g => !ended.Contains(g.GrantId)).DistinctBy(g => g.GrantId, StringComparer.Ordinal).Select(g => new EndGrant(g)));
     }
+
+    // a sign-in that reached munni only after the night has no row here, and its token would make it one
+    private void Suspensions() =>
+        _actions.AddRange((_before.Suspended ?? new Dictionary<string, string>())
+            .Where(p => _now.Suspended?.ContainsKey(p.Key) != true).OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => new SuspendAgain(p.Key, p.Value)));
 
     private void Invitations()
     {

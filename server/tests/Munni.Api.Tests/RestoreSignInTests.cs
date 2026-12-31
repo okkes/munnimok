@@ -223,6 +223,41 @@ public sealed class RestoreSignInStoryTests : IDisposable
         Assert.Equal(6, _factory.SignIns.Asked.Count);
     }
 
+    private async Task<HttpStatusCode> SyncAsync(string sub)
+    {
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-User-Sub", sub);
+        client.DefaultRequestHeaders.Add("X-Munni-Device", $"{sub}-phone");
+        using var answer = await client.GetAsync("/sync/heads", Ct);
+        return answer.StatusCode;
+    }
+
+    [Fact]
+    public async Task Whoever_was_suspended_or_deleted_since_is_refused_here_before_the_sign_in_service_has_heard_of_it()
+    {
+        Assert.Equal(HttpStatusCode.OK, await SyncAsync("gone"));
+        await MarkAsync();
+        _factory.SignIns.Away = true;
+        await StartAsync(Since);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await SyncAsync("gone"));
+        // no row of theirs is here yet: the token from before makes one, and it is suspended
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await SyncAsync("left"));
+        Assert.Equal(HttpStatusCode.OK, await SyncAsync("ada"));
+
+        // an operator gives the access back before the service heard of the suspension: it never does
+        using var client = _factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-User-Sub", "ada");
+        client.DefaultRequestHeaders.Add("X-Munni-Device", "ada-desk");
+        client.DefaultRequestHeaders.Add("X-User-Scope", "admin");
+        using var lifted = await client.PostAsync("/admin/users/gone/lift", null, Ct);
+        Assert.Equal(HttpStatusCode.OK, lifted.StatusCode);
+        _factory.SignIns.Away = false;
+        await OfferAsync();
+        Assert.Equal(HttpStatusCode.OK, await SyncAsync("gone"));
+        Assert.Equal(["""PATCH /api/users/gone/is-suspended {"isSuspended":false}"""], _factory.SignIns.Asked.Where(a => a.Contains("/gone/is-suspended", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task An_operator_whose_role_was_taken_away_since_does_not_operate_and_the_others_do()
     {

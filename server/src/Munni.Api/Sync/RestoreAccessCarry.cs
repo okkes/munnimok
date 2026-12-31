@@ -183,6 +183,7 @@ public sealed class RestoreAccessCarry(
             EraseSpace or KeepErased or KeepForOwners => await SpaceAsync(action, ct),
             RevokeDevice or EndGrant or EndPush or EndSyncDevice or EndCipher => await DeviceAsync(action, ct),
             EndInvite or EmptyFriendRequest or EndFriendship => await PersonAsync(action, ct),
+            SuspendAgain suspended => await SuspendAsync(suspended, ct),
             EndConnection or HoldConnection or ExcludeAccount or EndHolding or CapHolding => await BankAsync(action, ct),
             DetachAccount or ArchiveAccount or NarrowHistory or DetachShop or UnlinkEvent => await SharingAsync(action, ct),
             _ => await SplitAsync(action, ct),
@@ -317,6 +318,15 @@ public sealed class RestoreAccessCarry(
     {
         if (await set.FindAsync([id], ct) is not { } row) return false;
         set.Remove(row);
+        return true;
+    }
+
+    // the sign-in service may have been put back too, or never heard of it: it is told what stands here
+    private async Task<bool> SuspendAsync(SuspendAgain again, CancellationToken ct)
+    {
+        var now = time.GetUtcNow();
+        if (!await AccessSuspensions.SuspendAsync(db, again.Sub, again.By, now, ct)) return false;
+        await SignInStandings.OweAsync(db, again.Sub, now, ct);
         return true;
     }
 

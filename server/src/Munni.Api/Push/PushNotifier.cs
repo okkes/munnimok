@@ -188,7 +188,9 @@ public sealed class PushNotifier(AppDbContext db, IPushSender sender, ILogger<Pu
 
     private async Task<int> SendToUsersAsync(IReadOnlyCollection<Guid> userIds, object payload, CancellationToken ct)
     {
-        var subscriptions = await db.PushSubscriptions.Where(s => userIds.Contains(s.UserId)).ToListAsync(ct);
+        // a notification names spaces and people: somebody whose access is suspended is told nothing
+        var subscriptions = await db.PushSubscriptions
+            .Where(s => userIds.Contains(s.UserId) && !db.Users.Any(u => u.Id == s.UserId && u.SuspendedAt != null)).ToListAsync(ct);
         if (subscriptions.Count == 0) return 0;
 
         var json = JsonSerializer.Serialize(payload);

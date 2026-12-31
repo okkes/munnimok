@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
+using Munni.Api.Auth;
 using Munni.Api.Data;
 using Npgsql;
 
@@ -22,6 +23,8 @@ public static class LiveAccess
         return new AccessState
         {
             People = await db.Users.AsNoTracking().Select(u => new { u.Id, u.Sub }).ToDictionaryAsync(u => u.Id, u => u.Sub, ct),
+            Suspended = await db.Users.AsNoTracking().Where(u => u.SuspendedAt != null).Select(u => new { u.Sub, u.SuspendedBy })
+                .ToDictionaryAsync(u => u.Sub, u => u.SuspendedBy ?? AccessSuspensions.BySignIn, StringComparer.Ordinal, ct),
             Spaces = (await db.Spaces.AsNoTracking().Select(s => s.Id).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal),
             ErasedSpaces = (await db.ErasedSpaces.AsNoTracking().Select(s => s.SpaceId).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal),
             EventScopes = (await db.EventSpaces.AsNoTracking().Select(s => s.Id).ToListAsync(ct)).ToHashSet(StringComparer.Ordinal),
@@ -135,6 +138,10 @@ public sealed partial class PostgresAccessBefore(string connectionString) : IAcc
             return new AccessState
             {
                 People = people?.ToDictionary(p => p.Id, p => p.Sub),
+                // a database from before there were suspensions had none: a missing column is an answer here
+                Suspended = (await ReadAsync(
+                    null, """select "Sub", "SuspendedBy" from "Users" where "SuspendedAt" is not null""",
+                    r => (Sub: r.GetString(0), By: Text(r, 1))))?.ToDictionary(p => p.Sub, p => p.By ?? AccessSuspensions.BySignIn, StringComparer.Ordinal),
                 Erasures = erasures,
                 Feeds = feeds?.ToDictionary(f => f.Id, f => f.Owner, StringComparer.Ordinal),
                 Spaces = await IdsAsync(AccessKinds.Spaces, """select "Id" from "Spaces" """),

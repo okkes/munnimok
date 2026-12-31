@@ -37,16 +37,17 @@ public static class UserResolution
         }
         // a public route answers whoever asks, also somebody who is let in nowhere else: then as nobody
         var asNobody = string.IsNullOrEmpty(sub) || (isPublic && !await gate.IsOpenAsync(db, http.RequestAborted));
-        if (!asNobody && !await AdmitAsync(http, db, sub!)) return;
+        if (!asNobody && !await AdmitAsync(http, db, sub!, isPublic)) return;
         await next();
     }
 
-    private static async Task<bool> AdmitAsync(HttpContext http, AppDbContext db, string sub)
+    private static async Task<bool> AdmitAsync(HttpContext http, AppDbContext db, string sub, bool isPublic)
     {
         var user = await db.Users.FirstOrDefaultAsync(u => u.Sub == sub) ?? await MakeAsync(http, db, sub);
+        if (isPublic && user.SuspendedAt is not null) return true;
         var grant = DeviceGrants.Read(http.User);
         // refused (401) or revoked (410) — the request ends here
-        if (!await DeviceGrants.AdmitAsync(http, db, grant) || !await TouchDeviceAsync(http, db, user.Id, grant)) return false;
+        if (!await DeviceGrants.AdmitAsync(http, db, grant) || !await TouchDeviceAsync(http, db, user, grant)) return false;
         http.Items[ItemKey] = user.Id;
         return true;
     }
@@ -54,6 +55,7 @@ public static class UserResolution
     private static async Task<User> MakeAsync(HttpContext http, AppDbContext db, string sub)
     {
         var user = new User { Id = Guid.NewGuid(), Sub = sub };
+        await AccessSuspensions.FollowMarkAsync(db, user, http.RequestAborted);
         db.Users.Add(user);
         try
         {
@@ -62,8 +64,8 @@ public static class UserResolution
             return user;
         }
         // a fresh launch fires parallel requests that all JIT-provision the same sub: the unique index (IX_Users_Sub) lets
-        // one insert win, the losers adopt that row
-        catch (DbUpdateException ex) when (SyncWriter.IsUniqueViolation(ex))
+        // one insert win, the losers adopt that row; or its mark was taken over a moment before
+        catch (DbUpdateException ex) when (ex is DbUpdateConcurrencyException || SyncWriter.IsUniqueViolation(ex))
         {
             db.ChangeTracker.Clear();
             return await db.Users.FirstAsync(u => u.Sub == sub);
@@ -72,8 +74,10 @@ public static class UserResolution
 
     // every request must name its device (X-Munni-Device): an unnamed one could never be disconnected, so 401 device-required
     // a revoked device gets 410, not 403: the sync engine reads 403 as "membership lost" and would purge the space
-    private static async Task<bool> TouchDeviceAsync(HttpContext http, AppDbContext db, Guid userId, TokenGrant? grant)
+    // a disconnected device hears that first, suspended or not: its owner asked for it to be erased
+    private static async Task<bool> TouchDeviceAsync(HttpContext http, AppDbContext db, User user, TokenGrant? grant)
     {
+        var userId = user.Id;
         var deviceId = http.Request.Headers["X-Munni-Device"].FirstOrDefault();
         if (string.IsNullOrWhiteSpace(deviceId) || deviceId.Length > 64)
         {
@@ -87,6 +91,11 @@ public static class UserResolution
         {
             http.Response.StatusCode = StatusCodes.Status410Gone;
             await http.Response.WriteAsJsonAsync(new { error = "device-revoked" });
+            return false;
+        }
+        if (user.SuspendedAt is not null)
+        {
+            await AccessSuspensions.RefuseAsync(http);
             return false;
         }
         var now = DateTimeOffset.UtcNow;
