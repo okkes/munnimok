@@ -13,6 +13,8 @@ const { values: options } = parseArgs({
     country: { type: 'string' },
     out: { type: 'string', default: path.join(BENCH, 'results', 'last.json') },
     compare: { type: 'string' },
+    with: { type: 'string', default: 'app' },
+    pack: { type: 'string' },
   },
 });
 
@@ -32,10 +34,12 @@ async function main() {
   if (!modes) throw new Error('--mode is cold, warm or both');
   // read first: --out may name the same file
   const older = options.compare ? JSON.parse(fs.readFileSync(options.compare, 'utf8')) : null;
-  const engine = await openEngine();
+  const engine = await openEngine({ order: options.with, ...(options.pack ? { packFile: options.pack } : {}) });
   try {
     const sets = readAll(engine);
-    const result = { results: sets.flatMap((set) => modes.map((mode) => runSet(engine, set, mode, options.country))) };
+    const results = sets.flatMap((set) => modes.map((mode) => runSet(engine, set, mode, options.country)));
+    // today's predictor writes what it always wrote, so an older result still compares line by line
+    const result = engine.order === 'app' ? { results } : { with: engine.order, results };
     fs.mkdirSync(path.dirname(options.out), { recursive: true });
     fs.writeFileSync(options.out, `${JSON.stringify(result, null, 1)}\n`);
     console.log(result.results.map(tableOf).join('\n\n'));

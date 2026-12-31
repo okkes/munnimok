@@ -20,11 +20,15 @@ const count = (answers) => {
 
 const byName = ([a], [b]) => (a < b ? -1 : Number(a > b));
 
-function perTag(answers) {
-  const tags = new Map();
-  for (const answer of answers) for (const tag of answer.tags) tags.set(tag, [...(tags.get(tag) ?? []), answer]);
-  return Object.fromEntries([...tags].sort(byName).map(([tag, own]) => [tag, count(own)]));
+function perGroup(answers, groupsOf) {
+  const groups = new Map();
+  for (const answer of answers) for (const group of groupsOf(answer)) groups.set(group, [...(groups.get(group) ?? []), answer]);
+  return Object.fromEntries([...groups].sort(byName).map(([group, own]) => [group, count(own)]));
 }
+
+const perTag = (answers) => perGroup(answers, ({ tags }) => tags);
+/** who gave the answer, where the engine tells: a wrong answer weighs differently from a source than from a keyword */
+const perWay = (answers) => perGroup(answers, ({ way }) => (way ? [way] : []));
 
 function mistakesOf(answers) {
   const mistakes = new Map();
@@ -48,7 +52,8 @@ export function runSet(engine, set, mode, country) {
       const memory = new Map(known);
       memory.delete(engine.merchantKey(row.merchant));
       const given = engine.answer(row, memory);
-      return { id: row.id, expect: row.expect, given, outcome: outcomeOf(row, given, engine.mainOf), tags: row.tags };
+      const way = engine.order && engine.order !== 'app' ? engine.way(row, memory) : undefined;
+      return { id: row.id, expect: row.expect, given, outcome: outcomeOf(row, given, engine.mainOf), tags: row.tags, way };
     });
   const total = count(answers);
   // a set of real payments leaves this function as totals and nothing else: a tag or a pair of categories can point at one payment
@@ -59,8 +64,9 @@ export function runSet(engine, set, mode, country) {
     about: set.header.set,
     total,
     tags: perTag(answers),
+    ...(answers.some(({ way }) => way) ? { ways: perWay(answers) } : {}),
     mistakes: mistakesOf(answers),
-    answers: answers.map(({ id, expect, given, outcome }) => ({ id, expect, given, outcome })),
+    answers: answers.map(({ id, expect, given, outcome, way }) => ({ id, expect, given, outcome, ...(way ? { way } : {}) })),
   };
 }
 
@@ -74,6 +80,7 @@ export function tableOf(result) {
   lines.push(result.private ? 'A private set: totals only.' : result.about, '');
   lines.push(line('', [...COLUMNS, 'wrong/f.']), row('all', result.total));
   for (const [tag, totals] of Object.entries(result.tags ?? {})) lines.push(row(`  ${tag}`, totals));
+  if (result.ways) lines.push('', 'Who gave the answer:', ...Object.entries(result.ways).map(([way, totals]) => row(`  ${way}`, totals)));
   if (result.mistakes?.length) lines.push('', 'Most frequent mistakes (expected → given):', ...result.mistakes.map(({ mistake, times }) => `  ${times} × ${mistake}`));
   return lines.join('\n');
 }

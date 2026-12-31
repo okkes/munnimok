@@ -18,6 +18,10 @@ It needs an installed checkout (`npm install`): it loads the app's TypeScript th
 | `--country <code>` | the person's country, instead of the one the set's first line names |
 | `--out <file>` | the JSON result, default `results/last.json` (not in git) |
 | `--compare <file>` | also prints what changed since that result, payment by payment |
+| `--with app\|pack\|pack+app\|app+pack` | who is asked after the person's own history: today's predictor (default), the knowledge pack, the pack and then the predictor, or the predictor and then the pack |
+| `--pack <file>` | the pack to ask, default `../out/pack.json` (run `build/build.mjs` first) |
+
+With a pack the result also counts who gave each answer: the history, a keyword, or the pack by a merchant, a processor or a term, and whether that entry came from a person, a source or a model.
 
 The definition of a set, of the four outcomes and of cold and warm is in `docs/transaction-intelligence/knowledge-pack.md`, "Benchmark sets". `wrong/f.` in the table is the share of the filled payments that was filled wrong.
 

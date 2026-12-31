@@ -96,6 +96,40 @@ test('the command prints and writes the same for the same input, and compares wi
   assert.match(changesOf(JSON.parse(first.written), changed), /p2: uncategorized \(open\) → gift/);
 });
 
+test('with a pack: history first, then the order that was asked for, and who answered is counted', async () => {
+  const { openApp } = await import('../build/app.mjs');
+  const { writeKnowledge, shop } = await import('../build/testKnowledge.mjs');
+  const app = await openApp();
+  const knowledge = writeKnowledge({ 'merchants/nl.jsonl': [shop('Zorbelix', 'gift'), shop('Albert Heijn', 'book', { namesake: true })] }, app);
+  await app.close();
+  const pack = path.join(knowledge, 'out', 'pack.json');
+  const builtPack = spawnSync(process.execPath, [path.join(BENCH, '..', 'build', 'build.mjs'), '--knowledge', knowledge, '--out', path.dirname(pack)], { encoding: 'utf8' });
+  assert.equal(builtPack.status, 0, builtPack.stderr);
+  const unknown = { ...PAYMENT, id: 'p3', merchant: 'Quandor', expect: 'hobby' };
+  const sets = [jsonl(HEADER, PAYMENT, { ...PAYMENT, id: 'p2', merchant: 'Zorbelix 12', expect: 'gift' }, unknown)];
+  const given = (name, order) => {
+    const done = run(name, { sets, args: ['--with', order, '--pack', pack, '--mode', 'cold'] });
+    assert.equal(done.status, 0, done.stderr);
+    const result = JSON.parse(done.written);
+    return { with: result.with, answers: result.results[0].answers.map((answer) => `${answer.given} by ${answer.way}`), ways: Object.keys(result.results[0].ways ?? {}), stdout: done.stdout };
+  };
+  assert.deepEqual(given('with-pack', 'pack').answers, ['book by pack merchant, curated', 'gift by pack merchant, curated', 'uncategorized by nobody']);
+  assert.deepEqual(given('with-app-pack', 'app+pack').answers, ['groceries by keyword', 'gift by pack merchant, curated', 'uncategorized by nobody']);
+  const packed = given('with-pack-app', 'pack+app');
+  assert.equal(packed.with, 'pack+app');
+  assert.deepEqual(packed.ways, ['nobody', 'pack merchant, curated']);
+  assert.match(packed.stdout, /Who gave the answer:\n {2}nobody +1 +0 /);
+  const refused = run('with-nothing', { sets, args: ['--with', 'pack', '--pack', path.join(knowledge, 'none.json')] });
+  assert.match(refused.stderr, /there is no pack to ask/);
+
+  const asked = await openEngine({ order: 'pack', packFile: pack });
+  const known = asked.remember([{ ...PAYMENT, merchant: 'Albert Heijn', expect: 'hobby', date: '2026-01-02' }, { ...PAYMENT, merchant: 'Albert Heijn', expect: 'hobby', date: '2026-01-09' }]);
+  assert.equal(asked.way(PAYMENT, known), 'history');
+  assert.equal(asked.answer(PAYMENT, known), 'hobby');
+  await asked.close();
+  fs.rmSync(knowledge, { recursive: true, force: true });
+});
+
 test('a refused set stops the run and nothing is written', () => {
   const { status, stderr, written } = run('refused', { sets: [jsonl(HEADER, { ...PAYMENT, expect: 'nosuch' })] });
   assert.equal(status, 1);
