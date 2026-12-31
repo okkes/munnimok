@@ -1,0 +1,709 @@
+{"term":"account fee","match":"word","cat":"fee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"acupuncture","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"adult store","match":"word","cat":"intimateUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"airline","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"airlines","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"airways","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"alimony","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"amusement park","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"angling","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"animal hospital","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"animal rescue","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"animal shelter","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"apartment rent","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"aquarium","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"art gallery","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"art supplies","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"atm withdrawal","match":"word","cat":"cashWithdraw","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"auto parts","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"auto repair","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"baby clothes","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"baby shop","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"baby store","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"babysitter","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"babysitting","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"babywear","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bagel","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bagels","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bakehouse","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bakeries","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bakery","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Filed as today's keywords file a bakery."}
+{"term":"balloons","match":"word","cat":"festivity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bank charges","match":"word","cat":"fee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bank fees","match":"word","cat":"fee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"barber shop","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"barbers","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"barbershop","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bathrooms","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"beautician","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"beauty parlour","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"beauty salon","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"beauty studio","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bed breakfast","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"For \"Bed & Breakfast\" once the sign is gone."}
+{"term":"betting shop","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bicycle","match":"word","cat":"bikes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bicycle shop","match":"word","cat":"bikes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bicycles","match":"word","cat":"bikes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bike hire","match":"word","cat":"bikes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bike rental","match":"word","cat":"bikes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bike repair","match":"word","cat":"bikes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bike shop","match":"word","cat":"bikes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bingo","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bistro","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"blood test","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"board games","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"boat hire","match":"word","cat":"outdoor","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"boat tour","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"boiler service","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bookmaker","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bookmakers","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"books","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bookseller","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"booksellers","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bookshop","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bookstore","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bottle shop","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bouldering","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bowling","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bowling alley","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"breakfast","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"brewery","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"brewpub","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bridal","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"broadband","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"brunch","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"builders merchants","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"building supplies","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bus station","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bus ticket","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"butcher shop","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"butchers","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"butchery","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cafe","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"An English cafe serves coffee; the Dutch file reads the word differently."}
+{"term":"cake shop","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"camera shop","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"campground","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"camping equipment","match":"word","cat":"outdoor","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"camping gear","match":"word","cat":"outdoor","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"campsite","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"candy shop","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"candy store","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car dealer","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car dealership","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car hire","match":"word","cat":"carRental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car insurance","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car park","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car parts","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car rental","match":"word","cat":"carRental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car rentals","match":"word","cat":"carRental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car repair","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"car wash","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"caravan park","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"carpark","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"carpets","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"carwash","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cash deposit","match":"word","dir":"in","cat":"cashDeposit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cash machine","match":"word","cat":"cashWithdraw","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cash withdrawal","match":"word","cat":"cashWithdraw","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"casino","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Also a French supermarket chain."}
+{"term":"casinos","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cat food","match":"word","cat":"petFood","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"catering","match":"word","cat":"consumptionOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cattery","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"charging station","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"charity shop","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cheese shop","match":"word","cat":"groceryDairy","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cheesemonger","match":"word","cat":"groceryDairy","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cheesemongers","match":"word","cat":"groceryDairy","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"chemist","match":"word","cat":"prescription","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"chemists","match":"word","cat":"prescription","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"child benefit","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"child care","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"child support","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"child support","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"childcare","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"childminder","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"childrenswear","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"chimney sweep","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"chiropractic","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"chiropractor","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"chocolatier","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"church donation","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cigarettes","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cigars","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cinema","match":"word","cat":"movie","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cinemas","match":"word","cat":"movie","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"city tour","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"climbing centre","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"climbing wall","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"clothes","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"clothing","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"clothing store","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"co working","match":"word","cat":"workExpense","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cocktail bar","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cocktails","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"coffee","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"coffee bar","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"coffee house","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"coffee roasters","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"coffeehouse","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"comedy club","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"comics","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"computer repair","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"computer shop","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"computer store","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"concert","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"concert hall","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"concert tickets","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"confectionery","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"consumer electronics","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"contact lenses","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"contents insurance","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"convenience store","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cosmetics","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"council tax","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"counselling","match":"word","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"coworking","match":"word","cat":"workExpense","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"coworking space","match":"word","cat":"workExpense","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"craft shop","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"craft supplies","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"creamery","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"crematorium","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cricket club","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"crossfit","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cupcakes","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"curry house","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"curtains","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cycle shop","match":"word","cat":"bikes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dairy farm","match":"word","cat":"groceryDairy","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dance studio","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"day care","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"day spa","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"daycare","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dental","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dental care","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dental clinic","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dental hygienist","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dental practice","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dentist","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dentistry","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dentists","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"department store","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dermatology","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dessert bar","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"desserts","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"diapers","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dim sum","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"diner","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dividend","match":"word","dir":"in","cat":"investIncome","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dividends","match":"word","dir":"in","cat":"investIncome","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"diving centre","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"diy store","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"doctors surgery","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dog food","match":"word","cat":"petFood","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dog groomer","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dog grooming","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dog insurance","match":"word","cat":"petInsurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dog training","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dog walker","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dog walking","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"donation","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"donations","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"donuts","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"doughnuts","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"driving lesson","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"driving lessons","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"driving school","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"drugstore","match":"word","cat":"toiletry","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dry cleaner","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dry cleaners","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dry cleaning","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"duty free","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"electrician","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"electricians","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"electricity","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"electricity bill","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"electronics","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"energy bill","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"escape room","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"escape rooms","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"espresso","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"estate agent","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"estate agents","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ev charging","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"evening classes","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"expense claim","match":"word","dir":"in","cat":"reimburse","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"expense reimbursement","match":"word","dir":"in","cat":"reimburse","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"eye clinic","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"eyelash extensions","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"eyewear","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"family butchers","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"family doctor","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fancy dress","match":"word","cat":"festivity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"farm shop","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ferries","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fibre internet","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"filling station","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fireworks","match":"word","cat":"festivity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fish chips","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"For \"Fish & Chips\" once the sign is gone."}
+{"term":"fishing tackle","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fishmonger","match":"word","cat":"groceryFish","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fishmongers","match":"word","cat":"groceryFish","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fitness","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fitness center","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fitness centre","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fitness club","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"flight ticket","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"flight tickets","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"flooring","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"florist","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"florists","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"flower shop","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"food bank","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"food court","match":"word","cat":"consumptionOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"food delivery","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"food store","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"food truck","match":"word","cat":"consumptionOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"football club","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"football tickets","match":"word","cat":"sportingEvent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"footwear","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"freelance","match":"word","dir":"in","cat":"freelance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"freelance work","match":"word","dir":"in","cat":"freelance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fried chicken","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"frozen yogurt","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fuel station","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fundraising","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"funeral directors","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"funeral home","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"funeral insurance","match":"word","cat":"funeralInsurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"funeral plan","match":"word","cat":"funeralInsurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"furniture","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"furniture store","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"game store","match":"word","cat":"videoGame","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"garden center","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"garden centre","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"garden furniture","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gardener","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gas bill","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gas station","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gasoline","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gastropub","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gelato","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gift card","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gift cards","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gift shop","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gift store","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gift voucher","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"giftcard","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"golf club","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"golf course","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"greengrocer","match":"word","cat":"groceryVegetables","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"greengrocers","match":"word","cat":"groceryVegetables","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"groceries","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"grocery","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"grocery store","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"guest house","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"guesthouse","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"guided tour","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gym","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gym membership","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hair salon","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hair studio","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"haircut","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hairdresser","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hairdressers","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hairdressing","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hairstylist","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"halal meat","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"handbags","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"handyman","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hardware store","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"health centre","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"health club","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"health food","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"health insurance","match":"word","cat":"healthInsurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hearing aids","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hearing care","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hobby shop","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"holiday cottage","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"holiday cottages","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"holiday park","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"holiday pay","match":"word","dir":"in","cat":"salary","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"home appliances","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"home improvement","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"home insurance","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"home repair","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"homeopathy","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"homeware","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"homewares","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hospital","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hostel","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hostels","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hotel","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hotels","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"house cleaning","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"house rent","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"housing association","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"housing benefit","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ice cream","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ice rink","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"icecream","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"income tax","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"insurance broker","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"insurance brokers","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"irish pub","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"jeans","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"jewelers","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"jeweller","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"jewellers","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"jewellery","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"jewelry","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"karate","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"karting","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kebab","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kebab house","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kebabs","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kennels","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kindergarten","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kitchenware","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"landscaping","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"language course","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"language school","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"laser tag","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"launderette","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"laundromat","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"laundry","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Care of clothes; the tree has no closer place."}
+{"term":"law firm","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"lawn care","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"legal insurance","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"leisure centre","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"letting agents","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"lettings","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"liability insurance","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"library","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"life insurance","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"lingerie","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"liquor","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"liquor store","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"loan interest","match":"word","cat":"debtInterest","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"loan payment","match":"word","cat":"loanRepayment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"loan repayment","match":"word","cat":"loanRepayment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"locksmith","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"locksmiths","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"lottery","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"magazine subscription","match":"word","cat":"newspaper","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"magazines","match":"word","cat":"newspaper","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"manicure","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"martial arts","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"massage","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"massage therapy","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"match tickets","match":"word","cat":"sportingEvent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mattresses","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"medical center","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"medical centre","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"medical insurance","match":"word","cat":"healthInsurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"medical laboratory","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"menswear","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mental health","match":"word","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"metro ticket","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"midwife","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mini golf","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mini market","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"minigolf","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"minimarket","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"model railway","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"model shop","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"monthly rent","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"monthly salary","match":"word","dir":"in","cat":"salary","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mortgage","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mortgage payment","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mosque","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mot centre","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"motel","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"motor insurance","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"motorcycle","match":"word","cat":"transportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"motorcycles","match":"word","cat":"transportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"movers","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"movie theater","match":"word","cat":"movie","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"movie theatre","match":"word","cat":"movie","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"movie tickets","match":"word","cat":"movie","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"moving company","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"museum","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"museums","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"music festival","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"music lessons","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"music school","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"music shop","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nail bar","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nail salon","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nail studio","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nails","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nanny","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nappies","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"national park","match":"word","cat":"outdoor","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"newsagent","match":"word","cat":"newspaper","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"newsagents","match":"word","cat":"newspaper","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"newspaper","match":"word","cat":"newspaper","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"newspapers","match":"word","cat":"newspaper","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"night club","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nightclub","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"noodle bar","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"notary","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"notary public","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nursery school","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"off licence","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"office supplies","match":"word","cat":"schoolSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"online course","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"opera house","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"optician","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"opticians","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"optometrist","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"optometrists","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"orthodontics","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"orthodontist","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"orthotics","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"osteopath","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"osteopathy","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"outdoor gear","match":"word","cat":"outdoor","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"overdraft interest","match":"word","cat":"debtInterest","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"package holiday","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"padel","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"paintball","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"parking","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"parking fine","match":"word","cat":"fines","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"parking garage","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"party shop","match":"word","cat":"festivity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"party supplies","match":"word","cat":"festivity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"passport fee","match":"word","cat":"fee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"passport office","match":"word","cat":"fee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"patisserie","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pawn shop","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"payroll","match":"word","dir":"in","cat":"salary","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pediatrics","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pedicure","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"penalty charge","match":"word","cat":"fines","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pension","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"perfume shop","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"perfumery","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"perfumes","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pest control","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pet food","match":"word","cat":"petFood","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pet grooming","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pet insurance","match":"word","cat":"petInsurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pet shop","match":"word","cat":"petSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pet store","match":"word","cat":"petSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pet supermarket","match":"word","cat":"petSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pet supplies","match":"word","cat":"petSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"petrol station","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pharmacies","match":"word","cat":"prescription","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pharmacy","match":"word","cat":"prescription","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"phone accessories","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"phone bill","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"phone repair","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"phone shop","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"physio","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"physiotherapist","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"physiotherapy","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"piano lessons","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pilates","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pizza","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pizza delivery","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pizzas","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"plane ticket","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"plant nursery","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"playground","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"plumber","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"plumbers","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"plumbing","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"podiatrist","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"podiatry","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"prepaid sim","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"preschool","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"prescription","match":"word","cat":"prescription","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"property tax","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psychiatrist","match":"word","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psychiatry","match":"word","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psychologist","match":"word","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psychology","match":"word","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psychotherapist","match":"word","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psychotherapy","match":"word","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pub","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"public transport","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"railway","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"railways","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ramen","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"real estate","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"reimbursement","match":"word","dir":"in","cat":"reimburse","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"removals","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"rent payment","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"rent received","match":"word","dir":"in","cat":"rental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"rental income","match":"word","dir":"in","cat":"rental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"resort","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"restaurant","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"restaurants","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"riding school","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"road tax","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"roofing","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"rugby club","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"running shoes","match":"word","cat":"sportsEquipment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"salary","match":"word","dir":"in","cat":"salary","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"salary payment","match":"word","dir":"in","cat":"salary","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sandwich bar","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sandwich shop","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sauna","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"savings account","match":"word","cat":"savingDeposit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"savings account","match":"word","dir":"in","cat":"savingWithdraw","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"savings interest","match":"word","dir":"in","cat":"savingInterest","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"scholarship","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"school fees","match":"word","cat":"tuition","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"school supplies","match":"word","cat":"schoolSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"scout group","match":"word","cat":"kidsActivities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"scouts","match":"word","cat":"kidsActivities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"seafood market","match":"word","cat":"groceryFish","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"seafood restaurant","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"self storage","match":"word","cat":"housingStorage","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sex shop","match":"word","cat":"intimateUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sex toys","match":"word","cat":"intimateUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sexshop","match":"word","cat":"intimateUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"shoe repair","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"shoe shop","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"shoes","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sightseeing","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sim card","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ski hire","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ski rental","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ski school","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"slot machines","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"smoke shop","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"smokehouse","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sneakers","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"soft play","match":"word","cat":"kidsActivities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"software","match":"word","cat":"software","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"software license","match":"word","cat":"software","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"software subscription","match":"word","cat":"software","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"solicitor","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"solicitors","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"souvenir shop","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"souvenirs","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"speeding fine","match":"word","cat":"fines","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"speeding ticket","match":"word","cat":"fines","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sporting goods","match":"word","cat":"sportsEquipment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sports bar","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sports betting","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sports club","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sports equipment","match":"word","cat":"sportsEquipment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sports shop","match":"word","cat":"sportsEquipment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sportswear","match":"word","cat":"sportsEquipment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"squash club","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"state pension","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"stationers","match":"word","cat":"schoolSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"stationery","match":"word","cat":"schoolSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"steak house","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"steakhouse","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"storage unit","match":"word","cat":"housingStorage","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"street food","match":"word","cat":"consumptionOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"student loan","match":"word","cat":"loanRepayment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"study grant","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"subway ticket","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"summer camp","match":"word","cat":"kidsActivities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"supermarket","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"supermarkets","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sushi","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sweet shop","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"swimming lessons","match":"word","cat":"kidsActivities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"swimming pool","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tailoring","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"take away","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"takeaway","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"takeout","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tandoori","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tanning salon","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tapas","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"taproom","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tattoo","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tattoo studio","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tattoos","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tax authority","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tax office","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tax refund","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"taxi","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"taxis","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tea room","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tea rooms","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tearoom","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"telecom","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"telecommunications","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tennis club","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"textbooks","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"theatre","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"theatre tickets","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"theme park","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"thrift shop","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"thrift store","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tiles","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"timber merchants","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tobacco","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tobacconist","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tobacconists","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"toiletries","match":"word","cat":"toiletry","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"toll bridge","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"toll road","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tour operator","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"toy shop","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"toy store","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"toys","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"trade union","match":"word","cat":"workExpense","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"traffic fine","match":"word","cat":"fines","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"train station","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"train ticket","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"trampoline park","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"travel agency","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"travel agent","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"travel agents","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"travel insurance","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tuition","match":"word","cat":"tuition","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tuition fee","match":"word","cat":"tuition","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tuition fees","match":"word","cat":"tuition","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tutoring","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tyre centre","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tyres","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"unemployment benefit","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"utilities","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"utility bill","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vaccination","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"van hire","match":"word","cat":"carRental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"van rental","match":"word","cat":"carRental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vape shop","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vape store","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vapes","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vehicle inspection","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vehicle tax","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vet clinic","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"veterinarian","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"veterinary","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"veterinary clinic","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"video games","match":"word","cat":"videoGame","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"videogames","match":"word","cat":"videoGame","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vitamins","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"wages","match":"word","dir":"in","cat":"salary","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"walking tour","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"watches","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"water bill","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"water company","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"water park","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"waterpark","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"waxing salon","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"window cleaner","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"window cleaning","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"wine bar","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"wine merchant","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"wine merchants","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"wine shop","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"wines spirits","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"For \"Wines & Spirits\" once the sign is gone."}
+{"term":"womenswear","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yarn shop","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yoga","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yoga studio","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"youth hostel","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"zakat","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"zoo","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}

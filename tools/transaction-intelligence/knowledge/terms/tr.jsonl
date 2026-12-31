@@ -1,0 +1,510 @@
+{"term":"abiye","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"agiz dis","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"aile hekimligi","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"akaryakit","match":"prefix","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"akaryakit istasyonu","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"alisveris merkezi","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"anahtarci","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"anaokulu","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"apart otel","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"apartman aidati","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"apartman yonetimi","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"aquapark","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"araba kiralama","match":"word","cat":"carRental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"arac kiralama","match":"word","cat":"carRental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"arac muayene","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"arac sigortasi","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"at yarisi","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"av malzemeleri","match":"word","cat":"outdoor","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"avize","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"avukatlik","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ayakkabi","match":"prefix","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ayakkabi tamiri","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"aydinlatma","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"aylik kira","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bagis","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bahce mobilyasi","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bahis","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bakkali","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bakkaliye","match":"prefix","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"baklava","match":"prefix","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"balik avi","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"balik evi","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"balik hali","match":"word","cat":"groceryFish","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"balik lokantasi","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"balik pazari","match":"word","cat":"groceryFish","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"banka masrafi","match":"word","cat":"fee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bebek bezi","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bebek giyim","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bebek magazasi","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"benzin","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"benzin istasyonu","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"benzinlik","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"berber salonu","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"berberi","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"beyaz esya","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bijuteri","match":"word","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bilardo","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bilgisayar","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bilgisayarcilik","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bina aidati","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"binicilik","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"birahane","match":"prefix","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bisiklet","match":"prefix","cat":"bikes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"borc odemesi","match":"word","cat":"loanRepayment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"borek","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"borek evi","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"borekcisi","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"bowling","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"burs odemesi","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"butik otel","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"buz pisti","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cafe","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"A Turkish cafe serves coffee; the Dutch file reads the word differently."}
+{"term":"cam balkon","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"camasirhane","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"camii","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cay bahcesi","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cay evi","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cay ocagi","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cayevi","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cenaze hizmetleri","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cep faturasi","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cep telefonu","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cevre temizlik","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cicek evi","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cicek siparisi","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cicekci","match":"prefix","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cig kofte","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cigkofte","match":"prefix","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cikolata","match":"prefix","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cilt bakimi","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cocuk bakicisi","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cocuk doktoru","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cocuk giyim","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cocuk parasi","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"cocuk yuvasi","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"corba","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"corba evi","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"corbacisi","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"daire kirasi","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dalis merkezi","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dans okulu","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"deprem sigortasi","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dergi","match":"word","cat":"newspaper","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dermatoloji","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dershane","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dershanesi","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"devlet hastanesi","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dil kursu","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dil okulu","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dis doktoru","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dis hastanesi","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dis hekimi","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dis hekimligi","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dis klinigi","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dis poliklinigi","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dis protez","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dis sagligi","match":"word","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"diyetisyen","match":"prefix","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dogal gaz","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dogalgaz","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dogalgaz dagitim","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dogalgaz faturasi","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dogalgaz tesisat","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dolmus","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dondurma","match":"prefix","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"doner","match":"prefix","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dovme studyosu","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"dugun salonu","match":"word","cat":"festivity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"durumcu","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"eczane","match":"prefix","cat":"prescription","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"eglence merkezi","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ekmek","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ekmek firini","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"elektrik dagitim","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"elektrik faturasi","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"elektronik","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"emekli maasi","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"emeklilik","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"emlak ofisi","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"emlak vergisi","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"emlakci","match":"prefix","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"enerji faturasi","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"epilasyon","match":"prefix","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"erkek berberi","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"erkek giyim","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"esya depolama","match":"word","cat":"housingStorage","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"et galerisi","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"et lokantasi","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"et pazari","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"et urunleri","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"etut merkezi","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ev aletleri","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ev gerecleri","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ev kirasi","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ev kirasi","match":"word","dir":"in","cat":"rental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ev tekstili","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ev temizligi","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"evden eve","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"feribot","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fidancilik","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fidanlik","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"firin","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Filed as today's keywords file a bakery."}
+{"term":"firini","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fitness","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fitre","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fizik tedavi","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"fizyoterapi","match":"prefix","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gayrimenkul","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gazete","match":"word","cat":"newspaper","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gazetesi","match":"word","cat":"newspaper","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gece kulubu","match":"word","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gelinlik","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gelir vergisi","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gida pazari","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"giyim","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"goz doktoru","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"goz hastanesi","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gozleme","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gozlemeci","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gozluk","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gozlukcu","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gozlukculuk","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gunduz bakimevi","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"gunubirlik tur","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"guzellik","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"guzellik merkezi","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"guzellik salonu","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hac umre","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hali magazasi","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hali saha","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hali yikama","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"halk pazari","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hamam","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hamami","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"harc ucreti","match":"word","cat":"tuition","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"harcirah","match":"word","dir":"in","cat":"reimburse","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hasere","match":"prefix","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hastane","match":"prefix","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hava yollari","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"havayollari","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"havayolu","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hayat sigortasi","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hayir kurumu","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hayvan hastanesi","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hayvanat bahcesi","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hazir yemek","match":"word","cat":"consumptionOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hediye ceki","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hediye karti","match":"word","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hediyelik","match":"prefix","cat":"gift","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"helal et","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hesap isletim","match":"word","cat":"fee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hgs cezasi","match":"word","cat":"fines","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hipermarket","match":"prefix","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hirdavat","match":"prefix","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hobi","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"hukuk burosu","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ic giyim","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ihtiyac kredisi","match":"word","cat":"loanRepayment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ikramiye","match":"word","dir":"in","cat":"salary","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ilac","match":"word","cat":"prescription","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ilaclama","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ilkokulu","match":"word","cat":"educationOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"insaat malzemeleri","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"internet faturasi","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"isitme cihazi","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"isitme cihazlari","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"issizlik maasi","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"izgara","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"izolasyon","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kacis oyunu","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kadayif","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kadin giyim","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kafe","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kafeterya","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kahvalti","match":"prefix","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kahve","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kahve evi","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kahvehane","match":"prefix","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kahvesi","match":"word","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kamp alani","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kamp malzemeleri","match":"word","cat":"outdoor","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kanalizasyon idaresi","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kar payi","match":"word","dir":"in","cat":"investIncome","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kart aidati","match":"word","cat":"fee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"karting","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kasabi","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kasap","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Also a surname, but far more often the shop."}
+{"term":"kasaplar","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kasaplik","match":"word","cat":"groceryMeat","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kasko","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kebap","match":"prefix","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"A sit-down place as a rule in Turkish; kebab in nl, en and fr is takeaway."}
+{"term":"kedi mamasi","match":"word","cat":"petFood","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kira bedeli","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kira geliri","match":"word","dir":"in","cat":"rental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kira odemesi","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kiraathane","match":"prefix","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kirpik","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kirtasiye","match":"prefix","cat":"schoolSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kitabevi","match":"suffix","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kitap","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kitap evi","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kitapci","match":"prefix","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kitaplari","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"klima servisi","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kofteci","match":"prefix","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kokorec","match":"prefix","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kombi servisi","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"konfeksiyon","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"konser","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"konser bileti","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"konseri","match":"word","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kontakt lens","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"konukevi","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"konut kredisi","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"konut sigortasi","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kopek kuaforu","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Contains kuafor: the longer term must win."}
+{"term":"kopek mamasi","match":"word","cat":"petFood","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kopru gecis","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kozmetik","match":"prefix","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kredi odemesi","match":"word","cat":"loanRepayment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kredi taksidi","match":"word","cat":"loanRepayment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kres","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kresi","match":"word","cat":"familyCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kuafor","match":"prefix","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kumpir","match":"prefix","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kundura","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kunefe","match":"prefix","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kurban bagisi","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kurs merkezi","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kursu","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kuru temizleme","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Care of clothes; the tree has no closer place."}
+{"term":"kuru temizlemeci","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kuruyemis","match":"prefix","cat":"grocerySnacks","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kutuphane","match":"prefix","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"kuyumcu","match":"prefix","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Also a surname, but far more often the shop. Gold bought to save is filed here too."}
+{"term":"lahmacun","match":"prefix","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"lastikci","match":"prefix","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"lisesi","match":"word","cat":"educationOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"lokanta","match":"prefix","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"lokma tatlisi","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"luna park","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"lunapark","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"maas odemesi","match":"word","dir":"in","cat":"salary","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"maasi","match":"word","dir":"in","cat":"salary","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"maket","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"manavi","match":"word","cat":"groceryVegetables","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"manikur","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"manti evi","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mantici","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"marangozluk","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"masaj","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"masaj salonu","match":"word","cat":"personalCareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"masraf iadesi","match":"word","dir":"in","cat":"reimburse","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"medikal","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"metrobus","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"meyhane","match":"prefix","cat":"alcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"meyve sebze","match":"word","cat":"groceryVegetables","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"midyeci","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"milli park","match":"word","cat":"outdoor","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mini market","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"misafirhane","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mobilya","match":"prefix","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"motosiklet","match":"prefix","cat":"transportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"muayene istasyonu","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"muayenehane","match":"prefix","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"mutfak esyalari","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"muzeler","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"muzesi","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"muzik aletleri","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"muzik kursu","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nafaka","match":"word","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nafaka","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nakit avans","match":"word","cat":"cashWithdraw","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nakit cekim","match":"word","cat":"cashWithdraw","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nakit yatirma","match":"word","dir":"in","cat":"cashDeposit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nalbur","match":"prefix","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"nargile tutunu","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"noterligi","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"noterlik","match":"word","cat":"extraOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ocakbasi","match":"prefix","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"okul taksidi","match":"word","cat":"tuition","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"okul ucreti","match":"word","cat":"tuition","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"optik","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ortaokulu","match":"word","cat":"educationOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ortodonti","match":"prefix","cat":"dental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ortopedi","match":"word","cat":"healthUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otel","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otelcilik","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oteli","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otelleri","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto aksesuar","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto bakim","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto boya","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto cam","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto egzoz","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto ekspertiz","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto elektrik","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto galeri","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto kaporta","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto kiralama","match":"word","cat":"carRental","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto kuafor","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"A car wash, not a hairdresser: the longer term must win."}
+{"term":"oto lastik","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto sanayi","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto servis","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto tamir","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto yedek","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oto yikama","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otoban gecis","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otobus","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otobus bileti","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otomotiv","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otopark","match":"prefix","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otoyol","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"otoyol gecis","match":"word","cat":"parking","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oyun parki","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"oyuncak","match":"prefix","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ozel ders","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ozel okul","match":"word","cat":"educationOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"paket servis","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pansiyon","match":"prefix","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"para cekme","match":"word","cat":"cashWithdraw","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"para cezasi","match":"word","cat":"fines","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"para yatirma","match":"word","dir":"in","cat":"cashDeposit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"parfumeri","match":"prefix","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"park cezasi","match":"word","cat":"fines","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"parti malzemeleri","match":"word","cat":"festivity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pasaport harci","match":"word","cat":"fee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pastahane","match":"prefix","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pastane","match":"prefix","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"perde","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"perdeci","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pet kuafor","match":"word","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Contains kuafor: the longer term must win."}
+{"term":"pet shop","match":"word","cat":"petSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"petrol","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"Turkish filling stations carry the word in their name; left out of en because a Dutch clothing brand does too."}
+{"term":"petrolculuk","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"petrolleri","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"petshop","match":"word","cat":"petSupply","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"peynirci","match":"word","cat":"groceryDairy","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"peynircilik","match":"word","cat":"groceryDairy","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"peyzaj","match":"word","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pide","match":"word","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pideci","match":"prefix","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pilates","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"piyango","match":"prefix","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pogaca","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"pogacaci","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"protez tirnak","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psikiyatr","match":"prefix","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psikolog","match":"prefix","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psikoloj","match":"prefix","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"psikoterapi","match":"prefix","cat":"mentalCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"restoran","match":"prefix","cat":"restaurants","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"rot balans","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sac kesimi","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sac tasarim","match":"word","cat":"haircut","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sadaka","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"saglik merkezi","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"saglik ocagi","match":"word","cat":"doctorVisit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"saglik sigortasi","match":"word","cat":"healthInsurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sahaf","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sans oyunlari","match":"word","cat":"gambling","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sarap evi","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sarj istasyonu","match":"word","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sarkuteri","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sebze meyve","match":"word","cat":"groceryVegetables","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sekerleme","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"semt pazari","match":"word","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"seramik","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"seyahat acentasi","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"seyahat acentesi","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"seyahat sigortasi","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sigara","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"simit","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"simit evi","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"simitcisi","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sinema","match":"prefix","cat":"movie","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"site aidati","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"site yonetimi","match":"word","cat":"housingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"solaryum","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"spor ayakkabi","match":"word","cat":"sportsEquipment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"spor giyim","match":"word","cat":"sportsEquipment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"spor kulubu","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"spor malzemeleri","match":"word","cat":"sportsEquipment","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"spor merkezi","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"spor salonu","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"su faturasi","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"su idaresi","match":"word","cat":"housingUtility","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"su kacagi","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"su parki","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"su tesisati","match":"word","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"supermarket","match":"prefix","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"surucu kursu","match":"word","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"sut urunleri","match":"word","cat":"groceryDairy","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tadilat","match":"prefix","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tahlil laboratuvari","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"taksi","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"taksi duragi","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"taksici","match":"prefix","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tantuni","match":"prefix","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tas firin","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tasit vergisi","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tatil koyu","match":"word","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tatli evi","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tatlici","match":"prefix","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tatlilari","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tavuk doner","match":"word","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tekel bayi","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tekel bayii","match":"word","cat":"groceryAlcohol","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tekne turu","match":"word","cat":"activity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"telefon faturasi","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"telefon tamiri","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"telefoncu","match":"word","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"telekom","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"telekomunikasyon","match":"word","cat":"telecom","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tema parki","match":"word","cat":"activities","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"temettu","match":"word","dir":"in","cat":"investIncome","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tenis kortu","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tenis kulubu","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tesettur","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tesettur giyim","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tesisat","match":"prefix","cat":"housingMaintenance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tip merkezi","match":"word","cat":"healthcareOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tirnak studyosu","match":"word","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tiyatro","match":"prefix","cat":"concerts","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"toplu tasima","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"trafik cezasi","match":"word","cat":"fines","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"trafik sigortasi","match":"word","cat":"insurance","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tramvay","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tren bileti","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"triko","match":"word","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tuhafiye","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"turizm acentesi","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"tutun","match":"word","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"ucak bileti","match":"word","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"umre","match":"word","cat":"holidayOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"universite harci","match":"word","cat":"tuition","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"unlu mamul","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"unlu mamuller","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"unlu mamulleri","match":"word","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vadeli hesap","match":"word","cat":"savingDeposit","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vapur","match":"word","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vergi dairesi","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vergi iadesi","match":"word","dir":"in","cat":"incomeOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vergi odemesi","match":"word","cat":"taxes","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"veteriner","match":"prefix","cat":"petOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"vucut gelistirme","match":"word","cat":"gym","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"waffle","match":"word","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yapi malzemeleri","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yapi market","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yardim dernegi","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yatak odasi","match":"word","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yayinevi","match":"word","cat":"book","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yedek parca","match":"word","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yemek sirketi","match":"word","cat":"consumptionOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yoga","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yun evi","match":"word","cat":"hobby","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yurt ucreti","match":"word","cat":"housingRent","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"yuzme havuzu","match":"word","cat":"sportOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"zekat","match":"word","cat":"charity","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"term":"zuccaciye","match":"prefix","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
