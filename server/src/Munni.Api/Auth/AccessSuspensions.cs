@@ -244,18 +244,7 @@ public sealed class SuspensionPass(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         using var turn = await AccessSuspensions.LockAsync(sub, ct);
         if (await SignInStandings.AnyOwedAsync(db, sub, ct)) return false;
-        bool suspended;
-        try
-        {
-            using var asked = await ReadAsync(session, $"/api/users/{Uri.EscapeDataString(sub)}", ct);
-            if (asked is null || Standing(asked.RootElement) is not { } standing || standing.Sub != sub) return false;
-            suspended = standing.Suspended;
-        }
-        catch (Exception ex) when (!ct.IsCancellationRequested)
-        {
-            NoteAway(ex);
-            return false;
-        }
+        if (await AskedAsync(session, sub, ct) is not { } suspended) return false;
         var user = await db.Users.FirstOrDefaultAsync(u => u.Sub == sub, ct);
         if (!suspended && user?.SuspendedBy == AccessSuspensions.ByMunni) return false;
         var changed = suspended
@@ -264,11 +253,24 @@ public sealed class SuspensionPass(
         if (!changed) return false;
         await db.SaveChangesAsync(ct);
         if (suspended && user is not null) events.EndFor(user.Id);
-        if (logger.IsEnabled(LogLevel.Information))
-        {
-            logger.LogInformation("access: a suspension {What} in the sign-in service counts here from now on", suspended ? "put on" : "lifted");
-        }
+        if (suspended) logger.LogInformation("access: a suspension put on in the sign-in service counts here from now on");
+        else logger.LogInformation("access: a suspension lifted in the sign-in service is lifted here too");
         return true;
+    }
+
+    /// <summary>Null when the service gave no plain answer about this very person.</summary>
+    private async Task<bool?> AskedAsync(LogtoSession session, string sub, CancellationToken ct)
+    {
+        try
+        {
+            using var asked = await ReadAsync(session, $"/api/users/{Uri.EscapeDataString(sub)}", ct);
+            return asked is not null && Standing(asked.RootElement) is { } standing && standing.Sub == sub ? standing.Suspended : null;
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            NoteAway(ex);
+            return null;
+        }
     }
 }
 
