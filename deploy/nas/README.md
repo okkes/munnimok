@@ -435,9 +435,43 @@ The same happens after a `swap` whose database from before cannot be
 read. When a later start can read it, the connections that still stood
 there are released by themselves and the removed ones are ended.
 
-What the hold does not reach: a run over a shop's older receipts that was
-under way in the connector that very night can go on inside the
-connector. Nothing it reads comes into munni.
+A run over a shop's older receipts that was under way that night goes no
+further while its connection is on hold: the connector ends what the
+night had queued when it starts, and the hold tells it once more to stop
+(owed until it confirms, as an end is). A step on a person's own machine
+hears of it within a minute. When the owner keeps the connection,
+the next sync goes on from the last day that is in; nobody signs in for
+it. There is nothing to look at by hand.
+
+**The connector's database put back**, with the others or alone
+(`DATABASE=connector`). The restore leaves a mark in it (a row in its
+table `restores`). A connector that starts on such a database ends the
+jobs of that night and fetches nothing until the API has said which
+connections still stand. The API notices by itself: it looks when it
+starts and every minute after, so it need not be restarted, and either
+of the two may come up first. It settles each restore once
+(`connector-restored:<id>` in `AppSettings` holds the counts, one
+warning line in its log says them) and releases the connector:
+
+- a connection both know goes on as it was; nobody is asked anything;
+- one the API no longer has was removed since the night: it is ended at
+  the connector again, and what an erased account had there is erased
+  again;
+- one made after the night is unknown to the connector: its card says to
+  sign in again. The receipts and payments it brought stay, and older
+  ones go on from where they were;
+- one that was on hold stays on hold. One the two describe differently
+  is put on hold.
+
+Until that is done, a minute at most when both are up, a sync says that
+munni could not do this right now and that nothing is wrong with the
+connection. The apps do not start afresh for it: only the app's own database moves them.
+A connector database put back by hand, without `restore.sh`, carries no
+mark; the API notices it at its next look, because the last change it
+names lies before one it named earlier. In that minute the connector
+serves as that night: stop the API first when you do it by hand. Look
+yourself at two things afterwards: the lab's canaries, and household
+machines revoked since the night, which the connector knows again.
 
 **The sign-in service.** Its database is put back to the night too. The
 mark of a `swap` names the one that was set aside

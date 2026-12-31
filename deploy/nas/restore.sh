@@ -298,7 +298,7 @@ prepare_database() { # prepare_database SERVICE DATABASE
 # swapped, after the counting: a night that cannot carry it never goes live, so no app meets one unannounced
 mark_restored() { # mark_restored SERVICE DATABASE: only the app's own database has the table
   held="$(psql_live "$1" "$2" "select to_regclass('public.\"AppSettings\"') is not null")" || return 1
-  [ "$held" = t ] || return 0
+  [ "$held" = t ] || { mark_connector "$1" "$2"; return; }
   # a swap sets the database from before aside on this same server: its name goes with the mark, so the API can take
   # over from it who lost access since the night. A server made anew has no such database, so nobody can tell which
   # bank and shop connections were removed since: fresh says so, and the API holds them until their owner confirms
@@ -313,6 +313,15 @@ mark_restored() { # mark_restored SERVICE DATABASE: only the app's own database 
   fi
   psql_live "$1" "$2" "insert into \"AppSettings\" (\"Key\", \"Value\") values ('restore:' || to_char(now() at time zone 'utc', 'YYYYMMDD\"T\"HH24MISS\"Z\"') || '-$ID', '$DEVICES'), $beside" >/dev/null || return 1
   say "$1/${2%%__restored_*}: marked as put back, the apps will $DEVICES"
+}
+# the connector's own database, put back with the app's or alone: it holds the jobs and the connections of that night. Until
+# the API has said which connections still stand the connector runs none of them, however the two come up. A night from
+# before the table gets it here, in the shape its migration (Restores) would give it
+mark_connector() { # mark_connector SERVICE DATABASE: only the connector's database has the table that is asked for
+  held="$(psql_live "$1" "$2" "select to_regclass('public.provider_status') is not null")" || return 1
+  [ "$held" = t ] || return 0
+  psql_live "$1" "$2" "create table if not exists restores (\"Id\" character varying(128) not null, \"MarkedAt\" character varying(28) not null, \"ReleasedAt\" character varying(28), constraint \"PK_restores\" primary key (\"Id\")); insert into restores (\"Id\", \"MarkedAt\") values (to_char(now() at time zone 'utc', 'YYYYMMDD\"T\"HH24MISS\"Z\"') || '-$ID', to_char(now() at time zone 'utc', 'YYYY-MM-DD\"T\"HH24:MI:SS.US') || '0Z')" >/dev/null || return 1
+  say "$1/${2%%__restored_*}: marked as put back, nothing is fetched until the api has said which connections stand"
 }
 drop_sides() {
   for entry in $SIDE; do

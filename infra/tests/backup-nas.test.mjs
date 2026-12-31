@@ -73,7 +73,9 @@ case "$*" in
     fi
     echo 1 ;;
   *"select 1") echo 1 ;;
+  *"to_regclass('public.provider_status')"*) case "$db" in connector*) echo t ;; *) echo f ;; esac ;;
   *to_regclass*) case "$db" in munni*) echo t ;; *) echo f ;; esac ;;
+  *'insert into restores'*) if [ -n "$FAKE_MARK_FAILS" ]; then exit 1; fi ;;
   *'insert into "AppSettings"'*) if [ -n "$FAKE_MARK_FAILS" ]; then exit 1; fi ;;
   run*--volumes-from*) cat > "$D/vault-swapped.tar.gz" ;;
 esac
@@ -356,6 +358,37 @@ test('restore.sh swap: the night is marked as put back before it goes live, with
   assert.ok(said(dumb.restored(), /nothing was swapped: every live database is as it was/));
   assert.ok(!dumb.calls().some((c) => /alter database| stop /.test(c)), 'no app meets a night that does not say it is one');
   dumb.cleanup();
+});
+
+test('restore.sh swap and fresh: the connector\'s database says that it was put back, with the app\'s or alone — before it goes live, and one that cannot be marked never does (#889, #877)', () => {
+  const n = nas();
+  writeFileSync(join(n.fake, 'databases'), 'connector\nlogto\nmunni\n');
+  writeFileSync(join(n.fake, 'live.connector.counts'), 'public.sessions 4\n');
+  assert.equal(n.backup(), 0);
+  const markOf = (id) => n.calls().findIndex((c) => new RegExp(`-d connector__restored_${id} .*create table if not exists restores .*insert into restores .*'-${id}'`).test(c));
+  const renameOf = (id) => n.calls().findIndex((c) => c.includes(`alter database "connector__restored_${id}" rename to "connector"`));
+
+  n.clear();
+  assert.equal(n.restore({ id: 'alone1', conf: 'ID=alone1\nNIGHT=latest\nDATABASE=connector\nMODE=swap\n' }), 0);
+  assert.ok(said(n.restored(), /connector: marked as put back, nothing is fetched until the api has said which connections stand/));
+  assert.ok(markOf('alone1') >= 0 && markOf('alone1') < renameOf('alone1'));
+  assert.ok(!n.calls().some((c) => /insert into "AppSettings"/.test(c)), 'the app\'s own database was not put back: no app starts afresh');
+
+  for (const [id, mode] of [['every1', 'swap'], ['fresh1', 'fresh']]) {
+    n.clear();
+    assert.equal(n.restore({ id, mode }), 0, mode);
+    assert.ok(markOf(id) >= 0 && markOf(id) < renameOf(id), mode);
+    assert.equal(n.calls().filter((c) => /insert into restores/.test(c)).length, 1, 'no other database is taken for it');
+  }
+
+  n.clear();
+  assert.equal(n.restore({ id: 'nomark', conf: 'ID=nomark\nNIGHT=latest\nDATABASE=connector\nMODE=swap\n' }, { FAKE_MARK_FAILS: '1' }), 1);
+  assert.ok(said(n.restored(), /connector: THE NIGHT COULD NOT BE MARKED AS PUT BACK; the live database is untouched/));
+  assert.ok(!n.calls().some((c) => /alter database| stop /.test(c)));
+  n.clear();
+  assert.equal(n.restore({ id: 'chk001' }), 0);
+  assert.ok(!n.calls().some((c) => /insert into restores/.test(c)), 'a check writes nowhere');
+  n.cleanup();
 });
 
 test('restore.sh swap: a dump that does not restore or count leaves every live database as it was and removes only what this request made; a database that cannot be set aside puts the ones before it back, so the stack never runs on a mix of nights', () => {
