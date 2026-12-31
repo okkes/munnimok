@@ -3440,6 +3440,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'connect.error.fetched_by_server': 'munni haalt deze bank elke nacht zelf op.',
   'connect.error.connection_held': 'Deze koppeling staat in de wacht tot je zegt dat ze mag blijven.',
   'connect.error.munni_unavailable': 'Munni kon dit nu even niet doen en probeert het vanzelf opnieuw. Er is niets mis met de verbinding met je bank of winkel.',
+  'connect.error.work_held': 'Munni heeft het werk voor deze verbinding even stilgezet en gaat vanzelf weer verder. Er is niets mis met de verbinding met je bank of winkel.',
   'connect.error.munni_now': 'Munni kon dit nu even niet doen. Er is niets mis met je bank of winkel. Probeer het zo opnieuw.',
   'connect.error.internal': 'Munni kon dit nu even niet doen en probeert het vanzelf opnieuw. Er is niets mis met de verbinding met je bank of winkel.',
   'connect.action.retry': 'Opnieuw proberen',

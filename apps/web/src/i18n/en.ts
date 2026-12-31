@@ -3438,6 +3438,7 @@ export const en = {
   'connect.error.fetched_by_server': 'munni fetches this bank by itself every night.',
   'connect.error.connection_held': 'This connection is on hold until you say it is still wanted.',
   'connect.error.munni_unavailable': 'Munni could not do this right now; it tries again by itself. Nothing is wrong with your bank or shop connection.',
+  'connect.error.work_held': 'Munni has paused the work on this connection for now and goes on by itself. Nothing is wrong with your bank or shop connection.',
   'connect.error.munni_now': 'Munni could not do this right now. Nothing is wrong with your bank or shop. Try again in a moment.',
   'connect.error.internal': 'Munni could not do this right now; it tries again by itself. Nothing is wrong with your bank or shop connection.',
   'connect.action.retry': 'Try again',

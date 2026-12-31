@@ -3440,6 +3440,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'connect.error.fetched_by_server': 'munni bu bankayı her gece kendisi getirir.',
   'connect.error.connection_held': 'Hâlâ istediğini söyleyene kadar bu bağlantı beklemede.',
   'connect.error.munni_unavailable': 'Munni bunu şu anda yapamadı; kendiliğinden yeniden dener. Banka ya da mağaza bağlantında bir sorun yok.',
+  'connect.error.work_held': 'Munni bu bağlantının işini şimdilik durdurdu ve kendiliğinden devam edecek. Banka ya da mağaza bağlantında bir sorun yok.',
   'connect.error.munni_now': 'Munni bunu şu anda yapamadı. Bankanda ya da mağazanda bir sorun yok. Birazdan yeniden dene.',
   'connect.error.internal': 'Munni bunu şu anda yapamadı; kendiliğinden yeniden dener. Banka ya da mağaza bağlantında bir sorun yok.',
   'connect.action.retry': 'Yeniden dene',
