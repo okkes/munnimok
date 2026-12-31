@@ -2,7 +2,7 @@
 
 Made on 31 December 2026, before anything was built, as the epic asks. It answers the epic's ten questions in order. The detail behind each answer is in [today.md](today.md) (the code as it is), [datasets.md](datasets.md) and [models.md](models.md).
 
-How to read it: "read" means read in the code, "measured" means run and counted. Almost everything about quality is still unmeasured, because munni has no benchmark for bank transactions yet. That is the first thing to build.
+How to read it: "read" means read in the code, "measured" means run and counted. Almost everything about quality is still unmeasured, because munni has no benchmark for bank transactions yet. That is the first thing to build. (It has been built since: the last section holds its first numbers, on made-up payments.)
 
 ## The short version
 
@@ -168,7 +168,7 @@ Why this and not a model first: the published results agree that knowing the mer
 
 | Phase | What | Needs |
 |---|---|---|
-| 1 | This assessment; a benchmark and the baseline of today's predictor; the three faults fixed; the pipeline and a first pack, used by the benchmark only | Nothing. Under way |
+| 1 | This assessment; a benchmark and the baseline of today's predictor; the three faults fixed; the pipeline and a first pack, used by the benchmark only | Nothing. Done: its numbers are at the end of this page |
 | 2 | The engine in the app: the pack as a source, confidence, the fallback to Other, the reason on the card; the small classifier | Phase 1's numbers; D2 and D3 |
 | 3 | Offline proven: the remaining requests closed, and a test that watches an offline profile's traffic | D4 |
 | 4 | Optional: an online step on the server; heavier models tried on real phones | D1; your phones |
@@ -186,3 +186,32 @@ Each phase ends with the benchmark run again and its numbers written here.
 - **D5. Licences.** Everything proposed for the pack is public domain or permissive (CC0, BSD, MIT, Apache 2.0, CDLA Permissive 2.0, CC BY 4.0): it needs a credits file with the licence texts, nothing more. Three points are yours. (a) OpenStreetMap is share-alike: a file that mixes it with other sources must itself be offered under its licence. My proposal: use it to test only, never in the pack. (b) One merchant list asks for a fixed credit line shown inside the app. My proposal: leave it out; it has no Dutch merchant. (c) Projects under AGPL or without any licence are read to find gaps and never copied. "Non-commercial only" terms would be acceptable by your words in the epic; none of the chosen sources has them.
 - **D6. A benchmark on real payments.** The only real labels are your own confirmed payments. With the export task you already have (round 71's rules: a local copy, nothing leaves the computer, only totals are reported), today's predictor and every later step can be measured on them.
 - **D7. Keep the bank's kind of transaction.** A new stored field on new payments; additive.
+
+## Phase 1: what was built, and what it measured
+
+Added on 31 December 2026, after the ten answers above.
+
+Built: the benchmark (`tools/transaction-intelligence/bench/`), the three faults of today's predictor fixed (#897, #898, #899), the build of a knowledge pack with its rules (`tools/transaction-intelligence/build/`, defined in [knowledge-pack.md](knowledge-pack.md)), and a first pack: 6,241 businesses with a category, 15,642 merchant keys, 3,158 trade words in five languages, 84 processor prefixes, 116 KB compressed. The benchmark is the only thing that reads the pack; nothing in the app does yet.
+
+**How to read every figure here.** They count made-up payments: six sets, 1,204 payments, written by a model from what it knows of how bank statements look. No real payment was used. The pack's knowledge was written by the same model, in runs that did not see the sets, and the sets were written without seeing the knowledge. The two still share what that model knows, so the pack's figures flatter it. They show that the machinery works and where today's predictor goes wrong. They do not show how good the pack is on a real account: that needs confirmed payments of a real person (D6, #910). Nothing in the pack has been checked by a person yet.
+
+All runs are cold: nothing is known about the person. Per set: exactly right / right main category / wrong / left open, then the share of the filled payments that was filled wrong. "Exactly right" includes a payment that was rightly left open because nobody could tell from its text.
+
+| Set (payments) | Today's predictor before the fixes | After the fixes | The pack alone | The pack, then today's keywords |
+|---|---|---|---|---|
+| Netherlands (600) | 317 / 3 / 83 / 197, 27.9 % | 308 / 3 / 59 / 230, 22.9 % | 473 / 3 / 2 / 122, 0.6 % | 490 / 4 / 41 / 65, 9.7 % |
+| Netherlands, first small set (144) | 90 / 3 / 14 / 37, 14.4 % | 94 / 0 / 3 / 47, 3.6 % | 105 / 1 / 0 / 38, 0.0 % | 126 / 1 / 1 / 16, 0.9 % |
+| Belgium (120) | 41 / 0 / 6 / 73, 18.2 % | 39 / 0 / 2 / 79, 7.4 % | 84 / 3 / 0 / 33, 0.0 % | 89 / 3 / 2 / 26, 2.5 % |
+| Germany (120) | 27 / 0 / 31 / 62, 72.1 % | 30 / 0 / 3 / 87, 21.4 % | 86 / 1 / 0 / 33, 0.0 % | 89 / 1 / 0 / 30, 0.0 % |
+| Türkiye (120) | 27 / 0 / 4 / 89, 30.8 % | 27 / 0 / 0 / 93, 0.0 % | 77 / 0 / 1 / 42, 1.7 % | 81 / 0 / 1 / 38, 1.6 % |
+| Abroad and worldwide services (100) | 30 / 0 / 7 / 63, 26.9 % | 29 / 0 / 4 / 67, 18.2 % | 68 / 0 / 1 / 31, 1.8 % | 74 / 0 / 3 / 23, 4.5 % |
+
+What the figures say, with the caution above:
+
+- **The fixes make today's predictor wrong less often and silent more often.** On the Dutch set 83 wrong answers became 59, on the German one 31 became 3, and more payments are left open (197 became 230).
+- **Knowing the merchant decides most cases**, as the published results said. On the Dutch set the pack gives 339 payments a category, 2 of them wrong, and leaves 122 open that should have one. Today's predictor gives 258 a category, 59 of them wrong, and leaves 230 open.
+- **After the pack, today's keywords do more harm than good on what is left.** In the Dutch set the keywords answered 84 payments the pack had left open and 39 of those answers were wrong (46 %): mostly a payment between people filed as a repayment or as salary, and a fee where there was none. This is the strongest argument so far for D3 and for #903: the keywords should not be the fallback behind the pack as they are.
+- **Asking the keywords first and the pack second is worse** than the other way round on every set where they differ (59 wrong against 41 on the Dutch one).
+- **Who stands behind the pack.** Of the 15,642 keys, 13,188 rest on an entry a model wrote about that business and 2,454 on a public source whose kind of business a model translated to a category. None rests on a person yet. The 248 rows that translate kinds of business are the cheapest thing to check: reading them moves those 2,454 keys to "a public source, checked by a person".
+
+Still open from this phase, each with its ticket: the engine in the app (#903), a measurement on real confirmed payments (#910), and the findings about the app's merchant key that the build ran into (a sub-brand that falls into its brand's key, a generic word followed by a town, names that carry a number).

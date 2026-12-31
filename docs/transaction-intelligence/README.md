@@ -6,7 +6,7 @@ This folder is the working record of the epic "an offline-first transaction inte
 
 | File | What it holds |
 |---|---|
-| [assessment.md](assessment.md) | The assessment made before anything was built: what the epic assumes rightly and wrongly, what exists, what conflicts with earlier decisions, the recommended architecture, the phases, and the decisions that are the owner's. |
+| [assessment.md](assessment.md) | The assessment made before anything was built: what the epic assumes rightly and wrongly, what exists, what conflicts with earlier decisions, the recommended architecture, the phases, and the decisions that are the owner's. Its last section holds what phase 1 built and measured. |
 | [today.md](today.md) | A map of how categorization works today, with code locations. |
 | [datasets.md](datasets.md) | Every public dataset, directory and classification system that was considered: what it really holds, its licence, and whether it is worth using. |
 | [knowledge-pack.md](knowledge-pack.md) | The definition everything is built against: what may go into the global knowledge, how its source files are written, how one pack is built from them, and how quality is measured. |
