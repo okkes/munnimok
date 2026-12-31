@@ -1,23 +1,36 @@
 const RANK = { curated: 0, source: 1, ai: 2 };
 
 const same = (a, b) => a.cat === b.cat;
+const agree = (claims) => claims.every((claim) => same(claim, claims[0]));
+const mixedIn = (claims) => claims.some(({ mixed }) => mixed);
+
+/** a business's own name says more of a key than another business's alias or statement spelling */
+function voicesOf(claims) {
+  const named = claims.filter(({ byName }) => byName);
+  return named.length > 0 ? named : claims;
+}
 
 /**
- * What several entries on one key say together. The best origin speaks; within it, one main category gives that main's
- * Other, and two mains give nothing.
+ * What several entries on one key say together. The best origin speaks, and within it the entries that carry the key as
+ * their name. Where they differ, a lesser origin that sides with one of them decides; else one main category gives that
+ * main's Other, and two mains give nothing.
  */
 export function settle(claims, tree) {
   const best = Math.min(...claims.map(({ origin }) => RANK[origin]));
   const speaking = claims.filter(({ origin }) => RANK[origin] === best);
-  const [first] = speaking;
-  const { origin } = first;
+  const voices = voicesOf(speaking);
+  const [first] = voices;
   // one reliable entry is enough to believe the key
-  const unsure = speaking.every((claim) => claim.unsure);
-  if (speaking.every((claim) => same(claim, first))) {
-    return { outcome: claims.every((claim) => same(claim, first)) ? 'agreed' : 'outranked', answer: { cat: first.cat, mixed: speaking.some(({ mixed }) => mixed), origin, unsure } };
+  const answerOf = (cat, mixed) => ({ cat, mixed, origin: first.origin, unsure: voices.every((claim) => claim.unsure) });
+  if (agree(voices)) {
+    const outcome = (agree(claims) && 'agreed') || (agree(speaking) && 'outranked') || 'named';
+    return { outcome, answer: answerOf(first.cat, mixedIn(voices)) };
   }
+  const lesser = voicesOf(claims.filter(({ origin }) => RANK[origin] > best));
+  const backed = lesser.length > 0 && agree(lesser) ? voices.filter((claim) => same(claim, lesser[0])) : [];
+  if (backed.length > 0) return { outcome: 'backed', answer: answerOf(backed[0].cat, mixedIn(backed)) };
   const other = tree.otherOf(first.cat);
-  if (other && speaking.every(({ cat }) => tree.otherOf(cat) === other)) return { outcome: 'widened', answer: { cat: other, mixed: true, origin, unsure } };
+  if (other && voices.every(({ cat }) => tree.otherOf(cat) === other)) return { outcome: 'widened', answer: answerOf(other, true) };
   return { outcome: 'dropped', answer: null };
 }
 

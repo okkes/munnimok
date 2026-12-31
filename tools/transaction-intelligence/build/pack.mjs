@@ -64,7 +64,8 @@ function claimsOf(entry, category, { app, prefixes, processorKeys }) {
       }
       if (field === 'descriptor' && !own.has(key)) strays++;
       if (field !== 'descriptor') own.add(key);
-      claims.set(key, { key, dir: entry.dir ?? 'out', name: entry.name, origin: entry.origin, file: entry.file, type: entry.type, unsure: false, ...category });
+      const byName = field === 'name' || claims.get(key)?.byName === true;
+      claims.set(key, { key, dir: entry.dir ?? 'out', name: entry.name, byName, origin: entry.origin, file: entry.file, type: entry.type, unsure: false, ...category });
     }
   }
   return { claims: [...claims.values()], left, strays };

@@ -159,6 +159,20 @@ test('entries on one key: the best origin, else the main\'s Other, else nothing'
   assert.match(report, /name: 2\. The source agrees with 1 and contradicts 1\./);
 });
 
+test('a key that is one entry\'s name and another\'s alias follows the name', () => {
+  const result = built({ [NL]: [shop('Kruidenhuis', 'toiletry'), shop('Kruidenhuis Tuin', 'houseGarden', { aliases: ['Kruidenhuis'] }), shop('Kruidenhuis Reizen', 'flight', { descriptors: ['KRUIDENHUIS 1234 ZAANDAM'] })] });
+  assert.equal(answersOf(result).kruidenhuis, 'toiletry');
+  assert.match(reportOf(result, result.knowledge), /\| kruidenhuis \| .* \| whose name it is: toiletry \|/);
+});
+
+test('where the better origin disagrees with itself, a lesser origin that sides with one of them decides', () => {
+  const ai = { origin: 'ai', by: 'some-model', on: '2026-12-31' };
+  const sourced = sourceFolder([listed('Twee Kanten', 'shop=bakery'), listed('Twee Kanten', 'shop=supermarket', { refs: ['fix:2'] }), listed('Geen Kant', 'shop=bakery'), listed('Geen Kant', 'shop=supermarket', { refs: ['fix:2'] })]);
+  const result = built({ [NL]: [shop('Twee Kanten', 'groceries', ai), shop('Geen Kant', 'gym', ai)], 'types/osm.jsonl': TYPES, ...sourced });
+  assert.deepEqual(answersOf(result), { 'geen kant': null, 'twee kanten': 'groceries' });
+  assert.match(reportOf(result, result.knowledge), /\| twee kanten \| .* \| a lesser origin sides with groceries \|/);
+});
+
 test('a source entry takes its category from the types, and a type nobody translated is counted', () => {
   const result = built({
     'types/osm.jsonl': [...TYPES, { type: 'amenity=atm', cat: null, origin: 'curated', note: 'cash' }],

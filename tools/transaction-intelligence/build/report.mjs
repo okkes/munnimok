@@ -34,7 +34,7 @@ function perOrigin(placed, keyOf, order) {
 const isCollision = ({ claims }) => new Set(claims.map(({ name }) => name)).size > 1;
 const differs = ({ claims }) => new Set(claims.map(({ cat }) => cat)).size > 1;
 const told = ({ name, cat, file, type }) => `${name}: ${cat} (${type ? `${file}, ${type}` : file})`;
-const NAMED = { widened: 'widened to', dropped: 'dropped', outranked: 'the better origin:', agreed: '' };
+const NAMED = { widened: 'widened to', dropped: 'dropped', outranked: 'the better origin:', named: 'whose name it is:', backed: 'a lesser origin sides with', agreed: '' };
 
 const disagreementRows = (settled) =>
   settled.filter(differs).map((one) => [one.key, [...new Set(one.claims.map(told))].join('; '), `${NAMED[one.outcome]} ${one.answer?.cat ?? ''}`.trim()]);

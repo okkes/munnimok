@@ -8,11 +8,11 @@ Written by `build/build.mjs`; do not edit. A test fails when it no longer matche
 | --- | --- |
 | Entries read | 3195 |
 | Entries with a category | 2667 |
-| Merchant keys in the pack | 3349 |
+| Merchant keys in the pack | 3354 |
 | Terms in the pack | 0 |
 | Processor prefixes | 84 |
 | Category tree | cff649f8 |
-| Size of pack.json, bytes | 58989 |
+| Size of pack.json, bytes | 59042 |
 
 ## Entries per region
 
@@ -116,7 +116,7 @@ Keys that both a generated entry and a source name: 0. The source agrees with 0 
 | Entries of a type nobody translated | 0 |
 | Names without a key: the normalizer takes the number out of the name | 20 |
 | Names without a key: the key is a given name and nothing else | 8 |
-| Keys two main categories claim | 18 |
+| Keys two main categories claim | 13 |
 
 ### Types nobody translated
 
@@ -163,10 +163,10 @@ Keys that more than one entry claims. 29 of them with different categories, 13 w
 
 | Key | Who claims it | Outcome |
 | --- | --- | --- |
-| adidas | Adidas: sportsEquipment (nsi, shop=sports); Adidas Originals: clothing (nsi, shop=clothes) | dropped |
+| adidas | Adidas: sportsEquipment (nsi, shop=sports); Adidas Originals: clothing (nsi, shop=clothes) | whose name it is: sportsEquipment |
 | amazon | Amazon Fresh: groceries (nsi, shop=supermarket); Amazon: shoppingOther (openenrichment, E-Commerce Purchase); Amazon Fresh: groceries (openenrichment, Groceries) | dropped |
 | best | Best: transportFuel (nsi, amenity=fuel); Best: hotel (nsi, tourism=hotel) | dropped |
-| bmw | BMW: transportCar (nsi, shop=car); BMW: transportCar (nsi, shop=car_repair); BMW Motorrad: transportOther (nsi, shop=motorcycle) | widened to transportOther |
+| bmw | BMW: transportCar (nsi, shop=car); BMW: transportCar (nsi, shop=car_repair); BMW Motorrad: transportOther (nsi, shop=motorcycle) | whose name it is: transportCar |
 | bugatti | Bugatti: transportCar (nsi, shop=car); Bugatti: transportCar (nsi, shop=car_repair); bugatti: clothing (nsi, shop=clothes) | dropped |
 | campanile | Campanile: restaurants (nsi, amenity=restaurant); Campanile: hotel (nsi, tourism=hotel) | dropped |
 | conrad | Conrad: electronics (nsi, shop=electronics); Conrad: hotel (nsi, tourism=hotel) | dropped |
@@ -175,15 +175,15 @@ Keys that more than one entry claims. 29 of them with different categories, 13 w
 | goed | Goed: prescription (nsi, amenity=pharmacy); Goed: healthUtility (nsi, shop=medical_supply) | widened to healthcareOther |
 | goed apotheek | Goed: prescription (nsi, amenity=pharmacy); Goed: healthUtility (nsi, shop=medical_supply) | widened to healthcareOther |
 | goed thuiszorgwinkel | Goed: prescription (nsi, amenity=pharmacy); Goed: healthUtility (nsi, shop=medical_supply) | widened to healthcareOther |
-| goertz | Bäcker Görtz: breakfast (nsi, shop=bakery); Görtz: clothing (nsi, shop=shoes) | dropped |
-| gortz | Bäcker Görtz: breakfast (nsi, shop=bakery); Görtz: clothing (nsi, shop=shoes) | dropped |
+| goertz | Bäcker Görtz: breakfast (nsi, shop=bakery); Görtz: clothing (nsi, shop=shoes) | whose name it is: clothing |
+| gortz | Bäcker Görtz: breakfast (nsi, shop=bakery); Görtz: clothing (nsi, shop=shoes) | whose name it is: clothing |
 | honda | Honda: transportCar (nsi, shop=car); Honda: transportCar (nsi, shop=car_repair); Honda: transportOther (nsi, shop=motorcycle); Honda: transportOther (nsi, shop=motorcycle_repair) | widened to transportOther |
 | honda cars | Honda: transportCar (nsi, shop=car); Honda: transportCar (nsi, shop=car_repair); Honda: transportOther (nsi, shop=motorcycle); Honda: transportOther (nsi, shop=motorcycle_repair) | widened to transportOther |
 | honda motorcycle repair | Honda: transportCar (nsi, shop=car); Honda: transportCar (nsi, shop=car_repair); Honda: transportOther (nsi, shop=motorcycle); Honda: transportOther (nsi, shop=motorcycle_repair) | widened to transportOther |
 | markant | Markant: transportFuel (nsi, amenity=fuel); Markant: groceries (nsi, shop=supermarket) | dropped |
-| mobil | Mobil: transportFuel (nsi, amenity=fuel); Mobil Mart: groceries (nsi, shop=convenience) | dropped |
+| mobil | Mobil: transportFuel (nsi, amenity=fuel); Mobil Mart: groceries (nsi, shop=convenience) | whose name it is: transportFuel |
 | nobu | Nobu: restaurants (nsi, amenity=restaurant); Nobu: hotel (nsi, tourism=hotel) | dropped |
-| payless | Payless: carRental (nsi, amenity=car_rental); Payless ShoeSource: clothing (nsi, shop=shoes) | dropped |
+| payless | Payless: carRental (nsi, amenity=car_rental); Payless ShoeSource: clothing (nsi, shop=shoes) | whose name it is: carRental |
 | picard | Picard: groceries (nsi, shop=frozen_food); Picard: clothing (nsi, shop=leather) | dropped |
 | profile | Profile: bikes (nsi, shop=bicycle); Profile: transportCar (nsi, shop=car_repair) | widened to transportOther |
 | puma | Puma: transportFuel (nsi, amenity=fuel); Puma: clothing (nsi, shop=clothes) | dropped |
