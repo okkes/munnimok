@@ -52,10 +52,6 @@ public sealed class PostgresMigrationTests
     {
         await using var db = Db();
         await db.GetService<IMigrator>().MigrateAsync("HistoryRunIds", Ct);
-        var night = DateTimeOffset.UtcNow.AddHours(-9);
-        db.Sessions.Add(new SessionRow { Id = "ses_night", ProviderId = "mock-store", Subject = "u_1", State = SessionState.Active, ExpiresAt = night.AddDays(30), CreatedAt = night, UpdatedAt = night });
-        db.Jobs.Add(new JobRow { Id = "job_night", SessionId = "ses_night", ProviderId = "mock-store", Kind = JobKind.Fetch, State = JobState.Queued, MaterialJson = "sealed", CreatedAt = night, UpdatedAt = night });
-        await db.SaveChangesAsync(Ct);
         await db.Database.ExecuteSqlRawAsync(
             """
             create table if not exists restores ("Id" character varying(128) not null, "MarkedAt" character varying(28) not null, "ReleasedAt" character varying(28), constraint "PK_restores" primary key ("Id"));
@@ -63,6 +59,11 @@ public sealed class PostgresMigrationTests
             """, Ct);
 
         await db.EnsureCreatedOrMigrateAsync(Ct);
+        // the night's rows are written once the tables are today's: today's model names columns a night's tables lack
+        var night = DateTimeOffset.UtcNow.AddHours(-9);
+        db.Sessions.Add(new SessionRow { Id = "ses_night", ProviderId = "mock-store", Subject = "u_1", State = SessionState.Active, ExpiresAt = night.AddDays(30), CreatedAt = night, UpdatedAt = night });
+        db.Jobs.Add(new JobRow { Id = "job_night", SessionId = "ses_night", ProviderId = "mock-store", Kind = JobKind.Fetch, State = JobState.Queued, MaterialJson = "sealed", CreatedAt = night, UpdatedAt = night });
+        await db.SaveChangesAsync(Ct);
         db.ChangeTracker.Clear();
 
         Assert.False(db.Database.HasPendingModelChanges());
