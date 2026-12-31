@@ -1,5 +1,7 @@
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useRouterState } from '@tanstack/react-router';
+import { useHeldConnections } from '@/application/connections';
 import { useQuery } from '@/db/useQuery';
+import { useQuickSyncAsk } from '@/features/connectors/quickSyncAsk';
 import { useLang } from '@/i18n';
 import type { TFunc } from '@/i18n';
 import { RESTORED_KEY, readRestoredNotice } from '@/sync/generation';
@@ -21,8 +23,8 @@ const counted = (n: number, one: string, many: string): string[] => {
 };
 
 /** the server was set back on purpose: what waits for the person first, it is the one thing to act on */
-const setBackLines = (told: Told, held: number, t: TFunc): string[] => [
-  ...counted(held, t('restored.heldOne'), t('restored.held', { n: held })),
+const setBackLines = (told: Told, unsent: number, t: TFunc): string[] => [
+  ...counted(unsent, t('restored.heldOne'), t('restored.held', { n: unsent })),
   ...counted(told.taken, t('restored.backOne'), t('restored.back', { n: told.taken })),
   ...named(told.removed, (name) => t('restored.removed', { name }), t('restored.removedUnnamed')),
 ];
@@ -32,8 +34,15 @@ const recoveredLines = (told: Told, t: TFunc): string[] => [
   ...named(told.kept, (name) => t('restored.kept', { name }), t('restored.keptUnnamed')),
 ];
 
-const linesOf = (told: Told, held: number, t: TFunc): string[] => [
-  ...(told.mode === 'rollback' ? setBackLines(told, held, t) : recoveredLines(told, t)),
+/** what waits for the person: changes never sent, and connections of their own on hold */
+interface Waiting {
+  unsent: number;
+  connections: number;
+}
+
+const linesOf = (told: Told, waiting: Waiting, t: TFunc): string[] => [
+  ...(told.mode === 'rollback' ? setBackLines(told, waiting.unsent, t) : recoveredLines(told, t)),
+  ...counted(waiting.connections, t('restored.connectionsOne'), t('restored.connections')),
   ...(told.checkAccess ? [t('restored.access')] : []),
 ];
 
@@ -44,17 +53,30 @@ export function RestoredNotice() {
   const { t } = useLang();
   const { store } = useData();
   const notice = useQuery(store, () => readRestoredNotice(store), [store], null);
-  const held = useQuery(store, () => countHeld(store), [store], 0);
+  const unsent = useQuery(store, () => countHeld(store), [store], 0);
+  const connections = useHeldConnections().size;
   const navigate = useNavigate();
+  const onHome = useRouterState({ select: (s) => s.location.pathname === '/home' });
+  const askQuickSync = useQuickSyncAsk((s) => s.ask);
   const dismiss = () => void store.metaDelete(RESTORED_KEY);
-  const leaveFor = (to: '/settings/sync' | '/spaces') => {
+  const leaveFor = (to: '/home' | '/settings/sync' | '/spaces') => {
     dismiss();
     void navigate({ to });
   };
+  // Home's sync sheet is the one list that holds banks and shops alike
+  const leaveForConnections = () => {
+    askQuickSync();
+    if (onHome) dismiss();
+    else leaveFor('/home');
+  };
   const back = notice?.mode === 'rollback';
-  const waits = back && held > 0;
-  const toSpaces = notice?.checkAccess === true;
-  const lines = notice ? linesOf(notice, held, t) : [];
+  const lines = notice ? linesOf(notice, { unsent, connections }, t) : [];
+  // in the order of the lines they belong to; the first is the one to press
+  const doors = [
+    { id: 'sync', open: back && unsent > 0, label: t('restored.toSync'), go: () => leaveFor('/settings/sync') },
+    { id: 'connections', open: connections > 0, label: t('restored.toConnections'), go: leaveForConnections },
+    { id: 'spaces', open: notice?.checkAccess === true, label: t('restored.toSpaces'), go: () => leaveFor('/spaces') },
+  ].filter((door) => door.open);
   return (
     <Sheet open={lines.length > 0} onOpenChange={(next) => !next && dismiss()} title={t(back ? 'restored.backTitle' : 'restored.title')} size="compact">
       {lines.length > 0 && (
@@ -64,17 +86,12 @@ export function RestoredNotice() {
               {line}
             </p>
           ))}
-          {waits && (
-            <Button data-testid="server-restored-to-sync" onClick={() => leaveFor('/settings/sync')}>
-              {t('restored.toSync')}
+          {doors.map((door, at) => (
+            <Button key={door.id} data-testid={`server-restored-to-${door.id}`} variant={at > 0 ? 'outline' : 'primary'} onClick={door.go}>
+              {door.label}
             </Button>
-          )}
-          {toSpaces && (
-            <Button data-testid="server-restored-to-spaces" variant={waits ? 'outline' : 'primary'} onClick={() => leaveFor('/spaces')}>
-              {t('restored.toSpaces')}
-            </Button>
-          )}
-          <Button data-testid="server-restored-ok" variant={waits || toSpaces ? 'outline' : 'primary'} onClick={dismiss}>
+          ))}
+          <Button data-testid="server-restored-ok" variant={doors.length > 0 ? 'outline' : 'primary'} onClick={dismiss}>
             {t('action.done')}
           </Button>
         </div>

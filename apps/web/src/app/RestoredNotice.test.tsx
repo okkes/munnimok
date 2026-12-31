@@ -4,12 +4,14 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { beforeEach, describe, expect, it } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { Repo } from '@/db/repo';
-import { MunniDB } from '@/db/schema';
+import { MunniDB, identityDbName } from '@/db/schema';
 import { settingsArrived } from '@/lib/settingsBus';
 import { HlcClock } from '@/sync/hlc';
 import { RESTORED_KEY } from '@/sync/generation';
 import type { RestoredNotice } from '@/sync/generation';
-import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
+import { HELD_CONNECTIONS_KEY, noteHeld } from '@/application/heldConnections';
+import { storeFeedId } from '@/domain/feedIds';
+import { USER_TEST_DB, USER_TEST_SUB, renderApp, renderAppAsUser, seedOfflineProfile } from '@/test/harness';
 
 const SPACE = 's-home';
 const spaces = [{ id: SPACE, name: 'Home', kind: 'shared' as const, role: 'owner' as const }];
@@ -98,5 +100,119 @@ describe('#829: what a device says after the server was put back from a backup',
     renderAppAsUser('/', { spaces });
     await screen.findByTestId('home-screen', undefined, { timeout: 8000 }).catch(() => null);
     expect(screen.queryByTestId('server-restored-sheet')).toBeNull();
+  }, 25_000);
+});
+
+describe('#890: the notice says that connections wait for their owner', () => {
+  beforeEach(() => {
+    cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+  });
+
+  const LINE = 'on hold until you say';
+  const NOTHING_ELSE: RestoredNotice = { mode: 'recover', sent: 0, taken: 0, kept: [], removed: [] };
+
+  async function withStore<T>(work: (backend: DexieBackend) => Promise<T>): Promise<T> {
+    const db = new MunniDB(USER_TEST_DB);
+    try {
+      return await work(new DexieBackend(db));
+    } finally {
+      db.close();
+    }
+  }
+
+  const connect = (ids: string[]) =>
+    withStore(async (backend) => {
+      const repo = new Repo(backend, new HlcClock('seed890'), { trackOutbox: false });
+      for (const id of ids) await repo.upsert('storeConn', storeFeedId(USER_TEST_SUB), id, { store: 'mock-shop', kind: 'store', displayName: id, connectedAt: '2026-09-01', status: 'ok' });
+    });
+  const hold = (id: string, held: boolean) => withStore((backend) => noteHeld(backend, id, held));
+
+  it('the line leads to the sheet that lists them, from any screen, and the notice is read with it', async () => {
+    await seed({ ...NOTHING_ELSE, sent: 3, checkAccess: true });
+    await connect(['c-shop', 'c-other']);
+    await hold('c-shop', true);
+    await hold('c-other', true);
+    const { router } = renderAppAsUser('/spaces', { spaces });
+
+    const sheet = await screen.findByTestId('server-restored-sheet', undefined, { timeout: 8000 });
+    await waitFor(() => expect(sheet.textContent).toContain('Your connections are on hold until you say they are still wanted.'));
+    expect(sheet.textContent).toContain('sent them back');
+    expect(screen.getByTestId('server-restored-to-spaces')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('server-restored-to-connections'));
+    await screen.findByTestId('quick-sync-held-c-shop', undefined, { timeout: 8000 });
+    expect(screen.getByTestId('quick-sync-held-c-other')).toBeTruthy();
+    expect(router.state.location.pathname).toBe('/home');
+    await waitFor(() => expect(screen.queryByTestId('server-restored-sheet')).toBeNull());
+    expect(await storedNotice()).toBeUndefined();
+  }, 25_000);
+
+  it('read on Home it opens the sheet right there', async () => {
+    await seed({ ...NOTHING_ELSE, sent: 3 });
+    await connect(['c-shop']);
+    await hold('c-shop', true);
+    renderAppAsUser('/', { spaces });
+    fireEvent.click(await screen.findByTestId('server-restored-to-connections', undefined, { timeout: 8000 }));
+    await screen.findByTestId('quick-sync-held-c-shop', undefined, { timeout: 8000 });
+    await waitFor(async () => expect(await storedNotice()).toBeUndefined());
+  }, 25_000);
+
+  it('a hold learned or lifted while the notice stands brings the line and takes it away', async () => {
+    await seed({ ...NOTHING_ELSE, sent: 3 });
+    await connect(['c-shop']);
+    renderAppAsUser('/', { spaces });
+    const sheet = await screen.findByTestId('server-restored-sheet', undefined, { timeout: 8000 });
+    expect(sheet.textContent).not.toContain(LINE);
+    expect(screen.queryByTestId('server-restored-to-connections')).toBeNull();
+
+    await hold('c-shop', true);
+    await waitFor(() => expect(sheet.textContent).toContain('One of your connections is on hold'), { timeout: 8000 });
+    await hold('c-shop', false);
+    await waitFor(() => expect(sheet.textContent).not.toContain(LINE), { timeout: 8000 });
+    expect(screen.queryByTestId('server-restored-to-connections')).toBeNull();
+    expect(sheet.textContent).toContain('sent them back');
+  }, 30_000);
+
+  it('a restore that had nothing else to tell is told once a hold is known, and not before', async () => {
+    await seed(NOTHING_ELSE);
+    await connect(['c-shop']);
+    renderAppAsUser('/', { spaces });
+    await screen.findByTestId('screen-home', undefined, { timeout: 8000 });
+    expect(screen.queryByTestId('server-restored-sheet')).toBeNull();
+    await hold('c-shop', true);
+    expect((await screen.findByTestId('server-restored-sheet', undefined, { timeout: 8000 })).textContent).toContain(LINE);
+  }, 25_000);
+
+  it('a connection that is not the person’s own is not in the notice', async () => {
+    await seed({ ...NOTHING_ELSE, sent: 3 });
+    await withStore(async (backend) => {
+      const repo = new Repo(backend, new HlcClock('seed891'), { trackOutbox: false });
+      await repo.upsert('storeConnLink', SPACE, 'link-theirs', { instanceId: 'c-theirs', store: 'mock-shop', displayName: 'Van een ander', feedSpaceId: 'feed-theirs' });
+    });
+    await connect(['c-shop']);
+    await hold('c-theirs', true);
+    renderAppAsUser('/', { spaces });
+    const sheet = await screen.findByTestId('server-restored-sheet', undefined, { timeout: 8000 });
+    // the count follows what is remembered, and stays at the one that is theirs
+    await hold('c-shop', true);
+    await waitFor(() => expect(sheet.textContent).toContain('One of your connections is on hold'), { timeout: 8000 });
+  }, 25_000);
+
+  it('a profile that lives on this device alone is told nothing of a hold it once had', async () => {
+    const identity = await seedOfflineProfile(async (repo) => {
+      await repo.upsert('storeConn', 'feed-old', 'c-shop', { store: 'mock-shop', displayName: 'c-shop', connectedAt: '2026-09-01', status: 'ok' });
+    });
+    if (identity.kind !== 'offline') throw new Error('not an offline profile');
+    const db = new MunniDB(identityDbName(`offline_${identity.profileId}`));
+    await db.meta.put({ key: HELD_CONNECTIONS_KEY, value: ['c-shop'] });
+    await db.meta.put({ key: RESTORED_KEY, value: { ...NOTHING_ELSE, sent: 3 } });
+    db.close();
+    renderApp('/', { identity });
+    const sheet = await screen.findByTestId('server-restored-sheet', undefined, { timeout: 8000 });
+    await screen.findByTestId('screen-home', undefined, { timeout: 8000 });
+    expect(sheet.textContent).not.toContain(LINE);
+    expect(screen.queryByTestId('home-quick-sync')).toBeNull();
   }, 25_000);
 });
