@@ -68,6 +68,14 @@ function sizeSection(built, knowledge) {
   );
 }
 
+const BELIEVED = ['An entry a person wrote or checked', 'A public source, its kind of business translated by a row a person checked', 'An entry a model wrote about that business', 'A public source, its kind of business translated by a row a model wrote'];
+
+/** who stands behind the keys: only the first two are more than a model's word */
+function behindSection(built) {
+  const counts = countBy(built.settled.filter(({ answer }) => answer), ({ rank }) => rank);
+  return section('Who stands behind the merchant keys', 'Where several entries name a key, the one believed most is counted.', table(['The category comes from', 'Keys'], BELIEVED.map((who, rank) => [who, counts.get(rank) ?? 0])));
+}
+
 function leftOutSection(built) {
   const { leftEntries, leftKeys } = built;
   const untranslated = leftEntries.filter(({ why }) => why === 'untranslated');
@@ -119,6 +127,7 @@ export function reportOf(built, knowledge) {
     '# The knowledge pack: report of the build',
     'Written by `build/build.mjs`; do not edit. A test fails when it no longer matches a fresh build.',
     sizeSection(built, knowledge),
+    behindSection(built),
     section('Entries per region', 'An entry counts under every country it names.', table(['Region', ...ORIGINS, 'Total'], perOrigin(placed, regionOf, [...HOME_REGIONS, 'everywhere', 'elsewhere']))),
     section('Entries per category', table(['Category', ...ORIGINS, 'Total'], perOrigin(placed, ({ cat }) => cat))),
     section('Entries per file', table(['File', 'Entries with a category'], ranked(countBy(placed, ({ entry }) => entry.file)))),

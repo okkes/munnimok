@@ -93,7 +93,7 @@
 {"type":"shop=baby_goods","cat":"childCare","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
 {"type":"shop=bag","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
 {"type":"shop=bakery","cat":"breakfast","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
-{"type":"shop=bathroom_furnishing","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"shop=bathroom_furnishing","cat":"homeGoods","origin":"ai","by":"claude-fable-5-2","on":"2026-12-31","note":"as the app's keywords file a home-improvement store"}
 {"type":"shop=beauty","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
 {"type":"shop=bed","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
 {"type":"shop=beverages","cat":"groceries","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"beer, wine and soft drinks"}
@@ -122,7 +122,7 @@
 {"type":"shop=curtain","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
 {"type":"shop=deli","cat":"groceries","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"delicacies of every kind"}
 {"type":"shop=department_store","cat":"shoppingOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
-{"type":"shop=doityourself","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"shop=doityourself","cat":"homeGoods","origin":"ai","by":"claude-fable-5-2","on":"2026-12-31","note":"as the app's keywords file a home-improvement store"}
 {"type":"shop=doors","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"a repair or a purchase, of the house or of a thing"}
 {"type":"shop=dry_cleaning","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"washing has no category"}
 {"type":"shop=e-cigarette","cat":"tobacco","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
@@ -171,7 +171,7 @@
 {"type":"shop=pastry","cat":"sweets","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
 {"type":"shop=pawnbroker","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"it pays the person, or lends"}
 {"type":"shop=perfumery","cat":"beautyProduct","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
-{"type":"shop=pet","cat":"petOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"food and supplies"}
+{"type":"shop=pet","cat":"petSupply","origin":"ai","by":"claude-fable-5-2","on":"2026-12-31","note":"as the app's keywords file a pet shop"}
 {"type":"shop=photo","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"prints or cameras"}
 {"type":"shop=plant_hire","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"serves businesses"}
 {"type":"shop=power_tools","cat":"houseGarden","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
@@ -198,7 +198,7 @@
 {"type":"shop=truck_repair","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"serves businesses"}
 {"type":"shop=tyres","cat":"transportCar","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
 {"type":"shop=vacuum_cleaner","cat":"homeGoods","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
-{"type":"shop=variety_store","cat":"shoppingOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"shop=variety_store","cat":"homeGoods","origin":"ai","by":"claude-fable-5-2","on":"2026-12-31","note":"as the app's keywords file a discount variety store"}
 {"type":"shop=video","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"films for hire, music or games"}
 {"type":"shop=video_games","cat":"videoGame","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
 {"type":"shop=watches","cat":"shoppingOther","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"jewellery has no category of its own"}

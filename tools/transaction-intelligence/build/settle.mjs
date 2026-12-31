@@ -1,4 +1,16 @@
-const RANK = { curated: 0, source: 1, ai: 2 };
+/**
+ * How far a claim's category is believed. A source says what kind of business a name is; the category then comes from the
+ * translation of that kind, and a translation a model wrote is believed less than an entry a model wrote about that very
+ * business.
+ */
+const rankOf = ({ origin, translated }) => {
+  if (origin === 'curated') return 0;
+  if (origin === 'ai') return 2;
+  return translated === 'ai' ? 3 : 1;
+};
+
+/** nothing a model had a hand in is called a source's */
+const originOf = ({ origin, translated }) => (origin === 'source' && translated === 'ai' ? 'ai' : origin);
 
 const same = (a, b) => a.cat === b.cat;
 const agree = (claims) => claims.every((claim) => same(claim, claims[0]));
@@ -11,27 +23,27 @@ function voicesOf(claims) {
 }
 
 /**
- * What several entries on one key say together. The best origin speaks, and within it the entries that carry the key as
- * their name. Where they differ, a lesser origin that sides with one of them decides; else one main category gives that
+ * What several entries on one key say together. The best believed speak, and among them the entries that carry the key
+ * as their name. Where they differ, lesser ones that side with one of them decide; else one main category gives that
  * main's Other, and two mains give nothing.
  */
 export function settle(claims, tree) {
-  const best = Math.min(...claims.map(({ origin }) => RANK[origin]));
-  const speaking = claims.filter(({ origin }) => RANK[origin] === best);
+  const best = Math.min(...claims.map(rankOf));
+  const speaking = claims.filter((claim) => rankOf(claim) === best);
   const voices = voicesOf(speaking);
   const [first] = voices;
   // one reliable entry is enough to believe the key
-  const answerOf = (cat, mixed) => ({ cat, mixed, origin: first.origin, unsure: voices.every((claim) => claim.unsure) });
+  const answerOf = (cat, mixed) => ({ cat, mixed, origin: originOf(first), unsure: voices.every((claim) => claim.unsure) });
   if (agree(voices)) {
     const outcome = (agree(claims) && 'agreed') || (agree(speaking) && 'outranked') || 'named';
-    return { outcome, answer: answerOf(first.cat, mixedIn(voices)) };
+    return { outcome, rank: best, answer: answerOf(first.cat, mixedIn(voices)) };
   }
-  const lesser = voicesOf(claims.filter(({ origin }) => RANK[origin] > best));
+  const lesser = voicesOf(claims.filter((claim) => rankOf(claim) > best));
   const backed = lesser.length > 0 && agree(lesser) ? voices.filter((claim) => same(claim, lesser[0])) : [];
-  if (backed.length > 0) return { outcome: 'backed', answer: answerOf(backed[0].cat, mixedIn(backed)) };
+  if (backed.length > 0) return { outcome: 'backed', rank: best, answer: answerOf(backed[0].cat, mixedIn(backed)) };
   const other = tree.otherOf(first.cat);
-  if (other && voices.every(({ cat }) => tree.otherOf(cat) === other)) return { outcome: 'widened', answer: answerOf(other, true) };
-  return { outcome: 'dropped', answer: null };
+  if (other && voices.every(({ cat }) => tree.otherOf(cat) === other)) return { outcome: 'widened', rank: best, answer: answerOf(other, true) };
+  return { outcome: 'dropped', rank: best, answer: null };
 }
 
 /** claims by key and direction, each settled, in the order of the keys */

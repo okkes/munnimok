@@ -137,9 +137,16 @@ test('keys are the app\'s, over folded letters', () => {
 });
 
 test('a name whose number the normalizer drops gets no key and is reported', () => {
-  const { settled, leftKeys } = built({ [NL]: [shop('A101'), shop('Studio 100', 'activities')] });
-  assert.deepEqual(settled, []);
-  assert.deepEqual(leftKeys.map(({ text, key }) => [text, key]), [['A101', 'a'], ['Studio 100', 'studio']]);
+  const { settled, leftKeys } = built({ [NL]: [shop('A101'), shop('Studio 100', 'activities', { descriptors: ['STUDIO 100 ZAANDAM', 'STUDIO HONDERD KASSA 12'] })] });
+  assert.deepEqual(settled.map(({ key }) => key), ['studio honderd kassa']);
+  assert.deepEqual(leftKeys.map(({ text, key }) => [text, key]), [['A101', 'a'], ['Studio 100', 'studio'], ['STUDIO 100 ZAANDAM', 'studio']]);
+});
+
+test('a key that is a given name and nothing else is kept only from an entry a person wrote', () => {
+  const ai = { origin: 'ai', by: 'some-model', on: '2026-12-31' };
+  const result = built({ [NL]: [shop('Otto', 'shoppingOther', { namesake: true, aliases: ['Otto Versandhuis'], ...ai }), shop('Emma', 'homeGoods', { namesake: true })] });
+  assert.deepEqual(result.settled.map(({ key }) => key), ['emma', 'otto versandhuis']);
+  assert.deepEqual(result.leftKeys.map(({ text, why }) => [text, why]), [['Otto', 'the key is a given name and nothing else']]);
 });
 
 test('entries on one key: the best origin, else the main\'s Other, else nothing', () => {
@@ -171,6 +178,16 @@ test('where the better origin disagrees with itself, a lesser origin that sides 
   const result = built({ [NL]: [shop('Twee Kanten', 'groceries', ai), shop('Geen Kant', 'gym', ai)], 'types/osm.jsonl': TYPES, ...sourced });
   assert.deepEqual(answersOf(result), { 'geen kant': null, 'twee kanten': 'groceries' });
   assert.match(reportOf(result, result.knowledge), /\| twee kanten \| .* \| a lesser origin sides with groceries \|/);
+});
+
+test('a translation a model wrote is believed less than a model\'s entry about that business, and is never called a source\'s', () => {
+  const ai = { origin: 'ai', by: 'some-model', on: '2026-12-31' };
+  const types = [{ type: 'shop=bakery', cat: 'breakfast', ...ai }, { type: 'shop=supermarket', cat: 'groceries', origin: 'curated' }];
+  const sourced = sourceFolder([listed('Door Model', 'shop=bakery'), listed('Alleen Bron', 'shop=bakery'), listed('Nagekeken', 'shop=supermarket')]);
+  const result = built({ [NL]: [shop('Door Model', 'coffee', ai), shop('Nagekeken', 'gym', ai)], 'types/osm.jsonl': types, ...sourced });
+  assert.deepEqual(answersOf(result), { 'alleen bron': 'breakfast', 'door model': 'coffee', nagekeken: 'groceries' });
+  assert.deepEqual(Object.fromEntries(result.settled.map(({ key, answer }) => [key, answer.origin])), { 'alleen bron': 'ai', 'door model': 'ai', nagekeken: 'source' });
+  assert.match(reportOf(result, result.knowledge), /translated by a row a model wrote \| 1 \|/);
 });
 
 test('a source entry takes its category from the types, and a type nobody translated is counted', () => {

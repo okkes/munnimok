@@ -24,7 +24,7 @@ function categoryOf(entry, translations, sources) {
   const type = translations.get(`${source.types}|${entry.type}`);
   if (!type) return { left: 'untranslated', system: source.types };
   if (!type.cat) return { left: 'no category' };
-  return { cat: type.cat, mixed: type.mixed === true, unsure: source.unreliable.includes(entry.type) };
+  return { cat: type.cat, mixed: type.mixed === true, unsure: source.unreliable.includes(entry.type), translated: type.origin };
 }
 
 function* textsOf(entry) {
@@ -40,11 +40,13 @@ const LEFT_KEYS = {
   processor: 'the name is a payment processor\'s',
 };
 
-function whyNoKey(field, text, key, entry, processorKeys) {
-  if (field !== 'descriptor' && losesNumber(text)) return LEFT_KEYS.number;
+function whyNoKey(field, text, key, entry, { processorKeys, lost }) {
+  // a statement line of "Open32" leaves the same "open" its name was refused for
+  if (field === 'descriptor' ? lost.has(key) : losesNumber(text)) return LEFT_KEYS.number;
   if (key.length < 2) return LEFT_KEYS.short;
   if (processorKeys.has(key)) return LEFT_KEYS.processor;
-  if (entry.origin === 'source' && isGivenName(key)) return LEFT_KEYS.given;
+  // only a person who checked the entry can say that a payment to "Otto" is the shop
+  if (entry.origin !== 'curated' && isGivenName(key)) return LEFT_KEYS.given;
   return null;
 }
 
@@ -53,12 +55,14 @@ function claimsOf(entry, category, { app, prefixes, processorKeys }) {
   const claims = new Map();
   const left = [];
   const own = new Set();
+  const lost = new Set();
   let strays = 0;
   for (const [field, text] of textsOf(entry)) {
     for (const spelling of spellings(text)) {
       const key = app.packKey(field === 'descriptor' ? withoutProcessor(spelling, prefixes, app) : spelling);
-      const why = whyNoKey(field, text, key, entry, processorKeys);
+      const why = whyNoKey(field, text, key, entry, { processorKeys, lost });
       if (why) {
+        if (why === LEFT_KEYS.number) lost.add(key);
         if (spelling === text) left.push({ entry, text, key, why });
         continue;
       }

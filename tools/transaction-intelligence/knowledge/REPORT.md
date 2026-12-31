@@ -12,7 +12,18 @@ Written by `build/build.mjs`; do not edit. A test fails when it no longer matche
 | Terms in the pack | 0 |
 | Processor prefixes | 84 |
 | Category tree | cff649f8 |
-| Size of pack.json, bytes | 59042 |
+| Size of pack.json, bytes | 58775 |
+
+## Who stands behind the merchant keys
+
+Where several entries name a key, the one believed most is counted.
+
+| The category comes from | Keys |
+| --- | --- |
+| An entry a person wrote or checked | 0 |
+| A public source, its kind of business translated by a row a person checked | 0 |
+| An entry a model wrote about that business | 0 |
+| A public source, its kind of business translated by a row a model wrote | 3354 |
 
 ## Entries per region
 
@@ -33,13 +44,12 @@ An entry counts under every country it names.
 | clothing | 0 | 530 | 0 | 530 |
 | transportCar | 0 | 235 | 0 | 235 |
 | hotel | 0 | 204 | 0 | 204 |
+| homeGoods | 0 | 192 | 0 | 192 |
 | groceries | 0 | 174 | 0 | 174 |
 | transportFuel | 0 | 143 | 0 | 143 |
 | takeout | 0 | 142 | 0 | 142 |
-| homeGoods | 0 | 129 | 0 | 129 |
-| shoppingOther | 0 | 107 | 0 | 107 |
 | breakfast | 0 | 97 | 0 | 97 |
-| houseGarden | 0 | 86 | 0 | 86 |
+| shoppingOther | 0 | 91 | 0 | 91 |
 | coffee | 0 | 81 | 0 | 81 |
 | restaurants | 0 | 69 | 0 | 69 |
 | beautyProduct | 0 | 54 | 0 | 54 |
@@ -47,6 +57,7 @@ An entry counts under every country it names.
 | healthUtility | 0 | 48 | 0 | 48 |
 | bikes | 0 | 40 | 0 | 40 |
 | sweets | 0 | 40 | 0 | 40 |
+| houseGarden | 0 | 39 | 0 | 39 |
 | prescription | 0 | 38 | 0 | 38 |
 | gym | 0 | 33 | 0 | 33 |
 | software | 0 | 29 | 0 | 29 |
@@ -62,8 +73,8 @@ An entry counts under every country it names.
 | toiletry | 0 | 12 | 0 | 12 |
 | kidsActivities | 0 | 11 | 0 | 11 |
 | entertainmentOther | 0 | 10 | 0 | 10 |
-| petOther | 0 | 10 | 0 | 10 |
 | childCare | 0 | 9 | 0 | 9 |
+| petSupply | 0 | 9 | 0 | 9 |
 | course | 0 | 8 | 0 | 8 |
 | gambling | 0 | 8 | 0 | 8 |
 | groceryAlcohol | 0 | 8 | 0 | 8 |
@@ -90,6 +101,7 @@ An entry counts under every country it names.
 | groceryFish | 0 | 1 | 0 | 1 |
 | intimateUtility | 0 | 1 | 0 | 1 |
 | personalCareOther | 0 | 1 | 0 | 1 |
+| petOther | 0 | 1 | 0 | 1 |
 | transportPublic | 0 | 1 | 0 | 1 |
 
 ## Entries per file
@@ -157,7 +169,7 @@ None.
 
 ## Collisions
 
-Keys that more than one entry claims. 29 of them with different categories, 13 with one category.
+Keys that more than one entry claims. 30 of them with different categories, 13 with one category.
 
 ### Different categories
 
@@ -187,6 +199,7 @@ Keys that more than one entry claims. 29 of them with different categories, 13 w
 | picard | Picard: groceries (nsi, shop=frozen_food); Picard: clothing (nsi, shop=leather) | dropped |
 | profile | Profile: bikes (nsi, shop=bicycle); Profile: transportCar (nsi, shop=car_repair) | widened to transportOther |
 | puma | Puma: transportFuel (nsi, amenity=fuel); Puma: clothing (nsi, shop=clothes) | dropped |
+| richter frenzel | Richter+Frenzel: homeGoods (nsi, shop=bathroom_furnishing); Richter+Frenzel: houseGarden (nsi, shop=trade) | widened to shoppingOther |
 | suzuki | Suzuki: transportCar (nsi, shop=car); Suzuki: transportCar (nsi, shop=car_repair); Suzuki: transportOther (nsi, shop=motorcycle) | widened to transportOther |
 | suzuki motorcycle india | Suzuki: transportCar (nsi, shop=car); Suzuki: transportCar (nsi, shop=car_repair); Suzuki: transportOther (nsi, shop=motorcycle) | widened to transportOther |
 | total | TotalEnergies: transportFuel (nsi, amenity=fuel); Wash: transportCar (nsi, amenity=car_wash) | widened to transportOther |
