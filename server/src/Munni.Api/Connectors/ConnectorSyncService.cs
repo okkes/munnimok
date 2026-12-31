@@ -55,6 +55,7 @@ public sealed class ConnectorSyncService(
     private const string OldestField = "oldest";
     private const string RanOnField = "ran_on";
     private const string DayFormat = "yyyy-MM-dd";
+    private const string TicketField = "ticket";
     private const string NoTicket = "resume answered without a ticket";
 
     private static readonly HashSet<string> SettledJobStates = new(StringComparer.Ordinal) { "succeeded", "failed", "expired" };
@@ -78,7 +79,7 @@ public sealed class ConnectorSyncService(
         var run = new SyncRun(userId, subject, provider, asked, deviceClass, manifest)
         {
             SessionId = row.Id,
-            Ticket = resumed.Text("ticket") ?? throw new InvalidOperationException(NoTicket),
+            Ticket = resumed.Text(TicketField) ?? throw new InvalidOperationException(NoTicket),
             Trigger = trigger,
             Windowed = asked != request,
         };
@@ -212,7 +213,7 @@ public sealed class ConnectorSyncService(
             // a control plane that restarted forgot its tickets, never the sign-in: resumed anew, the fetch is asked once more
             if (IsUnknownTicket(fetch))
             {
-                run.Ticket = (await ResumeAsync(run.Subject, run.Provider, run.Bundle, ct)).Text("ticket") ?? throw new InvalidOperationException(NoTicket);
+                run.Ticket = (await ResumeAsync(run.Subject, run.Provider, run.Bundle, ct)).Text(TicketField) ?? throw new InvalidOperationException(NoTicket);
                 fetch = await FetchAsync(run, $"v1/{run.Provider}/{resourceId}{query}", ct);
             }
         }
@@ -253,7 +254,7 @@ public sealed class ConnectorSyncService(
             // the provider rotated underneath: everything after this runs on
             // the new material, and the app persists it
             run.Renewed = fresh;
-            run.Ticket = (await ResumeAsync(run.Subject, run.Provider, fresh.Bundle, ct)).Text("ticket") ?? run.Ticket;
+            run.Ticket = (await ResumeAsync(run.Subject, run.Provider, fresh.Bundle, ct)).Text(TicketField) ?? run.Ticket;
         }
 
         if (page.Text("cursor") is { } cursor)
@@ -388,7 +389,7 @@ public sealed class ConnectorSyncService(
     private async Task<string> AckJobAsync(string subject, string provider, JsonObject job, string bundle, CancellationToken ct)
     {
         var resumed = await ResumeAsync(subject, provider, bundle, ct);
-        var ticket = resumed.Text("ticket") ?? throw new InvalidOperationException(NoTicket);
+        var ticket = resumed.Text(TicketField) ?? throw new InvalidOperationException(NoTicket);
         if (job.Text(ResourceField) is { } resourceId && job.Text("cursor") is { } cursor)
         {
             await AckAsync(subject, provider, resourceId, ticket, cursor, ct);

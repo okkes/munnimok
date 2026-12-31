@@ -66,9 +66,10 @@ public sealed class RestoreGate(ILogger<RestoreGate> logger)
         var rows = await db.AppSettings.AsNoTracking().Where(s => keys.Contains(s.Key)).ToDictionaryAsync(s => s.Key, s => s.Value, ct);
         if (rows.ContainsKey(keys[0])) return null;
         var unread = new List<string>();
-        var done = Read(rows, keys[1], keys[2], v => JsonSerializer.Deserialize<AccessCarried>(v)!.Unread, unread)
-            & Read(rows, keys[3], keys[4], v => JsonSerializer.Deserialize<SignInsCarried>(v)!.Unread, unread);
-        if (done && unread.Count == 0) return null;
+        // both are read whatever the first says: each names the kinds it could not read
+        var access = Read(rows, keys[1], keys[2], v => JsonSerializer.Deserialize<AccessCarried>(v)!.Unread, unread);
+        var signIns = Read(rows, keys[3], keys[4], v => JsonSerializer.Deserialize<SignInsCarried>(v)!.Unread, unread);
+        if (access && signIns && unread.Count == 0) return null;
         return await AnsweredSinceAsync(db, generation, ct) ? null : string.Join(", ", unread);
     }
 

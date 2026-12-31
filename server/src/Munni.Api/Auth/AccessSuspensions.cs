@@ -189,8 +189,11 @@ public sealed class SuspensionPass(
     private static async Task<Dictionary<string, bool>> PeopleAsync(LogtoSession session, CancellationToken ct)
     {
         var people = new Dictionary<string, bool>(StringComparer.Ordinal);
-        for (var page = 1; ; page++)
+        var page = 0;
+        bool more;
+        do
         {
+            page++;
             using var listed = await ReadAsync(session, $"/api/users?page={page}&page_size={PageSize}", ct)
                 ?? throw new JsonException("the sign-in service has no list of people");
             if (listed.RootElement.ValueKind != JsonValueKind.Array) throw new JsonException("the sign-in service's list of people is no list");
@@ -200,8 +203,10 @@ public sealed class SuspensionPass(
                 if (Standing(person) is { } known) people[known.Sub] = known.Suspended;
             }
             // a page with nobody new ends it too: a list that never gets shorter must not be read for ever
-            if (listed.RootElement.GetArrayLength() < PageSize || people.Count == before) return people;
+            more = listed.RootElement.GetArrayLength() >= PageSize && people.Count != before;
         }
+        while (more);
+        return people;
     }
 
     private static (string Sub, bool Suspended)? Standing(JsonElement person) =>
