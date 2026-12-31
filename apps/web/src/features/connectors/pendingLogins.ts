@@ -58,8 +58,7 @@ export const pendingFromView = (login: Pick<PendingLogin, 'connectionId' | 'prov
 
 const FOLLOW_MS = 2_500;
 
-// onActive adopts a settled login (the bundle is read exactly once, by the follower's view); a login whose sheet is
-// open is left to the sheet, so one session is never read by two pollers
+// onActive adopts a settled login; one whose sheet is open is left to the sheet, so one session is never read by two pollers
 export function usePendingLoginFollower({
   exclude,
   onActive,

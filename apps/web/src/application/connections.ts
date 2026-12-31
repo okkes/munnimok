@@ -318,8 +318,7 @@ const defaultName = (metas: readonly StoreConnRow[], base: string): string => {
 const metaOf = async (storage: StorageBackend, connectionId: string): Promise<StoreConnRow | undefined> =>
   (await storage.allRows('storeConn')).find((c) => c.id === connectionId && c.deleted === 0);
 
-// one adoption per connection at a time: the relay hands a bundle to one reader and crossing reads must not
-// overwrite each other's device row
+// one adoption per connection at a time: crossing reads must not overwrite each other's device row
 const adopting = new Map<string, Promise<unknown>>();
 
 function inTurn<T>(connectionId: string, work: () => Promise<T>): Promise<T> {

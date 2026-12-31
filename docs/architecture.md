@@ -393,7 +393,7 @@ sequenceDiagram
 flowchart LR
     A[sign in / a sync rotates the bundle] -->|encrypt with CSK| B[(server: ciphertext per connection)]
     B -->|pull at app open| C[other device]
-    C -->|newer refreshedAt wins| D[local connectorConn row + custody]
+    C -->|the higher sign-in number wins| D[local connectorConn row + custody]
     E[revoke a device] --> F[server deletes its wrap]
     F --> G[the next rotation leaves the revoked device behind]
 ```

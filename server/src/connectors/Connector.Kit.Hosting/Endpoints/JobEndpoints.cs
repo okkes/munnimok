@@ -23,7 +23,7 @@ internal static class JobEndpoints
             HttpContext http,
             string provider,
             string jobId,
-            // keep_bundle: read by a caller that has nowhere to keep a rotated bundle, so it stays for the one that has
+            // keep_bundle: read by a caller that keeps no sign-in, so it is not shown the one that waits
             [FromQuery(Name = "keep_bundle")] bool? keepBundle,
             IProviderRegistry registry,
             ConnectorDbContext db,
@@ -74,7 +74,7 @@ internal static class JobEndpoints
                 {
                     db.ChangeTracker.Clear();
                     var row = await db.Jobs.FirstOrDefaultAsync(j => j.Id == job.Id, token);
-                    // never the bundle over a stream: it is handed over once and a stream cannot acknowledge receipt
+                    // never the bundle over a stream: whoever needs it reads the view
                     return row is null ? null : await views.JobAsync(row, deliverBundle: false, token);
                 },
                 view => JobStateMachine.IsTerminal(view.State),

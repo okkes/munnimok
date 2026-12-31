@@ -265,7 +265,7 @@ export function ConnectFlowSheet({
   const letGo = (id: string) => released.current || id !== connectionId.current;
 
   const land = async (view: SessionView, id: string): Promise<void> => {
-    // the bundle is handed over exactly once: on the settling answer, or
+    // the bundle comes on the settling answer, or
     // on the first view read after it
     const full = view.bundle ? view : await connectorApi.login(provider, view.sessionId);
     const reconnect = isReconnect();

@@ -364,7 +364,7 @@ internal static class LoginEndpoints
             {
                 db.ChangeTracker.Clear();
                 var row = await db.Sessions.FirstOrDefaultAsync(s => s.Id == session.Id, token);
-                // the stream never delivers the bundle: a stream cannot be acknowledged, so a delivered bundle could be lost silently
+                // the stream never delivers the bundle: whoever needs it reads the view
                 return row is null ? null : await views.SessionAsync(row, deliverBundle: false, token);
             },
             view => SessionStateMachine.IsTerminal(view.State) || view.State == SessionState.Active,

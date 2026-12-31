@@ -106,7 +106,7 @@ function ReturnFlow() {
         setState({ kind: 'failed', error: view.error ?? failedWith(view.state) });
         return;
       }
-      // the bundle is handed over exactly once: on the settling answer, or on the first view read after it
+      // the bundle comes on the settling answer, or on the first view read after it
       const full = view.bundle ? view : await connectorApi.login(pending.provider, view.sessionId);
       const result = await ops.adopt({ manifest, view: full, connectionId: pending.connectionId, reconnect: pending.reconnect });
       forgetReturn();

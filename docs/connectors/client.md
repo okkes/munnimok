@@ -29,6 +29,24 @@ between the owner's devices. A sibling's fresher row is adopted for its
 bundle and session, not its memory: this device keeps the later
 `lastSyncAt` of the two and the older history either still owes (#730).
 
+**Which one is the newest** (`bundleNumber`): the connector numbers a
+session's sign-ins, and within one session the higher number wins on every
+device, whatever its clock says (`refreshedAt` decides only between two
+sessions). An answer that was overtaken never replaces a newer sign-in
+(`keepBundle`).
+
+**Saying it is stored** (`signInStored.ts`): the row is marked
+(`bundleUnsaid`) in the write that stores a renewed sign-in. After the sync or
+the sign-in the device first shares it with the person's other devices, where
+they turned that on, and then posts its number to `…/stored`; the mark goes
+once the relay answered. Closed or offline in between, it says so after the
+next sync or at the next app open. Until it is said, the connector keeps a
+sealed copy, and any device that comes with an older sign-in is run on that.
+Shared first, one device's word is enough for all of them: a sibling that is
+behind finds the newest among the shared copies. The shared copy is replaced
+only by a device that has just looked at it (`seen`, 409 otherwise), and a
+newer one found there is taken over.
+
 ## The hub (`ConnectionsScreen`)
 
 Settings → Connections, route `/connections`. One card per connection:
@@ -81,12 +99,12 @@ fields, the provider's kept credential store when signing in again
 either settled (200, the bundle attached) or a run to follow. A run is
 followed through the `{ kind: "connector" }` frames the sync engine
 republishes in-process (`events.ts`) with a poll behind them; every
-frame or tick reads the view afresh, because the bundle is handed over
-exactly once and never rides a frame.
+frame or tick reads the view afresh, because the bundle never rides a
+frame.
 
 Two reads can still cross as a sign-in lands (the sheet's poll and the
-hub's follower after a close, a streamed page ending under a poll), and
-only one of the answers carries the bundle. Adoption therefore runs one
+hub's follower after a close, a streamed page ending under a poll).
+Adoption therefore runs one
 at a time per connection and is safe to repeat: an answer for the session
 the device row already holds adds what it carries and rewrites nothing
 (`keepDeviceRow`), a new connection answered twice is named once, and
@@ -199,7 +217,9 @@ what still waits.
 A refusal is spoken in the connector's envelope: `session_expired`,
 `invalid_credentials`, `mfa_failed`, `consent_expired` and
 `unsupported_resource` drop the bundle and mark `needs_reauth` (the card
-reads *reconnect*); `blocked_by_provider` marks `blocked`;
+reads *reconnect*), unless this device or a sibling holds a newer sign-in
+than the refused one: the sync then runs once more on that. A 404 without
+the envelope is a gateway's and ends nothing; `blocked_by_provider` marks `blocked`;
 `rate_limited` asks for patience with the relay's `retryAfterSeconds`;
 anything else is shown with its copy and left to retry.
 

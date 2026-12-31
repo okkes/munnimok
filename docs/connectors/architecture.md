@@ -53,18 +53,51 @@ A provider's manifest declares its runtime:
 
 | Custody | Where the session lives between jobs | Providers |
 | --- | --- | --- |
-| `client` | in a **sealed bundle** the consumer holds (AES-GCM under the control plane's key ring, `sb_v1.<kid>.…`); the control plane keeps nothing | every T1–T3 provider today |
+| `client` | in a **sealed bundle** the consumer holds (AES-GCM under the control plane's key ring, `sb_v1.<kid>.…`); the control plane keeps only the newest one, sealed, until the consumer says it has stored it | every T1–T3 provider today |
 | `agent` | in the household agent's browser profile on the user's own disk; the bundle names the agent and the profile | `asn-persistent` |
 | `server` | the session is the consent at the aggregator (its id and the accounts it reaches, never a credential), in the bundle the munni relay keeps for its scheduled syncs ([relay.md](relay.md)) | `gocardless`, `enablebanking` |
 
 A **credential bundle** (`cb_v1.…`) is the same seal around the login
 inputs, minted on request so a device can re-connect without asking again;
-the control plane forgets it once collected, or after 30 days.
+the control plane forgets it once it is stored, or after 30 days.
 
 Bundles are bound to the provider, the subject and the manifest version they
 were sealed for. A bundle presented for another subject, another provider or
 a manifest that has since changed does not open, and every such refusal is
 the same `session_expired`.
+
+### The newest sign-in waits until it is stored
+
+Some parties take a sign-in once: every use hands out the next one and ends
+the one before. An answer that carries the next one can be lost, so an answer
+that left is not one that arrived (`SessionService.Waiting.cs`):
+
+- **Counted.** A session's sign-ins are numbered (`sessions.BundleNumber`), the
+  number is sealed into each bundle and told beside it. The higher number is
+  the newer one; no clock takes part and nobody has to open anything.
+- **Waiting.** The newest one rests sealed on the session row
+  (`PendingBundle`) and is handed out every time it is asked for, until the
+  consumer posts `…/sessions/{id}/stored { number }`. A number lower than the
+  waiting one's lets nothing go.
+- **Kept at once.** An adapter hands over what the party renewed in the middle
+  of a run (`IJobContext.RenewedAsync`; an agent posts it to
+  `/agent/v1/jobs/{id}/renewed`), so a run that then fails or a machine that
+  dies does not take it along. A cookie-jar party has no such moment: its
+  renewed jar comes with the run's result.
+- **An older one** is run on what waits, and its holder gets the newest back.
+  With nothing waiting it is refused as `session_expired` before the party is
+  asked, for a job whose turn came late too, and the session stays `active`
+  for whoever holds the newest. This holds for parties whose manifest says
+  `rotates_on_use` under client custody; elsewhere an older one still works
+  and is used.
+- **A newer one** than the database knows means the database was put back from
+  a copy: the consumer's wins, the count goes on from it, the old waiting copy
+  goes, and a session the old state called `needs_reauth` or `expired` is
+  active again. A disconnected one stays disconnected.
+- **It ends** when it is stored, when the party refuses it, when the session is
+  disconnected, with the sign-in's own life, or after 30 days
+  (`Connector:Timeouts:WaitingBundleDays`). After that a consumer without the
+  newest has to sign in again.
 
 ## A job, end to end
 
@@ -89,13 +122,16 @@ the same `session_expired`.
    which pushes it on to the device - one response per hop for the whole
    login instead of one request per frame.
 3. The job succeeds with the session's material sealed into a bundle the
-   consumer collects **once** from the session view; the session is `active`.
+   consumer collects from the session view and says it has stored; the session
+   is `active`.
 4. Later, the consumer exchanges the bundle for a **ticket** (15 minutes) and
    fetches resources with it: `GET /v1/{provider}/{resource}`. A fetch is a
    job too; it answers with the data, or a job handle to follow, or a
    challenge. Results are staged per session and purged on `ack` or after
    a day. A provider that rotates its session hands back a new bundle with
-   the page.
+   the page. Tickets live in memory: a fetch with one from before a restart is
+   refused with `X-Connector-Ticket: unknown` beside the envelope, and the
+   caller resumes again with the bundle it has.
 5. `DELETE /v1/{provider}/sessions/{id}` disconnects: a best-effort upstream
    logout where the manifest declares one and the caller sent the bundle to
    do it with, then a purge regardless.
@@ -127,7 +163,7 @@ expires, a job an agent still holds two hours past its working budget is
 failed whatever its lease says (`OverrunGraceSeconds`, checked before the
 requeue so a job that old is never started again), tickets and enrollment
 codes lapse after 15 minutes, staged results
-older than a day are purged, uncollected credential bundles after 30 days,
+older than a day are purged, a sign-in nobody said to have stored after 30 days,
 a failed run's picture after two days unanswered or a month once shared.
 
 ## Failure reports (#441 L1)

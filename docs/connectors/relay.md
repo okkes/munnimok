@@ -49,6 +49,14 @@ An unconfigured one is simply absent — never a stand-in.
   sync unattended ("Scheduled syncs" below); the same scan proves a
   client-custody bundle never lands there. Nothing the relay logs carries
   a body.
+- **A lost answer ends no sign-in.** The newest one waits sealed at the control
+  plane until a device says it has stored it; this API passes both on and
+  writes neither down. A device that comes with an older one is run on the
+  waiting one. A ticket the control plane forgot over a restart is asked for
+  again within the same sync. Where the relay itself keeps a bundle, it says
+  so after a pass nobody watched. A connection that is ending or on hold is
+  handed nothing and runs nothing (`ConnectorGate`); a hold leaves the waiting
+  copy where it is, so the owner's word is enough to go on.
 - **One connection, one row.** The client names a stable `connectionId` on
   every login; a re-login replaces the connection's row, and what the
   connection pulled stays keyed by it (`rcpt:{provider}:{connectionId}:{external id}`).
@@ -86,7 +94,8 @@ An unconfigured one is simply absent — never a stand-in.
 | `POST /connectors/{provider}/sessions/{sessionId}/confirm` | the owner's word that a connection on hold is still wanted: 204, and it is fetched again. Takes an `Idempotency-Key`; asks the control plane nothing |
 | `GET /connectors/accounts` | #524: which account each of the caller's connections reaches — `[{ connectionId, provider, feedSpaceId, accountId }]` from the references the ingest keeps per person (excluded accounts left out). An account row's own `connectionId` names whoever fetched it last, which on an IBAN feed two people connected is not the viewer's; the app files an account under the connection that fetches it from this list |
 | `POST /connectors/{provider}/login` | `{ connectionId, inputs?, credentialBundle?, config?, label?, preferAgent?, idempotencyKey? }` → the session view; 200 with the bundle attached, or 202 to follow. `X-Device-Class: native\|web` is honoured; absent, the platform header decides (web bundles live shorter) |
-| `GET …/login/{sessionId}` | the view; the bundle is handed over exactly once |
+| `GET …/login/{sessionId}` | the view; `bundle` and `bundleNumber` until the device says it has stored them; without either while the connection is on hold |
+| `POST …/sessions/{sessionId}/stored` | `{ number }` → 204: the device has stored the sign-in of that number, and the control plane may let its waiting copy go. The number alone travels |
 | `POST …/login/{sessionId}/answer` | `{ challengeId, value }` |
 | `POST …/login/{sessionId}/cancel` | fails the run in flight |
 | `GET …/login/{sessionId}/challenges/{challengeId}/image` | the picture |
@@ -94,7 +103,7 @@ An unconfigured one is simply absent — never a stand-in.
 | `GET …/challenges/{challengeId}/live/stream` | #429: the live view pushed. The app holds ONE response here for the whole login; the relay holds one stream to the control plane (`…/live/stream?after=`) and hands each event on as it arrives — so the device talks to this API alone, the control plane and the agents stay on the private network, and the taps still travel through `…/live/input` above. `Last-Event-ID` (or `?after=`) names the picture the app drew; a reconnect gets only a newer one. Frames are re-written from what was validated (`id` = sequence; `{ sequence, width, height, origin?, jpeg }`, nothing else), `: keep-alive` comments are passed on, `end` (`{ code }`) is final; a stream the control plane refuses keeps its status and envelope (404 not yours, 410 over, 400 a `Last-Event-ID` that is not a number). One stream per viewer: a second one for the same user and challenge takes over, and the first is sent `event: superseded` and lets its upstream go (a phone that switched networks; a second tab, which then polls). An upstream silent 30 s is dropped. Headers `text/event-stream`, `no-store`, `X-Accel-Buffering: no`; never a Sentry transaction; opens ride their own rate bucket (below) |
 | `POST /connectors/{provider}/sync` | `{ connectionId, bundle, since?, until? }` → resume, fetch every resource the manifest declares, ingest, acknowledge; 200 `{ sessionId, state, ingested, complete, oldest?, session? }` — `complete` is false when the party holds more history than one pass fetches (the adapters walk newest first and cap themselves; the relay runs a resource once per sync), and `oldest` is then the oldest day the pass brought. `until` makes it a pass over older history (#460): only the resources that take an `until` (accounts are all of them already), nothing past the party's floor or before the pass's own `since`, and the pending mirror left alone — the caller passes `until = oldest` (the frontier day is asked again: a cap can cut a day in half) until a pass comes back whole or reaches no further. `session.bundle` only when the provider rotated it, and then the app persists it; 202 `{ jobId, … }` when a fetch outran its window or stopped for a question. #238: a party the relay alone fetches (server custody, the open-banking aggregators) is refused before anything reaches it — 409 `fetched_by_server` (`connect.error.fetched_by_server`, not retriable), as is a collect of one of its jobs |
 | `POST /connectors/{provider}/custody` | #238: `{ connectionId, bundle }` → 204. A server-custody consent only a device holds (from before the relay kept every one, or lost at the single delivery) is handed over once: the control plane checks the bundle is the caller's and alive (a resume, nothing fetched), the connection is bound to it and the bundle kept for the scheduler. A binding that already keeps one, or one of another session — a newer sign-in — is left as it is; a party the relay does not fetch answers 400 `invalid_request` |
-| `GET …/jobs/{jobId}` | the job's view, without its page of records |
+| `GET …/jobs/{jobId}` | the job's view, without its page of records, with the newest sign-in (`session`) while it waits for a device; refused like a sync while the connection is ending or on hold |
 | `POST …/jobs/{jobId}/answer` | `{ challengeId, value }` |
 | `POST …/jobs/{jobId}/collect` | `{ bundle, since?, until? }` (the window the sync asked with) once the job succeeded: ingests its page, acknowledges it, then walks on to the resources after the job's — each pass may become a job of its own, answered as 202 with THAT job's view, to follow and collect in turn; 200 with the view, `ingested` (the walk's total) and `complete` once the walk is done; 202 with the job's own view while it still runs. The walk used to end at the collect (2026-10-04: a bank's accounts pass outran its window and the transactions were never asked for) |
 | `POST …/jobs/{jobId}/artifacts/share`, `DELETE …/jobs/{jobId}/artifacts` | #441 L1: the person's answer to "report this failure?". A session or job view whose `artifactsJobId` is set says a failed run left a picture that waits on them; yes relays the share under their subject and answers `{ jobId, expiresAt }`, no deletes it (204). Both close the open question on the binding: the relay's scheduler records a failed run's `artifactsJobId` on the row (`PendingArtifactsJobId`) and `GET /sessions` carries it, so the hub can ask for a run nobody was there for |
@@ -209,7 +218,7 @@ use at once. The older receipts follow without the app:
    whose records are stored and whose window reaches up to it, and a step read
    twice lands on the same receipts. It reads the jobs under the
    person's subject and with `keep_bundle`: **it never holds the sign-in**, and
-   the rotated bundle waits at the control plane for the device's next sync.
+   the rotated bundle waits at the control plane for a device to store it.
 4. **A stop.** A step that fails, or a run that used its ten steps, leaves
    `BackfillUntil` where it is. The next sync that brings the sign-in starts a
    run from there, not sooner than the party's `min_interval_seconds`. A step
