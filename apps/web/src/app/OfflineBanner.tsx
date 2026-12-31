@@ -7,6 +7,7 @@ import { Icon } from '@/ui/Icon';
 import type { SyncStatus } from '@/sync/engine';
 import { getProtocolIssue } from '@/lib/api';
 import type { ProtocolIssue } from '@/lib/protocol';
+import { isAccountPaused, subscribeAccountPause } from './accountPause';
 import { isSessionExpired, subscribeSessionExpiry } from './sessionExpiry';
 import { oidcSignIn } from './authToken';
 import { callbackUri } from '@/features/auth/logto';
@@ -14,7 +15,8 @@ import { callbackUri } from '@/features/auth/logto';
 // why sync fails for a signed-in user (session-expired = grant spent #222, server fine); null when fine and for
 // demo/offline identities, whose local-only mode is a choice
 // device-fault: the round ended on this device's own code or store — "not available" sent its owner to look at the server
-export type OfflineReason = 'session-expired' | 'no-network' | 'unreachable' | 'device-fault' | ProtocolIssue;
+// account-paused: the server refuses the account itself for now (#878); signing in again would change nothing
+export type OfflineReason = 'account-paused' | 'session-expired' | 'no-network' | 'unreachable' | 'device-fault' | ProtocolIssue;
 
 export function resolveOfflineReason(
   hasEngine: boolean,
@@ -23,8 +25,10 @@ export function resolveOfflineReason(
   compat: ProtocolIssue | null = null,
   sessionExpired = false,
   onDevice = false,
+  accountPaused = false,
 ): OfflineReason | null {
   if (!hasEngine) return null;
+  if (accountPaused) return 'account-paused';
   // an expired session outranks everything: "unreachable" sent the user chasing the wrong problem
   if (sessionExpired) return 'session-expired';
   // a version mismatch outranks the network states: the server is reachable, syncing is deliberately refused
@@ -42,6 +46,7 @@ export function useOfflineReason(): OfflineReason | null {
   const [compat, setCompat] = useState<ProtocolIssue | null>(getProtocolIssue());
   const [onDevice, setOnDevice] = useState(engine?.failedOnDevice() ?? false);
   const sessionExpired = useSyncExternalStore(subscribeSessionExpiry, isSessionExpired);
+  const accountPaused = useSyncExternalStore(subscribeAccountPause, isAccountPaused);
   useEffect(
     () =>
       engine?.onStatus((next) => {
@@ -62,10 +67,11 @@ export function useOfflineReason(): OfflineReason | null {
     };
   }, []);
 
-  return resolveOfflineReason(!!engine, onLine, status, compat, sessionExpired, onDevice);
+  return resolveOfflineReason(!!engine, onLine, status, compat, sessionExpired, onDevice, accountPaused);
 }
 
 export const OFFLINE_REASON_KEYS = {
+  'account-paused': 'sync.reasonAccountPaused',
   'session-expired': 'sync.reasonSessionExpired',
   'no-network': 'sync.reasonNoNetwork',
   unreachable: 'sync.reasonUnreachable',
@@ -75,6 +81,7 @@ export const OFFLINE_REASON_KEYS = {
 } as const;
 
 const REASON_ICON: Record<OfflineReason, string> = {
+  'account-paused': 'account-lock-outline',
   'session-expired': 'account-lock-outline',
   'no-network': 'wifi-off',
   unreachable: 'cloud-alert-outline',
@@ -93,8 +100,8 @@ export function OfflineBanner() {
   const [dismissed, setDismissed] = useState(() => sessionStorage.getItem(DISMISS_KEY) === '1');
   if (!reason || dismissed) return null;
   const expired = reason === 'session-expired';
-  // neither of the two is "offline": the network is there
-  const connected = expired || reason === 'device-fault';
+  // none of these is "offline": the network is there
+  const connected = expired || reason === 'device-fault' || reason === 'account-paused';
   return (
     <div
       className="flex shrink-0 items-center gap-2 border-t border-line bg-warning-soft px-4 py-2"
@@ -154,10 +161,11 @@ export function syncPillFace(
   reason: OfflineReason | null,
   pending: number,
   status: SyncStatus,
-  t: (key: 'sync.signInAgain' | 'sync.offlineShort' | 'sync.faultShort' | 'sync.syncing' | 'sync.pendingShort', vars?: Record<string, string | number>) => string,
+  t: (key: 'sync.signInAgain' | 'sync.pausedShort' | 'sync.offlineShort' | 'sync.faultShort' | 'sync.syncing' | 'sync.pendingShort', vars?: Record<string, string | number>) => string,
 ): { icon: string; text: string } | null {
   if (!reason && pending === 0) return null;
   const count = pending > 0 ? t('sync.pendingShort', { n: pending }) : null;
+  if (reason === 'account-paused') return { icon: REASON_ICON[reason], text: count ? `${t('sync.pausedShort')} · ${count}` : t('sync.pausedShort') };
   if (reason === 'session-expired') return { icon: 'account-lock-outline', text: t('sync.signInAgain') };
   if (reason === 'device-fault') return { icon: 'cloud-alert-outline', text: count ? `${t('sync.faultShort')} · ${count}` : t('sync.faultShort') };
   if (reason) return { icon: 'wifi-off', text: count ? `${t('sync.offlineShort')} · ${count}` : t('sync.offlineShort') };

@@ -2,6 +2,8 @@
 // network is fine. The SDK swallows it into `undefined`, so this flag names it: UI says "sign in again", the token
 // bridge stops hammering the grant
 import { isNativeApp } from '@/lib/platform';
+import { isAccountPaused } from './accountPause';
+import { readSessionIdentity } from './session';
 
 let expired = false;
 const listeners = new Set<() => void>();
@@ -66,6 +68,15 @@ const inQuietWindow = (): boolean => {
   return Date.now() - lastBecameVisibleAt <= 10_000; // just came back
 };
 
+// #878: a suspended account's sign-in page only says so, and leaves the person outside the app that holds their data
+async function signInCannotHelp(): Promise<boolean> {
+  const identity = readSessionIdentity();
+  if (identity?.kind !== 'user' || identity.testAuth) return false;
+  if (isAccountPaused()) return true;
+  const { accountIsPaused } = await import('./deviceStanding');
+  return accountIsPaused(identity.sub);
+}
+
 // one silent redirect per expiry, only in quiet windows (#272); mid-use a redirect would eat unsaved sheet state.
 // Never on the phone: the platform auth session pops an OS "wants to use <domain> to sign in" prompt by itself;
 // the banner's Sign in button is the door there
@@ -76,6 +87,9 @@ export async function attemptSilentReentry(signIn: () => Promise<void>): Promise
   if (sessionStorage.getItem(REENTRY_KEY)) return false;
   const lastAt = Number(localStorage.getItem(REENTRY_AT_KEY) ?? 0);
   if (Date.now() - lastAt < REENTRY_COOLDOWN_MS) return false;
+  if (await signInCannotHelp()) return false;
+  // the question took its time: somebody may be in the middle of something by now
+  if (!inQuietWindow()) return false;
   sessionStorage.setItem(REENTRY_KEY, '1');
   localStorage.setItem(REENTRY_AT_KEY, String(Date.now()));
   await signIn();

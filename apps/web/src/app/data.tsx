@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import type { Span } from '@sentry/react';
 import { LOCALES, useLang } from '@/i18n';
@@ -23,6 +23,7 @@ import { loadCode } from '@/lib/codeLoad';
 import { reportError } from '@/lib/report';
 import { bundledWebBuild, ensurePersistentStorage } from '@/lib/platform';
 import { disablePush } from '@/lib/push';
+import { isAccountPaused, subscribeAccountPause } from './accountPause';
 import { getAccessToken, oidcSignIn, waitForAuthReady } from './authToken';
 import { BOOT_STEPS, bootMovement, useBootStep } from './bootStep';
 import type { BootStep, BootWork } from './bootStep';
@@ -744,6 +745,7 @@ function ConnectingScreen({ failedAttempts = 0, errorDetail }: { failedAttempts?
   // #594: nothing failed because nothing ever answered — the exits are owed all the same
   const waiting = stalledAt === moved && failedAttempts === 0;
   const exits = unreachable || waiting;
+  const accountPaused = useSyncExternalStore(subscribeAccountPause, isAccountPaused);
   // the stuck platform is iOS-only, where DevTools are out of reach: a built-in probe produces a copyable report
   const [report, setReport] = useState<string | null>(null);
   const diagnose = async () => setReport(await diagnoseText(identity, errorDetail));
@@ -754,7 +756,7 @@ function ConnectingScreen({ failedAttempts = 0, errorDetail }: { failedAttempts?
           <Icon name={unreachable ? 'cloud-alert' : 'cloud-sync-outline'} size={32} color="var(--m-ink-4)" />
           {unreachable ? (
             <p className="max-w-[280px] text-center text-[13px]" data-testid="connect-error">
-              {t('sync.serverUnreachable')}
+              {t(accountPaused ? 'sync.reasonAccountPaused' : 'sync.serverUnreachable')}
             </p>
           ) : (
             <BootNow />

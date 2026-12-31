@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { isAccountPaused, setAccountPaused } from './accountPause';
 import {
   attemptSilentReentry,
   clearReentryMark,
@@ -52,6 +53,25 @@ describe('sessionExpiry (#222)', () => {
     expect(await attemptSilentReentry(signIn)).toBe(false);
     resetSessionExpiryForTests();
     expect(await attemptSilentReentry(signIn)).toBe(true);
+  });
+
+  it('#878: never redirects a suspended account to a sign-in that cannot help; any other answer, or none, does not hold it back', async () => {
+    localStorage.setItem('munni_session', JSON.stringify({ kind: 'user', sub: 'made-up-sub' }));
+    const signIn = vi.fn(async () => undefined);
+    let said: () => Promise<Response> = async () => new Response(JSON.stringify({ revoked: false, suspended: true }));
+    vi.stubGlobal('fetch', vi.fn(() => said()));
+    try {
+      expect(await attemptSilentReentry(signIn)).toBe(false);
+      expect(isAccountPaused()).toBe(true);
+      expect(signIn).not.toHaveBeenCalled();
+      setAccountPaused(false);
+      said = async () => Promise.reject(new TypeError('Failed to fetch'));
+      expect(await attemptSilentReentry(signIn)).toBe(true);
+    } finally {
+      setAccountPaused(false);
+      vi.unstubAllGlobals();
+      localStorage.removeItem('munni_session');
+    }
   });
 
   it('never redirects mid-use — only in quiet windows', async () => {

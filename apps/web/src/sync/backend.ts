@@ -1,3 +1,4 @@
+import { noticeAccountPaused, setAccountPaused } from '@/app/accountPause';
 import { isSessionExpired } from '@/app/sessionExpiry';
 import { deviceHeaders, noticeClientOutdated, noticeDeviceRevoked } from '@/lib/api';
 import { reach } from '@/lib/unreachable';
@@ -140,6 +141,7 @@ export class ApiSyncBackend implements SyncBackend {
         signal: withinLimit(),
       }),
     );
+    if (res.ok) setAccountPaused(false);
     return this.answered(res);
   }
 
@@ -155,9 +157,11 @@ export class ApiSyncBackend implements SyncBackend {
     return headers;
   }
 
-  /** a 410 device-revoked raises the remote-disconnect event, a 426 the update screen, before the error surfaces */
+  /** a 410 device-revoked raises the remote-disconnect event, a 426 the update screen, a suspended account its banner,
+   *  before the error surfaces */
   private async failed(res: Response): Promise<SyncHttpError> {
     await noticeDeviceRevoked(res);
+    await noticeAccountPaused(res);
     await noticeClientOutdated(res);
     return new SyncHttpError(res.status, retryAfterMs(res.headers.get('Retry-After')), await deniedReason(res), await limitOf(res));
   }

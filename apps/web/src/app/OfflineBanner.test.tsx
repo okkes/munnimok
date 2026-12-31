@@ -4,6 +4,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
 import { MunniDB } from '@/db/schema';
+import { isAccountPaused, setAccountPaused } from './accountPause';
 import { resolveOfflineReason, syncPillFace } from './OfflineBanner';
 
 async function leaveAPendingWrite(opId: string) {
@@ -47,6 +48,12 @@ describe('resolveOfflineReason', () => {
     expect(resolveOfflineReason(true, true, 'error', 'client-outdated')).toBe('client-outdated');
     expect(resolveOfflineReason(true, false, 'error', 'server-outdated')).toBe('server-outdated');
     expect(resolveOfflineReason(false, true, 'error', 'client-outdated')).toBeNull();
+  });
+
+  it('#878: a suspended account outranks everything: the network, the version and the session are all beside the point', () => {
+    expect(resolveOfflineReason(true, true, 'offline', null, false, false, true)).toBe('account-paused');
+    expect(resolveOfflineReason(true, false, 'idle', 'client-outdated', true, true, true)).toBe('account-paused');
+    expect(resolveOfflineReason(false, true, 'idle', null, false, false, true)).toBeNull();
   });
 
   it('#222: a spent session outranks even that — "unreachable" sent users chasing the wrong problem', () => {
@@ -132,6 +139,8 @@ describe('offline banner + home indicator', () => {
     expect(syncPillFace('no-network', 2, 'idle', t)).toEqual({ icon: 'wifi-off', text: 'sync.offlineShort · sync.pendingShort 2' });
     expect(syncPillFace('no-network', 0, 'idle', t)).toEqual({ icon: 'wifi-off', text: 'sync.offlineShort' });
     expect(syncPillFace('session-expired', 2, 'idle', t)).toEqual({ icon: 'account-lock-outline', text: 'sync.signInAgain' });
+    expect(syncPillFace('account-paused', 0, 'offline', t)).toEqual({ icon: 'account-lock-outline', text: 'sync.pausedShort' });
+    expect(syncPillFace('account-paused', 2, 'offline', t)).toEqual({ icon: 'account-lock-outline', text: 'sync.pausedShort · sync.pendingShort 2' });
     expect(syncPillFace('device-fault', 0, 'error', t)).toEqual({ icon: 'cloud-alert-outline', text: 'sync.faultShort' });
     expect(syncPillFace('device-fault', 2, 'error', t)).toEqual({ icon: 'cloud-alert-outline', text: 'sync.faultShort · sync.pendingShort 2' });
   });
@@ -143,6 +152,35 @@ describe('offline banner + home indicator', () => {
     expect(await screen.findByTestId('home-offline-indicator')).toBeTruthy();
     expect(screen.queryByTestId('offline-banner')).toBeNull();
   });
+
+  it('#878: a suspended account says that access is paused and that everything stays, offers no sign-in, and is gone once lifted', async () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
+    let suspended = false;
+    const refusal = () => new Response(JSON.stringify({ error: 'access-suspended' }), { status: 503, headers: { 'Retry-After': '1' } });
+    renderAppAsUser('/home', { api: { 'GET /sync/heads': () => (suspended ? refusal() : [{ spaceId: 's-user', latestSeq: 1, role: 'owner' }]) } });
+    await screen.findByTestId('screen-home');
+    expect(screen.queryByTestId('offline-banner')).toBeNull();
+    try {
+      suspended = true;
+      // a round may be on its way still: the app is asked to look again until one was refused
+      await waitFor(() => {
+        globalThis.dispatchEvent(new Event('online'));
+        expect(isAccountPaused()).toBe(true);
+      });
+      await waitFor(() => expect(screen.getByTestId('offline-banner').getAttribute('data-reason')).toBe('account-paused'));
+      const banner = screen.getByTestId('offline-banner');
+      expect(banner.textContent).toContain('paused for this account');
+      expect(banner.textContent).toContain('Everything on this device stays');
+      expect(banner.textContent).not.toContain('Offline —');
+      expect(screen.queryByTestId('offline-banner-signin')).toBeNull();
+      expect(screen.getByTestId('home-offline-indicator').textContent).toContain('Access paused');
+      suspended = false;
+      await waitFor(() => expect(screen.queryByTestId('offline-banner')).toBeNull(), { timeout: 10_000 });
+      expect(screen.getByTestId('screen-home')).toBeTruthy();
+    } finally {
+      setAccountPaused(false);
+    }
+  }, 20_000);
 
   it('#222: an expired session says so and offers sign-in — never "unreachable"', async () => {
     const { markSessionExpired, resetSessionExpiryForTests } = await import('./sessionExpiry');

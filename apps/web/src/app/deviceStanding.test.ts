@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getDeviceId } from '@/db/device';
+import { isAccountPaused } from './accountPause';
 import { watchDeviceStanding } from './deviceStanding';
 import { clearSessionExpired, markSessionExpired, resetSessionExpiryForTests } from './sessionExpiry';
 
@@ -76,6 +77,22 @@ describe('the standing question of a device without a session', () => {
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
     await Promise.resolve();
     expect(erased).not.toHaveBeenCalled();
+  });
+
+  it('#878: a yes to a suspended account raises the mark and erases nothing; a later no takes it back', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    let suspended = true;
+    const fetchMock = vi.fn(async () => answer({ revoked: false, suspended }));
+    vi.stubGlobal('fetch', fetchMock);
+    stop = watchDeviceStanding({ kind: 'user', sub: 'made-up-sub' });
+    markSessionExpired();
+    await vi.waitFor(() => expect(isAccountPaused()).toBe(true));
+    expect(erased).not.toHaveBeenCalled();
+
+    suspended = false;
+    vi.advanceTimersByTime(61_000);
+    globalThis.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(isAccountPaused()).toBe(false));
   });
 
   it('asks nothing while the session lives, for an identity without a server, or once its identity has gone', async () => {

@@ -1,3 +1,4 @@
+import { noticeAccountPaused } from '@/app/accountPause';
 import { config } from '@/app/config';
 import { getAccessToken, waitForAuthReady } from '@/app/authToken';
 import { readSessionIdentity } from '@/app/session';
@@ -127,6 +128,7 @@ export async function apiFetch(
   };
   let response = await attempt();
   await noticeDeviceRevoked(response);
+  await noticeAccountPaused(response);
   if (response.status === 401 && oidcUser && !opts?.partyAuth) {
     response = await attempt();
     // a 401 WITHOUT a bearer proves nothing about the refresh token —
