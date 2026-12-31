@@ -11,6 +11,7 @@ import { attachableReceiptsOf } from './receiptLinkRows';
 import type { AttachableReceipts } from './receiptLinkRows';
 
 import { logActivity } from './activity';
+import { heldConnections, noteHeld } from './heldConnections';
 import { dropRemoval, queueRemoval, relayAnswered, sendRemovals } from './connectionRemovals';
 import { deleteReceipt } from './receiptFiles';
 import type { PendingRemoval } from './connectionRemovals';
@@ -114,6 +115,15 @@ export function useConnections(): ConnectionView[] | undefined {
     },
     [],
   );
+}
+
+const NONE_HELD: ReadonlySet<string> = new Set();
+
+/** the person's own connections that wait for their word after a restore, as this device last heard it */
+export function useHeldConnections(): ReadonlySet<string> {
+  const { store } = useData();
+  const signedIn = connectorsAvailable();
+  return useQuery(store, async () => (signedIn ? heldConnections(store) : NONE_HELD), [signedIn], NONE_HELD);
 }
 
 export interface ConnectorAccountView {
@@ -274,8 +284,8 @@ export interface ConnectionOps {
   /** #648: its receipts go with it, from every payment they were on; with `keepReceipts` (#795) the connection only
    *  ends and stops importing, its receipts stay where they are */
   remove: (connectionId: string, options?: { keepReceipts?: boolean }) => Promise<void>;
-  /** the change log's line for a connection on hold its owner still wants */
-  noteKept: (displayName: string) => void;
+  /** the owner still wants a connection that was on hold, and the server has it: the change log's line, and nothing waits here */
+  noteKept: (connection: Pick<StoreConnRow, 'id' | 'displayName'>) => void;
   syncNow: (connectionId: string, options?: Pick<SyncOptions, 'onChallenge' | 'onProgress'>) => Promise<SyncReport>;
   /** server first: its grant is what lets a space's members read the connection's receipts — so it needs a network */
   setIncludedSpaces: (connectionId: string, spaceIds: string[]) => Promise<void>;
@@ -347,6 +357,13 @@ async function keepDeviceRow(storage: StorageBackend, connectionId: string, prov
   if (view.bundle) await keepBundle(storage, connectionId, view.bundle);
 }
 
+/** a sync whose answer tells whether the connection is on hold: refused for it, or let through */
+async function syncAndHear(storage: StorageBackend, repo: Repo, connectionId: string, options: SyncOptions): Promise<SyncReport> {
+  const report = await syncConnection(storage, repo, connectionId, options);
+  if (report.status === 'held' || report.status === 'ok') await noteHeld(storage, connectionId, report.status === 'held').catch(() => undefined);
+  return report;
+}
+
 export function useConnectionOps(): ConnectionOps {
   const { store: storage, repo, spaceId, engine } = useData();
 
@@ -374,7 +391,7 @@ export function useConnectionOps(): ConnectionOps {
   };
 
   const firstSync = (connectionId: string) => {
-    void syncConnection(storage, repo, connectionId, { engine }).catch(() => undefined);
+    void syncAndHear(storage, repo, connectionId, { engine }).catch(() => undefined);
   };
 
   const adoptOne = async ({ manifest, view, connectionId, reconnect, label }: AdoptArgs): Promise<AdoptResult> => {
@@ -387,6 +404,8 @@ export function useConnectionOps(): ConnectionOps {
       if (known) await repo.upsert('storeConn', known.spaceId, connectionId, { status: 'ok' });
       // an ended shop taken up again: its old binding must not be ended after the new one stands
       await dropRemoval(storage, connectionId);
+      // a sign-in that went through is the owner's word on a connection that was on hold
+      if (view.state === 'active') await noteHeld(storage, connectionId, false).catch(() => undefined);
       firstSync(connectionId);
       return { connectionId };
     }
@@ -440,6 +459,7 @@ export function useConnectionOps(): ConnectionOps {
     },
     remove: async (connectionId, options) => {
       const relay = await endAtRelay(storage, connectionId);
+      await noteHeld(storage, connectionId, false).catch(() => undefined);
       // #648: the receipts live in the connection's own feed and go with it — off every payment they were on, in
       // every space; the server erases the feed and tells the other members' devices
       const meta = await metaOf(storage, connectionId);
@@ -461,8 +481,11 @@ export function useConnectionOps(): ConnectionOps {
       void removeConnectionCipher(storage, connectionId).catch(() => undefined);
       void logActivity(storage, repo, spaceId, (meta?.kind ?? 'store') === 'store' ? 'storeDelete' : 'storeRemove', meta?.displayName);
     },
-    noteKept: (displayName) => void logActivity(storage, repo, spaceId, 'storeKeep', displayName),
-    syncNow: (connectionId, options) => syncConnection(storage, repo, connectionId, { engine, ...options }),
+    noteKept: ({ id, displayName }) => {
+      void noteHeld(storage, id, false).catch(() => undefined);
+      void logActivity(storage, repo, spaceId, 'storeKeep', displayName);
+    },
+    syncNow: (connectionId, options) => syncAndHear(storage, repo, connectionId, { engine, ...options }),
     answerReport: async (connectionId, jobId, share) => {
       const row = await storage.connectorConnGet(connectionId);
       const provider = row?.provider ?? (await metaOf(storage, connectionId))?.store;
@@ -554,7 +577,7 @@ async function syncDue(storage: StorageBackend, repo: Repo, dueMs: number, optio
     // a connection that only stands by keeps none of its rows: a sync would cost the bank a fetch for nothing
     if (standsByOnly(row.id, accounts)) continue;
     if (!(await readBundle(storage, row.id))) continue;
-    await syncConnection(storage, repo, row.id, options).catch(() => undefined);
+    await syncAndHear(storage, repo, row.id, options).catch(() => undefined);
   }
 }
 

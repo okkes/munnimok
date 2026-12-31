@@ -1,4 +1,5 @@
 import { ConnectorError, connectorApi } from '@/features/connectors/api';
+import { readBindings } from '@/features/connectors/bindings';
 import type { BindingView } from '@/features/connectors/types';
 import type { StorageBackend } from '@/db/backend';
 import { deleteFeed } from './storeFeed';
@@ -17,13 +18,13 @@ export interface PendingRemoval {
 
 export interface RemovalCalls {
   disconnect: (provider: string, sessionId: string, bundle: undefined, connectionId: string) => Promise<unknown>;
-  sessions: () => Promise<Pick<BindingView, 'provider' | 'sessionId' | 'connectionId'>[]>;
+  sessions: (store: StorageBackend) => Promise<Pick<BindingView, 'provider' | 'sessionId' | 'connectionId'>[]>;
   deleteFeed: (feedId: string) => Promise<void>;
 }
 
 const liveCalls: RemovalCalls = {
   disconnect: (provider, sessionId, bundle, connectionId) => connectorApi.disconnect(provider, sessionId, bundle, connectionId),
-  sessions: () => connectorApi.sessions(),
+  sessions: readBindings,
   deleteFeed,
 };
 
@@ -52,9 +53,9 @@ export async function dropRemoval(store: StorageBackend, connectionId: string): 
 // a request to wait leaves it for the next round
 export const relayAnswered = (err: unknown): boolean => err instanceof ConnectorError && err.status >= 400 && err.status < 500 && err.status !== 408 && err.status !== 429;
 
-async function endBinding(relay: NonNullable<PendingRemoval['relay']>, connectionId: string, calls: RemovalCalls): Promise<boolean> {
+async function endBinding(store: StorageBackend, relay: NonNullable<PendingRemoval['relay']>, connectionId: string, calls: RemovalCalls): Promise<boolean> {
   try {
-    const binding = relay === 'lookup' ? (await calls.sessions()).find((row) => row.connectionId === connectionId) : relay;
+    const binding = relay === 'lookup' ? (await calls.sessions(store)).find((row) => row.connectionId === connectionId) : relay;
     if (binding) await calls.disconnect(binding.provider, binding.sessionId, undefined, connectionId);
     return true;
   } catch (err) {
@@ -73,7 +74,7 @@ async function eraseFeed(store: StorageBackend, feedId: string, calls: RemovalCa
 
 async function sendOne(store: StorageBackend, removal: PendingRemoval, calls: RemovalCalls): Promise<PendingRemoval | null> {
   const { relay, feedId, connectionId } = removal;
-  const relayOpen = relay !== undefined && !(await endBinding(relay, connectionId, calls));
+  const relayOpen = relay !== undefined && !(await endBinding(store, relay, connectionId, calls));
   const feedOpen = feedId !== undefined && !(await eraseFeed(store, feedId, calls));
   if (!relayOpen && !feedOpen) return null;
   return { connectionId, ...(relayOpen ? { relay } : {}), ...(feedOpen ? { feedId } : {}) };

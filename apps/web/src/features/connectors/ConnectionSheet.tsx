@@ -117,7 +117,7 @@ export function ConnectionSheet({
           <HeldNote
             binding={held}
             onKept={() => {
-              ops.noteKept(view.meta.displayName);
+              ops.noteKept(view.meta);
               onKept();
               nameSave.leave();
             }}
