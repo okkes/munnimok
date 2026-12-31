@@ -9,7 +9,8 @@ namespace Munni.Api.Connectors;
 // AES-GCM ciphertext) and cannot read any of it
 public sealed record RegisterDeviceRequest(string DeviceId, string PublicJwk, string Name);
 public sealed record WrapRequest(string WrappedCsk);
-public sealed record ConnectionCipherRequest(string Cipher);
+// Seen: the UpdatedAt of the copy the device compared its own with, null where it found none
+public sealed record ConnectionCipherRequest(string Cipher, DateTimeOffset? Seen = null);
 public sealed record ConnectionSyncDeviceDto(string DeviceId, string PublicJwk, string Name, bool HasWrap, DateTimeOffset CreatedAt);
 
 public static class ConnectionSyncEndpoints
@@ -97,7 +98,10 @@ public static class ConnectionSyncEndpoints
         {
             if (!ConnectionIds.IsValid(connectionId) || request.Cipher.Length is 0 or > 16384) return Results.BadRequest();
             var me = http.GetUserId();
+            // the server cannot read which copy is the newer, so a device replaces only the one it looked at itself
+            using var turn = await KeyedLock.AcquireAsync($"connection-cipher:{me}:{connectionId}", http.RequestAborted);
             var row = await db.ConnectionCiphers.FirstOrDefaultAsync(c => c.UserId == me && c.ConnectionId == connectionId);
+            if (row?.UpdatedAt != request.Seen) return Results.Conflict();
             if (row is null)
             {
                 db.ConnectionCiphers.Add(new ConnectionCipher

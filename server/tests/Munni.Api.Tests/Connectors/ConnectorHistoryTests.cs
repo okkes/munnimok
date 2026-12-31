@@ -597,7 +597,7 @@ public abstract class HistorySuite(HistoryApiFactory factory)
         /// <summary>The same person's other device, with the sign-in their devices share.</summary>
         public ConnectedShop OnAnotherDevice()
         {
-            var other = new ConnectedShop(factory, sub) { SessionId = SessionId, Bundle = Bundle };
+            var other = new ConnectedShop(factory, sub) { SessionId = SessionId, Bundle = Bundle, Number = Number };
             other.Client.DefaultRequestHeaders.Remove("X-Munni-Device");
             other.Client.DefaultRequestHeaders.Add("X-Munni-Device", $"second-{sub}");
             return other;
@@ -606,6 +606,32 @@ public abstract class HistorySuite(HistoryApiFactory factory)
         public string SessionId { get; private set; } = string.Empty;
 
         public string Bundle { get; private set; } = string.Empty;
+
+        /// <summary>Which of the session's sign-ins <see cref="Bundle"/> is.</summary>
+        public int Number { get; private set; }
+
+        public string? LastJobId { get; private set; }
+
+        /// <summary>A sync whose answers never reach the device: it goes on holding what it held.</summary>
+        public async Task SyncUnheardAsync(string? since = null)
+        {
+            var held = (Bundle, Number);
+            await SyncAsync(since);
+            (Bundle, Number) = held;
+        }
+
+        /// <summary>The device says it has stored what it holds.</summary>
+        public async Task<HttpStatusCode> StoredAsync()
+        {
+            using var response = await Client.PostAsJsonAsync($"/connectors/{Shop}/sessions/{SessionId}/stored", new { number = Number });
+            return response.StatusCode;
+        }
+
+        private void Take(JsonObject? session)
+        {
+            if (session?["bundle"]?.GetValue<string>() is not { } fresh) return;
+            (Bundle, Number) = (fresh, session["number"]!.GetValue<int>());
+        }
 
         public ConnectorSession Row() => factory.Read(db => db.ConnectorSessions.Single(s => s.Id == SessionId));
 
@@ -616,7 +642,7 @@ public abstract class HistorySuite(HistoryApiFactory factory)
             var view = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
             Assert.True(response.StatusCode == HttpStatusCode.OK, view.ToJsonString());
             SessionId = view["sessionId"]!.GetValue<string>();
-            Bundle = view["bundle"]!.GetValue<string>();
+            (Bundle, Number) = (view["bundle"]!.GetValue<string>(), view["bundleNumber"]!.GetValue<int>());
         }
 
         public async Task<JsonObject> SyncAsync(string? since = null)
@@ -627,13 +653,14 @@ public abstract class HistorySuite(HistoryApiFactory factory)
             while (status == HttpStatusCode.Accepted)
             {
                 var jobId = body["jobId"]!.GetValue<string>();
+                LastJobId = jobId;
                 await JobAsync(jobId);
                 using var collect = await Client.PostAsJsonAsync($"/connectors/{Shop}/jobs/{jobId}/collect", new { bundle = Bundle, since });
                 body = (await collect.Content.ReadFromJsonAsync<JsonObject>())!;
                 status = collect.StatusCode;
             }
             Assert.True(status == HttpStatusCode.OK, body.ToJsonString());
-            Bundle = body["session"]?["bundle"]?.GetValue<string>() ?? Bundle;
+            Take(body["session"] as JsonObject);
             return body;
         }
 
@@ -658,7 +685,7 @@ public abstract class HistorySuite(HistoryApiFactory factory)
             while (true)
             {
                 var view = (await Client.GetFromJsonAsync<JsonObject>($"/connectors/{Shop}/jobs/{jobId}"))!;
-                if (view["session"]?["bundle"]?.GetValue<string>() is { } fresh) Bundle = fresh;
+                Take(view["session"] as JsonObject);
                 var state = view["state"]!.GetValue<string>();
                 if (state == "succeeded") return;
                 Assert.False(state is "failed" or "expired", view.ToJsonString());

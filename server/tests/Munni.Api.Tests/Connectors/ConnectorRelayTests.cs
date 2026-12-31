@@ -143,6 +143,11 @@ public class ConnectorRelayTests(ConnectorApiFactory factory) : IClassFixture<Co
         using var client = factory.ClientFor(sub);
         var (_, view) = await LoginAsync(client, MockStore, "conn-receipts");
         var bundle = view["bundle"]!.GetValue<string>();
+        using (var stored = await client.PostAsJsonAsync(
+                   $"/connectors/{MockStore}/sessions/{view["sessionId"]!.GetValue<string>()}/stored", new { number = view["bundleNumber"]!.GetValue<int>() }))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, stored.StatusCode);
+        }
 
         var body = await client.SyncToTheEndAsync(MockStore, "conn-receipts", bundle, "2026-06-01");
         var ingested = body["ingested"]!;

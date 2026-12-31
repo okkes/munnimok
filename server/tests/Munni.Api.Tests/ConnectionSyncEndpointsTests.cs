@@ -78,6 +78,25 @@ public class ConnectionSyncEndpointsTests : IClassFixture<AdminApiFactory>
     }
 
     [Fact]
+    public async Task A_device_replaces_only_the_copy_it_looked_at_itself()
+    {
+        var client = await ClientFor("sync-frank");
+        var path = $"{Connections}/{Guid.NewGuid()}";
+        async Task<string> SeenAsync() => (await Json(await client.GetAsync(Connections)))[0].GetProperty("updatedAt").GetString()!;
+
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(path, new { cipher = "first" })).StatusCode);
+        var seen = await SeenAsync();
+        // one that never saw a copy, and one that saw the copy before this one
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(path, new { cipher = "blind" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PutAsJsonAsync(path, new { cipher = "second", seen })).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(path, new { cipher = "late", seen })).StatusCode);
+
+        Assert.Equal("second", (await Json(await client.GetAsync(Connections)))[0].GetProperty("cipher").GetString());
+        await client.DeleteAsync(path);
+        Assert.Equal(HttpStatusCode.Conflict, (await client.PutAsJsonAsync(path, new { cipher = "back", seen })).StatusCode);
+    }
+
+    [Fact]
     public async Task MalformedConnectionId_IsRefused()
     {
         var client = await ClientFor("sync-erin");

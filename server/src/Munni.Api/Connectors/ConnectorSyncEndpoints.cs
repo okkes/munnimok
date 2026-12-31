@@ -17,6 +17,16 @@ public static partial class ConnectorRelayEndpoints
         group.MapPost("/{provider}/jobs/{jobId}/artifacts/share", ShareArtifacts);
         group.MapDelete("/{provider}/jobs/{jobId}/artifacts", DeclineArtifacts);
         group.MapPost("/{provider}/custody", HandOver).WithValidation<ConnectorCustodyRequest>();
+        group.MapPost("/{provider}/sessions/{sessionId}/stored", Stored).WithValidation<ConnectorStoredRequest>();
+    }
+
+    // the device's word that a sign-in it was handed is in its own store: only then does the control plane let its copy go.
+    // The number alone travels, and the control plane holds the session to the caller's subject
+    private static async Task<IResult> Stored(
+        string provider, string sessionId, ConnectorStoredRequest request, HttpContext http, ConnectorRelay relay, ConnectorSyncService sync, CancellationToken ct)
+    {
+        await sync.StoredAsync(relay.SubjectOf(http), provider, sessionId, request.Number, ct);
+        return Results.NoContent();
     }
 
     internal const string FetchedByServerCode = "fetched_by_server";

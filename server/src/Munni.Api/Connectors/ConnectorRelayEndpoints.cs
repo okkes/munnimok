@@ -34,6 +34,8 @@ public sealed record ConnectorDisconnectRequest(string? Bundle = null, string? C
 
 public sealed record ConnectorCustodyRequest(string ConnectionId, string Bundle);
 
+public sealed record ConnectorStoredRequest(int Number);
+
 public sealed record ConnectorEnrollmentRequest(string Name);
 
 // ids and state, nothing a bundle rides in; Scheduled: the relay keeps a household-agent bundle and syncs it itself (§5.5)
@@ -282,6 +284,8 @@ public static partial class ConnectorRelayEndpoints
         if (!reply.IsSuccess) return await RelayOrForgetAsync(http, relay.Db, row, reply, ct);
 
         await TouchAsync(relay.Db, row, reply.Object, relay.Time, ct);
+        // on hold its sign-in stays where it waits, for the moment the owner says the connection is still wanted
+        if (row.HeldAt is not null) WithoutSignIn(reply.Object);
         await KeepAsync(relay, schedule, provider, row, reply.Object, ct);
         FollowWhileRunning(relay.Bridge, userId, subject, provider, sessionId, reply.Object);
         return Results.Json(MunniSide.InView(ConnectorJson.ToCamel(reply.Object), relay.Catalogue.Known(provider)));
@@ -594,7 +598,12 @@ public static partial class ConnectorRelayEndpoints
     internal static bool FetchedByServer(JsonObject? manifest) =>
         manifest?.Text("secret_custody") is "server";
 
-    /// <summary>The single delivery of a bundle, kept when — and only when — the provider's custody says the agent holds the secret.</summary>
+    private static void WithoutSignIn(JsonObject view)
+    {
+        foreach (var field in (string[])["bundle", "bundle_number", "credential_bundle"]) view.Remove(field);
+    }
+
+    /// <summary>A bundle on its way to the app, kept when — and only when — the provider's custody says the agent holds the secret.</summary>
     private static async Task KeepAsync(
         ConnectorRelay relay, ConnectorScheduleService schedule, string provider, ConnectorSession row, JsonObject view, CancellationToken ct)
     {

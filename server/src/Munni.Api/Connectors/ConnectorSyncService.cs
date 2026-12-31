@@ -20,6 +20,18 @@ internal sealed record WireResume(string Subject, string Bundle);
 
 internal sealed record WireAck(string Cursor);
 
+internal sealed record WireStored(int Number);
+
+/// <summary>A sign-in as the control plane hands it out: sealed, with its number among the session's, which is told in the
+/// open so the newer of two is known without reading either.</summary>
+internal sealed record NumberedBundle(string Bundle, int? Number)
+{
+    public static NumberedBundle? Of(JsonObject answer) =>
+        answer["session"] is JsonObject session && session.Text("bundle") is { Length: > 0 } bundle
+            ? new NumberedBundle(bundle, session["number"]?.GetValue<int>())
+            : null;
+}
+
 // a crash between fetch and ack costs one sync, never a connection: the connector re-serves what was not acknowledged
 // and the ingest is idempotent
 public sealed class ConnectorSyncService(
@@ -79,10 +91,7 @@ public sealed class ConnectorSyncService(
 
         row.State = "active";
         row.LastSeenAt = relay.Time.GetUtcNow();
-        // a kept (household-agent) bundle follows the rotation, so the next
-        // scheduled sync resumes from the material the provider issued last
-        if (row.KeptBundle is not null) row.KeptBundle = run.Bundle;
-        await relay.Db.SaveChangesAsync(ct);
+        await KeepNewestAsync(run, row, ct);
         await disconnector.EndRenewedAsync(row, ct);
         await OlderReceiptsAsync(run, row, ct);
         Wake(run.Touched);
@@ -98,8 +107,38 @@ public sealed class ConnectorSyncService(
             [CompleteField] = !run.Partial,
         };
         StampOldest(body, run);
-        if (run.Rotated) body[SessionField] = Session(run.Bundle);
+        if (run.Renewed is { } newest) body[SessionField] = Session(newest);
         return new ConnectorOutcome(StatusCodes.Status200OK, body);
+    }
+
+    // a kept (household-agent) bundle follows the rotation, so the next scheduled sync resumes from the material the
+    // provider issued last. Of a pass nobody watches this relay is the one holder, so it says it has stored it; in a
+    // person's own pass the device says so
+    private async Task KeepNewestAsync(SyncRun run, ConnectorSession row, CancellationToken ct)
+    {
+        var kept = row.KeptBundle is not null;
+        if (kept) row.KeptBundle = run.Bundle;
+        await relay.Db.SaveChangesAsync(ct);
+        if (!kept || run.Trigger == "user" || run.Renewed?.Number is not { } number) return;
+        try
+        {
+            await StoredAsync(run.Subject, run.Provider, run.SessionId, number, ct);
+        }
+        catch (Exception ex) when (ex is ConnectorReplyException || ConnectorScheduleService.IsTransport(ex))
+        {
+            logger.LogWarning(ex, "the control plane was not told that the sign-in of a {Provider} connection is kept; its copy waits until the next pass", run.Provider);
+        }
+    }
+
+    /// <summary>Tells the control plane that the session's holder has stored this sign-in: its waiting copy may go.</summary>
+    internal async Task StoredAsync(string subject, string provider, string sessionId, int number, CancellationToken ct)
+    {
+        var reply = await relay.Client.PostAsync($"v1/{provider}/sessions/{sessionId}/stored", new ConnectorCall
+        {
+            Subject = subject,
+            Body = new WireStored(number),
+        }, ct);
+        if (!reply.IsSuccess) throw new ConnectorReplyException(reply);
     }
 
     // a shop's older receipts are the relay's to follow, so the first pass is no partial one for the app to go on with
@@ -169,13 +208,13 @@ public sealed class ConnectorSyncService(
         ConnectorReply fetch;
         try
         {
-            fetch = await relay.Client.GetAsync($"v1/{run.Provider}/{resourceId}{query}", new ConnectorCall
+            fetch = await FetchAsync(run, $"v1/{run.Provider}/{resourceId}{query}", ct);
+            // a control plane that restarted forgot its tickets, never the sign-in: resumed anew, the fetch is asked once more
+            if (IsUnknownTicket(fetch))
             {
-                Subject = run.Subject,
-                Ticket = run.Ticket,
-                Trigger = run.Trigger,
-                DeviceClass = run.DeviceClass,
-            }, ct);
+                run.Ticket = (await ResumeAsync(run.Subject, run.Provider, run.Bundle, ct)).Text("ticket") ?? throw new InvalidOperationException(NoTicket);
+                fetch = await FetchAsync(run, $"v1/{run.Provider}/{resourceId}{query}", ct);
+            }
         }
         catch (HttpRequestException ex) when (MunniSide.NeverArrived(ex))
         {
@@ -187,6 +226,18 @@ public sealed class ConnectorSyncService(
         return fetch;
     }
 
+    private Task<ConnectorReply> FetchAsync(SyncRun run, string path, CancellationToken ct) =>
+        relay.Client.GetAsync(path, new ConnectorCall
+        {
+            Subject = run.Subject,
+            Ticket = run.Ticket,
+            Trigger = run.Trigger,
+            DeviceClass = run.DeviceClass,
+        }, ct);
+
+    internal static bool IsUnknownTicket(ConnectorReply reply) =>
+        !reply.IsSuccess && reply.Headers.TryGetValue(ConnectorClient.TicketHeader, out var ticket) && ticket == "unknown";
+
     private async Task LandPageAsync(SyncRun run, string resourceId, string shape, JsonObject page, CancellationToken ct)
     {
         var landed = await ingest.IngestAsync(
@@ -197,13 +248,12 @@ public sealed class ConnectorSyncService(
         run.Pending.AddRange(landed.PendingRows);
         run.NoteNew(landed.NewBySpace);
 
-        if (page[SessionField] is JsonObject session && session.Text("bundle") is { Length: > 0 } fresh)
+        if (NumberedBundle.Of(page) is { } fresh)
         {
             // the provider rotated underneath: everything after this runs on
             // the new material, and the app persists it
-            run.Bundle = fresh;
-            run.Rotated = true;
-            run.Ticket = (await ResumeAsync(run.Subject, run.Provider, fresh, ct)).Text("ticket") ?? run.Ticket;
+            run.Renewed = fresh;
+            run.Ticket = (await ResumeAsync(run.Subject, run.Provider, fresh.Bundle, ct)).Text("ticket") ?? run.Ticket;
         }
 
         if (page.Text("cursor") is { } cursor)
@@ -221,7 +271,7 @@ public sealed class ConnectorSyncService(
         var pending = (JsonObject)ConnectorJson.ToCamel(accepted)!;
         pending["sessionId"] = run.SessionId;
         pending["ingested"] = Counts(run.Landed);
-        if (run.Rotated) pending[SessionField] = Session(run.Bundle);
+        if (run.Renewed is { } newest) pending[SessionField] = Session(newest);
         return new ConnectorOutcome(StatusCodes.Status202Accepted, pending);
     }
 
@@ -230,6 +280,8 @@ public sealed class ConnectorSyncService(
     {
         var reply = await relay.Client.GetAsync($"v1/{provider}/jobs/{jobId}", new ConnectorCall { Subject = subject }, ct);
         if (!reply.IsSuccess) throw new ConnectorReplyException(reply);
+        // the view carries the sign-in that waits, and that is handed to nobody while the connection is ending or on hold
+        await RequireOpenJobAsync(userId, reply.Object, ct);
 
         Follow(userId, subject, provider, reply.Object, jobId);
         return new ConnectorOutcome(StatusCodes.Status200OK, ViewOf(provider, reply.Object));
@@ -287,10 +339,10 @@ public sealed class ConnectorSyncService(
         var landed = await LandJobAsync(new JobPage(userId, provider, manifest, row, job, sessionId), call.Request.Until is not null, ct);
 
         // the bundle the job itself rotated wins over the one the app sent
-        var rotated = job[SessionField] is JsonObject;
+        var renewed = NumberedBundle.Of(job);
         var request = new ConnectorSyncRequest(row?.ConnectionId ?? sessionId, string.Empty, call.Request.Since, call.Request.Until);
         var asked = ConnectorHistory.WindowFor(row, manifest, request, relay.Time.GetUtcNow());
-        var bundle = (job[SessionField] as JsonObject)?.Text("bundle") ?? call.Request.Bundle;
+        var bundle = renewed?.Bundle ?? call.Request.Bundle;
         var ticket = await AckJobAsync(subject, provider, job, bundle, ct);
 
         // the job was ONE resource's pass, so the walk goes on after it (prod 2026-10-04: a bank's accounts pass became a job and
@@ -305,7 +357,7 @@ public sealed class ConnectorSyncService(
             Trigger = call.Trigger,
             Landed = landed?.Counts ?? ConnectorIngestCounts.None,
             Partial = job[CompleteField]?.GetValue<bool>() == false,
-            Rotated = rotated,
+            Renewed = renewed,
             Windowed = asked != request,
         };
         if (run.Partial) run.NoteOldest(OldestOf(job["data"] as JsonArray, Day(call.Request.Until)));
@@ -352,11 +404,7 @@ public sealed class ConnectorSyncService(
             var pending = await FetchResourceAsync(run, resource, ct);
             if (pending is null) continue;
             // a kept bundle follows a rotation even while the walk is still out
-            if (row?.KeptBundle is not null && run.Rotated)
-            {
-                row.KeptBundle = run.Bundle;
-                await relay.Db.SaveChangesAsync(ct);
-            }
+            if (row?.KeptBundle is not null && run.Renewed is not null) await KeepNewestAsync(run, row, ct);
             return pending;
         }
         return null;
@@ -368,8 +416,7 @@ public sealed class ConnectorSyncService(
         {
             row.State = "active";
             row.LastSeenAt = relay.Time.GetUtcNow();
-            if (row.KeptBundle is not null) row.KeptBundle = run.Bundle;
-            await relay.Db.SaveChangesAsync(ct);
+            await KeepNewestAsync(run, row, ct);
             await disconnector.EndRenewedAsync(row, ct);
             await OlderReceiptsAsync(run, row, ct);
         }
@@ -379,7 +426,7 @@ public sealed class ConnectorSyncService(
         view["ingested"] = Counts(run.Landed);
         view[CompleteField] = !run.Partial;
         StampOldest(view, run);
-        if (run.Rotated) view[SessionField] = Session(run.Bundle);
+        if (run.Renewed is { } newest) view[SessionField] = Session(newest);
         return new ConnectorOutcome(StatusCodes.Status200OK, view);
     }
 
@@ -557,7 +604,7 @@ public sealed class ConnectorSyncService(
         ["dropped"] = counts.Dropped,
     };
 
-    private static JsonObject Session(string bundle) => new() { ["bundle"] = bundle, ["rotated"] = true };
+    private static JsonObject Session(NumberedBundle newest) => new() { ["bundle"] = newest.Bundle, ["number"] = newest.Number, ["rotated"] = true };
 
     private static ConnectorOutcome UnknownProvider() => new(StatusCodes.Status404NotFound, new JsonObject
     {
@@ -622,9 +669,10 @@ public sealed class ConnectorSyncService(
 
         public string Trigger { get; init; } = "user";
 
-        public string Bundle { get; set; } = request.Bundle;
+        /// <summary>The sign-in the party renewed in this run; null while the caller's own is still the newest.</summary>
+        public NumberedBundle? Renewed { get; set; }
 
-        public bool Rotated { get; set; }
+        public string Bundle => Renewed?.Bundle ?? Request.Bundle;
 
         public ConnectorIngestCounts Landed { get; set; } = ConnectorIngestCounts.None;
 

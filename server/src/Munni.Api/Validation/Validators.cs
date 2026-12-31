@@ -272,6 +272,14 @@ public sealed class ConnectorCustodyRequestValidator : AbstractValidator<Connect
     }
 }
 
+public sealed class ConnectorStoredRequestValidator : AbstractValidator<Connectors.ConnectorStoredRequest>
+{
+    public ConnectorStoredRequestValidator()
+    {
+        RuleFor(r => r.Number).GreaterThanOrEqualTo(0);
+    }
+}
+
 public sealed class ConnectorDisconnectRequestValidator : AbstractValidator<Connectors.ConnectorDisconnectRequest>
 {
     public ConnectorDisconnectRequestValidator()
