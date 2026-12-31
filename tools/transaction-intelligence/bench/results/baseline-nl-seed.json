@@ -1,0 +1,2242 @@
+{
+ "results": [
+  {
+   "set": "nl-seed",
+   "mode": "cold",
+   "about": "Made-up payments as a Dutch bank shows them, for a person who lives in the Netherlands. Written by a model from what it knows of such lines, copied from nowhere. It measures made-up payments.",
+   "total": {
+    "payments": 144,
+    "exact": 90,
+    "main": 3,
+    "wrong": 14,
+    "open": 37,
+    "filled": 97
+   },
+   "tags": {
+    "bare": {
+     "payments": 7,
+     "exact": 5,
+     "main": 0,
+     "wrong": 2,
+     "open": 0,
+     "filled": 2
+    },
+    "be": {
+     "payments": 4,
+     "exact": 1,
+     "main": 0,
+     "wrong": 0,
+     "open": 3,
+     "filled": 1
+    },
+    "card": {
+     "payments": 72,
+     "exact": 42,
+     "main": 1,
+     "wrong": 9,
+     "open": 20,
+     "filled": 52
+    },
+    "chain": {
+     "payments": 51,
+     "exact": 36,
+     "main": 1,
+     "wrong": 3,
+     "open": 11,
+     "filled": 40
+    },
+    "compound": {
+     "payments": 8,
+     "exact": 7,
+     "main": 0,
+     "wrong": 0,
+     "open": 1,
+     "filled": 7
+    },
+    "de": {
+     "payments": 4,
+     "exact": 0,
+     "main": 0,
+     "wrong": 2,
+     "open": 2,
+     "filled": 2
+    },
+    "debit": {
+     "payments": 30,
+     "exact": 21,
+     "main": 0,
+     "wrong": 2,
+     "open": 7,
+     "filled": 22
+    },
+    "government": {
+     "payments": 11,
+     "exact": 5,
+     "main": 1,
+     "wrong": 0,
+     "open": 5,
+     "filled": 6
+    },
+    "ideal": {
+     "payments": 18,
+     "exact": 13,
+     "main": 0,
+     "wrong": 1,
+     "open": 4,
+     "filled": 9
+    },
+    "in": {
+     "payments": 9,
+     "exact": 5,
+     "main": 1,
+     "wrong": 0,
+     "open": 3,
+     "filled": 5
+    },
+    "inside": {
+     "payments": 12,
+     "exact": 1,
+     "main": 3,
+     "wrong": 8,
+     "open": 0,
+     "filled": 11
+    },
+    "intl": {
+     "payments": 14,
+     "exact": 9,
+     "main": 0,
+     "wrong": 2,
+     "open": 3,
+     "filled": 11
+    },
+    "lines": {
+     "payments": 3,
+     "exact": 1,
+     "main": 0,
+     "wrong": 2,
+     "open": 0,
+     "filled": 3
+    },
+    "local": {
+     "payments": 41,
+     "exact": 19,
+     "main": 1,
+     "wrong": 5,
+     "open": 16,
+     "filled": 25
+    },
+    "mixed": {
+     "payments": 7,
+     "exact": 5,
+     "main": 0,
+     "wrong": 0,
+     "open": 2,
+     "filled": 5
+    },
+    "nl": {
+     "payments": 117,
+     "exact": 79,
+     "main": 3,
+     "wrong": 10,
+     "open": 25,
+     "filled": 82
+    },
+    "online": {
+     "payments": 20,
+     "exact": 14,
+     "main": 0,
+     "wrong": 2,
+     "open": 4,
+     "filled": 16
+    },
+    "own": {
+     "payments": 1,
+     "exact": 0,
+     "main": 0,
+     "wrong": 0,
+     "open": 1,
+     "filled": 0
+    },
+    "person": {
+     "payments": 9,
+     "exact": 7,
+     "main": 0,
+     "wrong": 2,
+     "open": 0,
+     "filled": 5
+    },
+    "processor": {
+     "payments": 8,
+     "exact": 6,
+     "main": 0,
+     "wrong": 2,
+     "open": 0,
+     "filled": 3
+    },
+    "refund": {
+     "payments": 1,
+     "exact": 1,
+     "main": 0,
+     "wrong": 0,
+     "open": 0,
+     "filled": 0
+    },
+    "tr": {
+     "payments": 5,
+     "exact": 1,
+     "main": 0,
+     "wrong": 0,
+     "open": 4,
+     "filled": 1
+    },
+    "transfer": {
+     "payments": 24,
+     "exact": 14,
+     "main": 2,
+     "wrong": 2,
+     "open": 6,
+     "filled": 14
+    }
+   },
+   "mistakes": [
+    {
+     "mistake": "uncategorized → homeGoods",
+     "times": 3
+    },
+    {
+     "mistake": "housingMaintenance → housingRent",
+     "times": 2
+    },
+    {
+     "mistake": "uncategorized → groceries",
+     "times": 2
+    },
+    {
+     "mistake": "alcohol → concerts",
+     "times": 1
+    },
+    {
+     "mistake": "clothing → funeralInsurance",
+     "times": 1
+    },
+    {
+     "mistake": "familyCare → groceries",
+     "times": 1
+    },
+    {
+     "mistake": "groceries → activities",
+     "times": 1
+    },
+    {
+     "mistake": "incomeOther → rental",
+     "times": 1
+    },
+    {
+     "mistake": "sportOther → housingUtility",
+     "times": 1
+    },
+    {
+     "mistake": "subs → shoppingOther",
+     "times": 1
+    },
+    {
+     "mistake": "takeout → transportPublic",
+     "times": 1
+    },
+    {
+     "mistake": "toiletry → activities",
+     "times": 1
+    },
+    {
+     "mistake": "transportFuel → housingUtility",
+     "times": 1
+    }
+   ],
+   "answers": [
+    {
+     "id": "nl-seed-001",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-002",
+     "expect": "groceries",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-003",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-004",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-005",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-006",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-007",
+     "expect": "groceryMeat",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-008",
+     "expect": "groceryBread",
+     "given": "breakfast",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-009",
+     "expect": "groceryBread",
+     "given": "breakfast",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-010",
+     "expect": "toiletry",
+     "given": "toiletry",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-011",
+     "expect": "toiletry",
+     "given": "toiletry",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-012",
+     "expect": "shoppingOther",
+     "given": "homeGoods",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-013",
+     "expect": "shoppingOther",
+     "given": "homeGoods",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-014",
+     "expect": "houseGarden",
+     "given": "homeGoods",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-015",
+     "expect": "homeGoods",
+     "given": "homeGoods",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-016",
+     "expect": "houseGarden",
+     "given": "houseGarden",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-017",
+     "expect": "houseGarden",
+     "given": "houseGarden",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-018",
+     "expect": "transportFuel",
+     "given": "transportFuel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-019",
+     "expect": "transportFuel",
+     "given": "transportFuel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-020",
+     "expect": "transportFuel",
+     "given": "housingUtility",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-021",
+     "expect": "transportPublic",
+     "given": "transportPublic",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-022",
+     "expect": "transportPublic",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-023",
+     "expect": "parking",
+     "given": "parking",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-024",
+     "expect": "parking",
+     "given": "parking",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-025",
+     "expect": "parking",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-026",
+     "expect": "restaurants",
+     "given": "restaurants",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-027",
+     "expect": "restaurants",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-028",
+     "expect": "restaurants",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-029",
+     "expect": "takeout",
+     "given": "takeout",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-030",
+     "expect": "shoppingOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-031",
+     "expect": "electronics",
+     "given": "electronics",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-032",
+     "expect": "clothing",
+     "given": "clothing",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-033",
+     "expect": "takeout",
+     "given": "takeout",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-034",
+     "expect": "movie",
+     "given": "movie",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-035",
+     "expect": "concerts",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-036",
+     "expect": "hobby",
+     "given": "course",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-037",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-038",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-039",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-040",
+     "expect": "uncategorized",
+     "given": "homeGoods",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-041",
+     "expect": "uncategorized",
+     "given": "homeGoods",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-042",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-043",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-044",
+     "expect": "shoppingOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-045",
+     "expect": "shoppingOther",
+     "given": "shoppingOther",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-046",
+     "expect": "subs",
+     "given": "shoppingOther",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-047",
+     "expect": "housingUtility",
+     "given": "housingUtility",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-048",
+     "expect": "housingUtility",
+     "given": "housingUtility",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-049",
+     "expect": "housingUtility",
+     "given": "housingUtility",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-050",
+     "expect": "telecom",
+     "given": "telecom",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-051",
+     "expect": "telecom",
+     "given": "telecom",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-052",
+     "expect": "healthInsurance",
+     "given": "healthInsurance",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-053",
+     "expect": "healthInsurance",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-054",
+     "expect": "insurance",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-055",
+     "expect": "transportCar",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-056",
+     "expect": "funeralInsurance",
+     "given": "funeralInsurance",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-057",
+     "expect": "housingRent",
+     "given": "housingRent",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-058",
+     "expect": "housingMaintenance",
+     "given": "housingRent",
+     "outcome": "main"
+    },
+    {
+     "id": "nl-seed-059",
+     "expect": "housingMaintenance",
+     "given": "housingRent",
+     "outcome": "main"
+    },
+    {
+     "id": "nl-seed-060",
+     "expect": "housingRent",
+     "given": "housingRent",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-061",
+     "expect": "taxes",
+     "given": "taxes",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-062",
+     "expect": "taxes",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-063",
+     "expect": "taxes",
+     "given": "housingUtility",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-064",
+     "expect": "fines",
+     "given": "fines",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-065",
+     "expect": "transportCar",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-066",
+     "expect": "tuition",
+     "given": "tuition",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-067",
+     "expect": "gym",
+     "given": "gym",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-068",
+     "expect": "sportOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-069",
+     "expect": "sportOther",
+     "given": "housingUtility",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-070",
+     "expect": "activities",
+     "given": "activities",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-071",
+     "expect": "concerts",
+     "given": "concerts",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-072",
+     "expect": "alcohol",
+     "given": "concerts",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-073",
+     "expect": "movie",
+     "given": "movie",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-074",
+     "expect": "subs",
+     "given": "subs",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-075",
+     "expect": "subs",
+     "given": "subs",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-076",
+     "expect": "funeralInsurance",
+     "given": "funeralInsurance",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-077",
+     "expect": "clothing",
+     "given": "funeralInsurance",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-078",
+     "expect": "dental",
+     "given": "dental",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-079",
+     "expect": "doctorVisit",
+     "given": "doctorVisit",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-080",
+     "expect": "doctorVisit",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-081",
+     "expect": "prescription",
+     "given": "prescription",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-082",
+     "expect": "prescription",
+     "given": "prescription",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-083",
+     "expect": "healthUtility",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-084",
+     "expect": "haircut",
+     "given": "haircut",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-085",
+     "expect": "haircut",
+     "given": "haircut",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-086",
+     "expect": "petOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-087",
+     "expect": "petSupply",
+     "given": "petSupply",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-088",
+     "expect": "childCare",
+     "given": "familyCare",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-089",
+     "expect": "course",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-090",
+     "expect": "book",
+     "given": "book",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-091",
+     "expect": "newspaper",
+     "given": "newspaper",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-092",
+     "expect": "charity",
+     "given": "charity",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-093",
+     "expect": "charity",
+     "given": "charity",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-094",
+     "expect": "birthday",
+     "given": "birthday",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-095",
+     "expect": "gift",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-096",
+     "expect": "groceryAlcohol",
+     "given": "groceryAlcohol",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-097",
+     "expect": "alcohol",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-098",
+     "expect": "shoppingOther",
+     "given": "tobacco",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-099",
+     "expect": "transportFuel",
+     "given": "coffee",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-100",
+     "expect": "cashWithdraw",
+     "given": "cashWithdraw",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-101",
+     "expect": "fee",
+     "given": "fee",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-102",
+     "expect": "savingDeposit",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-103",
+     "expect": "uncategorized",
+     "given": "groceries",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-104",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-105",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-106",
+     "expect": "uncategorized",
+     "given": "birthday",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-107",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-108",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-109",
+     "expect": "uncategorized",
+     "given": "groceries",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-110",
+     "expect": "salary",
+     "given": "salary",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-111",
+     "expect": "salary",
+     "given": "salary",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-112",
+     "expect": "incomeOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-113",
+     "expect": "incomeOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-114",
+     "expect": "incomeOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-115",
+     "expect": "incomeOther",
+     "given": "rental",
+     "outcome": "main"
+    },
+    {
+     "id": "nl-seed-116",
+     "expect": "clothing",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-117",
+     "expect": "reimburse",
+     "given": "reimburse",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-118",
+     "expect": "rental",
+     "given": "rental",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-119",
+     "expect": "groceries",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-120",
+     "expect": "groceries",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-121",
+     "expect": "takeout",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-122",
+     "expect": "transportPublic",
+     "given": "transportPublic",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-123",
+     "expect": "groceries",
+     "given": "activities",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-124",
+     "expect": "toiletry",
+     "given": "activities",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-125",
+     "expect": "housingUtility",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-126",
+     "expect": "transportPublic",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-127",
+     "expect": "groceries",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-128",
+     "expect": "activities",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-129",
+     "expect": "activities",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-130",
+     "expect": "breakfast",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-131",
+     "expect": "transportFuel",
+     "given": "transportFuel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-132",
+     "expect": "gift",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-133",
+     "expect": "activities",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-134",
+     "expect": "activities",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-135",
+     "expect": "activities",
+     "given": "activities",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-136",
+     "expect": "transportPublic",
+     "given": "transportPublic",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-137",
+     "expect": "takeout",
+     "given": "transportPublic",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-138",
+     "expect": "hotel",
+     "given": "hotel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-139",
+     "expect": "flight",
+     "given": "flight",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-140",
+     "expect": "hotel",
+     "given": "hotel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-141",
+     "expect": "software",
+     "given": "subs",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-142",
+     "expect": "videoGame",
+     "given": "videoGame",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-143",
+     "expect": "familyCare",
+     "given": "groceries",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-144",
+     "expect": "uncategorized",
+     "given": "homeGoods",
+     "outcome": "wrong"
+    }
+   ]
+  },
+  {
+   "set": "nl-seed",
+   "mode": "warm",
+   "about": "Made-up payments as a Dutch bank shows them, for a person who lives in the Netherlands. Written by a model from what it knows of such lines, copied from nowhere. It measures made-up payments.",
+   "total": {
+    "payments": 144,
+    "exact": 90,
+    "main": 3,
+    "wrong": 14,
+    "open": 37,
+    "filled": 97
+   },
+   "tags": {
+    "bare": {
+     "payments": 7,
+     "exact": 5,
+     "main": 0,
+     "wrong": 2,
+     "open": 0,
+     "filled": 2
+    },
+    "be": {
+     "payments": 4,
+     "exact": 1,
+     "main": 0,
+     "wrong": 0,
+     "open": 3,
+     "filled": 1
+    },
+    "card": {
+     "payments": 72,
+     "exact": 42,
+     "main": 1,
+     "wrong": 9,
+     "open": 20,
+     "filled": 52
+    },
+    "chain": {
+     "payments": 51,
+     "exact": 36,
+     "main": 1,
+     "wrong": 3,
+     "open": 11,
+     "filled": 40
+    },
+    "compound": {
+     "payments": 8,
+     "exact": 7,
+     "main": 0,
+     "wrong": 0,
+     "open": 1,
+     "filled": 7
+    },
+    "de": {
+     "payments": 4,
+     "exact": 0,
+     "main": 0,
+     "wrong": 2,
+     "open": 2,
+     "filled": 2
+    },
+    "debit": {
+     "payments": 30,
+     "exact": 21,
+     "main": 0,
+     "wrong": 2,
+     "open": 7,
+     "filled": 22
+    },
+    "government": {
+     "payments": 11,
+     "exact": 5,
+     "main": 1,
+     "wrong": 0,
+     "open": 5,
+     "filled": 6
+    },
+    "ideal": {
+     "payments": 18,
+     "exact": 13,
+     "main": 0,
+     "wrong": 1,
+     "open": 4,
+     "filled": 9
+    },
+    "in": {
+     "payments": 9,
+     "exact": 5,
+     "main": 1,
+     "wrong": 0,
+     "open": 3,
+     "filled": 5
+    },
+    "inside": {
+     "payments": 12,
+     "exact": 1,
+     "main": 3,
+     "wrong": 8,
+     "open": 0,
+     "filled": 11
+    },
+    "intl": {
+     "payments": 14,
+     "exact": 9,
+     "main": 0,
+     "wrong": 2,
+     "open": 3,
+     "filled": 11
+    },
+    "lines": {
+     "payments": 3,
+     "exact": 1,
+     "main": 0,
+     "wrong": 2,
+     "open": 0,
+     "filled": 3
+    },
+    "local": {
+     "payments": 41,
+     "exact": 19,
+     "main": 1,
+     "wrong": 5,
+     "open": 16,
+     "filled": 25
+    },
+    "mixed": {
+     "payments": 7,
+     "exact": 5,
+     "main": 0,
+     "wrong": 0,
+     "open": 2,
+     "filled": 5
+    },
+    "nl": {
+     "payments": 117,
+     "exact": 79,
+     "main": 3,
+     "wrong": 10,
+     "open": 25,
+     "filled": 82
+    },
+    "online": {
+     "payments": 20,
+     "exact": 14,
+     "main": 0,
+     "wrong": 2,
+     "open": 4,
+     "filled": 16
+    },
+    "own": {
+     "payments": 1,
+     "exact": 0,
+     "main": 0,
+     "wrong": 0,
+     "open": 1,
+     "filled": 0
+    },
+    "person": {
+     "payments": 9,
+     "exact": 7,
+     "main": 0,
+     "wrong": 2,
+     "open": 0,
+     "filled": 5
+    },
+    "processor": {
+     "payments": 8,
+     "exact": 6,
+     "main": 0,
+     "wrong": 2,
+     "open": 0,
+     "filled": 3
+    },
+    "refund": {
+     "payments": 1,
+     "exact": 1,
+     "main": 0,
+     "wrong": 0,
+     "open": 0,
+     "filled": 0
+    },
+    "tr": {
+     "payments": 5,
+     "exact": 1,
+     "main": 0,
+     "wrong": 0,
+     "open": 4,
+     "filled": 1
+    },
+    "transfer": {
+     "payments": 24,
+     "exact": 14,
+     "main": 2,
+     "wrong": 2,
+     "open": 6,
+     "filled": 14
+    }
+   },
+   "mistakes": [
+    {
+     "mistake": "uncategorized → homeGoods",
+     "times": 3
+    },
+    {
+     "mistake": "housingMaintenance → housingRent",
+     "times": 2
+    },
+    {
+     "mistake": "uncategorized → groceries",
+     "times": 2
+    },
+    {
+     "mistake": "alcohol → concerts",
+     "times": 1
+    },
+    {
+     "mistake": "clothing → funeralInsurance",
+     "times": 1
+    },
+    {
+     "mistake": "familyCare → groceries",
+     "times": 1
+    },
+    {
+     "mistake": "groceries → activities",
+     "times": 1
+    },
+    {
+     "mistake": "incomeOther → rental",
+     "times": 1
+    },
+    {
+     "mistake": "sportOther → housingUtility",
+     "times": 1
+    },
+    {
+     "mistake": "subs → shoppingOther",
+     "times": 1
+    },
+    {
+     "mistake": "takeout → transportPublic",
+     "times": 1
+    },
+    {
+     "mistake": "toiletry → activities",
+     "times": 1
+    },
+    {
+     "mistake": "transportFuel → housingUtility",
+     "times": 1
+    }
+   ],
+   "answers": [
+    {
+     "id": "nl-seed-001",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-002",
+     "expect": "groceries",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-003",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-004",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-005",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-006",
+     "expect": "groceries",
+     "given": "groceries",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-007",
+     "expect": "groceryMeat",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-008",
+     "expect": "groceryBread",
+     "given": "breakfast",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-009",
+     "expect": "groceryBread",
+     "given": "breakfast",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-010",
+     "expect": "toiletry",
+     "given": "toiletry",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-011",
+     "expect": "toiletry",
+     "given": "toiletry",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-012",
+     "expect": "shoppingOther",
+     "given": "homeGoods",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-013",
+     "expect": "shoppingOther",
+     "given": "homeGoods",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-014",
+     "expect": "houseGarden",
+     "given": "homeGoods",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-015",
+     "expect": "homeGoods",
+     "given": "homeGoods",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-016",
+     "expect": "houseGarden",
+     "given": "houseGarden",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-017",
+     "expect": "houseGarden",
+     "given": "houseGarden",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-018",
+     "expect": "transportFuel",
+     "given": "transportFuel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-019",
+     "expect": "transportFuel",
+     "given": "transportFuel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-020",
+     "expect": "transportFuel",
+     "given": "housingUtility",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-021",
+     "expect": "transportPublic",
+     "given": "transportPublic",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-022",
+     "expect": "transportPublic",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-023",
+     "expect": "parking",
+     "given": "parking",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-024",
+     "expect": "parking",
+     "given": "parking",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-025",
+     "expect": "parking",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-026",
+     "expect": "restaurants",
+     "given": "restaurants",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-027",
+     "expect": "restaurants",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-028",
+     "expect": "restaurants",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-029",
+     "expect": "takeout",
+     "given": "takeout",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-030",
+     "expect": "shoppingOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-031",
+     "expect": "electronics",
+     "given": "electronics",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-032",
+     "expect": "clothing",
+     "given": "clothing",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-033",
+     "expect": "takeout",
+     "given": "takeout",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-034",
+     "expect": "movie",
+     "given": "movie",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-035",
+     "expect": "concerts",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-036",
+     "expect": "hobby",
+     "given": "course",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-037",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-038",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-039",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-040",
+     "expect": "uncategorized",
+     "given": "homeGoods",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-041",
+     "expect": "uncategorized",
+     "given": "homeGoods",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-042",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-043",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-044",
+     "expect": "shoppingOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-045",
+     "expect": "shoppingOther",
+     "given": "shoppingOther",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-046",
+     "expect": "subs",
+     "given": "shoppingOther",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-047",
+     "expect": "housingUtility",
+     "given": "housingUtility",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-048",
+     "expect": "housingUtility",
+     "given": "housingUtility",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-049",
+     "expect": "housingUtility",
+     "given": "housingUtility",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-050",
+     "expect": "telecom",
+     "given": "telecom",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-051",
+     "expect": "telecom",
+     "given": "telecom",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-052",
+     "expect": "healthInsurance",
+     "given": "healthInsurance",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-053",
+     "expect": "healthInsurance",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-054",
+     "expect": "insurance",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-055",
+     "expect": "transportCar",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-056",
+     "expect": "funeralInsurance",
+     "given": "funeralInsurance",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-057",
+     "expect": "housingRent",
+     "given": "housingRent",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-058",
+     "expect": "housingMaintenance",
+     "given": "housingRent",
+     "outcome": "main"
+    },
+    {
+     "id": "nl-seed-059",
+     "expect": "housingMaintenance",
+     "given": "housingRent",
+     "outcome": "main"
+    },
+    {
+     "id": "nl-seed-060",
+     "expect": "housingRent",
+     "given": "housingRent",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-061",
+     "expect": "taxes",
+     "given": "taxes",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-062",
+     "expect": "taxes",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-063",
+     "expect": "taxes",
+     "given": "housingUtility",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-064",
+     "expect": "fines",
+     "given": "fines",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-065",
+     "expect": "transportCar",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-066",
+     "expect": "tuition",
+     "given": "tuition",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-067",
+     "expect": "gym",
+     "given": "gym",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-068",
+     "expect": "sportOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-069",
+     "expect": "sportOther",
+     "given": "housingUtility",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-070",
+     "expect": "activities",
+     "given": "activities",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-071",
+     "expect": "concerts",
+     "given": "concerts",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-072",
+     "expect": "alcohol",
+     "given": "concerts",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-073",
+     "expect": "movie",
+     "given": "movie",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-074",
+     "expect": "subs",
+     "given": "subs",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-075",
+     "expect": "subs",
+     "given": "subs",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-076",
+     "expect": "funeralInsurance",
+     "given": "funeralInsurance",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-077",
+     "expect": "clothing",
+     "given": "funeralInsurance",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-078",
+     "expect": "dental",
+     "given": "dental",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-079",
+     "expect": "doctorVisit",
+     "given": "doctorVisit",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-080",
+     "expect": "doctorVisit",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-081",
+     "expect": "prescription",
+     "given": "prescription",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-082",
+     "expect": "prescription",
+     "given": "prescription",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-083",
+     "expect": "healthUtility",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-084",
+     "expect": "haircut",
+     "given": "haircut",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-085",
+     "expect": "haircut",
+     "given": "haircut",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-086",
+     "expect": "petOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-087",
+     "expect": "petSupply",
+     "given": "petSupply",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-088",
+     "expect": "childCare",
+     "given": "familyCare",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-089",
+     "expect": "course",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-090",
+     "expect": "book",
+     "given": "book",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-091",
+     "expect": "newspaper",
+     "given": "newspaper",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-092",
+     "expect": "charity",
+     "given": "charity",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-093",
+     "expect": "charity",
+     "given": "charity",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-094",
+     "expect": "birthday",
+     "given": "birthday",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-095",
+     "expect": "gift",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-096",
+     "expect": "groceryAlcohol",
+     "given": "groceryAlcohol",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-097",
+     "expect": "alcohol",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-098",
+     "expect": "shoppingOther",
+     "given": "tobacco",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-099",
+     "expect": "transportFuel",
+     "given": "coffee",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-100",
+     "expect": "cashWithdraw",
+     "given": "cashWithdraw",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-101",
+     "expect": "fee",
+     "given": "fee",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-102",
+     "expect": "savingDeposit",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-103",
+     "expect": "uncategorized",
+     "given": "groceries",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-104",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-105",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-106",
+     "expect": "uncategorized",
+     "given": "birthday",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-107",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-108",
+     "expect": "uncategorized",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-109",
+     "expect": "uncategorized",
+     "given": "groceries",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-110",
+     "expect": "salary",
+     "given": "salary",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-111",
+     "expect": "salary",
+     "given": "salary",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-112",
+     "expect": "incomeOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-113",
+     "expect": "incomeOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-114",
+     "expect": "incomeOther",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-115",
+     "expect": "incomeOther",
+     "given": "rental",
+     "outcome": "main"
+    },
+    {
+     "id": "nl-seed-116",
+     "expect": "clothing",
+     "given": "uncategorized",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-117",
+     "expect": "reimburse",
+     "given": "reimburse",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-118",
+     "expect": "rental",
+     "given": "rental",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-119",
+     "expect": "groceries",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-120",
+     "expect": "groceries",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-121",
+     "expect": "takeout",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-122",
+     "expect": "transportPublic",
+     "given": "transportPublic",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-123",
+     "expect": "groceries",
+     "given": "activities",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-124",
+     "expect": "toiletry",
+     "given": "activities",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-125",
+     "expect": "housingUtility",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-126",
+     "expect": "transportPublic",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-127",
+     "expect": "groceries",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-128",
+     "expect": "activities",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-129",
+     "expect": "activities",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-130",
+     "expect": "breakfast",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-131",
+     "expect": "transportFuel",
+     "given": "transportFuel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-132",
+     "expect": "gift",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-133",
+     "expect": "activities",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-134",
+     "expect": "activities",
+     "given": "uncategorized",
+     "outcome": "open"
+    },
+    {
+     "id": "nl-seed-135",
+     "expect": "activities",
+     "given": "activities",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-136",
+     "expect": "transportPublic",
+     "given": "transportPublic",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-137",
+     "expect": "takeout",
+     "given": "transportPublic",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-138",
+     "expect": "hotel",
+     "given": "hotel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-139",
+     "expect": "flight",
+     "given": "flight",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-140",
+     "expect": "hotel",
+     "given": "hotel",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-141",
+     "expect": "software",
+     "given": "subs",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-142",
+     "expect": "videoGame",
+     "given": "videoGame",
+     "outcome": "exact"
+    },
+    {
+     "id": "nl-seed-143",
+     "expect": "familyCare",
+     "given": "groceries",
+     "outcome": "wrong"
+    },
+    {
+     "id": "nl-seed-144",
+     "expect": "uncategorized",
+     "given": "homeGoods",
+     "outcome": "wrong"
+    }
+   ]
+  }
+ ]
+}
