@@ -40,7 +40,8 @@ export class ConnectorError extends Error {
 
 const AWAY: ReadonlySet<number> = new Set([502, 503, 504]);
 /** a look at a run that got no answer, or a gateway's: it says nothing about the run, whose own failure comes in its view */
-export const relayAway = (err: unknown): boolean => isUnreachable(err) || (err instanceof ConnectorError && AWAY.has(err.status));
+export const relayAway = (err: unknown): boolean =>
+  isUnreachable(err) || (err instanceof ConnectorError && (AWAY.has(err.status) || err.envelope.code === UNREACHABLE.code));
 
 /** what a screen says when munni itself could not be reached, or broke off: no party had a word in it */
 export const UNREACHABLE: ErrorEnvelope = {
@@ -62,6 +63,8 @@ const BASE = '/connectors';
 
 /** a phone that slept mid-request must not hang the job follow for ever (prod 2026-10-06) */
 const POLL_TIMEOUT_MS = 20_000;
+/** a courtesy to the relay, said again another time: nobody waits long for it */
+const STORED_TIMEOUT_MS = 5_000;
 
 /** a failed answer that is not the envelope (a validation problem, a bare 404) still speaks it */
 function envelopeOf(status: number, body: unknown, retryAfter: string | null): ErrorEnvelope {
@@ -72,11 +75,13 @@ function envelopeOf(status: number, body: unknown, retryAfter: string | null): E
     const seconds = Number(retryAfter);
     return { code: 'rate_limited', retriable: true, userAction: 'wait', messageKey: 'connect.error.rate_limited', retryAfterSeconds: Number.isFinite(seconds) && seconds > 0 ? seconds : null };
   }
-  // the relay names a party's failure in its envelope: a 5xx without one is a gateway's or munni's own
-  if (status >= 500) return UNREACHABLE;
-  const code = status === 404 ? 'unsupported_resource' : 'invalid_request';
-  return { code, retriable: false, userAction: 'none', messageKey: `connect.error.${code}` };
+  // the relay names a party's failure, and a session it does not know, in its envelope: a 5xx or a 404 without one is a
+  // gateway's in front of a server that restarts, and says nothing about a sign-in
+  if (status >= 500 || status === 404) return UNREACHABLE;
+  return { code: 'invalid_request', retriable: false, userAction: 'none', messageKey: 'connect.error.invalid_request' };
 }
+
+const NOT_OFFERED: ErrorEnvelope = { code: 'unsupported_resource', retriable: false, userAction: 'none', messageKey: 'connect.error.unsupported_resource' };
 
 // a server without the relay answers each of its addresses "not found": its /health says so once, and this page asks
 // none of them again. Undefined until a /health answer was read
@@ -87,7 +92,7 @@ async function refuseWithoutRelay(): Promise<void> {
     const said = await getApiCapabilities();
     if (apiCapabilitiesKnown()) relayOff = said.connectors === false;
   }
-  if (relayOff) throw new ConnectorError(404, envelopeOf(404, null, null));
+  if (relayOff) throw new ConnectorError(404, NOT_OFFERED);
 }
 
 async function call<T>(path: string, init: RequestInit = {}, limitMs?: number): Promise<{ status: number; body: T }> {
@@ -274,6 +279,11 @@ export const connectorApi = {
   /** hands a consent the relay fetches by itself over to it; nothing is fetched */
   async custody(provider: string, connectionId: string, bundle: string): Promise<void> {
     await call<null>(`/${provider}/custody`, json({ connectionId, bundle }));
+  },
+
+  /** this device has stored the sign-in of that number: the connector may let its own copy go */
+  async stored(provider: string, sessionId: string, number: number): Promise<void> {
+    await call<null>(`/${provider}/sessions/${sessionId}/stored`, json({ number }), STORED_TIMEOUT_MS);
   },
 
   /** always removes the binding; signs out at the party when a bundle rides along. The connection id reaches what a

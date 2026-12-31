@@ -18,13 +18,14 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   sessionStorage.clear();
   db.close();
 });
 
 describe('web custody of a connection bundle (prod 2026-10-05: a shop sign-in that "did nothing")', () => {
   it('keeps the bundle in the tab and reads it back', async () => {
-    await keepBundle(backend, 'conn-1', 'sb_v1.kept');
+    await keepBundle(backend, 'conn-1', { bundle: 'sb_v1.kept' });
     expect(await readBundle(backend, 'conn-1')).toBe('sb_v1.kept');
     // the row itself carries no bundle on the web - it dies with the tab
     expect((await backend.connectorConnGet('conn-1'))?.bundle).toBeUndefined();
@@ -40,9 +41,21 @@ describe('web custody of a connection bundle (prod 2026-10-05: a shop sign-in th
       removeItem: () => undefined,
       clear: () => undefined,
     });
-    const failure = await keepBundle(backend, 'conn-1', 'sb_v1.lost').catch((err: unknown) => err);
+    const failure = await keepBundle(backend, 'conn-1', { bundle: 'sb_v1.lost', number: 2 }).catch((err: unknown) => err);
     expect(failure).toBeInstanceOf(ConnectorError);
     expect((failure as ConnectorError).envelope.code).toBe('custody_unavailable');
     expect(await readBundle(backend, 'conn-1')).toBeUndefined();
+    // what was not stored is not owed as stored
+    expect((await backend.connectorConnGet('conn-1'))?.bundleUnsaid).toBeUndefined();
+  });
+
+  it('a late answer with an older sign-in leaves the newer one, and a new sign-in starts the count again', async () => {
+    await keepBundle(backend, 'conn-1', { bundle: 'sb_v1.third', number: 3 });
+    await keepBundle(backend, 'conn-1', { bundle: 'sb_v1.second', number: 2 });
+    expect(await readBundle(backend, 'conn-1')).toBe('sb_v1.third');
+
+    await backend.connectorConnPut({ id: 'conn-1', provider: 'mock-store-simple', sessionId: 'ses-new', state: 'active', refreshedAt: '2026-10-06T00:00:00Z' });
+    await keepBundle(backend, 'conn-1', { bundle: 'sb_v1.first-of-the-new', number: 1 });
+    expect(await readBundle(backend, 'conn-1')).toBe('sb_v1.first-of-the-new');
   });
 });

@@ -5,7 +5,7 @@ import type { StorageBackend } from '@/db/backend';
 import type { ConnectorBackfill, ConnectorConnRow } from '@/db/types';
 import { decryptJson, encryptJson, generateDeviceKeys, mintCsk, unwrapCsk, wrapCsk } from '@/lib/connCrypto';
 import { nativePlatform } from '@/lib/platform';
-import { keepBundle, readBundle } from '@/features/connectors/bundles';
+import { custodyHere, heldNumber, keepBundle, readBundle } from '@/features/connectors/bundles';
 
 // E2EE connection sync (SC1/SC2, #367): the server only ferries public keys, wrapped sync keys and ciphertext
 // device-local meta: connectionSyncDevice = keys; connectionSyncCsk = the unwrapped CSK, present = ENABLED
@@ -112,18 +112,62 @@ async function settlePendingErase(store: StorageBackend): Promise<void> {
   if (await eraseServer()) await store.metaDelete(ERASE_PENDING_KEY);
 }
 
-export async function pushConnection(store: StorageBackend, connectionId: string): Promise<void> {
+interface SharedCopy {
+  connectionId: string;
+  cipher: string;
+  updatedAt: string;
+}
+
+async function sharedCopies(): Promise<SharedCopy[] | null> {
+  const res = await apiFetch(`${BASE}/connections`).catch(() => null);
+  return res?.ok ? ((await res.json()) as SharedCopy[]) : null;
+}
+
+// two devices that sync at the same moment each hold a sign-in: within one session its number says which is the newer,
+// whatever their clocks say
+const isNewer = (theirs: ConnectorConnRow, mine: ConnectorConnRow): boolean => {
+  const held = numberHere(mine);
+  return theirs.sessionId === mine.sessionId && theirs.bundleNumber !== undefined && held !== undefined
+    ? theirs.bundleNumber > held
+    : Date.parse(theirs.refreshedAt) > Date.parse(mine.refreshedAt);
+};
+
+const numberHere = (row: ConnectorConnRow): number | undefined => heldNumber(row) ?? row.bundleNumber;
+
+const PUSH_TRIES = 3;
+
+/** true when the person's other devices find this device's sign-in, or a newer one, there — or none shares it at all.
+ *  A newer one it meets is taken over instead of written over */
+export async function pushConnection(store: StorageBackend, connectionId: string): Promise<boolean> {
   const csk = (await store.metaGet(CSK_KEY))?.value as string | undefined;
-  if (!csk) return;
+  if (!csk) return true;
+  for (let tries = 0; tries < PUSH_TRIES; tries++) {
+    const pushed = await pushOnce(store, csk, connectionId);
+    if (pushed !== 'overtaken') return pushed;
+  }
+  return false;
+}
+
+async function pushOnce(store: StorageBackend, csk: string, connectionId: string): Promise<boolean | 'overtaken'> {
+  const copies = await sharedCopies();
+  if (!copies) return false; // offline: the next push wins
   const row = await store.connectorConnGet(connectionId);
   const bundle = await readBundle(store, connectionId);
-  if (!row || !bundle) return;
-  const payload: ConnectionPayload = { ...row, bundle };
+  if (!row || !bundle) return false;
+  const shared = copies.find((copy) => copy.connectionId === connectionId);
+  // one this device cannot read any more is replaced
+  const theirs = shared ? await decryptJson<ConnectionPayload>(csk, shared.cipher).catch(() => undefined) : undefined;
+  if (theirs && isNewer(theirs, row)) {
+    await adopt(store, theirs, row);
+    return true;
+  }
+  const payload: ConnectionPayload = { ...row, bundle, bundleNumber: numberHere(row), bundleUnsaid: undefined };
   const cipher = await encryptJson(csk, payload);
-  await apiFetch(`${BASE}/connections/${connectionId}`, {
+  const res = await apiFetch(`${BASE}/connections/${connectionId}`, {
     method: 'PUT',
-    body: JSON.stringify({ cipher }),
-  }).catch(() => undefined); // offline: the next push wins
+    body: JSON.stringify({ cipher, seen: shared?.updatedAt ?? null }),
+  }).catch(() => null);
+  return res?.status === 409 ? 'overtaken' : !!res?.ok;
 }
 
 export async function removeConnectionCipher(store: StorageBackend, connectionId: string): Promise<void> {
@@ -158,22 +202,25 @@ const adoptedRow = (remote: ConnectorConnRow, local: ConnectorConnRow | undefine
   return { ...remote, ...(lastSyncAt ? { lastSyncAt } : {}), ...(backfill ? { backfill } : {}) };
 };
 
+async function adopt(store: StorageBackend, remote: ConnectionPayload, local: ConnectorConnRow | undefined): Promise<void> {
+  const { bundle, bundleUnsaid: _theirs, ...row } = adoptedRow(remote, local);
+  // one write where the row holds the sign-in: an app closed between two would have neither the old one nor the new
+  const inRow = custodyHere() === 'device';
+  await store.connectorConnPut(inRow ? { ...row, bundle } : row);
+  if (bundle && !inRow) await keepBundle(store, remote.id, { bundle, number: row.bundleNumber }, false);
+}
+
 export async function pullConnections(store: StorageBackend): Promise<number> {
   await settlePendingErase(store);
   const csk = (await store.metaGet(CSK_KEY))?.value as string | undefined;
   if (!csk) return 0;
-  const res = await apiFetch(`${BASE}/connections`).catch(() => null);
-  if (!res?.ok) return 0;
-  const rows = (await res.json()) as { connectionId: string; cipher: string }[];
   let adopted = 0;
-  for (const row of rows) {
+  for (const row of (await sharedCopies()) ?? []) {
     try {
       const remote = await decryptJson<ConnectionPayload>(csk, row.cipher);
       const local = await store.connectorConnGet(remote.id);
-      if (local && Date.parse(remote.refreshedAt) <= Date.parse(local.refreshedAt)) continue;
-      const { bundle, ...rest } = adoptedRow(remote, local);
-      await store.connectorConnPut({ ...rest, refreshedAt: remote.refreshedAt });
-      if (bundle) await keepBundle(store, remote.id, bundle);
+      if (local && !isNewer(remote, local)) continue;
+      await adopt(store, remote, local);
       adopted++;
     } catch (err) {
       // undecryptable blob (rotated CSK?) — never break the pull loop,

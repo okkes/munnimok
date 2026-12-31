@@ -326,12 +326,17 @@ describe('the quick sync on Home (#548)', () => {
     const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
     await seed([{ id: 'c-ing', manifest: ING, device: { refreshedAt: twoHoursAgo, credentialBundle: 'cb_v1.kept' } }]);
     let login: { connectionId?: string; inputs?: unknown; credentialBundle?: string } = {};
+    const stored: unknown[] = [];
     renderAppAsUser('/', {
       api: {
         ...catalogue(ING),
         'POST /connectors/ing-nl/login': (body) => {
           login = body as typeof login;
-          return { sessionId: 'ses-new', state: 'active', bundle: 'sb_v1.fresh', credentialBundle: 'cb_v1.rotated', notes: [] };
+          return { sessionId: 'ses-new', state: 'active', bundle: 'sb_v1.fresh', bundleNumber: 1, credentialBundle: 'cb_v1.rotated', notes: [] };
+        },
+        'POST /connectors/ing-nl/sessions/ses-new/stored': (body) => {
+          stored.push(body);
+          return {};
         },
         'POST /connectors/ing-nl/sync': () => ({ sessionId: 'ses-new', state: 'active', ingested: NO_INGEST }),
       },
@@ -350,7 +355,9 @@ describe('the quick sync on Home (#548)', () => {
       const row = await db.connectorConns.get('c-ing');
       db.close();
       expect(row?.credentialBundle).toBe('cb_v1.rotated');
+      expect(row?.bundleNumber).toBe(1);
     });
+    await waitFor(() => expect(stored).toContainEqual({ number: 1 }));
     await synced('c-ing');
   }, 20_000);
 

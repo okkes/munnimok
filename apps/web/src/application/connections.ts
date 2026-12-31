@@ -3,7 +3,7 @@ import { localToday } from './recurring';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
 import { readSessionIdentity } from '@/app/session';
-import { pullConnections, pushAllConnections, pushConnection, removeConnectionCipher } from './connectionSync';
+import { pullConnections, pushAllConnections, removeConnectionCipher } from './connectionSync';
 import { ensureReceiptFeed, ensureScansFeed, ensureStoreFeed, myReceiptFeedId, myReceiptFeeds, myScansFeedId, SCANS_STORE, shareFeed, unshareFeed } from './storeFeed';
 import { reevaluateSpace, useReceiptMatchTriggers } from './receiptMatching';
 import { paymentsHolding, removeLinksTo } from './receiptLinks';
@@ -19,6 +19,7 @@ import { storeConnLinkId } from '@/domain/feedIds';
 import { standsByOnly } from '@/domain/accountSources';
 import { connectorApi } from '@/features/connectors/api';
 import { forgetConnection, keepBundle, readBundle } from '@/features/connectors/bundles';
+import { sayAllStored, shareAndSayStored } from '@/features/connectors/signInStored';
 import { handOverCustody, settleQuestion, syncConnection } from '@/features/connectors/connectorSync';
 import type { SyncOptions, SyncReport } from '@/features/connectors/connectorSync';
 import type { ProviderManifest, SessionView } from '@/features/connectors/types';
@@ -338,7 +339,7 @@ async function keepDeviceRow(storage: StorageBackend, connectionId: string, prov
     if (view.credentialBundle && view.credentialBundle !== existing.credentialBundle) {
       await storage.connectorConnPut({ ...existing, credentialBundle: view.credentialBundle });
     }
-    if (view.bundle) await keepBundle(storage, connectionId, view.bundle);
+    if (view.bundle) await keepBundle(storage, connectionId, { bundle: view.bundle, number: view.bundleNumber });
     return;
   }
   await storage.connectorConnPut({
@@ -354,7 +355,7 @@ async function keepDeviceRow(storage: StorageBackend, connectionId: string, prov
     // the standing answer outlives the session (a re-login wiped it and the question came back); the old error and job do not
     reportFailures: existing?.reportFailures,
   });
-  if (view.bundle) await keepBundle(storage, connectionId, view.bundle);
+  if (view.bundle) await keepBundle(storage, connectionId, { bundle: view.bundle, number: view.bundleNumber });
 }
 
 /** a sync whose answer tells whether the connection is on hold: refused for it, or let through */
@@ -396,7 +397,7 @@ export function useConnectionOps(): ConnectionOps {
 
   const adoptOne = async ({ manifest, view, connectionId, reconnect, label }: AdoptArgs): Promise<AdoptResult> => {
     await keepDeviceRow(storage, connectionId, manifest.id, view);
-    void pushConnection(storage, connectionId).catch(() => undefined);
+    void shareAndSayStored(storage, connectionId);
     const known = await metaOf(storage, connectionId);
     // a connection that exists is signed in again — also when a new one's sign-in is answered a second time:
     // naming it afresh would call it "… 2" and report it as a duplicate of itself
@@ -599,6 +600,8 @@ export function useConnectionKeepAlive(): void {
       await handOverCustody(storage).catch(() => undefined);
       await syncDue(storage, repo, KEEP_ALIVE_MS, { engine });
       await pushAllConnections(storage).catch(() => undefined);
+      // what this device stored just before it was closed, and could not say any more
+      await sayAllStored(storage).catch(() => undefined);
     })().catch(() => undefined); // best-effort: a closed db or offline hop must not throw
   }, [storage, repo, engine]);
 

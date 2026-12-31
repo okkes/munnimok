@@ -44,6 +44,21 @@ describe('connectorApi on a server that runs no connectors', () => {
     expect(server.apiFetch).toHaveBeenCalledTimes(1);
   });
 
+  it('a "not found" that is no word of the relay is munni out of reach, never a session that is gone', async () => {
+    server.capabilities = { connectors: true };
+    const { connectorApi, relayAway } = await freshClient();
+
+    server.apiFetch.mockResolvedValueOnce(new Response('404 page not found', { status: 404 }));
+    const gateway = await connectorApi.job('ah', 'job_1').catch((err: unknown) => err);
+    expect(gateway).toMatchObject({ envelope: { code: 'munni_unavailable' } });
+    expect(relayAway(gateway)).toBe(true);
+
+    server.apiFetch.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'unsupported_resource' } }), { status: 404 }));
+    const relay = await connectorApi.job('ah', 'job_1').catch((err: unknown) => err);
+    expect(relay).toMatchObject({ envelope: { code: 'unsupported_resource' } });
+    expect(relayAway(relay)).toBe(false);
+  });
+
   it('asks as before when the server does not say either way', async () => {
     const { connectorApi } = await freshClient();
 

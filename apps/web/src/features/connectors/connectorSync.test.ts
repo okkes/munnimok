@@ -12,10 +12,11 @@ import { prepareReviewSuggestions } from '@/application/reviewSuggestions';
 import { demoReceiptFeedId } from '@/application/storeFeed';
 import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
 import { ConnectorError, connectorApi } from './api';
-import { readBundle } from './bundles';
+import { keepBundle, readBundle } from './bundles';
 import { MAX_OLDER_PASSES, handOverCustody, nextBackfill, noteSignInFailure, settleQuestion, syncConnection, syncTuning } from './connectorSync';
 import { activityLine } from './ConnectionReceiptsScreen';
 import { publishConnectorFrame, resetConnectorFrames, subscribeConnectorFrames } from './events';
+import { sayAllStored } from './signInStored';
 import { useSyncActivity } from './syncActivity';
 import { logEntries } from './syncText';
 import type { BindingView, ErrorEnvelope, JobView } from './types';
@@ -150,6 +151,92 @@ describe('syncConnection — one pass through the relay', () => {
     const waited = await syncConnection(backend, repo, CONN);
     expect(waited).toMatchObject({ status: 'wait', retryAfterSeconds: 900 });
     expect((await backend.connectorConnGet(CONN))?.state).toBe('active');
+  });
+
+  describe('the custody of a renewed sign-in', () => {
+    const renewed = (number: number) => ({
+      accepted: false as const,
+      outcome: { sessionId: 'ses_1', state: 'active' as const, ingested: NO_INGEST, session: { bundle: `sb_v1.${number}`, number, rotated: true } },
+    });
+
+    it('is said to be stored after the store has written, and only for what is held', async () => {
+      vi.spyOn(connectorApi, 'sync').mockResolvedValue(renewed(4));
+      const heldThen: (string | undefined)[] = [];
+      const stored = vi.spyOn(connectorApi, 'stored').mockImplementation(async () => {
+        heldThen.push(await readBundle(backend, CONN));
+      });
+
+      await syncConnection(backend, repo, CONN);
+
+      expect(stored.mock.calls).toEqual([[PROVIDER, 'ses_1', 4]]);
+      expect(heldThen).toEqual(['sb_v1.4']);
+      expect((await backend.connectorConnGet(CONN))?.bundleUnsaid).toBeUndefined();
+    });
+
+    it('a store that refuses it says nothing, so the connector keeps its copy', async () => {
+      vi.spyOn(connectorApi, 'sync').mockResolvedValue(renewed(4));
+      const stored = vi.spyOn(connectorApi, 'stored').mockResolvedValue();
+      const refusing = { getItem: () => null, removeItem: () => undefined, clear: () => undefined, setItem: () => { throw new DOMException('full', 'QuotaExceededError'); } };
+      vi.stubGlobal('sessionStorage', refusing);
+      try {
+        expect((await syncConnection(backend, repo, CONN)).status).toBe('error');
+      } finally {
+        vi.unstubAllGlobals();
+      }
+      expect(stored).not.toHaveBeenCalled();
+      // what it held before is still there for the next sync, which is run on the waiting one
+      expect(await readBundle(backend, CONN)).toBe('sb_v1.old');
+      expect((await backend.connectorConnGet(CONN))?.state).toBe('active');
+    });
+
+    it('unheard, or cut off by an app that closed, it is said the next time', async () => {
+      vi.spyOn(connectorApi, 'sync').mockResolvedValue(renewed(4));
+      const stored = vi.spyOn(connectorApi, 'stored').mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValue();
+      expect((await syncConnection(backend, repo, CONN)).status).toBe('ok');
+      expect((await backend.connectorConnGet(CONN))?.bundleUnsaid).toBe(true);
+
+      await sayAllStored(backend);
+      await sayAllStored(backend);
+
+      expect(stored).toHaveBeenCalledTimes(2);
+      expect((await backend.connectorConnGet(CONN))?.bundleUnsaid).toBeUndefined();
+    });
+
+    it('a session the connector no longer has is owed nothing', async () => {
+      await backend.connectorConnPut({ ...(await backend.connectorConnGet(CONN))!, bundleNumber: 4, bundleUnsaid: true });
+      const stored = vi.spyOn(connectorApi, 'stored').mockRejectedValue(new ConnectorError(400, envelope('unsupported_resource')));
+      await sayAllStored(backend);
+      await sayAllStored(backend);
+      expect(stored).toHaveBeenCalledTimes(1);
+    });
+
+    it('a refusal of a sign-in that was replaced meanwhile is tried once more with the newer one, and only once', async () => {
+      const sync = vi.spyOn(connectorApi, 'sync').mockImplementation(async (_provider, body) => {
+        if (body.bundle === 'sb_v1.old') await keepBundle(backend, CONN, { bundle: 'sb_v1.9', number: 9 });
+        throw new ConnectorError(401, envelope('session_expired', { userAction: 'reauth' }));
+      });
+      vi.spyOn(connectorApi, 'stored').mockResolvedValue();
+
+      expect((await syncConnection(backend, repo, CONN)).status).toBe('signin');
+
+      expect(sync.mock.calls.map(([, body]) => body.bundle)).toEqual(['sb_v1.old', 'sb_v1.9']);
+      expect(await readBundle(backend, CONN)).toBeUndefined();
+    });
+
+    it('a job refused with an older sign-in is not resumed again by the try with the newer one', async () => {
+      await backend.connectorConnPut({ ...(await backend.connectorConnGet(CONN))!, pendingJob: { jobId: 'job_1', startedAt: '2026-09-01T00:00:00Z' } });
+      vi.spyOn(connectorApi, 'job').mockImplementation(async () => {
+        await keepBundle(backend, CONN, { bundle: 'sb_v1.9', number: 9 });
+        return job({ state: 'failed', error: envelope('session_expired') });
+      });
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(renewed(10));
+      vi.spyOn(connectorApi, 'stored').mockResolvedValue();
+
+      expect((await syncConnection(backend, repo, CONN)).status).toBe('ok');
+
+      expect(sync.mock.calls.map(([, body]) => body.bundle)).toEqual(['sb_v1.9']);
+      expect(await readBundle(backend, CONN)).toBe('sb_v1.10');
+    });
   });
 
   it('#640: a sync that failed lands in the bell, once per failure and day — a pause the party asked for and a session that ended do not', async () => {

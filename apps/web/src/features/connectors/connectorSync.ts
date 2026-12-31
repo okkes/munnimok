@@ -6,11 +6,13 @@ import { appendNotification, syncFailedKey } from '@/application/notifications';
 import { includedSpaces, reevaluateSpace, rematchSpaces } from '@/application/receiptMatching';
 import { myReceiptFeedId } from '@/application/storeFeed';
 import { ConnectorError, connectorApi, relayAway } from './api';
+import { pullConnections } from '@/application/connectionSync';
 import { dropBundle, keepBundle, readBundle } from './bundles';
 import { cachedManifest } from './catalogueCache';
 import { fetchedByServer } from './connectionRules';
 import { subscribeConnectorFrames } from './events';
 import { isMunniSide } from './manifestForm';
+import { sayStored } from './signInStored';
 import { useSyncActivity } from './syncActivity';
 import type { ErrorEnvelope, IngestedCounts, JobView } from './types';
 
@@ -158,11 +160,11 @@ async function nextView(provider: string, job: JobView, waitMs: number): Promise
   });
 }
 
-/** a view that shows a rotated bundle consumed the single delivery: keep it at once */
+/** a renewed sign-in is stored before anything goes on with it; an answer that was overtaken brings none newer than what is held */
 async function keepRotated(storage: StorageBackend, connectionId: string, job: JobView, current: string): Promise<string> {
   if (!job.session?.bundle) return current;
-  await keepBundle(storage, connectionId, job.session.bundle);
-  return job.session.bundle;
+  await keepBundle(storage, connectionId, job.session);
+  return (await readBundle(storage, connectionId)) ?? current;
 }
 
 type Followed = { job: JobView; bundle: string } | { asked: JobView };
@@ -294,7 +296,7 @@ async function resumePending(storage: StorageBackend, row: ConnectorConnRow, bun
   try {
     first = await connectorApi.job(row.provider, pending.jobId);
   } catch (err) {
-    if (!(err instanceof ConnectorError) || (err.status !== 404 && err.envelope.code !== 'unsupported_resource')) throw err;
+    if (!(err instanceof ConnectorError) || err.envelope.code !== 'unsupported_resource') throw err;
     first = null;
   }
   if (!first) {
@@ -307,7 +309,7 @@ async function resumePending(storage: StorageBackend, row: ConnectorConnRow, bun
 async function passOnce(storage: StorageBackend, row: ConnectorConnRow, bundle: string, window: PassWindow, options: SyncOptions): Promise<Landed> {
   const answer = await connectorApi.sync(row.provider, { connectionId: row.id, bundle, ...window });
   if (answer.accepted) return collectJob(storage, row, answer.job, bundle, options, window);
-  if (answer.outcome.session?.bundle) await keepBundle(storage, row.id, answer.outcome.session.bundle);
+  if (answer.outcome.session?.bundle) await keepBundle(storage, row.id, answer.outcome.session);
   return { ingested: answer.outcome.ingested, partial: answer.outcome.complete === false, oldest: answer.outcome.oldest, window };
 }
 
@@ -393,11 +395,11 @@ interface Older {
   ingested: IngestedCounts[];
   remaining?: ConnectorBackfill;
   asked?: JobView;
-  /** the party ended the session the regular pass had just used: a miss, not the sync's failure */
-  ended?: boolean;
+  /** the party ended the session the regular pass had just used: a miss, not the sync's failure. The sign-in it refused */
+  ended?: string;
 }
 
-type OlderLanded = Landed | { ended: ConnectorError } | null;
+type OlderLanded = Landed | { ended: ConnectorError; bundle: string } | null;
 
 /** one older pass; null when a refusal or a fault ends the walk for now — a party that stops the session is thrown on */
 async function olderPass(storage: StorageBackend, row: ConnectorConnRow, bundle: string, backfill: ConnectorBackfill, options: SyncOptions): Promise<OlderLanded> {
@@ -408,7 +410,7 @@ async function olderPass(storage: StorageBackend, row: ConnectorConnRow, bundle:
     if (err.envelope.code === 'blocked_by_provider') throw err;
     // a refusal ended that job: left as pending, the next sync would resume it and report its failure as its own
     await patchRow(storage, row.id, { pendingJob: undefined });
-    return SIGN_IN_CODES.has(err.envelope.code) ? { ended: err } : null;
+    return SIGN_IN_CODES.has(err.envelope.code) ? { ended: err, bundle } : null;
   }
 }
 
@@ -448,7 +450,7 @@ async function fetchOlder(storage: StorageBackend, row: ConnectorConnRow, start:
     if (!landed) break;
     if ('ended' in landed) {
       if (!used) throw landed.ended;
-      return { ingested, remaining: await missed(storage, row.id, backfill, mode), ended: true };
+      return { ingested, remaining: await missed(storage, row.id, backfill, mode), ended: landed.bundle };
     }
     if ('asked' in landed) return { ingested, remaining: backfill, asked: landed.asked };
     used = true;
@@ -459,8 +461,17 @@ async function fetchOlder(storage: StorageBackend, row: ConnectorConnRow, start:
   return { ingested, remaining: backfill };
 }
 
+// a refusal is about the sign-in that was shown. This device can have stored a newer one meanwhile, and so can another of
+// the person's, which leaves it where they all look
+async function newerThan(storage: StorageBackend, connectionId: string, refusedBundle: string): Promise<string | undefined> {
+  await pullConnections(storage).catch(() => undefined);
+  const held = await readBundle(storage, connectionId);
+  return held === refusedBundle ? undefined : held;
+}
+
 // the session did end: the next sync needs a sign-in, which the card asks for; no failure line, no question, no bell
-async function sessionEnded(storage: StorageBackend, connectionId: string): Promise<void> {
+async function sessionEnded(storage: StorageBackend, connectionId: string, refusedBundle: string): Promise<void> {
+  if (await newerThan(storage, connectionId, refusedBundle)) return;
   await dropBundle(storage, connectionId);
   await patchRow(storage, connectionId, { state: 'needs_reauth' });
 }
@@ -483,7 +494,7 @@ const olderReport = (remaining: ConnectorBackfill | undefined): Pick<SyncReport,
 async function olderOnly(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, options: SyncOptions): Promise<SyncReport> {
   const older = await fetchOlder(storage, row, row.backfill, options, { afterRegular: false });
   if (older.asked) return { ...empty(), status: 'asking', jobId: older.asked.jobId };
-  if (older.ended) await sessionEnded(storage, row.id);
+  if (older.ended) await sessionEnded(storage, row.id, older.ended);
   else await patchRow(storage, row.id, { state: 'active', lastError: undefined });
   const matched = await landAndMatch(storage, repo, options.engine, row.id);
   return { ...empty(), status: 'ok', ...totals(older.ingested), ...olderReport(older.remaining), ...matched };
@@ -505,7 +516,16 @@ async function backfillAfter(before: ConnectorBackfill | undefined, landed: Pass
   return downToFloor(next, since);
 }
 
-async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, bundle: string, options: SyncOptions): Promise<SyncReport> {
+/** once more with a newer sign-in, where the refused one had been replaced; undefined when this device can find none */
+async function runOnNewer(storage: StorageBackend, repo: Repo, refusedBundle: string, connectionId: string, options: SyncOptions): Promise<SyncReport | undefined> {
+  const newer = await newerThan(storage, connectionId, refusedBundle);
+  // the job that was refused would be resumed and refuse again
+  await patchRow(storage, connectionId, { pendingJob: undefined });
+  const row = await storage.connectorConnGet(connectionId);
+  return newer && row ? run(storage, repo, row, newer, options, true) : undefined;
+}
+
+async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, bundle: string, options: SyncOptions, again = false): Promise<SyncReport> {
   try {
     if (row.backfill?.first && !row.pendingJob) return await olderOnly(storage, repo, row, options);
     const meta = await metaOf(storage, row.id);
@@ -523,7 +543,7 @@ async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, b
     await noteFetched(storage, repo, row.id, at);
     const older = await fetchOlder(storage, row, backfill, options, { afterRegular: true });
     if (older.asked) return { ...empty(), status: 'asking', jobId: older.asked.jobId };
-    if (older.ended) await sessionEnded(storage, row.id);
+    if (older.ended) await sessionEnded(storage, row.id, older.ended);
     const counts = [...carried, ...(landed.ingested ? [landed.ingested] : []), ...older.ingested];
     const matched = await landAndMatch(storage, repo, options.engine, row.id);
     // the person reads this stamp: written when the regular pass landed, it said "synced" minutes before the sync was over
@@ -538,8 +558,9 @@ async function run(storage: StorageBackend, repo: Repo, row: ConnectorConnRow, b
       ...matched,
     };
   } catch (err) {
-    if (err instanceof ConnectorError) return refused(storage, row.id, err);
-    throw err;
+    if (!(err instanceof ConnectorError)) throw err;
+    const retried = !again && SIGN_IN_CODES.has(err.envelope.code) ? await runOnNewer(storage, repo, bundle, row.id, options) : undefined;
+    return retried ?? refused(storage, row.id, err);
   }
 }
 
@@ -580,6 +601,9 @@ async function syncOnce(storage: StorageBackend, repo: Repo, connectionId: strin
   } catch (err) {
     useSyncActivity.getState().forget(connectionId);
     throw err;
+  } finally {
+    // also after a failure: a pass before it may have renewed the sign-in
+    await sayStored(storage, connectionId);
   }
 }
 

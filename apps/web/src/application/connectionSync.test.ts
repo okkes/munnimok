@@ -3,7 +3,13 @@ import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DexieBackend } from '@/db/backend';
 import { MunniDB } from '@/db/schema';
+import { Repo } from '@/db/repo';
+import { HlcClock } from '@/sync/hlc';
+import { NO_INGEST } from '@/test/connectorFixtures';
+import { ConnectorError, connectorApi } from '@/features/connectors/api';
 import { readBundle } from '@/features/connectors/bundles';
+import { syncConnection } from '@/features/connectors/connectorSync';
+import { sayAllStored } from '@/features/connectors/signInStored';
 import {
   adoptWrapIfApproved,
   approveDevice,
@@ -20,7 +26,14 @@ import {
 function fakeServer() {
   const devices = new Map<string, { publicJwk: string; name: string; wrappedCsk: string | null }>();
   const ciphers = new Map<string, string>();
-  const link = { down: false, busy: false };
+  const written = new Map<string, string>();
+  let writes = 0;
+  /** what another device writes between this one's look and its own write */
+  const link: { down: boolean; busy: boolean; between?: () => void } = { down: false, busy: false };
+  const write = (connectionId: string, cipher: string) => {
+    ciphers.set(connectionId, cipher);
+    written.set(connectionId, `write-${++writes}`);
+  };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -56,27 +69,33 @@ function fakeServer() {
         return device?.wrappedCsk ? json({ wrappedCsk: device.wrappedCsk }) : new Response(null, { status: 204 });
       }
       if (connMatch && method === 'PUT') {
-        ciphers.set(decodeURIComponent(connMatch[1]), body.cipher);
+        link.between?.();
+        link.between = undefined;
+        const id = decodeURIComponent(connMatch[1]);
+        if ((written.get(id) ?? null) !== body.seen) return json({}, 409);
+        write(id, body.cipher);
         return json({});
       }
       if (url.pathname === '/me/connection-sync/connections' && method === 'GET') {
-        return json([...ciphers.entries()].map(([connectionId, cipher]) => ({ connectionId, cipher, updatedAt: '2026-07-17' })));
+        return json([...ciphers.entries()].map(([connectionId, cipher]) => ({ connectionId, cipher, updatedAt: written.get(connectionId) })));
       }
       if (url.pathname === '/me/connection-sync' && method === 'DELETE') {
         devices.clear();
         ciphers.clear();
+        written.clear();
         return json({});
       }
       return json({}, 404);
     }),
   );
-  return { devices, ciphers, link };
+  return { devices, ciphers, link, write };
 }
 
 describe('E2EE connection sync (two devices, real crypto)', () => {
   const stores: DexieBackend[] = [];
   afterEach(async () => {
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
     sessionStorage.clear();
     for (const s of stores.splice(0)) await s.destroy();
   });
@@ -190,6 +209,99 @@ describe('E2EE connection sync (two devices, real crypto)', () => {
     await pushConnection(desktop, 'c-bank');
     await pullConnections(phone);
     expect((await phone.connectorConnGet('c-bank'))?.backfill).toEqual({ until: '2026-05-01' });
+  });
+
+  const two = async () => {
+    const phone = backend();
+    const laptop = backend();
+    await enableConnectionSync(phone);
+    await requestEnrollment(laptop);
+    await approveDevice(phone, (await listSyncDevices()).find((d) => !d.hasWrap)!);
+    await adoptWrapIfApproved(laptop);
+    return { phone, laptop };
+  };
+  const held = (bundleNumber: number, refreshedAt: string) =>
+    ({ id: 'c-ah', provider: 'ah', sessionId: 'ses_1', bundle: `sb_v1.${bundleNumber}`, bundleNumber, state: 'active', refreshedAt }) as const;
+
+  it('of two sign-ins of one session the higher number is the newer, whatever a device’s clock says', async () => {
+    fakeServer();
+    const { phone, laptop } = await two();
+    // the laptop's clock runs a year ahead, and what it holds is the older one
+    await phone.connectorConnPut(held(7, '2026-12-31T10:00:00Z'));
+    await laptop.connectorConnPut(held(5, '2027-12-31T10:00:00Z'));
+
+    expect(await pushConnection(phone, 'c-ah')).toBe(true);
+    // the laptop would write over it: it takes the newer one instead
+    expect(await pushConnection(laptop, 'c-ah')).toBe(true);
+    expect(await readBundle(laptop, 'c-ah')).toBe('sb_v1.7');
+    expect(await pullConnections(phone)).toBe(0);
+    expect(await readBundle(phone, 'c-ah')).toBe('sb_v1.7');
+  });
+
+  it('a copy another device writes in between is looked at before it is replaced', async () => {
+    const server = fakeServer();
+    const { phone, laptop } = await two();
+    await phone.connectorConnPut(held(8, '2026-12-31T10:00:00Z'));
+    await laptop.connectorConnPut(held(6, '2026-12-31T11:00:00Z'));
+    await pushConnection(phone, 'c-ah');
+    const newest = server.ciphers.get('c-ah')!;
+    server.ciphers.clear();
+    server.link.between = () => server.write('c-ah', newest);
+
+    expect(await pushConnection(laptop, 'c-ah')).toBe(true);
+    expect(await readBundle(laptop, 'c-ah')).toBe('sb_v1.8');
+    expect(server.ciphers.get('c-ah')).toBe(newest);
+  });
+
+  it('a device refused with an older sign-in goes on with the newest one its sibling shared, and nobody signs in', async () => {
+    fakeServer();
+    const { phone, laptop } = await two();
+    await phone.connectorConnPut(held(7, '2026-12-31T10:00:00Z'));
+    await laptop.connectorConnPut(held(5, '2026-12-31T09:00:00Z'));
+    await pushConnection(phone, 'c-ah');
+    const refusal = new ConnectorError(401, { code: 'session_expired', retriable: false, userAction: 'reauth', messageKey: 'connect.error.session_expired' });
+    const sync = vi.spyOn(connectorApi, 'sync').mockImplementation(async (_provider, body) => {
+      if (body.bundle !== 'sb_v1.7') throw refusal;
+      return { accepted: false, outcome: { sessionId: 'ses_1', state: 'active', ingested: NO_INGEST, session: { bundle: 'sb_v1.8', number: 8, rotated: true } } };
+    });
+    const stored = vi.spyOn(connectorApi, 'stored').mockResolvedValue();
+    const repo = new Repo(laptop, new HlcClock('laptop'), { trackOutbox: false });
+
+    expect(await syncConnection(laptop, repo, 'c-ah')).toMatchObject({ status: 'ok' });
+
+    expect(sync.mock.calls.map(([, body]) => body.bundle)).toEqual(['sb_v1.5', 'sb_v1.7']);
+    expect(await laptop.connectorConnGet('c-ah')).toMatchObject({ state: 'active', bundleNumber: 8 });
+    // shared before it is said: the phone finds the newest without asking anybody
+    expect(stored.mock.calls).toEqual([['ah', 'ses_1', 8]]);
+    expect(await pullConnections(phone)).toBe(1);
+    expect(await readBundle(phone, 'c-ah')).toBe('sb_v1.8');
+  });
+
+  it('a renewed sign-in the other devices cannot find yet is not said to be stored, and is once they can', async () => {
+    const server = fakeServer();
+    const { phone } = await two();
+    await phone.connectorConnPut({ ...held(3, '2026-12-31T10:00:00Z'), bundleUnsaid: true });
+    const stored = vi.spyOn(connectorApi, 'stored').mockResolvedValue();
+    server.link.down = true;
+    await sayAllStored(phone);
+    expect(stored).not.toHaveBeenCalled();
+
+    server.link.down = false;
+    await sayAllStored(phone);
+    await sayAllStored(phone);
+    expect(stored.mock.calls).toEqual([['ah', 'ses_1', 3]]);
+  });
+
+  it('a sign-in that reached no shared place says so', async () => {
+    const server = fakeServer();
+    const { phone } = await two();
+    await phone.connectorConnPut(held(2, '2026-12-31T10:00:00Z'));
+    server.link.down = true;
+    expect(await pushConnection(phone, 'c-ah')).toBe(false);
+    server.link.down = false;
+    expect(await pushConnection(phone, 'c-ah')).toBe(true);
+    // nothing is shared where the person never turned it on: there is no other device to wait for
+    expect(await pushConnection(backend(), 'c-ah')).toBe(true);
   });
 
   it('a device without a bundle for a connection pushes nothing for it', async () => {

@@ -847,6 +847,11 @@ export interface ConnectorConnRow {
   provider: string;
   /** `sb_v1.…` — native custody only */
   bundle?: string;
+  /** which of the session's sign-ins this device was handed last: the higher number is the newer. Absent on a row from
+   *  before they were counted */
+  bundleNumber?: number;
+  /** stored here, and the relay has not heard it yet: until it has, the connector keeps its waiting copy */
+  bundleUnsaid?: boolean;
   /** a provider-kept credential store (Jumbo), replayed on re-login */
   credentialBundle?: string;
   sessionId?: string;

@@ -198,8 +198,9 @@ export interface ErrorEnvelope {
 export interface SessionView {
   sessionId: string;
   state: ConnectorSessionState;
-  /** handed over exactly once — persist it the moment it appears */
+  /** shown until this device says it has stored it */
   bundle?: string;
+  bundleNumber?: number | null;
   credentialBundle?: string;
   expiresAt?: string;
   providerAccount?: { displayName: string; externalId?: string };
@@ -225,6 +226,8 @@ export interface IngestedCounts {
 
 export interface RotatedSession {
   bundle: string;
+  /** which of the session's sign-ins this is: the higher number is the newer */
+  number?: number | null;
   rotated: boolean;
 }
 
@@ -237,7 +240,7 @@ export interface JobView {
   challenge?: ChallengeView;
   cursor?: string;
   complete: boolean;
-  /** the rotated bundle — a poll that shows it CONSUMES it, so persist it */
+  /** the rotated bundle, shown until this device says it has stored it */
   session?: RotatedSession;
   notes?: string[];
   error?: ErrorEnvelope;

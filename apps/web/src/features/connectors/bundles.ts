@@ -1,4 +1,5 @@
 import type { StorageBackend } from '@/db/backend';
+import type { ConnectorConnRow } from '@/db/types';
 import { isNativeApp } from '@/lib/platform';
 import { ConnectorError } from './api';
 
@@ -9,7 +10,17 @@ export type Custody = 'device' | 'ephemeral';
 
 export const custodyHere = (): Custody => (isNativeApp() ? 'device' : 'ephemeral');
 
+/** a sign-in as the relay hands it out: sealed, with its number among the session's */
+export interface HandedBundle {
+  bundle: string;
+  number?: number | null;
+}
+
 const key = (connectionId: string): string => `munni_connector_bundle:${connectionId}`;
+// a tab's own: another tab of the same browser shares the row, never this tab's bundle
+const numberKey = (connectionId: string): string => `munni_connector_bundle_number:${connectionId}`;
+
+const mark = (row: ConnectorConnRow, number: number): string => `${row.sessionId ?? ''}|${number}`;
 
 function sessionRead(connectionId: string): string | undefined {
   try {
@@ -19,14 +30,27 @@ function sessionRead(connectionId: string): string | undefined {
   }
 }
 
+function sessionNumber(row: ConnectorConnRow): number | undefined {
+  try {
+    const [sessionId, number] = (sessionStorage.getItem(numberKey(row.id)) ?? '').split('|');
+    // numbers count within one session: a new sign-in starts again
+    return number && sessionId === (row.sessionId ?? '') ? Number(number) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** true when the tab holds the bundle afterwards; false when the browser keeps no site data (a private window, storage blocked) */
-function sessionWrite(connectionId: string, bundle: string | null): boolean {
+function sessionWrite(connectionId: string, bundle: string | null, numberMark?: string): boolean {
   try {
     if (bundle === null) {
       sessionStorage.removeItem(key(connectionId));
+      sessionStorage.removeItem(numberKey(connectionId));
       return true;
     }
     sessionStorage.setItem(key(connectionId), bundle);
+    if (numberMark) sessionStorage.setItem(numberKey(connectionId), numberMark);
+    else sessionStorage.removeItem(numberKey(connectionId));
     return sessionStorage.getItem(key(connectionId)) === bundle;
   } catch {
     return false;
@@ -43,22 +67,34 @@ export async function readBundle(store: StorageBackend, connectionId: string): P
   return row?.bundle ?? sessionRead(connectionId);
 }
 
-export async function keepBundle(store: StorageBackend, connectionId: string, bundle: string): Promise<void> {
+/** which of the session's sign-ins this device, or on the web this tab, holds */
+export const heldNumber = (row: ConnectorConnRow): number | undefined => (row.bundle ? row.bundleNumber : sessionNumber(row));
+
+/** `unsaid`: false for one another device of the person handed on, which has said it itself */
+export async function keepBundle(store: StorageBackend, connectionId: string, handed: HandedBundle, unsaid = true): Promise<void> {
   const row = await store.connectorConnGet(connectionId);
   if (!row) return;
-  const refreshedAt = new Date().toISOString();
+  const number = handed.number ?? undefined;
+  // two answers can overtake each other: the late one brings a sign-in the party has replaced since
+  if (number !== undefined && number < (heldNumber(row) ?? number)) return;
+  const kept = {
+    ...row,
+    bundleNumber: number,
+    bundleUnsaid: unsaid && number !== undefined ? true : undefined,
+    refreshedAt: new Date().toISOString(),
+  };
   if (custodyHere() === 'ephemeral') {
-    if (!sessionWrite(connectionId, bundle)) throw custodyUnavailable();
-    await store.connectorConnPut({ ...row, bundle: undefined, refreshedAt });
+    if (!sessionWrite(connectionId, handed.bundle, number === undefined ? undefined : mark(row, number))) throw custodyUnavailable();
+    await store.connectorConnPut({ ...kept, bundle: undefined });
     return;
   }
-  await store.connectorConnPut({ ...row, bundle, refreshedAt });
+  await store.connectorConnPut({ ...kept, bundle: handed.bundle });
 }
 
 export async function dropBundle(store: StorageBackend, connectionId: string): Promise<void> {
   sessionWrite(connectionId, null);
   const row = await store.connectorConnGet(connectionId);
-  if (row?.bundle) await store.connectorConnPut({ ...row, bundle: undefined });
+  if (row && (row.bundle || row.bundleUnsaid)) await store.connectorConnPut({ ...row, bundle: undefined, bundleUnsaid: undefined });
 }
 
 export async function forgetConnection(store: StorageBackend, connectionId: string): Promise<void> {
