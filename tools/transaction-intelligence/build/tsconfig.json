@@ -1,0 +1,6 @@
+{
+  "extends": "../../../apps/web/tsconfig.json",
+  "compilerOptions": { "types": [], "paths": { "@/*": ["../../../apps/web/src/*"] } },
+  "include": ["*.ts"],
+  "exclude": []
+}
