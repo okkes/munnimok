@@ -29,7 +29,7 @@ Line-based JSON (one object per line), UTF-8, sorted by `name` (or `term`), so t
 
 ### `knowledge/merchants/<region>.jsonl`
 
-`<region>` is a lower-case country code (`nl`, `be`, `tr`, `de`) or `intl` for businesses met everywhere (streaming, app stores, airlines).
+`<region>` is a lower-case country code (`nl`, `be`, `tr`, `de`) or `intl` for businesses met everywhere (streaming, app stores, airlines). A region that grows large is split by subject: `nl-shops.jsonl`, `nl-bills.jsonl`. The build reads every file whose name starts with a region.
 
 ```json
 {"name":"Albert Heijn","aliases":["AH","AH to go","Albert Heijn Online"],"descriptors":["ALBERT HEIJN 1411 AMSTERDAM","AH TO GO UTRECHT CS","AH ONLINE ZAANDAM"],"regions":["NL","BE"],"dir":"out","cat":"groceries","mixed":false,"kind":"supermarket","origin":"ai","by":"claude-fable-5-2","on":"2026-12-31"}
@@ -46,6 +46,7 @@ Line-based JSON (one object per line), UTF-8, sorted by `name` (or `term`), so t
 | `mixed` | yes | `true` when `cat` is an Other because the business sells across subcategories. It tells the engine that a receipt or the person's history should be preferred |
 | `alt` | no | Other subcategory ids that would also be right for a typical payment there. Used by the benchmark, not by the engine |
 | `kind` | no | What it is, in one or two plain English words (`supermarket`, `energy supplier`). For people who read the file |
+| `type` | source entries only | The source's own kind of business (`shop=supermarket`). It stands in place of `cat`, which the build looks up in `knowledge/types/` |
 | `origin`, `by`, `on`, `refs` | see above | |
 | `note` | no | Anything a later reader needs: "became Odido in 2023" |
 
@@ -75,9 +76,28 @@ Payment processors and wallets, and how the real business shows through them.
 
 `shows` says where the real business stands in the text: `after` the prefix, `before` it, in the `description`, or `nowhere` (then the payment cannot be placed by its text). A processor never has a category.
 
+### `knowledge/types/<system>.jsonl`
+
+How another system's kind of business translates to a munni category: one file per system (`osm` for OpenStreetMap tags, `overture` for Overture's basic categories).
+
+```json
+{"type":"shop=supermarket","cat":"groceries","origin":"ai","by":"claude-fable-5-2","on":"2026-12-31"}
+{"type":"shop=department_store","cat":"shoppingOther","mixed":true,"origin":"curated"}
+{"type":"amenity=atm","cat":null,"origin":"curated","note":"cash is not a purchase"}
+```
+
+`cat: null` says on purpose that the type gives no category. A type that is not in the file gives none either, and the build's report counts it, so the gaps are visible.
+
 ### `knowledge/sources/<id>/`
 
-One folder per public dataset: `README.md` (what it is, where it lives, its licence and what the licence asks of munni, when it was last fetched), and the script that turns a download into entries with `origin: "source"`. The download itself is never committed; it is kept in a folder outside the repository.
+One folder per public dataset:
+
+- `README.md`: what it is, where it lives, its licence and what the licence asks of munni, when it was last fetched and which version.
+- The script that turns a download into entries with `origin: "source"`. It reads the download from the folder named by the environment variable `MUNNI_TI_DOWNLOADS` (outside the repository); it never fetches anything itself.
+- `entries.jsonl`: what the script wrote, in the shape of a merchants file, each entry with `refs` and with the source's own type in `type`. The category is not in it: the build gives it one through `knowledge/types/`. Committed when it stays under about 2 MB; a larger one is built on demand and stays outside the repository.
+- The licence text or notice the source asks to be kept with its data.
+
+The download itself is never committed.
 
 ## The build
 
@@ -86,9 +106,17 @@ One command, no network, no secrets, the same output for the same input:
 1. Read every source file and check it: required fields, known category ids, `mixed` only on an Other, no duplicate names within a file, nothing that looks like a person, an account number or an e-mail address.
 2. Turn every name, alias and descriptor into a key with the app's own normalizer (`apps/web/src/domain/merchantKey.ts`), so the pack and the app can never disagree about what a key is.
 3. Settle disagreements by origin. Two entries of the same origin that disagree: the same main category gives that main's Other and `mixed`; different mains give no entry and a line in the report.
-4. Write the pack (keys, category, flags, origin), the report (counts per region, category and origin; what was dropped and why) and the list of sources with their licences.
+4. Write the pack (keys, category, flags, origin), the report (counts per region, category and origin; what was dropped and why; how many generated entries a public source agrees with, and how many it contradicts) and the list of sources with their licences.
+
+The pack itself is a build product and is not committed (`out/`). The report and the list of sources are committed beside the knowledge (`knowledge/REPORT.md`, `knowledge/CREDITS.md`), and a test fails when they no longer match a fresh build.
 
 The pack names the version of the category tree it was built against. An app whose tree differs does not use it.
+
+### Reading a pack
+
+One small function answers "what does the pack say about this payment": it takes the pack, the payment's merchant text, its description and its direction, and returns the category with how it was found (a merchant's key, a merchant behind a processor, a term) or nothing. It lives beside the build, is what the benchmark measures, and is what the app will use, so that a number measured here is a number about the app.
+
+Order inside it: a merchant by its key; then the merchant that shows through a processor; then a term in the name. A term outranks a directory entry taken from a `source` whose types are known to be unreliable for that trade; the source's README says which.
 
 ## Benchmark sets
 
