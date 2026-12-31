@@ -10,6 +10,8 @@ import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { createSuggestPasses, prepareReviewSuggestions, prepareSpaceSuggestions, suggestionFor, suggestionInputFingerprint } from './reviewSuggestions';
 import type { ReviewSuggestions } from './reviewSuggestions';
 import { saveEvent } from '@/application/eventStore';
+import { MAINS_OFF_SET } from '@/domain/catalog';
+import { tickField } from '@/domain/tickSet';
 
 vi.mock('@/lib/report', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/report')>()),
@@ -225,6 +227,19 @@ describe('#565 the review suggestions are prepared when rows land', () => {
     expect(await suggestionInputFingerprint(store)).not.toBe(before);
     expect(await prepareReviewSuggestions(store)).toMatchObject({ prepared: 1 });
     expect((await storedMap(store)).p1).toMatchObject({ source: 'keyword', draft: { catId: 'padelClub' }, fill: { catId: 'padelClub' } });
+  });
+
+  it('a main category the space switches off is guessed no more, and the review is prepared again for it', async () => {
+    const { store, repo } = await seed();
+    await repo.upsert('transaction', SPACE, 'r1', { accountId: 'chk', currency: 'EUR', date: '2026-10-31', amountCents: -2500, merchant: 'Restaurant Zorbel', catId: 'uncategorized', needsReview: 1 });
+    await prepareReviewSuggestions(store);
+    expect((await storedMap(store)).r1.predictedCatId).toBe('restaurants');
+    const before = await suggestionInputFingerprint(store);
+
+    await repo.upsert('space', SPACE, SPACE, { [tickField(MAINS_OFF_SET, 'consumption')]: 1 } as never);
+    expect(await suggestionInputFingerprint(store)).not.toBe(before);
+    expect(await prepareReviewSuggestions(store)).toMatchObject({ prepared: 1 });
+    expect((await storedMap(store)).r1.predictedCatId).toBeUndefined();
   });
 
   it('an edited recurring cost moves the fingerprint and its row is prepared again; a balance that moved does not', async () => {

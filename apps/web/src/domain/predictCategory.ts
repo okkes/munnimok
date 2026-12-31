@@ -1,6 +1,6 @@
 import type { Catalog } from './catalog';
 import type { CatalogDoc, CatalogKeywordRule } from './catalogDoc';
-import { CATEGORY_BY_ID, REIMBURSED_ID } from './categories';
+import { CATEGORY_BY_ID, REIMBURSED_ID, UNCATEGORIZED_ID } from './categories';
 import type { CatDirection } from './categories';
 import { ALL_KEYWORD_RULES } from './keyword-extras';
 import type { KeywordRule } from './keyword-categories';
@@ -65,17 +65,27 @@ export interface LayeredMemory {
 
 /** what a guess for one space may draw on besides history */
 export interface GuessScope {
-  /** the category as this space's catalogue holds it */
+  /** the category as this space's catalogue holds it, unless it is switched off */
   find: (catId: string) => { direction: CatDirection } | undefined;
+  /** the space hides its main category, or the operator took it out: no picker offers it, so no guess names it */
+  switchedOff: (catId: string) => boolean;
   /** the operator's published keywords: they stand in front of the bundled ones, so they win ties */
   keywords: readonly CatalogKeywordRule[];
 }
 
 export function guessScope(cats: Catalog, doc: CatalogDoc | null | undefined): GuessScope {
+  const switchedOff = (catId: string): boolean => {
+    const cat = cats.byId(catId);
+    // the placeholder is hidden from every picker and still an answer: it keeps a payment link from being guessed at
+    if (cat.id !== catId || catId === UNCATEGORIZED_ID) return false;
+    const main = cats.byId(cat.parentId ?? catId);
+    return !!cat.hidden || !!main.hidden || cats.hiddenMains.has(main.id);
+  };
   return {
+    switchedOff,
     find: (catId) => {
       const cat = cats.byId(catId);
-      return cat.id === catId ? cat : undefined;
+      return cat.id === catId && !switchedOff(catId) ? cat : undefined;
     },
     keywords: doc?.keywords ?? [],
   };
@@ -96,9 +106,10 @@ export interface PredictInput {
 // the prediction is a CATEGORY (plus a learned spread or event); the row's type derives from it at the join
 function memoryPrediction(memory: LayeredMemory, input: PredictInput): TxPrediction | null {
   const ledger = accountStamp(input.sourceAccountType);
+  const { switchedOff } = input.scope;
   const hit =
-    predictFromMemory(memory.own, input.merchant, input.amountCents, ledger) ??
-    predictFromMemory(memory.others, input.merchant, input.amountCents, ledger);
+    predictFromMemory(memory.own, input.merchant, input.amountCents, ledger, switchedOff) ??
+    predictFromMemory(memory.others, input.merchant, input.amountCents, ledger, switchedOff);
   if (!hit) return null;
   const catId = fitToMatrix(hit.catId, input.sourceAccountType, input.amountCents >= 0 ? 'credit' : 'debit');
   if (!catId) return null;
@@ -106,7 +117,7 @@ function memoryPrediction(memory: LayeredMemory, input: PredictInput): TxPredict
     catId,
     source: hit.amountMatch ? 'history-amount' : 'history',
     evidence: hit.evidence,
-    ...(hit.cats ? { cats: hit.cats } : {}),
+    ...(hit.cats && !hit.cats.some((part) => switchedOff(part.catId)) ? { cats: hit.cats } : {}),
     ...(hit.eventId ? { eventId: hit.eventId } : {}),
   };
 }

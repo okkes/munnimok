@@ -98,6 +98,32 @@ describe('predictCategory', () => {
     expect(debit?.source ?? 'none').not.toMatch(/history/);
   });
 
+  it('a category the space switched off is not named: the next source or keyword answers, else nothing', () => {
+    const off = (...mains: string[]) => guessScope(buildCatalog([], false, mains), null);
+    const lunch = { merchant: 'Restaurant Jumbo', amountCents: -1500 };
+    expect(predictTx({ ...lunch, scope })?.catId).toBe('restaurants');
+    expect(predictTx({ ...lunch, scope: off('consumption') })?.catId).toBe('groceries');
+    expect(predictTx({ ...lunch, scope: off('consumption', 'grocery') })).toBeNull();
+
+    const row = (catId: string, date: string): MemoryInput => ({ merchant: 'Restaurant Jumbo', catId, needsReview: 0, date, amountCents: -9000 });
+    const own = buildMerchantMemory([row('coffee', '2026-08-01'), row('coffee', '2026-08-02'), row('gift', '2026-07-01')]);
+    const others = buildMerchantMemory([row('hobby', '2026-08-01')]);
+    const remembered = (...mains: string[]) => predictTx({ ...lunch, memory: { own, others }, scope: off(...mains) });
+    expect(remembered()?.catId).toBe('coffee');
+    expect(remembered('consumption')).toMatchObject({ catId: 'gift', source: 'history' });
+    expect(remembered('consumption', 'shopping')?.catId).toBe('hobby');
+    expect(remembered('consumption', 'shopping', 'entertainment')).toEqual({ catId: 'groceries', source: 'keyword' });
+  });
+
+  it('a remembered spread with a part switched off is no spread any more', () => {
+    const cats = [{ catId: 'groceries', amountCents: 0, pct: 60 }, { catId: 'coffee', amountCents: 0, pct: 40 }];
+    const own = buildMerchantMemory([{ merchant: 'Zorbelix', catId: 'groceries', needsReview: 0, date: '2026-08-01', amountCents: -1000, cats }]);
+    const ask = (mains: string[]) => predictTx({ merchant: 'Zorbelix', amountCents: -1000, memory: { own, others: new Map() }, scope: guessScope(buildCatalog([], false, mains), null) });
+    expect(ask([])?.cats).toHaveLength(2);
+    expect(ask(['consumption'])).toMatchObject({ catId: 'groceries' });
+    expect(ask(['consumption'])?.cats).toBeUndefined();
+  });
+
   it('#564 (user ss): money coming back from savings is suggested as Withdraw — the picker\'s matrix decides the side', () => {
     const layered = (own: ReturnType<typeof buildMerchantMemory>) => ({ own, others: buildMerchantMemory([]) });
     const row = (over: Partial<MemoryInput>): MemoryInput => ({

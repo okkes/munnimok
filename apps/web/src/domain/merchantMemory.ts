@@ -140,11 +140,20 @@ function hitFrom(stat: MerchantStats, amountMatch: boolean): MemoryHit {
   return { catId: stat.catId, evidence: stat.count, amountMatch, cats, eventId };
 }
 
-export function predictFromMemory(memory: MerchantMemory, merchant: string, amountCents: number, ledger?: string): MemoryHit | null {
+const NOTHING_OFF = (): boolean => false;
+
+/** `switchedOff`: the categories a guess may not name; the next habit answers in their place */
+export function predictFromMemory(
+  memory: MerchantMemory,
+  merchant: string,
+  amountCents: number,
+  ledger?: string,
+  switchedOff: (catId: string) => boolean = NOTHING_OFF,
+): MemoryHit | null {
   const stats = memory.get(merchantKey(merchant));
   if (!stats?.length) return null;
   const sign: 1 | -1 = amountCents >= 0 ? 1 : -1;
-  const sameSide = stats.filter((s) => s.sign === sign && s.ledger === ledger);
+  const sameSide = stats.filter((s) => s.sign === sign && s.ledger === ledger && !switchedOff(s.catId));
   if (sameSide.length === 0) return null;
 
   const abs = Math.abs(amountCents);

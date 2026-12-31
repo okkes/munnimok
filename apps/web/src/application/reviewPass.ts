@@ -4,7 +4,7 @@ import type { SpaceTx } from '@/db/joined';
 import { fnv1a } from '@/db/repo';
 import { opinionBeforeFill, stillOwnFill, withGuessedCategory } from '@/domain/autoFill';
 import type { Opinion } from '@/domain/autoFill';
-import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
+import { MAINS_OFF_SET, buildCatalog, visibleCategoryRows } from '@/domain/catalog';
 import { normalizeIban, receiptLinkId } from '@/domain/feedIds';
 import { merchantKey } from '@/domain/merchantKey';
 import { isPaypalAccount, isPaypalFunding } from '@/domain/paypal';
@@ -20,6 +20,7 @@ import { compareFits, expensesByCost, foreignReceiptDays, rateDaysOf, receiptFit
 import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { withCategory, withCats } from '@/domain/reviewDraft';
 import type { DraftCatalog, ReviewDraft } from '@/domain/reviewDraft';
+import { tickedIn } from '@/domain/tickSet';
 import { EXPECTED_REIMBURSE_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
 import type { SyncEnvelope } from '@/sync/merge';
 import type { AccountRow, AccountType, ReceiptLinkRow, ReceiptPick, ReceiptRow, RecurringRow } from '@/db/types';
@@ -399,7 +400,7 @@ async function fingerprints(store: StorageBackend): Promise<{ inputs: string; ro
     const txCount = await store.countBySpace('transaction', space.id);
     // an event is counted by its link: one more for each event put in the space, removed ones included
     const eventCount = eventLinks.filter((link) => link.linkedSpaceId === space.id).length;
-    inputs.push(`${space.id}:${eventCount}:${links.length}`);
+    inputs.push(`${space.id}:${eventCount}:${links.length}:${tickedIn(space, MAINS_OFF_SET).join(',')}`);
     rows.push(`${space.id}:${txCount}:${space.historyStartDate ?? ''}`);
     for (const link of links) {
       feeds.add(link.feedSpaceId);
