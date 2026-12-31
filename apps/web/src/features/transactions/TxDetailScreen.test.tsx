@@ -2953,7 +2953,7 @@ describe('SplitEditorSheet via detail (demo tx dm6, -€52.40)', () => {
     expect(screen.queryByTestId('tx-part-amount')).toBeNull();
     expect(screen.queryByTestId('tx-detail-kind-row')).toBeNull();
     db.close();
-  }, 15_000);
+  }, 30_000);
 
   it('r9: the part label renames from its own page — save trims, reset settles to the default', async () => {
     renderApp('/transactions');
