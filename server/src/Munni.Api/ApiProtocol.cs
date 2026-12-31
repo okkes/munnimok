@@ -38,9 +38,11 @@ public static class ApiProtocol
     // space files a receipt line under is a row of its own kind
     // v23 (#874): seven more answers of a row are fields of their own per member, and hiding a block or a segment is
     // a field of its own beside the order, moved once by the server
-    public const int Version = 23;
-    /// <summary>oldest client protocol this server still speaks — v23: a v22
-    /// client reads what replaced those lists as empty and, saving one, writes a whole list again that nobody reads;
-    /// it also takes a shared event's payment out while it holds only half of it (#883)</summary>
-    public const int MinClient = 23;
+    // v24 (#888): the copy of a connection's sign-in that a person's devices share is written with the copy it was
+    // compared with, and a write that names another one is refused
+    public const int Version = 24;
+    /// <summary>oldest client protocol this server still speaks — v24: a v23
+    /// client writes the shared copy of a sign-in without naming the one it compared with, is refused once a copy
+    /// exists, and leaves the person's other devices on a sign-in the shop has already replaced</summary>
+    public const int MinClient = 24;
 }

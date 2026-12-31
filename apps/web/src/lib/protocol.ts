@@ -52,7 +52,10 @@
 // a receipt is on and those it was turned down for), and hiding a block of Home, of a payment's page or of the plan
 // stands apart from its order — a v22 client reads what replaced them as empty and, saving one, writes a whole list
 // again that nobody reads. (#883) a v22 client also takes a shared event's payment out while it holds only half of it
-export const CLIENT_PROTOCOL = 23;
+// v24 (#888): the copy of a connection's sign-in that a person's devices share is written with the copy it was
+// compared with — a v23 client names none, is refused once a copy exists, and leaves its other devices on a sign-in
+// the shop has already replaced
+export const CLIENT_PROTOCOL = 24;
 /** how every request names the build's protocol; the server answers a sync request without a current one 426 */
 export const PROTOCOL_HEADER = 'X-Munni-Protocol';
 /** the word of that 426 — and of the handshake's own verdict */
@@ -60,7 +63,7 @@ export const CLIENT_OUTDATED = 'client-outdated';
 /** oldest server protocol this client can safely talk to — its own: this app's rows are in the shape of its one-time
  *  moves (amounts in minor units, a receipt without a total), and a server put back to an older build, or one half-way
  *  a deploy, would hand them to apps that misread them. Raised with every step that changes what is stored */
-export const MIN_SERVER_PROTOCOL = 23;
+export const MIN_SERVER_PROTOCOL = 24;
 
 export type ProtocolIssue = typeof CLIENT_OUTDATED | 'server-outdated';
 
