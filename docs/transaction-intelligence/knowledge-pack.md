@@ -1,0 +1,120 @@
+# The knowledge pack: sources, build and benchmark sets
+
+Part of the [transaction intelligence assessment](README.md). This is the definition every tool and every contributor works against: what goes into munni's global knowledge about merchants, how it is written down, how one file is built from it, and how its quality is measured.
+
+Everything here lives under `tools/transaction-intelligence/`. Nothing in it is personal, and nothing in it is fetched by the app.
+
+## What may go in
+
+- **Businesses, organisations and brands**, and the words that say what a business does.
+- **Never a private person.** No name of a natural person, and no one-person business whose trading name is just a person's name. When in doubt, leave it out.
+- **Never anything from somebody's bank account**: no real payment text, amount, date, account number or reference. A descriptor in these files is written to look like one; it is not copied from one.
+- **Only categories from the predefined tree** (`apps/web/src/domain/categories.ts`), by id.
+
+## Where every entry comes from
+
+Each entry carries an `origin`:
+
+| `origin` | Meaning | Must also carry |
+|---|---|---|
+| `curated` | Written or checked by a person who knows the merchant | nothing |
+| `source` | Taken from a named public dataset by a script in `sources/` | `refs`: the dataset's id and the record's id in it |
+| `ai` | Written by a model from what it knows | `by` (model id) and `on` (date). `refs` only for something the model actually read |
+
+When two entries disagree, `curated` wins over `source`, and `source` over `ai`. A generated entry is never upgraded to another origin by a script; a person upgrades it by checking it.
+
+## Source files
+
+Line-based JSON (one object per line), UTF-8, sorted by `name` (or `term`), so that a change shows as a small diff.
+
+### `knowledge/merchants/<region>.jsonl`
+
+`<region>` is a lower-case country code (`nl`, `be`, `tr`, `de`) or `intl` for businesses met everywhere (streaming, app stores, airlines).
+
+```json
+{"name":"Albert Heijn","aliases":["AH","AH to go","Albert Heijn Online"],"descriptors":["ALBERT HEIJN 1411 AMSTERDAM","AH TO GO UTRECHT CS","AH ONLINE ZAANDAM"],"regions":["NL","BE"],"dir":"out","cat":"groceries","mixed":false,"kind":"supermarket","origin":"ai","by":"claude-fable-5-2","on":"2026-12-31"}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `name` | yes | The name people know the business by |
+| `aliases` | no | Other names and short forms it trades under. Not a different business: "Amazon Prime Video" is its own entry, not an alias of "Amazon" |
+| `descriptors` | no | Ways it shows up in a bank's text, as a person would see them: upper case, shop numbers, city, processor prefix. Used to test the normalizer and to build benchmark sets |
+| `regions` | yes | Countries where it trades, upper-case codes; `["*"]` for everywhere |
+| `dir` | no | `out` (default): money leaves the person. `in`: it pays the person (an employer's payroll office, a benefits agency) |
+| `cat` | yes | A subcategory id. When the business sells across subcategories, the Other of the one main category that fits (`shoppingOther` for a marketplace). When no single main fits, there is no entry |
+| `mixed` | yes | `true` when `cat` is an Other because the business sells across subcategories. It tells the engine that a receipt or the person's history should be preferred |
+| `alt` | no | Other subcategory ids that would also be right for a typical payment there. Used by the benchmark, not by the engine |
+| `kind` | no | What it is, in one or two plain English words (`supermarket`, `energy supplier`). For people who read the file |
+| `origin`, `by`, `on`, `refs` | see above | |
+| `note` | no | Anything a later reader needs: "became Odido in 2023" |
+
+Rules:
+- One entry per business and per thing a payment to it means. A chain with a petrol station and a shop is two entries only if the bank text tells them apart.
+- A payment processor is never an entry here (see below).
+- A government body, a utility, an insurer, a charity and a school are businesses for this purpose.
+
+### `knowledge/terms/<lang>.jsonl`
+
+Words that say what a business does, per language (`nl`, `en`, `tr`, `de`, `fr`).
+
+```json
+{"term":"bakkerij","match":"word","dir":"out","cat":"breakfast","origin":"curated"}
+{"term":"tandarts","match":"part","dir":"out","cat":"dental","origin":"ai","by":"claude-fable-5-2","on":"2026-12-31"}
+```
+
+`match` says how the term may be found in a normalized name: `word` (a whole word), `prefix` (a word starts with it), `suffix` (a word ends with it, for Dutch and Turkish compounds), `part` (anywhere inside a word; only for terms of six letters or more that cannot sit inside an unrelated word). A term that is also a common word in another meaning does not belong here.
+
+### `knowledge/processors.jsonl`
+
+Payment processors and wallets, and how the real business shows through them.
+
+```json
+{"name":"Mollie","prefixes":["MOLLIE*","Mollie Payments","Stg Mollie Payments"],"shows":"after","origin":"curated"}
+```
+
+`shows` says where the real business stands in the text: `after` the prefix, `before` it, in the `description`, or `nowhere` (then the payment cannot be placed by its text). A processor never has a category.
+
+### `knowledge/sources/<id>/`
+
+One folder per public dataset: `README.md` (what it is, where it lives, its licence and what the licence asks of munni, when it was last fetched), and the script that turns a download into entries with `origin: "source"`. The download itself is never committed; it is kept in a folder outside the repository.
+
+## The build
+
+One command, no network, no secrets, the same output for the same input:
+
+1. Read every source file and check it: required fields, known category ids, `mixed` only on an Other, no duplicate names within a file, nothing that looks like a person, an account number or an e-mail address.
+2. Turn every name, alias and descriptor into a key with the app's own normalizer (`apps/web/src/domain/merchantKey.ts`), so the pack and the app can never disagree about what a key is.
+3. Settle disagreements by origin. Two entries of the same origin that disagree: the same main category gives that main's Other and `mixed`; different mains give no entry and a line in the report.
+4. Write the pack (keys, category, flags, origin), the report (counts per region, category and origin; what was dropped and why) and the list of sources with their licences.
+
+The pack names the version of the category tree it was built against. An app whose tree differs does not use it.
+
+## Benchmark sets
+
+`bench/sets/<name>.jsonl`: payments as a bank would show them, each with the category a careful person would choose.
+
+```json
+{"id":"nl-cold-0001","merchant":"ALBERT HEIJN 1411","description":"Betaalautomaat 12:31 pasnr 004","amountCents":-2345,"expect":"groceries","accept":["groceryHousehold"],"tags":["nl","card","chain"],"origin":"ai","by":"claude-fable-5-2","on":"2026-12-31"}
+```
+
+- `expect` is a subcategory id, or `uncategorized` when a careful person could not tell from the text (a payment to a person, a bare processor name).
+- `accept` lists other subcategories that are just as right.
+- `tags` allow a result per slice: country, kind of payment (`card`, `ideal`, `debit`, `transfer`), kind of merchant (`chain`, `local`, `online`, `mixed`, `processor`, `person`, `government`).
+- A set says in its first line (a `{"set": ...}` header object) what it is made of and how. **A set of made-up payments measures made-up payments**; every figure from it says so.
+- Sets made from real payments never enter the repository. They are read from a folder outside it, and only totals are printed.
+
+### The four outcomes
+
+| Outcome | Meaning |
+|---|---|
+| Exactly right | The subcategory is `expect` or one of `accept` |
+| Right main category | Another subcategory of the same main, its Other included |
+| Wrong | A subcategory of another main; or any category where `expect` is `uncategorized` |
+| Left open | Uncategorized, where `expect` is a category |
+
+Reported for the whole set and per tag, together with: how many were filled at all, and how many of the filled ones were wrong. A change is an improvement when "wrong" does not rise and "exactly right" does.
+
+Two ways to run a set:
+- **Cold**: the engine knows nothing about the person. This measures global knowledge.
+- **Warm**: the person's confirmed payments are known, except those of the merchant being asked about. This measures what is left for global knowledge to do in real use.
