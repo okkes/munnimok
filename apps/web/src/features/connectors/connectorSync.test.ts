@@ -173,6 +173,26 @@ describe('syncConnection — one pass through the relay', () => {
       expect((await backend.connectorConnGet(CONN))?.bundleUnsaid).toBeUndefined();
     });
 
+    it('a sync asked for while "stored" is still being said is a sync of its own', async () => {
+      const sync = vi.spyOn(connectorApi, 'sync').mockResolvedValue(renewed(4));
+      let said: () => void = () => {};
+      const saying = new Promise<void>((resolve) => {
+        said = resolve;
+      });
+      const stored = vi.spyOn(connectorApi, 'stored').mockImplementationOnce(() => saying).mockResolvedValue();
+
+      const first = syncConnection(backend, repo, CONN);
+      await vi.waitFor(() => expect(stored).toHaveBeenCalledTimes(1));
+      // the fetch is over and its row is free again: this ask is not answered with the sync before it
+      const second = syncConnection(backend, repo, CONN);
+      await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2));
+      said();
+
+      expect((await first).status).toBe('ok');
+      expect((await second).status).toBe('ok');
+      expect((await backend.connectorConnGet(CONN))?.bundleUnsaid).toBeUndefined();
+    });
+
     it('a store that refuses it says nothing, so the connector keeps its copy', async () => {
       vi.spyOn(connectorApi, 'sync').mockResolvedValue(renewed(4));
       const stored = vi.spyOn(connectorApi, 'stored').mockResolvedValue();

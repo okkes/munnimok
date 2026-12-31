@@ -571,7 +571,11 @@ const inFlight = new Map<string, Promise<SyncReport>>();
 export function syncConnection(storage: StorageBackend, repo: Repo, connectionId: string, options: SyncOptions = {}): Promise<SyncReport> {
   const running = inFlight.get(connectionId);
   if (running) return running;
-  const task = syncOnce(storage, repo, connectionId, options).finally(() => inFlight.delete(connectionId));
+  const task = syncOnce(storage, repo, connectionId, options)
+    // the hold ends with the fetch, as the row's busy state does: an ask while "stored" is said is a sync of its own
+    .finally(() => inFlight.delete(connectionId))
+    // also after a failure: a pass before it may have renewed the sign-in
+    .finally(() => sayStored(storage, connectionId));
   inFlight.set(connectionId, task);
   return task;
 }
@@ -601,9 +605,6 @@ async function syncOnce(storage: StorageBackend, repo: Repo, connectionId: strin
   } catch (err) {
     useSyncActivity.getState().forget(connectionId);
     throw err;
-  } finally {
-    // also after a failure: a pass before it may have renewed the sign-in
-    await sayStored(storage, connectionId);
   }
 }
 
