@@ -30,7 +30,8 @@ public sealed class ViewBuilder(
             .ThenByDescending(j => j.Id)
             .FirstOrDefaultAsync(ct);
 
-    /// <paramref name="deliverBundle"/> hands over the sealed bundle and clears it: one left here would be a credential at rest.
+    /// <paramref name="deliverBundle"/> hands out the sign-in that waits, every time it is asked, until its holder says it
+    /// has stored it.
     public async Task<SessionResponse> SessionAsync(SessionRow session, bool deliverBundle, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(session);
@@ -38,26 +39,15 @@ public sealed class ViewBuilder(
         var job = await LatestJobAsync(session.Id, ct);
         var pending = job is null ? null : await challenges.PendingAsync(job.Id, ct);
 
-        string? bundle = null;
-        string? credentials = null;
-
-        if (deliverBundle && (session.PendingBundle ?? session.PendingCredentialBundle) is not null)
-        {
-            // the credential bundle follows the session bundle's rule: handed over once, then forgotten
-            bundle = await sessions.TakeBundleAsync(session.Id, ct);
-            credentials = session.PendingCredentialBundle;
-
-            session.PendingCredentialBundle = null;
-            session.UpdatedAt = time.GetUtcNow();
-            await db.SaveChangesAsync(ct);
-        }
+        var waiting = deliverBundle ? await sessions.WaitingAsync(session.Id, ct) : null;
 
         return new SessionResponse
         {
             SessionId = session.Id,
             State = session.State,
-            Bundle = bundle,
-            CredentialBundle = credentials,
+            Bundle = waiting?.Bundle,
+            BundleNumber = waiting?.Bundle is null ? null : waiting.Number,
+            CredentialBundle = waiting?.Credentials,
             ExpiresAt = session.ExpiresAt,
             ProviderAccount = ConnectorJson.DeserializeOr<ProviderAccount?>(session.ProviderAccountJson, null),
             Challenge = pending is null ? null : ChallengeView.From(pending, session.ProviderId, session.Id),
@@ -83,8 +73,7 @@ public sealed class ViewBuilder(
         StagedPage? page = null;
         if (job.State == JobState.Succeeded) page = await results.ReadAsync(job.Id, ct);
 
-        string? bundle = null;
-        if (deliverBundle && job.State == JobState.Succeeded) bundle = await sessions.TakeBundleAsync(job.SessionId, ct);
+        var waiting = deliverBundle && job.State == JobState.Succeeded ? await sessions.WaitingAsync(job.SessionId, ct) : null;
 
         return new JobResponse
         {
@@ -100,7 +89,7 @@ public sealed class ViewBuilder(
             Cursor = page?.Cursor,
             Complete = job.Complete,
             Notes = Infrastructure.ConnectorJson.DeserializeOr<IReadOnlyList<string>>(job.NotesJson, []),
-            Session = bundle is null ? null : new SessionBundle { Bundle = bundle, Rotated = true },
+            Session = SessionBundle.Of(waiting),
             Error = job.ErrorCode is { } code
                 ? new ConnectorException(code, job.ErrorDetail).ToError()
                 : null,

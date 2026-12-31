@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using Connector.Kit.Security;
+using Connector.Kit.Hosting.Sessions;
 
 namespace Connector.Kit.Hosting.Tickets;
 
@@ -12,7 +12,7 @@ public sealed record TicketGrant
 
     public required string ProviderId { get; init; }
 
-    public required SessionMaterial Material { get; init; }
+    public required SignIn SignIn { get; init; }
 
     public IReadOnlyDictionary<string, string> Config { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);

@@ -6,6 +6,7 @@ using Connector.Kit.Hosting.Challenges;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
 using Connector.Kit.Hosting.Jobs;
+using Connector.Kit.Hosting.Sessions;
 using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
 using Connector.Kit.Security;
@@ -192,7 +193,7 @@ public sealed class CredentialsAtRestTests(ShopApiFactory factory)
                 ["username"] = Username,
                 ["password"] = Password,
             },
-            Material = new SessionMaterial { AccessToken = Token },
+            SignIn = new SignIn(new SessionMaterial { AccessToken = Token }, 1),
         }, CancellationToken.None);
 
         return job.Id;

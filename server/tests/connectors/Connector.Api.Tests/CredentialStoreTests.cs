@@ -63,7 +63,7 @@ public sealed class CredentialStoreTests(ShopApiFactory factory)
     }
 
     [Fact]
-    public async Task The_bundle_is_handed_over_once_and_then_forgotten()
+    public async Task The_bundle_is_handed_out_until_its_holder_has_stored_it_and_then_forgotten()
     {
         using var http = factory.CreateAuthorizedClient();
         var subject = Flows.NewSubject("cred-once");
@@ -73,12 +73,14 @@ public sealed class CredentialStoreTests(ShopApiFactory factory)
 
         Assert.NotNull(login.GetProperty("credential_bundle").GetString());
 
-        using var poll = await http.GetAsync($"/v1/{Provider}/login/{sessionId}");
-        var again = await poll.JsonAsync();
+        // an answer that got lost is asked again
+        var again = await Flows.ReadSessionAsync(http, Provider, sessionId);
+        Assert.NotNull(again.TextOrNull("credential_bundle"));
 
-        Assert.False(
-            again.TryGetProperty("credential_bundle", out var repeat) && repeat.ValueKind != JsonValueKind.Null,
-            "a credential bundle must never be delivered twice");
+        await Flows.StoredAsync(http, Provider, sessionId, again.GetProperty("bundle_number").GetInt32());
+        var after = await Flows.ReadSessionAsync(http, Provider, sessionId);
+        Assert.Null(after.TextOrNull("credential_bundle"));
+        Assert.Null(after.TextOrNull("bundle"));
     }
 
     /// a credential bundle is cleared when handed over, so one never fetched stayed on the row after disconnect

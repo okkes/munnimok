@@ -118,6 +118,9 @@ public sealed record BundlePayload : ISealedPayload
     [JsonPropertyName("session_id")]
     public required string SessionId { get; init; }
 
+    // the session's sign-ins are counted, so of two the newer is told without a clock; 0 on one sealed before they were
+    public int Number { get; init; }
+
     public required string Provider { get; init; }
 
     [JsonPropertyName("issued_at")]

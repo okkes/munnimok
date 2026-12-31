@@ -3,6 +3,7 @@ using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Jobs;
 using Connector.Kit.Hosting.Sessions;
 using Connector.Kit.Jobs;
+using Connector.Kit.Sessions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -101,12 +102,13 @@ public sealed class PostgresMigrationTests
     }
 
     [Fact]
-    public async Task A_run_is_found_by_its_id_from_its_first_step_and_a_waiting_bundle_is_handed_over_once()
+    public async Task A_run_is_found_by_its_id_from_its_first_step_and_a_waiting_bundle_goes_once_it_is_stored_or_too_old()
     {
         await using var db = Db();
         await db.EnsureCreatedOrMigrateAsync(Ct);
         var now = DateTimeOffset.UtcNow;
-        db.Sessions.Add(new SessionRow { Id = "session-1", ProviderId = "mock-store", Subject = "u_1", PendingBundle = "sealed", ExpiresAt = now.AddDays(1), CreatedAt = now, UpdatedAt = now });
+        db.Sessions.Add(new SessionRow { Id = "session-1", ProviderId = "mock-store", Subject = "u_1", State = SessionState.Active, PendingBundle = "sealed", PendingBundleAt = now, BundleNumber = 2, ExpiresAt = now.AddDays(1), CreatedAt = now, UpdatedAt = now });
+        db.Sessions.Add(new SessionRow { Id = "session-2", ProviderId = "mock-store", Subject = "u_1", State = SessionState.Active, PendingBundle = "old", PendingBundleAt = now.AddDays(-31), BundleNumber = 4, ExpiresAt = now.AddDays(1), CreatedAt = now, UpdatedAt = now });
         db.Jobs.Add(new JobRow { Id = "job-1", SessionId = "session-1", ProviderId = "mock-store", HistoryRunId = "hr_1", NextJobId = "job-2", CreatedAt = now, UpdatedAt = now });
         db.Jobs.Add(new JobRow { Id = "job-2", SessionId = "session-1", ProviderId = "mock-store", HistoryStep = 1, CreatedAt = now, UpdatedAt = now });
         await db.SaveChangesAsync(Ct);
@@ -116,7 +118,11 @@ public sealed class PostgresMigrationTests
         Assert.Equal("job-1", (await runs.FindAsync("mock-store", "u_1", "hr_1", Ct))?.Id);
         Assert.Null(await runs.FindAsync("mock-store", "u_2", "hr_1", Ct));
         Assert.Equal("job-1", (await runs.FirstStepAsync(await db.Jobs.SingleAsync(j => j.Id == "job-2", Ct), Ct)).Id);
-        Assert.Equal("sealed", await sessions.TakeBundleAsync("session-1", Ct));
-        Assert.Null(await sessions.TakeBundleAsync("session-1", Ct));
+        Assert.Equal(1, await sessions.ExpireWaitingAsync(Ct));
+        Assert.Null(await sessions.WaitingAsync("session-2", Ct));
+        await sessions.StoredAsync("session-1", 1, Ct);
+        Assert.Equal(new WaitingSignIn("sealed", 2, null), await sessions.WaitingAsync("session-1", Ct));
+        await sessions.StoredAsync("session-1", 2, Ct);
+        Assert.Null(await sessions.WaitingAsync("session-1", Ct));
     }
 }

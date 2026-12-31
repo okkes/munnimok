@@ -6,6 +6,7 @@ using Connector.Kit.Errors;
 using Connector.Kit.Hosting.Challenges;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Hosting.Infrastructure;
+using Connector.Kit.Hosting.Sessions;
 using Connector.Kit.Jobs;
 using Connector.Kit.Manifests;
 using Connector.Kit.Sessions;
@@ -72,10 +73,13 @@ public sealed record SessionResponse
 
     public required SessionState State { get; init; }
 
-    /// <summary>Present exactly once, when the session first becomes usable or rotates.</summary>
+    /// <summary>The session's newest sign-in, until its holder says it has stored it (<c>/sessions/{id}/stored</c>).</summary>
     public string? Bundle { get; init; }
 
-    /// What the human typed, sealed for the device to keep; present once, only where the provider declares
+    /// <summary>Which of the session's sign-ins <see cref="Bundle"/> is: the higher number is the newer.</summary>
+    public int? BundleNumber { get; init; }
+
+    /// What the human typed, sealed for the device to keep; present as long as <see cref="Bundle"/> is, only where the provider declares
     /// <c>offers_credential_store</c>. Offer it back as <c>credential_bundle</c>. On web keep it for the tab only:
     /// surviving a browser restart is what the custody model exists to avoid.
     public string? CredentialBundle { get; init; }
@@ -264,7 +268,19 @@ public sealed record SessionBundle
 {
     public required string Bundle { get; init; }
 
+    /// <summary>Which of the session's sign-ins this is: the higher number is the newer.</summary>
+    public required int Number { get; init; }
+
     public required bool Rotated { get; init; }
+
+    internal static SessionBundle? Of(WaitingSignIn? waiting) =>
+        waiting?.Bundle is { } bundle ? new SessionBundle { Bundle = bundle, Number = waiting.Number, Rotated = true } : null;
+}
+
+/// The holder's word that it has stored this sign-in: only then does the control plane let its waiting copy go.
+public sealed record StoredRequest
+{
+    public required int Number { get; init; }
 }
 
 public sealed record JobAcceptedResponse

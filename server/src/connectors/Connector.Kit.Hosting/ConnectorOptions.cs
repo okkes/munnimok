@@ -187,6 +187,10 @@ public sealed class ConnectorTimeouts
     /// window in which a stolen blob is worth anything is what can be made small
     public int CredentialBundleDays { get; set; } = 30;
 
+    /// how long a renewed sign-in waits for its holder to say it has it; the sign-in's own life ends it sooner. A month: a
+    /// device can lie in a drawer for weeks, and past it a sealed sign-in rests here for nobody
+    public int WaitingBundleDays { get; set; } = 30;
+
     public int PolitenessMs { get; set; } = 800;
 
     /// <summary>Grace after a challenge expires before its image bytes are purged.</summary>

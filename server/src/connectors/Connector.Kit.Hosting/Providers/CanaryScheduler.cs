@@ -72,11 +72,12 @@ public sealed class CanaryScheduler(
 
         foreach (var canary in running)
         {
-            await HarvestOneAsync(db, canaries, canary, ct);
+            await HarvestOneAsync(db, canaries, provider.GetRequiredService<SessionService>(), canary, ct);
         }
     }
 
-    private async Task HarvestOneAsync(ConnectorDbContext db, CanaryService canaries, CanaryRow canary, CancellationToken ct)
+    private async Task HarvestOneAsync(
+        ConnectorDbContext db, CanaryService canaries, SessionService sessions, CanaryRow canary, CancellationToken ct)
     {
         var job = await db.Jobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == canary.LastJobId, ct);
 
@@ -97,14 +98,15 @@ public sealed class CanaryScheduler(
 
         var intact = job.State == JobState.Succeeded;
 
-        // a session issues its bundle once, so reading it here takes it: this is the device it was issued to
-        var rotated = intact ? await TakeRotatedBundleAsync(db, job.SessionId, ct) : null;
+        // the canary is the holder of its own session's sign-in, and says so once it is stored on its row
+        var waiting = intact ? await sessions.WaitingAsync(job.SessionId, ct) : null;
 
         var verdict = intact
             ? Describe(job)
             : $"{ErrorCatalog.Wire(job.ErrorCode ?? ErrorCode.Internal)}: {job.ErrorDetail ?? "no detail"}";
 
-        await canaries.RecordAsync(canary.ProviderId, job.Id, intact, verdict, rotated, ct);
+        await canaries.RecordAsync(canary.ProviderId, job.Id, intact, verdict, waiting?.Bundle, ct);
+        if (waiting is not null) await sessions.StoredAsync(job.SessionId, waiting.Number, ct);
 
         if (intact)
         {
@@ -119,20 +121,6 @@ public sealed class CanaryScheduler(
         }
     }
 
-    private async Task<string?> TakeRotatedBundleAsync(ConnectorDbContext db, string sessionId, CancellationToken ct)
-    {
-        var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == sessionId, ct);
-
-        if (session?.PendingBundle is { Length: > 0 } issued)
-        {
-            session.PendingBundle = null;
-            session.UpdatedAt = time.GetUtcNow();
-            await db.SaveChangesAsync(ct);
-            return issued;
-        }
-
-        return null;
-    }
 
     // a count only: the records are the account holder's, and the verdict table must hold no data
     private static string Describe(JobRow job) =>
@@ -252,7 +240,7 @@ public sealed class CanaryScheduler(
                 // would get the operator's account blocked
                 Request = Probe(resource),
                 Config = opened.Payload.Config,
-                Material = opened.Payload.Material,
+                SignIn = opened.SignIn,
                 ProfileId = opened.Session.ProfileId,
                 // same fleet/own routing as the borrowed connection: a probe routed differently would measure a machine nobody uses
                 FleetOnly = opened.Session.FleetOnly,

@@ -40,7 +40,7 @@ public sealed class RefreshLoopApiTests(ShopApiFactory factory)
     }
 
     [Fact]
-    public async Task The_rotated_bundle_serves_the_next_fetch_and_the_connector_keeps_no_copy_of_it()
+    public async Task The_rotated_bundle_serves_the_next_fetch_and_the_connector_keeps_no_copy_of_one_that_is_stored()
     
     {
         // wrapped in Postmortem so an intermittent failure carries the run with it
@@ -60,7 +60,8 @@ public sealed class RefreshLoopApiTests(ShopApiFactory factory)
             var rotated = RotatedBundleOf(first);
             Assert.NotEqual(connection.Bundle, rotated);
 
-            // the connector keeps no copy of a delivered bundle: a secret at rest with no reason to exist
+            // the connector keeps no copy of a stored bundle: a secret at rest with no reason to exist
+            await Flows.StoredAsync(http, provider, connection.SessionId, first.GetProperty("session").GetProperty("number").GetInt32());
             Assert.Null(PendingBundle(connection.SessionId));
 
             var second = await FetchAsync(http, provider, connection with { Bundle = rotated });
@@ -86,6 +87,7 @@ public sealed class RefreshLoopApiTests(ShopApiFactory factory)
 
         using var http = factory.CreateAuthorizedClient();
         var connection = await Flows.ConnectAsync(http, provider, Flows.NewSubject("loop-static"), SimpleCredentials);
+        await Flows.StoredAsync(http, provider, connection.SessionId, 1);
 
         var first = await FetchAsync(http, provider, connection, FixtureWindow);
 

@@ -294,6 +294,9 @@ namespace Connector.Kit.Hosting.Data.Migrations
                     b.Property<int>("Attempts")
                         .HasColumnType("integer");
 
+                    b.Property<int>("BundleNumber")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("Complete")
                         .HasColumnType("boolean");
 
@@ -683,6 +686,9 @@ namespace Connector.Kit.Hosting.Data.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<int>("BundleNumber")
+                        .HasColumnType("integer");
+
                     b.Property<string>("ConfigJson")
                         .IsRequired()
                         .HasColumnType("text");
@@ -725,6 +731,11 @@ namespace Connector.Kit.Hosting.Data.Migrations
 
                     b.Property<string>("PendingBundle")
                         .HasColumnType("text");
+
+                    b.Property<string>("PendingBundleAt")
+                        .HasMaxLength(28)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(28)");
 
                     b.Property<string>("PendingCredentialBundle")
                         .HasColumnType("text");

@@ -95,7 +95,8 @@ public sealed class ReceiptsTests(ShopApiFactory factory)
         Assert.False(byFixtureReceipt["0003"].GetProperty("reconciled").GetBoolean());
         Assert.True(byFixtureReceipt["0001"].GetProperty("reconciled").GetBoolean());
 
-        Assert.False(page.TryGetProperty("session", out _), "an unrotated fetch must not re-issue a bundle");
+        // the sign-in's own bundle, which nobody has said is stored: an unrotated fetch issues no other
+        Assert.Equal(1, page.GetProperty("session").GetProperty("number").GetInt32());
 
         Assert.Equal(3, Db.StagedRows(factory, connection.SessionId));
 

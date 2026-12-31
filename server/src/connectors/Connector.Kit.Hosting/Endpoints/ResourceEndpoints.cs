@@ -38,12 +38,7 @@ internal static class ResourceEndpoints
         {
             // a ticket is a bearer secret for one subject; presented by anybody else it is treated as unknown
             var subject = RequestContext.RequireSubject(http);
-            var ticket = RequestContext.RequireTicket(http);
-            if (!tickets.TryRedeem(ticket, provider, out var grant)
-                || !string.Equals(grant.Subject, subject, StringComparison.Ordinal))
-            {
-                throw ConnectorException.SessionExpired("ticket is unknown or expired");
-            }
+            var grant = RequireGrant(http, tickets, provider, subject);
 
             return await runner.RunAsync(http, provider, resource, RequestContext.Query(http), grant, ct);
         })
@@ -72,7 +67,7 @@ internal static class ResourceEndpoints
                 Subject = request.Subject,
                 SessionId = opened.Session.Id,
                 ProviderId = manifest.Id,
-                Material = opened.Payload.Material,
+                SignIn = opened.SignIn,
                 Config = opened.Payload.Config,
                 ExpiresAt = time.GetUtcNow().AddSeconds(options.Value.Timeouts.TicketSeconds),
             };
@@ -98,12 +93,7 @@ internal static class ResourceEndpoints
 
             // a ticket is a bearer secret for one subject; presented by anybody else it is treated as unknown
             var subject = RequestContext.RequireSubject(http);
-            var ticket = RequestContext.RequireTicket(http);
-            if (!tickets.TryRedeem(ticket, provider, out var grant)
-                || !string.Equals(grant.Subject, subject, StringComparison.Ordinal))
-            {
-                throw ConnectorException.SessionExpired("ticket is unknown or expired");
-            }
+            var grant = RequireGrant(http, tickets, provider, subject);
 
             if (manifest.Resource(resource) is null)
             {
@@ -113,6 +103,16 @@ internal static class ResourceEndpoints
             var purged = await results.AckAsync(grant.SessionId, resource, request.Cursor, ct);
             return ConnectorResults.Json(new AckResponse { Purged = purged });
         });
+    }
+
+    // tickets live in memory, so a restart forgets them: the header tells the caller that it is the ticket, not the sign-in
+    private static TicketGrant RequireGrant(HttpContext http, ITicketStore tickets, string provider, string subject)
+    {
+        var ticket = RequestContext.RequireTicket(http);
+        if (tickets.TryRedeem(ticket, provider, out var grant) && string.Equals(grant.Subject, subject, StringComparison.Ordinal)) return grant;
+
+        http.Response.Headers[RequestContext.TicketHeader] = RequestContext.UnknownTicket;
+        throw ConnectorException.SessionExpired("ticket is unknown or expired");
     }
 
     /// Flattened to the query-string shape so one validator sees both forms and they cannot diverge.
@@ -220,7 +220,7 @@ public sealed class FetchRunner(
             HistoryFloor = floor,
             HistoryRunId = runId,
             Config = MergeConfig(session, grant),
-            Material = grant.Material,
+            SignIn = grant.SignIn,
             ProfileId = session.ProfileId,
             // routing comes off the session: the pin says which machine holds the browser, FleetOnly that the caller asked
             // for the fleet; forgetting it would land the fetch on the NAS the login was kept off
@@ -248,7 +248,7 @@ public sealed class FetchRunner(
             case JobState.Succeeded:
             {
                 var page = await results.ReadAsync(settled.Id, ct);
-                var rotated = await sessions.TakeBundleAsync(settled.SessionId, ct);
+                var waiting = await sessions.WaitingAsync(settled.SessionId, ct);
 
                 return ConnectorResults.Json(new DataResponse
                 {
@@ -257,7 +257,7 @@ public sealed class FetchRunner(
                     Cursor = page.Cursor,
                     Complete = settled.Complete,
                     Notes = Infrastructure.ConnectorJson.DeserializeOr<IReadOnlyList<string>>(settled.NotesJson, []),
-                    Session = rotated is null ? null : new SessionBundle { Bundle = rotated, Rotated = true },
+                    Session = SessionBundle.Of(waiting),
                     RanOn = await RunPlace.OfJobAsync(db, options.Value, settled, ct),
                 });
             }

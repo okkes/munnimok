@@ -109,8 +109,10 @@ public sealed class InteractiveLoginTests(ShopApiFactory factory)
             var settled = await Flows.AwaitStateAsync(http, Provider, sessionId, "active");
             Assert.Equal("Mock Store (captcha)", settled.GetProperty("provider_account").Text("display_name"));
 
-            // the bundle is handed over once: a kept copy would be a credential at rest
-            Assert.Null(settled.TextOrNull("bundle"));
+            // handed out until it is stored, and then no longer: a kept copy would be a credential at rest
+            Assert.Equal(bundle, settled.TextOrNull("bundle"));
+            await Flows.StoredAsync(http, Provider, sessionId, settled.GetProperty("bundle_number").GetInt32());
+            Assert.Null((await Flows.ReadSessionAsync(http, Provider, sessionId)).TextOrNull("bundle"));
 
             // a second answer for the same challenge conflicts: the run already acted on the first
             using (var replay = await AnswerAsync(http, sessionId, challengeId, CorrectAnswer))

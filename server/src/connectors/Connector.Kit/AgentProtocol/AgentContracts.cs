@@ -232,6 +232,13 @@ public sealed record RaiseChallengeResponse
     public required string ChallengeId { get; init; }
 }
 
+/// what the party handed out in the middle of a run in place of the sign-in it was asked with
+public sealed record RenewedSignInRequest
+{
+    [JsonPropertyName("session_material")]
+    public required SessionMaterial SessionMaterial { get; init; }
+}
+
 public sealed record JobResultRequest
 {
     public IReadOnlyList<Account> Accounts { get; init; } = [];

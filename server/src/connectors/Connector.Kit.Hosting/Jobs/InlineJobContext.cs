@@ -4,6 +4,7 @@ using Connector.Kit.AgentProtocol;
 using Connector.Kit.Challenges;
 using Connector.Kit.Errors;
 using Connector.Kit.Hosting.Challenges;
+using Connector.Kit.Hosting.Sessions;
 using Connector.Kit.Jobs;
 using Connector.Kit.Normalization;
 using Connector.Kit.Security;
@@ -155,6 +156,21 @@ internal sealed class InlineJobContext : IJobContext, IAsyncDisposable
             CredentialSubmitted = true,
             Log = _log.Lines,
         }, CancellationToken.None).GetAwaiter().GetResult();
+    }
+
+    public async Task RenewedAsync(SessionMaterial material, CancellationToken ct)
+    {
+        try
+        {
+            using var scope = _scopes.CreateScope();
+            // not the run's own token: a run cut off here has the only copy
+            await scope.ServiceProvider.GetRequiredService<SessionService>()
+                .RenewedAsync(JobId, InlineJobRunner.AgentId, material, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "job {JobId}: a renewed sign-in could not be kept yet; the run's result carries it", JobId);
+        }
     }
 
     public async Task<ChallengeAnswer> AskAsync(Challenge challenge, CancellationToken ct)

@@ -115,6 +115,19 @@ internal static class AgentApiEndpoints
             CancellationToken ct) => TraceAsync(http, jobId, db, traces, options, ct))
         .WithHttpLogging(HttpLoggingFields.None);
 
+        agents.MapPost("/jobs/{jobId}/renewed", async (
+            HttpContext http,
+            string jobId,
+            RenewedSignInRequest request,
+            Sessions.SessionService sessions,
+            CancellationToken ct) =>
+        {
+            await sessions.RenewedAsync(jobId, http.RequireAgent().Id, request.SessionMaterial, ct);
+            return Results.NoContent();
+        })
+        .Produces(StatusCodes.Status204NoContent)
+        .WithHttpLogging(HttpLoggingFields.None);
+
         agents.MapPost("/jobs/{jobId}/result", (
             HttpContext http,
             string jobId,

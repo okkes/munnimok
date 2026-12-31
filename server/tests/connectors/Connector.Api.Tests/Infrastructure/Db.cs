@@ -16,7 +16,7 @@ internal static class Db
         return read(db);
     }
 
-    // a state the API alone cannot reach, e.g. an uncollected bundle (the delivery path clears it on read)
+    // a state the API alone cannot reach, e.g. a sign-in that has waited for weeks
     public static void Write(ShopApiFactory factory, Action<ConnectorDbContext> write)
     {
         ArgumentNullException.ThrowIfNull(factory);

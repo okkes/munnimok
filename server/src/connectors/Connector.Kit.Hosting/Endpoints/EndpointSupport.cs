@@ -48,6 +48,9 @@ public static class RequestContext
 {
     public const string DeviceClassHeader = "X-Device-Class";
     public const string TicketHeader = "X-Connector-Ticket";
+
+    /// <summary>On an answer, under the ticket's header: the caller resumes again, its sign-in is not in question.</summary>
+    internal const string UnknownTicket = "unknown";
     public const string ManifestVersionHeader = "X-Manifest-Version";
     public const string IdempotencyHeader = "Idempotency-Key";
 

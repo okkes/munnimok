@@ -14,7 +14,7 @@ namespace Connector.Kit.Hosting.Sessions;
 
 /// enforced here, not at call sites (a forgotten one is a security bug): web bundles are capped short whatever the
 /// manifest claims; every open is bound to the asking subject and to the manifest version the material was written under
-public sealed class SessionService(
+public sealed partial class SessionService(
     ConnectorDbContext db,
     IProviderRegistry registry,
     SealedBundleCodec codec,
@@ -140,7 +140,7 @@ public sealed class SessionService(
 
     /// TTL is the minimum of the provider's promise, the adapter's observation and, for web, one hour:
     /// a bundle escaping a browser tab gets a small window
-    public SealedSession Seal(SessionRow session, SessionMaterial material, IReadOnlyList<ReachableAccount> accounts, DateTimeOffset? adapterExpiry)
+    internal SealedSession Seal(SessionRow session, SessionMaterial material, IReadOnlyList<ReachableAccount> accounts, DateTimeOffset? adapterExpiry)
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(material);
@@ -156,6 +156,7 @@ public sealed class SessionService(
         var payload = new BundlePayload
         {
             SessionId = session.Id,
+            Number = session.BundleNumber,
             Provider = session.ProviderId,
             IssuedAt = now,
             ExpiresAt = expiresAt,
@@ -232,6 +233,8 @@ public sealed class SessionService(
             throw ConnectorException.SessionExpired("session predates a breaking manifest change");
         }
 
+        if (payload.Number > session.BundleNumber) await TakeUpAsync(session, payload, ct);
+
         if (!SessionStateMachine.IsUsable(session.State))
         {
             throw ConnectorException.SessionExpired($"session is {session.State}");
@@ -242,40 +245,10 @@ public sealed class SessionService(
             throw ConnectorException.SessionExpired("session expired");
         }
 
+        // refused before the party is asked: a spent sign-in shown there can end the good one with it
+        if (session.PendingBundle is null && IsSpent(session, payload.Number)) throw Replaced();
+
         return new OpenedSession(session, payload);
-    }
-
-    /// a run that rotated the material left the new bundle here until its owner collects it; what the owner still holds is
-    /// spent, so the session's next run goes on this. Null when nothing waits or it no longer opens
-    public async Task<SessionMaterial?> UncollectedAsync(string sessionId, CancellationToken ct)
-    {
-        var session = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, ct);
-        if (session?.PendingBundle is not { } waiting) return null;
-        try
-        {
-            return codec.Open(waiting, Binding(session.ProviderId, session.Subject, session.ManifestVersion)).Material;
-        }
-        catch (ConnectorException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>Hands the waiting bundle over, once. The clear names the bundle it read: a run that ends in between has left a
-    /// newer one, and wiping that would leave its owner with a spent sign-in.</summary>
-    public async Task<string?> TakeBundleAsync(string sessionId, CancellationToken ct)
-    {
-        while (await db.Sessions.AsNoTracking().Where(s => s.Id == sessionId).Select(s => s.PendingBundle).FirstOrDefaultAsync(ct) is { } waiting)
-        {
-            var now = time.GetUtcNow();
-            var taken = await db.Sessions
-                .Where(s => s.Id == sessionId && s.PendingBundle == waiting)
-                .ExecuteUpdateAsync(s => s
-                    .SetProperty(x => x.PendingBundle, (string?)null)
-                    .SetProperty(x => x.UpdatedAt, now), ct);
-            if (taken == 1) return waiting;
-        }
-        return null;
     }
 
     /// tickets die first so no request slips in behind the purge;
@@ -302,9 +275,10 @@ public sealed class SessionService(
         // the profile row stays: it names a browser directory on the holder's machine and the bank's trust in it outlives
         // the connection; a declared logout already signs out upstream, and nothing here can empty that directory
 
-        // disconnect means forget: an uncollected bundle would leave their sealed credentials behind
-        session.PendingBundle = null;
-        session.PendingCredentialBundle = null;
+        // disconnect means forget: a waiting sign-in would leave their sealed credentials behind. Written to the row itself:
+        // one that a run left since this copy was read is not in the copy
+        await DropWaitingAsync(db.Sessions.Where(s => s.Id == session.Id), ct);
+        await db.Entry(session).ReloadAsync(ct);
 
         await TransitionOrTerminateAsync(session, SessionState.Disabled, ct);
     }
@@ -373,4 +347,15 @@ public sealed record NewSession
 
 public readonly record struct SealedSession(string Bundle, DateTimeOffset ExpiresAt);
 
-public readonly record struct OpenedSession(SessionRow Session, BundlePayload Payload);
+public readonly record struct OpenedSession(SessionRow Session, BundlePayload Payload)
+{
+    public SignIn SignIn => new(Payload.Material, Payload.Number);
+}
+
+/// <summary>What a run signs in with, and which of its session's sign-ins it is.</summary>
+public sealed record SignIn(SessionMaterial Material, int Number);
+
+/// <param name="Bundle">the newest sign-in of the session, sealed; null when its holder has it</param>
+/// <param name="Number">which one that is</param>
+/// <param name="Credentials">the sealed credentials that wait with it</param>
+public sealed record WaitingSignIn(string? Bundle, int Number, string? Credentials);

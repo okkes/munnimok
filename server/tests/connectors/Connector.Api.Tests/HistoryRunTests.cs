@@ -229,23 +229,6 @@ public sealed class HistoryRunTests(ShopApiFactory factory)
         await ErrorEnvelope.AssertAsync(others, HttpStatusCode.BadRequest, "unsupported_resource");
     }
 
-    // the reader looked at the row, and a step ended before the reader's own write: what it left is the only sign-in that works
-    [Fact]
-    public async Task A_bundle_handed_over_while_a_step_ends_is_the_one_that_step_left()
-    {
-        using var http = factory.CreateAuthorizedClient();
-        var connection = await ConnectAsync(http, "history-handover");
-        using var scope = factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<ConnectorDbContext>();
-        Db.Write(factory, other => other.Sessions.Single(s => s.Id == connection.SessionId).PendingBundle = "older");
-        Assert.Equal("older", (await db.Sessions.SingleAsync(s => s.Id == connection.SessionId)).PendingBundle);
-
-        Db.Write(factory, other => other.Sessions.Single(s => s.Id == connection.SessionId).PendingBundle = "newer");
-        var sessions = scope.ServiceProvider.GetRequiredService<SessionService>();
-
-        Assert.Equal("newer", await sessions.TakeBundleAsync(connection.SessionId, CancellationToken.None));
-        Assert.Null(await sessions.TakeBundleAsync(connection.SessionId, CancellationToken.None));
-    }
 
     private static async Task ReadsAsync(Connection connection, int count)
     {

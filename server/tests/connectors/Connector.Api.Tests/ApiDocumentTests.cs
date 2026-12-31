@@ -348,7 +348,7 @@ public sealed class ApiDocumentTests(ShopApiFactory factory)
         Assert.Equal(BodylessOnPurpose, empty.ToHashSet(StringComparer.Ordinal));
 
         // the count makes a vanished route as loud as an undocumented one
-        Assert.Equal(70, operations);
+        Assert.Equal(72, operations);
     }
 
     [Theory]

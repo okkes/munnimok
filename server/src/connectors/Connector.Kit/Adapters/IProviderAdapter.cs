@@ -88,6 +88,10 @@ public interface IJobContext
         // no-op default: the platform keeps it as a fact about the provider
     }
 
+    // the party renewed the sign-in in the middle of a run: kept before the run goes on, or a run that then fails, or a
+    // machine that dies, takes the only sign-in that still works with it. Never fails a run: the result carries it once more
+    Task RenewedAsync(SessionMaterial material, CancellationToken ct) => Task.CompletedTask;
+
     // after this a lost lease fails the job permanently instead of requeuing:
     // retrying a login that may have counted locks accounts
     void CredentialSubmitted();

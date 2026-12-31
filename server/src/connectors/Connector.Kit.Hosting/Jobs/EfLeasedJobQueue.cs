@@ -60,7 +60,8 @@ public sealed class EfLeasedJobQueue(
             StepsDoneJson = "[]",
             ConfigJson = ConnectorJson.Serialize(job.Config),
             InputsJson = secrets.SealInputs(id, job.SessionId, job.Inputs),
-            MaterialJson = secrets.SealMaterial(id, job.SessionId, job.Material),
+            MaterialJson = secrets.SealMaterial(id, job.SessionId, job.SignIn?.Material),
+            BundleNumber = job.SignIn?.Number ?? 0,
             ProfileId = job.ProfileId,
             FleetOnly = job.FleetOnly,
             Trigger = job.Trigger,
@@ -303,21 +304,32 @@ public sealed class EfLeasedJobQueue(
             inputs = secrets.OpenInputs(candidate);
             material = secrets.OpenMaterial(candidate);
 
-            // asked again now that no other run of the session is out: one can have ended while this job was being queued,
-            // and its material was spent before anybody could hand the new one on
-            if (candidate.Kind != JobKind.Login) material = await sessions.UncollectedAsync(candidate.SessionId, ct) ?? material;
+            // asked now that no other run of the session is out: one can have ended while this job was being queued
+            if (candidate.Kind is JobKind.Fetch or JobKind.Refresh && material is not null)
+            {
+                var signIn = await sessions.ForRunAsync(candidate, material, ct);
+                await NoteSignInAsync(candidate, signIn.Number, ct);
+                material = signIn.Material;
+            }
         }
         catch (ConnectorException ex) when (ex.Code == ErrorCode.SessionExpired)
         {
-            await FailUnreadableAsync(candidate, agentId, ex.Message, ct);
+            await FailUnreadableAsync(candidate, agentId, ex.Detail ?? ex.Message, ct);
             return null;
         }
 
         return Materialize(candidate, inputs, material, leaseExpiresAt);
     }
 
-    // sealed under a key the ring no longer holds (a retired kid) or altered in place: no run can use it, so the person
-    // signs in again now rather than after every attempt has timed out
+    // what the party says of the run is said of the sign-in it went on, and of no newer one
+    private async Task NoteSignInAsync(JobRow job, int number, CancellationToken ct)
+    {
+        if (job.BundleNumber == number) return;
+        await db.Jobs.Where(j => j.Id == job.Id).ExecuteUpdateAsync(s => s.SetProperty(j => j.BundleNumber, number), ct);
+    }
+
+    // sealed under a key the ring no longer holds (a retired kid), altered in place, or replaced by a newer one: no run can
+    // use it, so its caller hears so now rather than after every attempt has timed out
     private async Task FailUnreadableAsync(JobRow job, string agentId, string reason, CancellationToken ct)
     {
         var now = time.GetUtcNow();
@@ -326,14 +338,14 @@ public sealed class EfLeasedJobQueue(
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.State, JobState.Failed)
                 .SetProperty(j => j.ErrorCode, ErrorCode.SessionExpired)
-                .SetProperty(j => j.ErrorDetail, "its sign-in details could not be read back: " + reason)
+                .SetProperty(j => j.ErrorDetail, "its sign-in could not be used: " + reason)
                 .SetProperty(j => j.LeaseOwner, (string?)null)
                 .SetProperty(j => j.LeaseExpiresAt, (DateTimeOffset?)null)
                 .SetProperty(j => j.InputsJson, (string?)null)
                 .SetProperty(j => j.MaterialJson, (string?)null)
                 .SetProperty(j => j.UpdatedAt, now), ct);
 
-        logger.LogWarning("job {JobId} failed: its stored sign-in details could not be opened ({Reason})", job.Id, reason);
+        logger.LogWarning("job {JobId} failed: its sign-in could not be used ({Reason})", job.Id, reason);
         signals.Signal(ConnectorSignals.Job(job.Id));
         signals.Signal(ConnectorSignals.Session(job.SessionId));
     }

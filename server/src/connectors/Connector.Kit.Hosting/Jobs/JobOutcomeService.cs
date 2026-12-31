@@ -72,13 +72,10 @@ public sealed class JobOutcomeService(
             session.ProviderAccountJson = Infrastructure.ConnectorJson.Serialize(account);
         }
 
-        string? bundle = null;
+        SignIn? renewed = null;
         if (result.SessionMaterial is { } material)
         {
-            var sealedSession = sessions.Seal(session, material, result.Reachable, result.ExpiresAt);
-            bundle = sealedSession.Bundle;
-            session.ExpiresAt = sealedSession.ExpiresAt;
-            session.PendingBundle = bundle;
+            renewed = await sessions.StageNewestAsync(session, material, result.Reachable, result.ExpiresAt, ct);
 
             // T4 pointers name the machine that holds the real session; the
             // session row has to agree, or the next job routes nowhere.
@@ -96,11 +93,10 @@ public sealed class JobOutcomeService(
         if (session.State == SessionState.AwaitingInput) sessions.Stage(session, SessionState.Running);
         if (SessionStateMachine.CanTransition(session.State, SessionState.Active)) sessions.Stage(session, SessionState.Active);
 
-        await history.StageAsync(job, result, ct);
+        await history.StageAsync(job, result, renewed, ct);
 
-        // ONE commit for the job, the bundle and the session's state. A reader between two writes finds the bundle under
-        // `running`, takes it and stops asking (#631); and the sync interval, which measures from the job table, must
-        // never see an active session before its succeeded job
+        // ONE commit for the job, the bundle and the session's state: the sync interval, which measures from the job table,
+        // must never see an active session before its succeeded job
         if (!await queue.CompleteAsync(job.Id, leaseOwner, ct))
         {
             await transaction.RollbackAsync(ct);
@@ -126,7 +122,7 @@ public sealed class JobOutcomeService(
             job.Id, job.Kind, job.ProviderId, result.Accounts.Count + result.Transactions.Count + result.Receipts.Count,
             LogSafe.Line(result.Via ?? "-"));
 
-        return new JobOutcome(job, session, bundle, cursor, result.Complete);
+        return new JobOutcome(job, session, cursor, result.Complete);
     }
 
     // nothing of the result is kept; the caller answers from the rows as the other outcome left them
@@ -136,7 +132,7 @@ public sealed class JobOutcomeService(
         var job = await db.Jobs.FirstAsync(j => j.Id == jobId, ct);
         var session = await db.Sessions.FirstAsync(s => s.Id == job.SessionId, ct);
         logger.LogInformation("job {JobId} had already ended as {State}: its result was not kept", job.Id, job.State);
-        return new JobOutcome(job, session, null, cursor, complete);
+        return new JobOutcome(job, session, cursor, complete);
     }
 
     public async Task<JobRow> FailAsync(string jobId, string? leaseOwner, JobFailRequest failure, CancellationToken ct)
@@ -170,10 +166,7 @@ public sealed class JobOutcomeService(
         live.Drop(job.Id);
 
         var session = await db.Sessions.FirstOrDefaultAsync(s => s.Id == job.SessionId, ct);
-        if (session is not null)
-        {
-            await sessions.TransitionOrTerminateAsync(session, SessionStateFor(code, session.State, job.Kind), ct);
-        }
+        if (session is not null) await EndFailedAsync(session, job, code, ct);
 
         // a failure needing a developer is an error (reaches GlitchTip); one the person can act on is only a warning
         if (PagesTheOperator.Contains(code))
@@ -188,6 +181,16 @@ public sealed class JobOutcomeService(
         }
 
         return job;
+    }
+
+    private async Task EndFailedAsync(SessionRow session, JobRow job, ErrorCode code, CancellationToken ct)
+    {
+        // what the party refused was an older sign-in than the session has: that says nothing about the newest one
+        var older = SignInCodes.Contains(code) && job.Kind != JobKind.Login && job.BundleNumber < session.BundleNumber;
+        var said = older ? ErrorCode.ProviderUnavailable : code;
+        if (SignInCodes.Contains(said)) SessionService.StageNothingWaiting(session);
+
+        await sessions.TransitionOrTerminateAsync(session, SessionStateFor(said, session.State, job.Kind), ct);
     }
 
     // inputs that no longer open cost the person their kept credentials, never the run that already succeeded
@@ -240,4 +243,4 @@ public sealed class JobOutcomeService(
     }
 }
 
-public readonly record struct JobOutcome(JobRow Job, SessionRow Session, string? Bundle, string Cursor, bool Complete);
+public readonly record struct JobOutcome(JobRow Job, SessionRow Session, string Cursor, bool Complete);

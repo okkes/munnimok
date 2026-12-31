@@ -125,6 +125,22 @@ internal static class LoginEndpoints
             CancellationToken ct) => ResumeAsync(
                 http, provider, request, registry, statuses, sessions, tickets, options, time, ct));
 
+        api.MapPost("/{provider}/sessions/{sessionId}/stored", async (
+            HttpContext http,
+            string provider,
+            string sessionId,
+            StoredRequest request,
+            IProviderRegistry registry,
+            SessionService sessions,
+            CancellationToken ct) =>
+        {
+            var manifest = registry.RequireManifest(provider);
+            var session = await sessions.RequireAsync(manifest.Id, sessionId, RequestContext.RequireSubject(http), ct);
+            await sessions.StoredAsync(session.Id, request.Number, ct);
+            return Results.NoContent();
+        })
+        .Produces(StatusCodes.Status204NoContent);
+
         api.MapDelete("/{provider}/sessions/{sessionId}", (
             HttpContext http,
             string provider,
@@ -457,7 +473,7 @@ internal static class LoginEndpoints
             Subject = request.Subject,
             SessionId = opened.Session.Id,
             ProviderId = manifest.Id,
-            Material = opened.Payload.Material,
+            SignIn = opened.SignIn,
             Config = opened.Payload.Config,
             ExpiresAt = time.GetUtcNow().AddSeconds(ttl),
         });
@@ -494,8 +510,8 @@ internal static class LoginEndpoints
         // state is read before the purge sets it to Disabled
         var state = session.State;
 
-        var material = state == SessionState.Active && manifest.Logout != LogoutSupport.None
-            ? await LogoutMaterialAsync(sessions, manifest, session, request?.Bundle, ct)
+        var signIn = state == SessionState.Active && manifest.Logout != LogoutSupport.None
+            ? await LogoutSignInAsync(sessions, manifest, session, request?.Bundle, ct)
             : null;
 
         var config = ConnectorJson.DeserializeOr<IReadOnlyDictionary<string, string>>(
@@ -515,7 +531,7 @@ internal static class LoginEndpoints
 
         string? logoutJobId = null;
 
-        if (material is not null)
+        if (signIn is not null)
         {
             var queued = await queue.EnqueueAsync(new NewJob
             {
@@ -523,7 +539,7 @@ internal static class LoginEndpoints
                 ProviderId = manifest.Id,
                 Kind = JobKind.Logout,
                 Config = config,
-                Material = material,
+                SignIn = signIn,
                 ProfileId = profileId,
                 // like the profile: the session said where its work runs, and the last job is still that work
                 FleetOnly = fleetOnly,
@@ -552,9 +568,9 @@ internal static class LoginEndpoints
         return Results.Json(
             new DisconnectResponse
             {
-                LoggedOut = material is not null,
+                LoggedOut = signIn is not null,
                 JobId = logoutJobId,
-                Reason = material is not null ? null : reason,
+                Reason = signIn is not null ? null : reason,
             },
             ConnectorJson.Options);
     }
@@ -570,7 +586,7 @@ internal static class LoginEndpoints
     /// The credential to log out with comes from the caller: custody is the user's device, the control plane has no copy.
     /// Opening it also proves the caller holds this connection. Null for any reason a logout cannot happen;
     /// none of them may fail the disconnect.
-    private static async Task<SessionMaterial?> LogoutMaterialAsync(
+    private static async Task<SignIn?> LogoutSignInAsync(
         SessionService sessions,
         ProviderManifest manifest,
         SessionRow session,
@@ -582,7 +598,7 @@ internal static class LoginEndpoints
         try
         {
             var opened = await sessions.OpenAsync(manifest.Id, session.Subject, bundle, ct);
-            return opened.Payload.Material;
+            return opened.SignIn;
         }
         catch (ConnectorException)
         {

@@ -28,6 +28,7 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
     private static readonly ConcurrentDictionary<string, (int AfterReads, ErrorCode Code, int Times)> Refusals = new(StringComparer.Ordinal);
     private static readonly ConcurrentDictionary<(string SessionId, int AfterReads), TaskCompletionSource> Gates = new();
     private static readonly ConcurrentDictionary<(string SessionId, int Read), TaskCompletionSource> Answers = new();
+    private static readonly ConcurrentDictionary<(string SessionId, int Read), ErrorCode> Breaks = new();
     private static readonly ConcurrentDictionary<string, ConcurrentQueue<ResourceRequest>> Reads = new(StringComparer.Ordinal);
 
     /// <summary>The windows a session was read in, in order.</summary>
@@ -47,6 +48,9 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
     /// <summary>The session's read of that number spends its sign-in and is answered only when the returned source is completed.</summary>
     public static TaskCompletionSource HoldAnswer(string sessionId, int read) =>
         Answers[(sessionId, read)] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The session's read of that number spends its sign-in, hands out the next one and then ends on this code.</summary>
+    public static void BreakAfterRenewal(string sessionId, int read, ErrorCode code) => Breaks[(sessionId, read)] = code;
 
     private const int Always = -1;
 
@@ -87,7 +91,13 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
         if (ctx.Material?.RefreshToken != Token(current).RefreshToken) throw ConnectorException.SessionExpired("a spent token");
         Issued[ctx.SessionId] = current + 1;
         Reads.GetOrAdd(ctx.SessionId, _ => new ConcurrentQueue<ResourceRequest>()).Enqueue(request);
-        if (Answers.TryGetValue((ctx.SessionId, ReadsOf(ctx.SessionId).Count), out var answer)) await answer.Task.WaitAsync(ct);
+        var read = ReadsOf(ctx.SessionId).Count;
+        if (Answers.TryGetValue((ctx.SessionId, read), out var answer)) await answer.Task.WaitAsync(ct);
+        if (Breaks.TryRemove((ctx.SessionId, read), out var code))
+        {
+            await ctx.RenewedAsync(Token(current + 1), ct);
+            throw new ConnectorException(code, "broken off by the test");
+        }
 
         var today = DateOnly.FromDateTime(DateTime.UtcNow);
         var days = Days(today, request.Since ?? DateOnly.MinValue, request.Until ?? today);

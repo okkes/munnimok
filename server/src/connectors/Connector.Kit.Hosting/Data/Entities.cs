@@ -63,12 +63,19 @@ public sealed class SessionRow
     /// what the provider called this connection, so a user with two connections to one store can tell them apart
     public string? ProviderAccountJson { get; set; }
 
-    /// sealed bundle waiting to be collected: a login finishes on an agent minutes after the request returned
-    /// ciphertext the control plane cannot read; cleared the moment it is handed over
+    /// the session's newest sign-in, sealed; it waits here until its holder says it has stored it, however often it was
+    /// handed out: an answer that left is not one that arrived
     public string? PendingBundle { get; set; }
 
+    /// since when PendingBundle waits; null with nothing waiting, and on one that waited before this was kept
+    public DateTimeOffset? PendingBundleAt { get; set; }
+
+    /// how many sign-ins this session has issued; the one that waits is always the last. It outlives the waiting copy, so
+    /// an older sign-in is told as one
+    public int BundleNumber { get; set; }
+
     /// sealed credentials waiting to be collected, for providers with a credential store
-    /// handed over and cleared with PendingBundle
+    /// cleared with PendingBundle
     public string? PendingCredentialBundle { get; set; }
 }
 
@@ -167,6 +174,9 @@ public sealed class JobRow
 
     /// the session material a run is handed (a cookie-jar provider: the whole jar), sealed and bounded like InputsJson
     public string? MaterialJson { get; set; }
+
+    /// which of the session's sign-ins the run goes on (SessionRow.BundleNumber)
+    public int BundleNumber { get; set; }
 
     /// <summary>Non-secret provider settings, copied from the session at enqueue.</summary>
     public string ConfigJson { get; set; } = "{}";

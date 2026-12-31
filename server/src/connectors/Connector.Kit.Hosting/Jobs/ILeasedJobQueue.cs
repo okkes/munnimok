@@ -2,7 +2,7 @@ using Connector.Kit.AgentProtocol;
 using Connector.Kit.Errors;
 using Connector.Kit.Hosting.Data;
 using Connector.Kit.Jobs;
-using Connector.Kit.Security;
+using Connector.Kit.Hosting.Sessions;
 
 namespace Connector.Kit.Hosting.Jobs;
 
@@ -60,7 +60,7 @@ public sealed record NewJob
     public IReadOnlyDictionary<string, string> Config { get; init; } =
         new Dictionary<string, string>(StringComparer.Ordinal);
 
-    public SessionMaterial? Material { get; init; }
+    public SignIn? SignIn { get; init; }
 
     public string? ProfileId { get; init; }
 

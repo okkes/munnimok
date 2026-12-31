@@ -88,6 +88,7 @@ public sealed class ExpiryService(
 
         await ReconcileStrandedSessionsAsync(db, provider.GetRequiredService<SessionService>(), ct);
         await ExpireSessionsAsync(db, ct);
+        await provider.GetRequiredService<SessionService>().ExpireWaitingAsync(ct);
         await results.SweepAsync(ct);
         // A question nobody answered, a report past its month (#441 L1).
         await provider.GetRequiredService<JobArtifactService>().SweepAsync(ct);
@@ -179,6 +180,7 @@ public sealed class ExpiryService(
             .ExecuteUpdateAsync(u => u
                 .SetProperty(s => s.State, SessionState.Expired)
                 .SetProperty(s => s.PendingBundle, (string?)null)
+                .SetProperty(s => s.PendingBundleAt, (DateTimeOffset?)null)
                 // both bundles: a credential bundle clears only when collected, so an uncollected one would sit on an expired row
                 .SetProperty(s => s.PendingCredentialBundle, (string?)null)
                 .SetProperty(s => s.UpdatedAt, now), ct);

@@ -50,7 +50,15 @@ internal static class Flows
         return (body.Text("session_id"), body.TextOrNull("bundle"));
     }
 
-    // takes the first bundle seen, not state == active: it is delivered once and cleared, so skipping one destroys it
+    /// <summary>The holder's word that it has stored the sign-in of that number.</summary>
+    public static async Task StoredAsync(HttpClient http, string provider, string sessionId, int number)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        using var request = Wire.Post($"/v1/{provider}/sessions/{sessionId}/stored", new { number });
+        using var response = await http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+    }
+
     public static async Task<string> AwaitBundleAsync(HttpClient http, string provider, string sessionId)
     {
         ArgumentNullException.ThrowIfNull(http);
