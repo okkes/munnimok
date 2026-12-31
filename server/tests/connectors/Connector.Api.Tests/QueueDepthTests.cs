@@ -39,6 +39,13 @@ public sealed class QueueDepthTests(ShopApiFactory factory)
     private static void Drain(ShopApiFactory factory) =>
         Db.Write(factory, db => db.Jobs.RemoveRange(db.Jobs.Where(j => j.Id.StartsWith("job_flood"))));
 
+    // the queue is shared with every class of the suite, and what those left waiting counts towards its ceiling
+    private static void LetOthersGo(ShopApiFactory factory) =>
+        Db.Write(factory, db =>
+        {
+            foreach (var job in db.Jobs.Where(j => j.State == JobState.Queued)) job.State = JobState.Failed;
+        });
+
     private static async Task<T> WithQueueAsync<T>(ShopApiFactory factory, Func<ILeasedJobQueue, Task<T>> act)
     {
         using var scope = factory.Services.CreateScope();
@@ -101,6 +108,7 @@ public sealed class QueueDepthTests(ShopApiFactory factory)
     {
         const string busy = "ses_share0busy0123456789abcdef012";
         const string other = "ses_share0othr0123456789abcdef012";
+        LetOthersGo(factory);
         Db.Write(factory, db =>
         {
             db.Sessions.Add(Session(busy, "sub-share-busy"));
