@@ -131,14 +131,15 @@ function behindProcessor(pack: Pack, merchant: string, description: string): Sho
   return description ? inDescription(pack, description) : NOTHING;
 }
 
-const COUNTRY_BEHIND = / (?:nld|bel|deu|tur|nl|be)$/;
+/** a country as a card line closes with it, or the end of a web address ("Netflix.com") */
+const PLACE_BEHIND = /(?: (?:nld|bel|deu|tur|nl|be)|\.(?:com|nl|be|de|eu|com\.tr))$/;
 
 function* keysOf(name: string): Generator<string> {
   yield packKey(name);
   // what follows a till's number is the branch and the town, and no list holds every town
   const beforeNumber = /^(.*?\p{L}.*?)(?:,pas\d| \p{L}{0,3}\d{2,})/u.exec(name)?.[1];
   if (beforeNumber) yield packKey(beforeNumber);
-  if (COUNTRY_BEHIND.test(name)) yield packKey(name.replace(COUNTRY_BEHIND, ''));
+  if (PLACE_BEHIND.test(name)) yield packKey(name.replace(PLACE_BEHIND, ''));
 }
 
 function merchantIn(pack: Pack, names: readonly string[], direction: Direction): PackAnswer | undefined {

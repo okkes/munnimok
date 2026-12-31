@@ -1,0 +1,36 @@
+{"type":"Airfare","cat":"flight","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Apps & Subscriptions","cat":"software","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Banking","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"a bank, not a purchase"}
+{"type":"Books, Newsletters, & Newspapers","cat":"educationOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"books and papers"}
+{"type":"Buy Now, Pay Later","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"a way to pay, not what was bought"}
+{"type":"Cafés & Restaurants","cat":"consumptionOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"a café or a restaurant"}
+{"type":"Clothing & Accessories","cat":"clothing","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Coffee Shop","cat":"coffee","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Convenience Store","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Credit Card Bill","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"the purchases on the card are what was bought"}
+{"type":"Crypto","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"money that is moved into coins"}
+{"type":"Department Or Discount Store","cat":"shoppingOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Digital Content & Streaming","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"a shop's membership and a maker of phones under one name"}
+{"type":"E-Commerce Purchase","cat":"shoppingOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Education","cat":"course","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Electronics","cat":"electronics","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Entertainment","cat":"entertainmentOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"streaming, games and tickets"}
+{"type":"Fast Food","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Food & Drink","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"a shop or a place to eat"}
+{"type":"Food Delivery","cat":"takeout","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Fuel","cat":"transportFuel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Groceries","cat":"groceries","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Hotels & Lodging","cat":"hotel","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Lifestyle","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"says nothing about what is sold"}
+{"type":"Recreational Goods","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"toys, sports equipment and duty-free goods, under different mains"}
+{"type":"Remittance","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"money that is moved"}
+{"type":"Rent","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"offices by the month among the homes"}
+{"type":"Shopping","cat":"shoppingOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31"}
+{"type":"Sport And Fitness","cat":"sportOther","mixed":true,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"courts and gyms"}
+{"type":"Stocks","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"money that is moved into shares"}
+{"type":"Tax Prep","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"the help, not the tax"}
+{"type":"Taxis & Rideshare","cat":"transportPublic","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"the app keeps taxis with public transport"}
+{"type":"Transfer From Crypto Broker","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"money that is moved"}
+{"type":"Utilities","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"telephone and energy"}
+{"type":"Vending Machine","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"drinks and snacks of every kind"}
+{"type":"Wellness","cat":null,"origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"says nothing about what is sold"}

@@ -65,11 +65,13 @@ test('a merchant by its key, however the statement spells it', () => {
   assert.deepEqual(app.readPack(pack, { merchant: 'Kiosk Verzinsel', direction: 'out' }), { cat: 'coffee', mixed: false, how: 'merchant', origin: 'curated' });
 });
 
-test('the branch behind a till\'s number and the country behind the town are no part of the name', () => {
+test('the branch behind a till\'s number, the country behind the town and the end of a web address are no part of the name', () => {
   assert.equal(read('KIOSK VERZINSEL 0412 VERWEGGISTAN'), 'merchant: coffee');
   assert.equal(read('KIOSK VERZINSEL EV0027 VERWEGGISTAN NLD'), 'merchant: coffee');
   assert.equal(read('KIOSK VERZINSEL UTRECHT NLD'), 'merchant: coffee');
   assert.equal(read('KIOSK VERZINSEL VERWEGGISTAN'), null);
+  assert.equal(read('kioskverzinsel.nl'), null);
+  assert.equal(read('Kiosk Verzinsel.com'), 'merchant: coffee');
 });
 
 test('a processor that writes the name behind its mark', () => {

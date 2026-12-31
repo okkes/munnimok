@@ -1,0 +1,37 @@
+{"name":"3C Payment","prefixes":["3CPAYMENT*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/3CPAYMENT"]}
+{"name":"Adyen","prefixes":["Adyen N.V.","ADYEN*"],"shows":"description","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6"}
+{"name":"Apple Pay","prefixes":["BEA, Apple Pay"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; a wallet"}
+{"name":"BCK","prefixes":["BCK*"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; confirmed by several projects, by no official text"}
+{"name":"BEA, Betaalpas","prefixes":["BEA, Betaalpas"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; how ABN AMRO opens a card line"}
+{"name":"Betaalverzoek","prefixes":["ING Betaalverzoek","Rabo Betaalverzoek"],"shows":"nowhere","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; a bank's own payment request, so a person"}
+{"name":"Braintree","prefixes":["BT*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/BT"]}
+{"name":"Buckaroo","prefixes":["Buckaroo B.V.","Stichting Derdengelden Buckaroo"],"shows":"description","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6"}
+{"name":"bunq.me","prefixes":["bunq.me"],"shows":"nowhere","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; a payment request, so a person"}
+{"name":"CCV","prefixes":["CCV*"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; confirmed by several projects, by no official text"}
+{"name":"Checkout.com","prefixes":["CKO*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/CKO"]}
+{"name":"CM.com","prefixes":["CM*","CM*PinDirect"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; hired terminals"}
+{"name":"Eventbrite","prefixes":["EB*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/EB"]}
+{"name":"FastSpring","prefixes":["FSPRG*","FS*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/FSPRG","openenrichment:global/processors/FS"]}
+{"name":"Fresha","prefixes":["FH*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/FH"]}
+{"name":"Google Pay","prefixes":["BEA, Google Pay"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; a wallet"}
+{"name":"Lightspeed","prefixes":["LSP*","LIGHTSPEED*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/LSP","openenrichment:global/processors/LIGHTSPEED"]}
+{"name":"Mollie","prefixes":["MOLLIE*","Mollie Payments","Stg Mollie Payments","Stichting Mollie Payments"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; an iDEAL line reads \"<shop> via Mollie\""}
+{"name":"MultiSafepay","prefixes":["MSP*"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6"}
+{"name":"NETS","prefixes":["NET*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/NET"]}
+{"name":"Paddle","prefixes":["PADDLE.NET*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/PADDLE.NET"]}
+{"name":"Pay.nl","prefixes":["PAY.nl*","Stichting Pay.nl","Stichting Pay.nl - Pay.nl inzake"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6"}
+{"name":"PayPal","prefixes":["PAYPAL*","PP*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/PAYPAL","openenrichment:global/processors/PP"]}
+{"name":"PayPal Europe","prefixes":["PayPal (Europe)"],"shows":"description","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; the bank's line for a PayPal debit, apart from \"PAYPAL *<shop>\""}
+{"name":"Polar","prefixes":["POLAR*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/POLAR"]}
+{"name":"Rabo Smart Pay","prefixes":["Rabo SmartPay"],"shows":"before","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; reads \"<shop> via Rabo Smart Pay\""}
+{"name":"Shopify","prefixes":["SP*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/SP"]}
+{"name":"Square","prefixes":["SQ*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/SQ"]}
+{"name":"Stripe","prefixes":["STRIPE*"],"shows":"after","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6"}
+{"name":"SumUp","prefixes":["SMP*","SUMUP*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/SMP","openenrichment:global/processors/SUMUP"]}
+{"name":"Tikkie","prefixes":["Tikkie"],"shows":"nowhere","origin":"ai","by":"claude-opus-5-6","on":"2026-12-31","note":"docs/transaction-intelligence/datasets.md, section 6; a payment request, so a person"}
+{"name":"Unzer","prefixes":["UZR*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/UZR"]}
+{"name":"Visa network prefix","prefixes":["VISA-"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/VISA"]}
+{"name":"Viva Wallet","prefixes":["VIVA*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/VIVA"]}
+{"name":"Web payment prefix","prefixes":["WEB*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/WEB"]}
+{"name":"Windcave","prefixes":["WINDCAVE*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/WINDCAVE"]}
+{"name":"Zettle","prefixes":["Zettle_*"],"shows":"after","origin":"source","refs":["openenrichment:global/processors/Zettle_"]}

@@ -1,0 +1,102 @@
+{"name":"1Password","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:fa077948-6827-4e0d-adf8-64f1b28732a2"]}
+{"name":"7-Eleven","regions":["*"],"type":"Convenience Store","origin":"source","refs":["openenrichment:8017a138-4e13-49fc-97e3-540f10d85a6c"]}
+{"name":"Adobe","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:947ae095-5350-4b93-ab89-5c7421795f35"]}
+{"name":"Aesop","regions":["*"],"type":"Wellness","origin":"source","refs":["openenrichment:7e391e1f-8a75-4362-80a7-58ce960bf454"]}
+{"name":"Afterpay","regions":["*"],"type":"Buy Now, Pay Later","origin":"source","refs":["openenrichment:d2dacf7a-0249-465f-ada6-4e80be720447"]}
+{"name":"Airalo","regions":["*"],"type":"Utilities","origin":"source","refs":["openenrichment:b2fa1374-f624-4388-810d-6d5cad6180fd"]}
+{"name":"Airbnb","regions":["*"],"type":"Hotels & Lodging","origin":"source","refs":["openenrichment:93ae47fd-7816-43ad-bd83-d77a24b09bb5"]}
+{"name":"Aldi","regions":["*"],"type":"Groceries","origin":"source","refs":["openenrichment:50874628-6bb2-4ef9-b57f-ec2d36a857be"]}
+{"name":"Amazon","regions":["*"],"type":"E-Commerce Purchase","origin":"source","refs":["openenrichment:f0b932da-b6b4-4781-8579-4259649be395"]}
+{"name":"Amazon Fresh","regions":["*"],"type":"Groceries","origin":"source","refs":["openenrichment:f0cc0d8c-7366-47fc-92b0-a6d64476589c"]}
+{"name":"Amazon Prime","regions":["*"],"type":"Digital Content & Streaming","origin":"source","refs":["openenrichment:ff634c84-cccb-486c-a24e-cfe8bf4f2a8e"]}
+{"name":"Amazon Web Services","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:7c7f1c7c-5716-480c-958d-e138ae7c06f8"]}
+{"name":"American Express","regions":["*"],"type":"Credit Card Bill","origin":"source","refs":["openenrichment:3828a7d0-9c94-4774-8aa6-9bf7b07053a6"]}
+{"name":"animations.dev","regions":["*"],"type":"Education","origin":"source","refs":["openenrichment:9b5bb7a1-a989-4343-9fb3-42ca68a34ed3"]}
+{"name":"Anthropic","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:ea02e336-8e3e-44b2-b339-013f79783f19"]}
+{"name":"Apple","regions":["*"],"type":"Digital Content & Streaming","origin":"source","refs":["openenrichment:04eb38e9-d678-4d44-90a9-1786f12effd6"]}
+{"name":"Araelium","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:e7705987-c653-4d08-b33d-b252b715e2d2"]}
+{"name":"Audible","regions":["*"],"type":"Books, Newsletters, & Newspapers","origin":"source","refs":["openenrichment:eed16776-051d-4351-abca-3b205648feee"]}
+{"name":"Avolta","regions":["*"],"type":"Shopping","origin":"source","refs":["openenrichment:17e4b5f8-8eda-4795-b782-70356e78db69"]}
+{"name":"Backblaze","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:c36eed87-3a19-4436-bb40-6ccb4345188c"]}
+{"name":"Binance","regions":["*"],"type":"Crypto","origin":"source","refs":["openenrichment:899f5526-ac40-4d5b-9a57-82ec719a9ded"]}
+{"name":"Booking.com","regions":["*"],"type":"Hotels & Lodging","origin":"source","refs":["openenrichment:c4cb6d4d-cc65-4ee1-910e-7287d1279a57"]}
+{"name":"BP","regions":["*"],"type":"Fuel","origin":"source","refs":["openenrichment:23117678-04b8-4fb8-80e6-e8f382eb1fde"]}
+{"name":"Brushed Pixel","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:510aa693-ef2b-4e76-9e68-563c1b4f5779"]}
+{"name":"Canva","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:27b61a47-ac7e-4d9a-9c69-bebe07133917"]}
+{"name":"Citadines","regions":["*"],"type":"Hotels & Lodging","origin":"source","refs":["openenrichment:2fe7ba05-ab31-48ac-a5cf-6847de5bbcea"]}
+{"name":"Coca-Cola Europacific Partners","regions":["*"],"type":"Vending Machine","origin":"source","refs":["openenrichment:379249fd-faf3-4b4c-b074-080f84d59aea"]}
+{"name":"Coinbase","regions":["*"],"type":"Crypto","origin":"source","refs":["openenrichment:3098e274-d17b-48b9-b7b0-e9ef8c87413d"]}
+{"name":"Costco","regions":["*"],"type":"Department Or Discount Store","origin":"source","refs":["openenrichment:dd44ae50-6a42-4563-9fde-cfbfd9be5f30"]}
+{"name":"Crunchyroll","regions":["*"],"type":"Entertainment","origin":"source","refs":["openenrichment:d2109983-3b05-4ab8-b449-72cdb64fdf82"]}
+{"name":"Cursor","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:f9064461-d64b-4a2c-8964-37c0b67a3abe"]}
+{"name":"Disk Drill","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:273ef7f5-9229-4cf5-adc2-9ce62a897a14"]}
+{"name":"Disney+","regions":["*"],"type":"Entertainment","origin":"source","refs":["openenrichment:efc9e895-ec0c-44ff-a0df-78287ff09272"]}
+{"name":"DJI","regions":["*"],"type":"Electronics","origin":"source","refs":["openenrichment:0de7710c-8820-43ed-ba15-fa921dc57426"]}
+{"name":"Domino's Pizza","regions":["*"],"type":"Fast Food","origin":"source","refs":["openenrichment:79569e25-c9af-4908-97ee-4772e62abc68"]}
+{"name":"DoorDash","regions":["*"],"type":"Food Delivery","origin":"source","refs":["openenrichment:6d047587-9f9e-409a-96e5-78c60ca645c0"]}
+{"name":"Dripdrop","regions":["*"],"type":"Lifestyle","origin":"source","refs":["openenrichment:8df4cc3e-004a-4765-9329-1762474c8d2a"]}
+{"name":"Dropbox","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:f368a42f-2502-43bc-820b-b4246bba917d"]}
+{"name":"eBay","regions":["*"],"type":"E-Commerce Purchase","origin":"source","refs":["openenrichment:b51de310-19f7-41f1-b830-339465372757"]}
+{"name":"eToro","regions":["*"],"type":"Transfer From Crypto Broker","origin":"source","refs":["openenrichment:e6384b37-f722-4d8a-a43d-840376fc37f2"]}
+{"name":"Etsy","regions":["*"],"type":"Recreational Goods","origin":"source","refs":["openenrichment:bf0409a5-de0c-4617-bb91-af3818dfc686"]}
+{"name":"ExpressVPN","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:0616ab99-3ff1-432b-b179-483a8b934407"]}
+{"name":"Ghost","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:1485223e-a859-4a90-ad5a-0945c20bcdb9"]}
+{"name":"GitHub","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:5477ccd3-b636-4304-99f7-91b3efa58607"]}
+{"name":"Heinemann Duty Free","regions":["*"],"type":"Recreational Goods","origin":"source","refs":["openenrichment:2ab916d0-bfdd-4dab-9cd4-c42890f3ba01"]}
+{"name":"HelloFresh","regions":["*"],"type":"Groceries","origin":"source","refs":["openenrichment:92bec761-cdcc-46b2-b803-68539d5cce6d"]}
+{"name":"Hilton","regions":["*"],"type":"Hotels & Lodging","origin":"source","refs":["openenrichment:128c8249-5a57-4ea6-acba-424339c8e775"]}
+{"name":"Holiday Inn","regions":["*"],"type":"Hotels & Lodging","origin":"source","refs":["openenrichment:0e298098-85d2-420d-99bb-7f6408dcc239"]}
+{"name":"Humanitix","regions":["*"],"type":"Entertainment","origin":"source","refs":["openenrichment:a2e8842c-fae6-41a9-9902-463f50014ff7"]}
+{"name":"Iconfactory","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:f416fd2e-41b6-4900-bf06-f9987e84478f"]}
+{"name":"InterContinental","regions":["*"],"type":"Hotels & Lodging","origin":"source","refs":["openenrichment:41a8db65-113c-4693-bd47-96258be15075"]}
+{"name":"Interface Craft","regions":["*"],"type":"Education","origin":"source","refs":["openenrichment:0eb897c4-af49-4025-b343-728adc1da467"]}
+{"name":"Intersport","regions":["*"],"type":"Recreational Goods","origin":"source","refs":["openenrichment:8f986284-1c58-431d-b02b-19618292b688"]}
+{"name":"Iris","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:5be9f2c7-33fa-4ac9-92d6-0123bbc0c2d4"]}
+{"name":"KFC","regions":["*"],"type":"Fast Food","origin":"source","refs":["openenrichment:df6e80af-ce10-43ad-9410-98c845d3b44e"]}
+{"name":"Klarna","regions":["*"],"type":"Buy Now, Pay Later","origin":"source","refs":["openenrichment:2084a9bc-a176-4d06-a2aa-a4f2c892b97d"]}
+{"name":"Koinly","regions":["*"],"type":"Tax Prep","origin":"source","refs":["openenrichment:0b9b9714-fe49-4eec-8113-b5c7db0c40a5"]}
+{"name":"Kraken","regions":["*"],"type":"Crypto","origin":"source","refs":["openenrichment:6d55802d-29a8-4532-b7ef-3d2f1ef38869"]}
+{"name":"Kubera","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:a64be12a-6788-44f5-8fb2-6eb105ce7c37"]}
+{"name":"Lacoste","regions":["*"],"type":"Clothing & Accessories","origin":"source","refs":["openenrichment:07f8b724-8ca4-44e4-a236-fd86511563f1"]}
+{"name":"LEGO","regions":["*"],"type":"Recreational Goods","origin":"source","refs":["openenrichment:a0270654-2d14-4d34-b256-7eb3d9bbc580"]}
+{"name":"Lindt","regions":["*"],"type":"Food & Drink","origin":"source","refs":["openenrichment:137765dd-c36b-42fc-b27b-c91e23944970"]}
+{"name":"MailSlurp","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:9a9c7def-6758-4af8-8fe2-94e09f036d01"]}
+{"name":"Mandarin Oriental Hotel Group","regions":["*"],"type":"Hotels & Lodging","origin":"source","refs":["openenrichment:f7800d46-46ae-4174-b804-55c392cba377"]}
+{"name":"Matte","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:8aee2259-7c05-49a3-a5ab-4c496e0d2f7d"]}
+{"name":"McDonald's","regions":["*"],"type":"Fast Food","origin":"source","refs":["openenrichment:27a73017-4769-418b-bc61-169470ce76ab"]}
+{"name":"Microsoft","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:ab81964a-3e92-4410-97fc-091e289f1495"]}
+{"name":"Mövenpick Hotel","regions":["*"],"type":"Hotels & Lodging","origin":"source","refs":["openenrichment:67e44278-bc15-46c0-b733-10e08d27e4b3"]}
+{"name":"Netflix","regions":["*"],"type":"Entertainment","origin":"source","refs":["openenrichment:1943e887-fb75-41d8-b300-9fdb7b27e533"]}
+{"name":"Nintendo","regions":["*"],"type":"Entertainment","origin":"source","refs":["openenrichment:643530a6-599c-4872-8200-17f0086d8e88"]}
+{"name":"NordVPN","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:efca8efd-6cc3-4489-abd5-0c92c1e99f82"]}
+{"name":"Nova","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:f6e2d9a4-a554-4931-b07e-4331e016a43a"]}
+{"name":"OpenAI","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:8d735cfd-b98a-4a82-a4c1-d4331001b646"]}
+{"name":"Panic","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:ca83ec9d-320f-476a-b2dd-dc8090c0a5ec"]}
+{"name":"Paramount+","regions":["*"],"type":"Entertainment","origin":"source","refs":["openenrichment:a88b131f-475c-43ab-82cb-72e9fdd8aa20"]}
+{"name":"PlayStation","regions":["*"],"type":"Entertainment","origin":"source","refs":["openenrichment:7c6358f7-e98e-4b03-84c1-375f51efda2e"]}
+{"name":"Playtomic","regions":["*"],"type":"Sport And Fitness","origin":"source","refs":["openenrichment:d18b208e-f0a9-4404-a200-8f250bc4c3cf"]}
+{"name":"Qantas","regions":["*"],"type":"Airfare","origin":"source","refs":["openenrichment:6da5a55d-daec-4ed6-a107-621d43984ce3"]}
+{"name":"Railway","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:5b347b02-6c3e-4c53-b2d9-ef42ad5ff884"]}
+{"name":"Revolut","regions":["*"],"type":"Banking","origin":"source","refs":["openenrichment:073e3355-30e5-485b-8a88-280962d29add"]}
+{"name":"Shangri-La","regions":["*"],"type":"Hotels & Lodging","origin":"source","refs":["openenrichment:a893b82d-4317-493c-9501-5ec164452023"]}
+{"name":"Shein","regions":["*"],"type":"Clothing & Accessories","origin":"source","refs":["openenrichment:db9d70ae-28a9-4b6e-be14-8e72c773c776"]}
+{"name":"Singapore Airlines","regions":["*"],"type":"Airfare","origin":"source","refs":["openenrichment:2efde215-f398-490b-8b93-9a37846e4d57"]}
+{"name":"Sketch","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:f947c807-f3af-4a2a-9c94-da36b92ad856"]}
+{"name":"Stake","regions":["*"],"type":"Stocks","origin":"source","refs":["openenrichment:9a458859-ee38-4b98-be0e-a40900790ce9"]}
+{"name":"Starbucks","regions":["*"],"type":"Coffee Shop","origin":"source","refs":["openenrichment:85b134ec-72bb-45ff-9034-bfd675b57262"]}
+{"name":"Steam","regions":["*"],"type":"Entertainment","origin":"source","refs":["openenrichment:d2efad99-002a-4d56-b837-3ec554fe15ea"]}
+{"name":"Stripe Press","regions":["*"],"type":"Books, Newsletters, & Newspapers","origin":"source","refs":["openenrichment:d24bce60-b904-47ae-91e3-469fff1a0e8c"]}
+{"name":"Substack","regions":["*"],"type":"Books, Newsletters, & Newspapers","origin":"source","refs":["openenrichment:1949c5a3-9fb2-41b4-a9d2-444d2b6e1420"]}
+{"name":"Subway","regions":["*"],"type":"Fast Food","origin":"source","refs":["openenrichment:bb0eea75-186d-41e9-a7c8-b04c031457b8"]}
+{"name":"The Finances App","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:80a6dedf-ee6b-42bc-81e8-80f123f30784"]}
+{"name":"The Pragmatic Engineer","regions":["*"],"type":"Books, Newsletters, & Newspapers","origin":"source","refs":["openenrichment:0e332a66-66b4-4c66-a314-30d6ce5ab9d7"]}
+{"name":"Triqai","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:9040d11b-abdc-4f1a-92ef-64856a33fb25"]}
+{"name":"Uber","regions":["*"],"type":"Taxis & Rideshare","origin":"source","refs":["openenrichment:146bb0eb-ca62-4ae6-b1f5-8b846d7d98c4"]}
+{"name":"Uber Eats","regions":["*"],"type":"Food Delivery","origin":"source","refs":["openenrichment:62205dba-1573-4aa7-8e6d-3c684a1af6fe"]}
+{"name":"Venchi","regions":["*"],"type":"Cafés & Restaurants","origin":"source","refs":["openenrichment:13215a48-00c4-43fa-814e-1ec0309d03ac"]}
+{"name":"Wealthfolio","regions":["*"],"type":"Apps & Subscriptions","origin":"source","refs":["openenrichment:09a1a7e0-2c9c-4840-a0c8-14d5a5eb2e95"]}
+{"name":"WeWork","regions":["*"],"type":"Rent","origin":"source","refs":["openenrichment:ff843ef3-8a57-46e9-b4d8-e09efceae98c"]}
+{"name":"WH Smith","regions":["*"],"type":"Books, Newsletters, & Newspapers","origin":"source","refs":["openenrichment:c604b7c5-1971-4291-8a26-dcf375c7f1b0"]}
+{"name":"Wise","regions":["*"],"type":"Remittance","origin":"source","refs":["openenrichment:f9a1bf8c-224b-43d2-9400-2f7e725f756c"]}
+{"name":"Wundermart","regions":["*"],"type":"Convenience Store","origin":"source","refs":["openenrichment:c6ecf510-6337-4c0a-b5af-de9f5ffba034"]}
+{"name":"YouTube","regions":["*"],"type":"Entertainment","origin":"source","refs":["openenrichment:6993da24-366b-4a34-a52c-61ec58c9c026"]}
