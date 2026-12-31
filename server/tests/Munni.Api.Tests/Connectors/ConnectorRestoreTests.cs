@@ -78,6 +78,29 @@ public class ConnectorRestoreTests(HeldConnectionFactory factory) : HistorySuite
         Assert.Equal((null, "active"), (shop.Row().BackfillUntil, shop.Row().State));
     }
 
+    // #888 beside #877: the copy of the night holds a renewed sign-in that waited for its device, and the device has
+    // renewed since. The night's one is spent at the shop
+    [Fact]
+    public async Task A_sign_in_that_waited_in_the_night_gives_way_to_the_newer_one_its_device_holds()
+    {
+        var shop = await ShopAsync("back-waiting");
+        await shop.SyncAsync();
+        await FollowToTheEndAsync();
+        await shop.SyncUnheardAsync(Iso(Today.AddDays(-1)));
+        await factory.ControlPlane.BackUpAsync();
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+        var held = shop.Number;
+
+        await factory.ControlPlane.PutBackAsync(Mark);
+        Assert.True(await factory.LookAsync());
+
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+        Assert.True(shop.Number > held, $"{shop.Number} after {held}");
+        Assert.Equal((false, "active"), (await HeldAsync(shop), shop.Row().State));
+        await shop.SyncAsync(Iso(Today.AddDays(-1)));
+    }
+
     [Fact]
     public async Task One_removed_since_stays_removed_also_when_its_device_asks_before_anybody_noticed()
     {

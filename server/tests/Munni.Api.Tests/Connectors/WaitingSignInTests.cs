@@ -113,7 +113,7 @@ public sealed class WaitingSignInTests(HistoryApiFactory factory) : HistorySuite
         var shop = await OrdinaryShopAsync("seal-held");
         await shop.SyncUnheardAsync();
         var jobId = await LatestJobAsync(shop);
-        factory.Write(db => ConnectorGate.Hold(db.ConnectorSessions.Single(s => s.Id == shop.SessionId), DateTimeOffset.UtcNow));
+        factory.Write(db => ConnectorGate.HoldAsync(db, db.ConnectorSessions.Single(s => s.Id == shop.SessionId), DateTimeOffset.UtcNow, CancellationToken.None).GetAwaiter().GetResult());
         var reads = HistoryStoreAdapter.ReadsOf(shop.SessionId).Count;
 
         using (var sync = await SyncOnceAsync(shop)) Assert.Equal(ConnectorGate.HeldCode, await CodeAsync(sync));
