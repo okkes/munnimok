@@ -270,6 +270,6 @@ describe('Budgets (demo identity)', () => {
     fireEvent.click(await screen.findByTestId('budgetdetail-edit'));
     await screen.findByTestId('screen-budget-form');
     await waitFor(() => expect((screen.getByTestId('budgetform-name') as HTMLInputElement).value).toBe('Fun'));
-    expect((screen.getByTestId('budgetform-carrycap') as HTMLInputElement).value).toBe('150.00');
+    await waitFor(() => expect((screen.getByTestId('budgetform-carrycap') as HTMLInputElement).value).toBe('150.00'));
   }, 15_000);
 });
