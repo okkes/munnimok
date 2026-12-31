@@ -51,6 +51,10 @@ public static class RestoreGenerations
     /// <summary>All or part of who has access stands as it did that night: somebody has to look at it.</summary>
     public const string AsOfBackup = "as-of-backup";
 
+    /// <summary>Written on the server itself, by whoever runs it: people are let in although that restore could not be
+    /// settled, on who had access at the backup (<see cref="RestoreGate"/>).</summary>
+    public const string OpenPrefix = "restore-open:";
+
     private const string OwnersPrefix = "restore-owners:";
 
     /// <summary>The devices send back what they still hold and the server lost.</summary>

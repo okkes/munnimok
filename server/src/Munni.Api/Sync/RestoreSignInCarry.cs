@@ -18,15 +18,19 @@ public sealed record SignInsCarried(DateTimeOffset At, IReadOnlyDictionary<strin
 public sealed class RestoreSignInCarry(AppDbContext db, ISignInDatabases databases, TimeProvider time, ILogger logger)
 {
     public const string NotCarried =
-        "restore access: the sign-in service's database from before the restore could not be used — its roles, suspended sign-ins and invitations stand as the backup had them and must be looked at by hand; tried again at the next start";
+        "restore access: the sign-in service's database from before the restore could not be used — nobody is let in on the roles and suspended sign-ins of the backup; it is asked again every minute, and deploy/nas/README.md names the way out";
 
-    /// <summary>Every start: finishes what the newest restore still owes. Never stops the API from starting.</summary>
-    public static Task<SignInsCarried?> RunAsync(IServiceProvider services, ILogger logger, CancellationToken ct)
+    /// <summary>The start said already that it could not be read: asked again in the background, it is no second error.</summary>
+    public bool Again { get; init; }
+
+    /// <summary>Every start, and again while people wait for it: finishes what the newest restore still owes. Never stops
+    /// the API from starting.</summary>
+    public static Task<SignInsCarried?> RunAsync(IServiceProvider services, ILogger logger, bool again, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(services);
         var db = services.GetRequiredService<AppDbContext>();
         return new RestoreSignInCarry(
-            db, new PostgresSignIns(db.Database.GetConnectionString() ?? ""), services.GetRequiredService<TimeProvider>(), logger).RunOnceAsync(ct);
+            db, new PostgresSignIns(db.Database.GetConnectionString() ?? ""), services.GetRequiredService<TimeProvider>(), logger) { Again = again }.RunOnceAsync(ct);
     }
 
     public async Task<SignInsCarried?> RunOnceAsync(CancellationToken ct)
@@ -38,7 +42,7 @@ public sealed class RestoreSignInCarry(AppDbContext db, ISignInDatabases databas
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             db.ChangeTracker.Clear();
-            logger.LogError(ex, NotCarried);
+            logger.Log(Again ? LogLevel.Debug : LogLevel.Error, ex, NotCarried);
             return null;
         }
     }

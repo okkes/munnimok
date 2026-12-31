@@ -25,21 +25,25 @@ public sealed class RestoreAccessCarry(
     AppDbContext db, IAccessBefore before, AccountDeletion deletion, ConnectorDisconnector? connectors, TimeProvider time, ILogger logger)
 {
     public const string NotCarried =
-        "restore access: the database from before the restore could not be used — who has access stands as the backup had it and must be looked at by hand; tried again at the next start";
+        "restore access: the database from before the restore could not be used — nobody is let in on who had access at the backup; it is asked again every minute, and deploy/nas/README.md names the way out";
+
+    /// <summary>The start said already that it could not be read: asked again in the background, it is no second error.</summary>
+    public bool Again { get; init; }
 
     /// <summary>Beside each other these do not say who has access: a sign-in that waits to be renewed, a space nobody has here.</summary>
     private static readonly HashSet<string> NotAboutAccess = new(StringComparer.Ordinal) { AccessKinds.Connections, AccessKinds.Spaces };
 
     private readonly Dictionary<string, int> _done = new(StringComparer.Ordinal);
 
-    /// <summary>Every start: finishes what the newest restore still owes. Never stops the API from starting.</summary>
-    public static Task<AccessCarried?> RunAsync(IServiceProvider services, ILogger logger, CancellationToken ct)
+    /// <summary>Every start, and again while people wait for it: finishes what the newest restore still owes. Never stops
+    /// the API from starting.</summary>
+    public static Task<AccessCarried?> RunAsync(IServiceProvider services, ILogger logger, bool again, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(services);
         var db = services.GetRequiredService<AppDbContext>();
         return new RestoreAccessCarry(
             db, new PostgresAccessBefore(db.Database.GetConnectionString() ?? ""), services.GetRequiredService<AccountDeletion>(),
-            services.GetService<ConnectorDisconnector>(), services.GetRequiredService<TimeProvider>(), logger).RunOnceAsync(ct);
+            services.GetService<ConnectorDisconnector>(), services.GetRequiredService<TimeProvider>(), logger) { Again = again }.RunOnceAsync(ct);
     }
 
     public async Task<AccessCarried?> RunOnceAsync(CancellationToken ct)
@@ -59,7 +63,7 @@ public sealed class RestoreAccessCarry(
         catch (Exception ex) when (!ct.IsCancellationRequested)
         {
             db.ChangeTracker.Clear();
-            logger.LogError(ex, NotCarried);
+            logger.Log(Again ? LogLevel.Debug : LogLevel.Error, ex, NotCarried);
             return null;
         }
     }

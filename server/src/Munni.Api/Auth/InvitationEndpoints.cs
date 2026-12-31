@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using System.Threading.Channels;
 using Munni.Api.Admin;
+using Munni.Api.Sync;
 using Munni.Api.Validation;
 
 namespace Munni.Api.Auth;
@@ -25,8 +26,9 @@ public static class InvitationEndpoints
 
     public static void MapInvitations(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/invitations/look", Look).AllowAnonymous().WithValidation<InvitationRequest>();
-        app.MapPost("/invitations/account", MakeAccount).AllowAnonymous().WithValidation<InvitationRequest>();
+        // an invitation withdrawn since a backup is open again until the restore is settled
+        app.MapPost("/invitations/look", Look).AllowAnonymous().WithMetadata(WaitsForRestore.Mark).WithValidation<InvitationRequest>();
+        app.MapPost("/invitations/account", MakeAccount).AllowAnonymous().WithMetadata(WaitsForRestore.Mark).WithValidation<InvitationRequest>();
     }
 
     private static Task<IResult> Look(InvitationRequest body, HttpContext http, ILogtoManagement logto, TimeProvider time) =>

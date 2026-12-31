@@ -535,7 +535,7 @@ public sealed class RestoreAccessStoryTests : IDisposable
         return await db.SaveChangesAsync(Ct);
     });
 
-    private async Task<AccessCarried?> CarryAsync(IAccessBefore? before = null)
+    private async Task<AccessCarried?> CarryAsync(IAccessBefore? before = null, bool again = false)
     {
         using var scope = _night.Services.CreateScope();
         var day = new Before(async name =>
@@ -546,7 +546,7 @@ public sealed class RestoreAccessStoryTests : IDisposable
         });
         return await new RestoreAccessCarry(
             scope.ServiceProvider.GetRequiredService<AppDbContext>(), before ?? day, scope.ServiceProvider.GetRequiredService<AccountDeletion>(),
-            null, TimeProvider.System, _log).RunOnceAsync(Ct);
+            null, TimeProvider.System, _log) { Again = again }.RunOnceAsync(Ct);
     }
 
     private async Task<AccessCarried> RestoreAsync(string mode)
@@ -933,6 +933,9 @@ public sealed class RestoreAccessStoryTests : IDisposable
 
         Assert.Equal([$"Error: {RestoreAccessCarry.NotCarried}", $"Error: {RestoreAccessCarry.NotCarried}"], _log.Lines);
         Assert.Equal(night, await _night.DumpAsync());
+        // asked again in the background, it is no second error
+        Assert.Null(await CarryAsync(new Before(_ => throw new InvalidOperationException("not there")), again: true));
+        Assert.Equal(2, _log.Lines.Count(l => l.StartsWith("Error", StringComparison.Ordinal)));
         Assert.Equal(1, (await CarryAsync())!.Done[AccessKinds.Memberships]);
     }
 
@@ -1295,7 +1298,7 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
     [Theory]
     [InlineData("{0}__before_gone-1")]
     [InlineData("postgres")]
-    public async Task A_database_that_is_not_there_or_not_ours_leaves_the_night_as_it_is_and_the_api_starts(string named)
+    public async Task A_database_that_is_not_there_or_not_ours_leaves_the_night_as_it_is_and_lets_nobody_in_until_the_mark_is_written(string named)
     {
         await SinceTheNightAsync();
         await MarkAsync(string.Format(System.Globalization.CultureInfo.InvariantCulture, named, _name));
@@ -1303,12 +1306,18 @@ public sealed class RestoreAccessPostgresTests : IAsyncLifetime
         var errors = new List<string>();
 
         await using var host = new Host(_name, errors);
-        Assert.Equal(HttpStatusCode.OK, (await ClientOf(host, "ada").GetAsync("/sync/heads", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await ClientOf(host, "ada").GetAsync("/sync/heads", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await host.CreateClient().GetAsync("/health", Ct)).StatusCode);
 
         Assert.Single(errors, RestoreAccessCarry.NotCarried);
         Assert.Equal(members, await DumpAsync(_name, typeof(SpaceMember), typeof(Space), typeof(User)));
         await using var db = Db(_name);
         Assert.False(await db.AppSettings.AnyAsync(s => s.Key.StartsWith(RestoreGenerations.CarriedPrefix), Ct));
         Assert.NotNull((await db.ConnectorSessions.SingleAsync(Ct)).HeldAt);
+
+        // the statement of deploy/nas/README.md
+        await db.Database.ExecuteSqlRawAsync(
+            """insert into "AppSettings" ("Key", "Value") select replace("Key", 'restore:', 'restore-open:'), 'by hand' from "AppSettings" where "Key" like 'restore:%' order by "Key" desc limit 1 on conflict do nothing""", Ct);
+        Assert.Equal(HttpStatusCode.OK, (await ClientOf(host, "ada").GetAsync("/sync/heads", Ct)).StatusCode);
     }
 }

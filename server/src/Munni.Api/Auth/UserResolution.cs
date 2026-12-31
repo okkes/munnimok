@@ -1,6 +1,8 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Munni.Api.Data;
+using Munni.Api.Sync;
 
 namespace Munni.Api.Auth;
 
@@ -25,32 +27,47 @@ public static class UserResolution
 
         // "sub" with MapInboundClaims=false; NameIdentifier as a safety net
         var sub = http.User.FindFirstValue("sub") ?? http.User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (!string.IsNullOrEmpty(sub))
+        var gate = http.RequestServices.GetRequiredService<RestoreGate>();
+        var isPublic = http.GetEndpoint()?.Metadata.GetMetadata<IAllowAnonymous>() is not null;
+        var waits = !isPublic || http.GetEndpoint()?.Metadata.GetMetadata<WaitsForRestore>() is not null;
+        if (waits && !await gate.IsOpenAsync(db, http.RequestAborted))
         {
-            var user = await db.Users.FirstOrDefaultAsync(u => u.Sub == sub);
-            if (user is null)
-            {
-                user = new User { Id = Guid.NewGuid(), Sub = sub };
-                db.Users.Add(user);
-                try
-                {
-                    await db.SaveChangesAsync();
-                    http.RequestServices.GetRequiredService<FirstSignIns>().Note(sub);
-                }
-                catch (DbUpdateException ex) when (Sync.SyncWriter.IsUniqueViolation(ex))
-                {
-                    // a fresh launch fires parallel requests that all JIT-provision the same sub:
-                    // the unique index (IX_Users_Sub) lets one insert win, the losers adopt that row
-                    db.Entry(user).State = EntityState.Detached;
-                    user = await db.Users.FirstAsync(u => u.Sub == sub);
-                }
-            }
-            http.Items[ItemKey] = user.Id;
-            var grant = DeviceGrants.Read(http.User);
-            // refused (401) or revoked (410) — the request ends here
-            if (!await DeviceGrants.AdmitAsync(http, db, grant) || !await TouchDeviceAsync(http, db, user.Id, grant)) return;
+            await RestoreGate.RefuseAsync(http);
+            return;
         }
+        // a public route answers whoever asks, also somebody who is let in nowhere else: then as nobody
+        var asNobody = string.IsNullOrEmpty(sub) || (isPublic && !await gate.IsOpenAsync(db, http.RequestAborted));
+        if (!asNobody && !await AdmitAsync(http, db, sub!)) return;
         await next();
+    }
+
+    private static async Task<bool> AdmitAsync(HttpContext http, AppDbContext db, string sub)
+    {
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Sub == sub) ?? await MakeAsync(http, db, sub);
+        var grant = DeviceGrants.Read(http.User);
+        // refused (401) or revoked (410) — the request ends here
+        if (!await DeviceGrants.AdmitAsync(http, db, grant) || !await TouchDeviceAsync(http, db, user.Id, grant)) return false;
+        http.Items[ItemKey] = user.Id;
+        return true;
+    }
+
+    private static async Task<User> MakeAsync(HttpContext http, AppDbContext db, string sub)
+    {
+        var user = new User { Id = Guid.NewGuid(), Sub = sub };
+        db.Users.Add(user);
+        try
+        {
+            await db.SaveChangesAsync();
+            http.RequestServices.GetRequiredService<FirstSignIns>().Note(sub);
+            return user;
+        }
+        // a fresh launch fires parallel requests that all JIT-provision the same sub: the unique index (IX_Users_Sub) lets
+        // one insert win, the losers adopt that row
+        catch (DbUpdateException ex) when (SyncWriter.IsUniqueViolation(ex))
+        {
+            db.ChangeTracker.Clear();
+            return await db.Users.FirstAsync(u => u.Sub == sub);
+        }
     }
 
     // every request must name its device (X-Munni-Device): an unnamed one could never be disconnected, so 401 device-required
