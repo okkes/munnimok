@@ -551,7 +551,7 @@ describe('TrendsScreen (demo identity)', () => {
     // €3,420.55 + €8,150.00 and $1,000.00 at two dollars to the euro: a figure that holds the dollars is an estimate,
     // though no payment in the window was converted
     await waitFor(() => expect(screen.getByTestId('trends-flow-scrub').textContent).toMatch(/^Now ≈ €12,070\.55/), { timeout: 5000 });
-    expect(screen.getByTestId('trends-flow-scrub-g_usd').textContent).toMatch(/^Now ≈ €500\.00/);
+    await waitFor(() => expect(screen.getByTestId('trends-flow-scrub-g_usd').textContent).toMatch(/^Now ≈ €500\.00/), { timeout: 5000 });
     // the period's payments are all in euros: their sum is no estimate
     expect(screen.getByTestId('trends-flow-net').textContent).not.toContain('≈');
     fireEvent.click(screen.getByTestId('trends-view-networth'));
@@ -758,7 +758,10 @@ describe('Trends in the space currency', () => {
     sessionStorage.clear();
     indexedDB.deleteDatabase(USER_TEST_DB);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   type Wallet = { id: string; currency: string; cents: number; type: 'checking' | 'savings' | 'loan' };
   type SeedRow = { id: string; currency: string; cents: number; accountId?: string; date?: string; catId?: string };
@@ -787,6 +790,8 @@ describe('Trends in the space currency', () => {
   }, 20_000);
 
   it('only a figure that holds a converted payment says ≈: an earlier period in Compare and another category in Breakdown stay bare', async () => {
+    // Compare stands at the same day of both periods: on the 31st after a month of 30 days that is the 30th, without today
+    pinMidMonth();
     const { localToday } = await import('@/application/recurring');
     const [year, month] = localToday().split('-').map(Number);
     const lastPeriod = month === 1 ? `${year - 1}-12-01` : `${year}-${String(month - 1).padStart(2, '0')}-01`;
