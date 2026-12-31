@@ -67,6 +67,13 @@ jobs:
             (cd "apps/$app" && npx vitest run --coverage) || exit 1
           done
 
+      # not part of the app, but they load its prediction code: a change there, or to the knowledge, that the
+      # committed report of the pack no longer matches is told here
+      - name: Knowledge pack tools
+        run: |
+          node --test "tools/transaction-intelligence/build/*.test.mjs"
+          node --test tools/transaction-intelligence/bench/bench.test.mjs
+
       - name: Upload test results
         if: failure()
         uses: actions/upload-artifact@v7
