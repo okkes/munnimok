@@ -1,0 +1,32 @@
+{
+  "about": "made-up payment texts and the category the bundled Dutch keywords give; null = none. Read by apps/web/src/domain/predictCategory.test.ts and server/tests/Munni.Api.Tests/ImportIdsTests.cs",
+  "cases": [
+    { "text": "ALBERT HEIJN 1411 AMSTERDAM", "direction": "debit", "catId": "groceries" },
+    { "text": "JUMBO3112 DELFT", "direction": "debit", "catId": "groceries" },
+    { "text": "Pay.nl Order 11872 transaction completed", "direction": "debit", "catId": null },
+    { "text": "Reactionstore Outlet", "direction": "debit", "catId": null },
+    { "text": "Action 1204 Tilburg", "direction": "debit", "catId": "homeGoods" },
+    { "text": "Surplus Welzijn", "direction": "debit", "catId": null },
+    { "text": "PLUS Dorpshart Ede", "direction": "debit", "catId": "groceries" },
+    { "text": "Boels Verhuur", "direction": "debit", "catId": null },
+    { "text": "Huur maart Voorbeeldstraat", "direction": "debit", "catId": "housingRent" },
+    { "text": "huur kamer maart", "direction": "credit", "catId": "rental" },
+    { "text": "Buurtsupermarkt De Hoek", "direction": "debit", "catId": "groceries" },
+    { "text": "Tandartsenpraktijk Molenwijk", "direction": "debit", "catId": "dental" },
+    { "text": "Theatercafe De Kom", "direction": "debit", "catId": null },
+    { "text": "Theater De Kom", "direction": "debit", "catId": "concerts" },
+    { "text": "Megatandartsenplein", "direction": "debit", "catId": null },
+    { "text": "gvb amsterdam", "direction": "debit", "catId": "transportPublic" },
+    { "text": "MEGAGVBSTORE", "direction": "debit", "catId": null },
+    { "text": "Bus, T.", "direction": "debit", "catId": null },
+    { "text": "kaartje\tbus", "direction": "debit", "catId": "transportPublic" },
+    { "text": "Tele24 Belwinkel", "direction": "debit", "catId": null },
+    { "text": "Tele2 factuur", "direction": "debit", "catId": "telecom" },
+    { "text": "McDonald's Zevenaar", "direction": "debit", "catId": "takeout" },
+    { "text": "iDEAL/Zalando/bestelling", "direction": "debit", "catId": "clothing" },
+    { "text": "surplus en daarna PLUS", "direction": "debit", "catId": "groceries" },
+    { "text": "salaris juni", "direction": "credit", "catId": "salary" },
+    { "text": "salaris juni", "direction": "debit", "catId": null },
+    { "text": "", "direction": "debit", "catId": null }
+  ]
+}

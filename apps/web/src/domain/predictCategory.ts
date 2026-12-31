@@ -1,6 +1,7 @@
 import { CATEGORY_BY_ID, REIMBURSED_ID } from './categories';
 import { ALL_KEYWORD_RULES } from './keyword-extras';
 import type { KeywordRule } from './keyword-categories';
+import { keywordFinder } from './keyword-match';
 import { predictFromMemory } from './merchantMemory';
 import type { MerchantMemory } from './merchantMemory';
 import { accountStamp, fitToMatrix } from './txType';
@@ -25,9 +26,6 @@ export function predictCategory(
   rules: readonly { catId: string; keywords: string[] }[] = activeRules,
   catById: { get: (id: string) => { direction: 'credit' | 'debit' | 'both' } | undefined } = CATEGORY_BY_ID,
 ): string | null {
-  const haystack = text.toLowerCase();
-  const words = new Set(haystack.split(/\s+/));
-
   const candidates: { keyword: string; catId: string }[] = [];
   for (const rule of rules) {
     const cat = catById.get(rule.catId);
@@ -37,11 +35,8 @@ export function predictCategory(
   }
   candidates.sort((a, b) => b.keyword.length - a.keyword.length);
 
-  for (const { keyword, catId } of candidates) {
-    const hit = keyword.length > 3 ? haystack.includes(keyword) : words.has(keyword);
-    if (hit) return catId;
-  }
-  return null;
+  const stands = keywordFinder(text);
+  return candidates.find(({ keyword }) => stands(keyword))?.catId ?? null;
 }
 
 export interface TxPrediction {

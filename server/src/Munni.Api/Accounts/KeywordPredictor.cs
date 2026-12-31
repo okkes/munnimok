@@ -4,8 +4,8 @@ using System.Text.Json.Serialization;
 
 namespace Munni.Api.Accounts;
 
-/// twin of apps/web/src/domain/predictCategory.ts on the same generated keyword data,
-/// so GoCardless ingest categorizes like client CAMT import
+/// twin of apps/web/src/domain/predictCategory.ts and keyword-match.ts on the same generated keyword data; both suites
+/// read server/tests/fixtures/keyword-prediction-vectors.json
 public static class KeywordPredictor
 {
     public sealed record Rule(
@@ -16,6 +16,12 @@ public static class KeywordPredictor
         [property: JsonPropertyName("txType")] string TxType);
 
     public sealed record Prediction(string CatId, string TxType);
+
+    /// up to here a keyword is an abbreviation ("ns", "bus"): it counts only between spaces, or a reference code holds it
+    private const int Abbreviation = 3;
+    /// from here a keyword may open or close a longer word: Dutch writes compounds as one ("buurtsupermarkt").
+    /// A shorter one sits inside unrelated words too ("action" in "transaction")
+    private const int Compound = 8;
 
     private static readonly Lazy<List<(string Keyword, Rule Rule)>> Candidates = new(() =>
     {
@@ -33,14 +39,30 @@ public static class KeywordPredictor
     public static Prediction? Predict(string text, string direction)
     {
         var haystack = text.ToLowerInvariant();
-        var words = haystack.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+        var words = haystack.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal);
 
         foreach (var (keyword, rule) in Candidates.Value)
         {
             if (rule.Direction != "both" && rule.Direction != direction) continue;
-            var hit = keyword.Length > 3 ? haystack.Contains(keyword) : words.Contains(keyword);
+            var hit = keyword.Length <= Abbreviation ? words.Contains(keyword) : Stands(haystack, keyword);
             if (hit) return new Prediction(rule.CatId, rule.TxType);
         }
         return null;
     }
+
+    private static bool Stands(string haystack, string keyword)
+    {
+        for (var at = haystack.IndexOf(keyword, StringComparison.Ordinal); at >= 0; at = haystack.IndexOf(keyword, at + 1, StringComparison.Ordinal))
+        {
+            var end = at + keyword.Length;
+            var opens = at == 0 || IsEdge(haystack[at - 1], keyword[0]);
+            var closes = end == haystack.Length || IsEdge(haystack[end], keyword[^1]);
+            if ((opens && closes) || (keyword.Length >= Compound && (opens || closes))) return true;
+        }
+        return false;
+    }
+
+    /// a shop number may be glued to a name, not to a name ending in a digit
+    private static bool IsEdge(char beside, char edge) =>
+        !char.IsLetter(beside) && !(char.IsAsciiDigit(beside) && char.IsAsciiDigit(edge));
 }

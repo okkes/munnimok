@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { predictCategory, predictTx } from './predictCategory';
 import { ALL_KEYWORD_RULES } from './keyword-extras';
@@ -5,8 +7,19 @@ import { CATEGORY_BY_ID } from './categories';
 import { buildMerchantMemory } from './merchantMemory';
 import type { MemoryInput } from './merchantMemory';
 
+// the server's KeywordPredictor reads the same cases: the two answer alike
+const CASES = (
+  JSON.parse(readFileSync(path.resolve(__dirname, '../../../../server/tests/fixtures/keyword-prediction-vectors.json'), 'utf8')) as {
+    cases: { text: string; direction: 'credit' | 'debit'; catId: string | null }[];
+  }
+).cases;
+
 describe('predictCategory', () => {
-  it('long keywords match as substrings, case-insensitive', () => {
+  it.each(CASES)('the shared cases: "$text" ($direction) → $catId', ({ text, direction, catId }) => {
+    expect(predictCategory(text, direction)).toBe(catId);
+  });
+
+  it('a keyword is found as a whole phrase, case-insensitive', () => {
     expect(predictCategory('ALBERT HEIJN 1350 AMSTERDAM', 'debit')).toBe('groceries');
     expect(predictCategory('betaling albert heijn', 'debit')).toBe('groceries');
   });

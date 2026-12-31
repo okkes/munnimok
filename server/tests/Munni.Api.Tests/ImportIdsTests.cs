@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Munni.Api.Accounts;
 
 namespace Munni.Api.Tests;
@@ -38,6 +39,34 @@ public class ImportIdsTests
 
 public class KeywordPredictorTests
 {
+    private sealed record Case(string Text, string Direction, string? CatId);
+
+    private static readonly JsonSerializerOptions CamelCase = new(JsonSerializerDefaults.Web);
+    private static readonly List<Case> Cases = Load();
+
+    public static TheoryData<int> CaseNumbers => [.. Enumerable.Range(0, Cases.Count)];
+
+    private static List<Case> Load()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            var path = Path.Combine(dir.FullName, "fixtures", "keyword-prediction-vectors.json");
+            if (!File.Exists(path)) continue;
+            using var file = JsonDocument.Parse(File.ReadAllText(path));
+            return file.RootElement.GetProperty("cases").Deserialize<List<Case>>(CamelCase)!;
+        }
+        throw new FileNotFoundException("server/tests/fixtures/keyword-prediction-vectors.json");
+    }
+
+    // the same cases as apps/web/src/domain/predictCategory.test.ts
+    [Theory]
+    [MemberData(nameof(CaseNumbers))]
+    public void Answers_the_shared_cases_as_the_app_does(int number)
+    {
+        var (text, direction, catId) = Cases[number];
+        Assert.Equal((text, catId), (text, KeywordPredictor.Predict(text, direction)?.CatId));
+    }
+
     [Fact]
     public void PredictsDutchGroceryDebit()
     {
