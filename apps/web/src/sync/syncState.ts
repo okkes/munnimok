@@ -6,6 +6,7 @@ const SYNC_STATE = new Set([
   'spaceRoles',
   'feedReadableFrom',
   'feedAttention',
+  'heldConnections',
   'catalog',
   'catalogEtag',
   'connectorCatalogue',

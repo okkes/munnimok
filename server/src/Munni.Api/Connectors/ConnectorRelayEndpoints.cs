@@ -217,6 +217,19 @@ public static partial class ConnectorRelayEndpoints
         return rows.Exists(s => s.HeldAt is not null) && !rows.Exists(s => s is { HeldAt: null, State: ActiveState });
     }
 
+    /// <summary>The caller's connections on hold, for an answer every sync round reads: one short question where none is.</summary>
+    internal static async Task<IReadOnlyList<string>> HeldConnectionsAsync(AppDbContext db, Guid userId, CancellationToken ct)
+    {
+        if (!await db.ConnectorSessions.AnyAsync(s => s.UserId == userId && s.HeldAt != null, ct)) return [];
+        var rows = await db.ConnectorSessions.AsNoTracking().Where(s => s.UserId == userId).ToListAsync(ct);
+        return [.. rows
+            .GroupBy(s => (s.Provider, s.ConnectionId))
+            .Where(connection => IsHeld(connection))
+            .Select(connection => connection.Key.ConnectionId)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)];
+    }
+
     // the owner's word that a connection a backup brought back is still wanted. Asks nobody else, so it holds also while the
     // control plane is away
     private static async Task<IResult> ConfirmHeld(

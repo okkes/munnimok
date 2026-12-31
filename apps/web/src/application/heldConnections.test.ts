@@ -8,7 +8,7 @@ import { readBindings } from '@/features/connectors/bindings';
 import { connectorApi } from '@/features/connectors/api';
 import type { BindingView } from '@/features/connectors/types';
 import { HlcClock } from '@/sync/hlc';
-import { HELD_CONNECTIONS_KEY, followHeldConnections, heldConnections, listenForHeld, noteHeld } from './heldConnections';
+import { HELD_CONNECTIONS_KEY, followHeldConnections, heldConnections, knowsOfHeld, listenForHeld, noteHeld } from './heldConnections';
 
 const FEED = 'feed-connections';
 let counter = 0;
@@ -85,5 +85,17 @@ describe('#890: what a device remembers of its connections on hold', () => {
     expect(await held()).toEqual(['c-1']);
     await followHeldConnections(backend, [{ heldConnections: [] }]);
     expect(await held()).toEqual([]);
+  });
+
+  it('a word given while a round’s heads were on their way is newer than the heads', async () => {
+    await noteHeld(backend, 'c-1', true);
+    await noteHeld(backend, 'c-2', true);
+    const heard = listenForHeld();
+    await noteHeld(backend, 'c-1', false);
+    await followHeldConnections(backend, [{ heldConnections: ['c-1', 'c-2'] }], heard);
+    expect(await held()).toEqual(['c-2']);
+    expect(await knowsOfHeld(backend)).toBe(true);
+    await followHeldConnections(backend, [{ heldConnections: [] }]);
+    expect(await knowsOfHeld(backend)).toBe(false);
   });
 });

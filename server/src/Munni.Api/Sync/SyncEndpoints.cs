@@ -22,10 +22,12 @@ public sealed record BootstrapResponse(List<BootstrapRow> Rows, long LatestSeq, 
 /// where one space stands: its head as the caller may pull it (capped for an archived feed) and the caller's role
 /// (#505: a device refuses its own writes where it may only read); a feed reached only through an attachment reads "reader".
 /// ReadableFrom: a date moves in another space than the feed, so the feed's head never tells a device it moved.
-/// Attention: a feed's accounts no connection fetches any more (empty: all fetched); null for a space that is no feed
+/// Attention: a feed's accounts no connection fetches any more (empty: all fetched); null for a space that is no feed.
+/// HeldConnections: the caller's own connections waiting for their word after a restore, said on one head of the answer
+/// (empty: none waits); null on every other head
 public sealed record SpaceHead(
     string SpaceId, long LatestSeq, string Role, string? ReadableFrom = null, bool ReadsOlder = false,
-    IReadOnlyList<Accounts.AccountAttention>? Attention = null);
+    IReadOnlyList<Accounts.AccountAttention>? Attention = null, IReadOnlyList<string>? HeldConnections = null);
 
 public static class SyncEndpoints
 {
@@ -88,6 +90,9 @@ public static class SyncEndpoints
                 id, Math.Min(lastSeqs.GetValueOrDefault(id), reach), member ? role! : Social.SpaceRoles.Reader,
                 dated?.From, dated?.ReadsOlder ?? false, attention.GetValueOrDefault(id));
         }).ToList();
+        // #890: it is the person's and no space's, and rides here so that Home needs no request of its own to know it
+        if (heads.Count > 0)
+            heads[0] = heads[0] with { HeldConnections = await Connectors.ConnectorRelayEndpoints.HeldConnectionsAsync(db, userId, http.RequestAborted) };
         return Results.Ok(heads);
     }
 

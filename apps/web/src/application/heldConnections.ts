@@ -15,7 +15,7 @@ export interface HeldWord {
 }
 
 export interface HeldHead {
-  /** on the head of the person's own connections: which of them are on hold; absent from a server that does not say it */
+  /** on one head of a round's answer: which of the person's connections are on hold; absent on every other head */
   heldConnections?: readonly string[] | null;
 }
 
@@ -23,6 +23,9 @@ async function remembered(store: Meta): Promise<string[]> {
   const value = (await store.metaGet(HELD_CONNECTIONS_KEY))?.value;
   return Array.isArray(value) ? (value as string[]) : [];
 }
+
+/** whether the server last named any connection as waiting, standing or not: enough to leave a restore's notice */
+export const knowsOfHeld = async (store: Meta): Promise<boolean> => (await remembered(store)).length > 0;
 
 /** the connections on hold that still stand: one removed or ended on any device is gone with its row, whatever was remembered */
 export async function heldConnections(store: Meta & Pick<StorageBackend, 'allRows'>): Promise<ReadonlySet<string>> {
@@ -64,8 +67,15 @@ export function listenForHeld(): (store: StorageBackend, rows: readonly HeldWord
     ]);
 }
 
-/** the same word from an ordinary sync round's heads; heads that say nothing of it leave what is remembered alone */
-export async function followHeldConnections(store: StorageBackend, heads: readonly HeldHead[]): Promise<void> {
+/**
+ * the same word from an ordinary sync round's heads; heads that say nothing of it leave what is remembered alone.
+ * `heard` is taken before the heads are asked for, like before any list
+ */
+export async function followHeldConnections(store: StorageBackend, heads: readonly HeldHead[], heard = listenForHeld()): Promise<void> {
   const told = heads.flatMap((head) => (Array.isArray(head.heldConnections) ? [head.heldConnections as readonly string[]] : []));
-  if (told.length > 0) await change(store, () => told.flat());
+  if (told.length > 0)
+    await heard(
+      store,
+      told.flat().map((connectionId) => ({ connectionId, held: true })),
+    );
 }

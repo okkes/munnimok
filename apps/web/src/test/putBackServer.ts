@@ -42,6 +42,8 @@ export class Server {
   snapshots = true;
   /** runs as a request arrives, before the server looks at it */
   arriving: ((request: string) => void) | null = null;
+  /** per person, the connections of theirs that wait for their word */
+  held = new Map<string, string[]>();
 
   generation(): string {
     return this.db.restores.at(-1)?.id ?? NO_GENERATION;
@@ -184,9 +186,11 @@ class Transport implements SyncBackend {
 
   async heads(): Promise<SpaceHead[]> {
     this.answer('heads');
-    return [...this.server.db.members]
+    const heads: SpaceHead[] = [...this.server.db.members]
       .filter(([, members]) => members.has(this.user))
       .map(([spaceId, members]) => ({ spaceId, latestSeq: this.server.head(spaceId), role: members.get(this.user) as string }));
+    // the person's and no space's: said once in the answer
+    return heads.map((head, at) => (at === 0 ? { ...head, heldConnections: this.server.held.get(this.user) ?? [] } : head));
   }
 }
 

@@ -23,6 +23,7 @@ import { parkedKey, purgeSpaceData, undoKey } from './purge';
 import { sendable } from './refused';
 import type { ParkedRow } from './refused';
 import { isScopeShaped } from '@/domain/eventIds';
+import { followHeldConnections, listenForHeld } from '@/application/heldConnections';
 import { heldScopeIds, scopeReach, scopesLast, unsettledScopes, wholeHere, wordsWait } from './scopes';
 import { pulledOnce, settleScope } from './marks';
 import { reopenSkippedSpaces, retakeScopesOnce } from './skippedKinds';
@@ -414,6 +415,7 @@ export class SyncEngine {
     // also flush outbox ops for spaces we no longer have rows for
     const outboxSpaces = await this.store.outboxSpaceIds();
     // pull spaces the server knows us in (fresh device / new invite), with each head: an unmoved space costs no request (#569)
+    const heardHeld = listenForHeld();
     const heads = await measure('sync.spaces', () => this.backend.heads(), undefined, { parent: round });
     await this.keepGeneration();
     // #505: the heads name this identity's role per space: writes into a read-only space are refused from here on
@@ -421,6 +423,8 @@ export class SyncEngine {
     // before the pulls: a feed whose date moved earlier is fetched again from its start in this very round
     await followReadableFrom(this.store, heads);
     await followFeedAttention(this.store, heads);
+    // before a restore is settled below: its notice names the connections that wait
+    await followHeldConnections(this.store, heads, heardHeld);
     const serverSpaces = heads.map((h) => h.spaceId);
     const headOf = new Map(heads.map((h) => [h.spaceId, h.latestSeq]));
     const spaceRows = new Set((await this.store.allRows('space')).map((s) => s.id));

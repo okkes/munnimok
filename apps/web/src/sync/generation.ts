@@ -1,3 +1,4 @@
+import { knowsOfHeld } from '@/application/heldConnections';
 import type { StorageBackend } from '@/db/backend';
 import { ACCESS_AS_OF_BACKUP } from './backend';
 import type { ServerRestore } from './backend';
@@ -178,7 +179,8 @@ export async function spaceSettled(store: StorageBackend, spaceId: string, did: 
     const mode = recovery?.mode ?? 'recover';
     const holding = mode === 'rollback' && (await heldSpaceIds(tx)).length > 0;
     const changed = mode === 'rollback' ? holding || tally.taken > 0 || tally.removed.length > 0 : tally.sent > 0 || tally.kept.length > 0;
-    if (!changed && !tally.checkAccess) return;
+    // a restore that changed nothing here may still have put a connection of theirs on hold: the notice is where it is said
+    if (!changed && !tally.checkAccess && !(await knowsOfHeld(tx))) return;
     const unread = await readRestoredNotice(tx);
     await tx.metaPut(RESTORED_KEY, { ...plus(unread ?? NOTHING, tally), mode: unread?.mode === 'rollback' ? 'rollback' : mode } satisfies RestoredNotice);
   });

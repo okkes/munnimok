@@ -477,6 +477,45 @@ public sealed class ConnectionEndTests(ConnectionEndFactory factory) : IClassFix
         Assert.True((await other.ListedAsync())!["held"]!.GetValue<bool>());
     }
 
+    // #890: Home shows what waits without asking for the connections; the round every device makes says it
+    [Fact]
+    public async Task A_sync_round_says_which_of_the_persons_own_connections_wait()
+    {
+        var bank = await ConnectAsync("round-owner", "conn-round-bank", kept: true);
+        var shop = await ConnectAsync("round-owner", "conn-round-shop", Shop, kept: true);
+        var other = await ConnectAsync("round-other", "conn-round-other", kept: true);
+        foreach (var who in new[] { bank, other }) await HasASpaceAsync(who.Client);
+        Assert.Empty(await HeldInRoundAsync(bank.Client));
+
+        Mark(RestoreGenerations.HoldPrefix, "connections");
+        await StartAsync();
+        Assert.Equal("conn-round-bank conn-round-shop", await HeldInRoundAsync(bank.Client));
+        Assert.Equal("conn-round-other", await HeldInRoundAsync(other.Client));
+
+        // the word given on one device is what every other device reads in its next round
+        Assert.Equal(HttpStatusCode.NoContent, await bank.ConfirmAsync());
+        Assert.Equal("conn-round-shop", await HeldInRoundAsync(bank.Client));
+        await shop.RemoveAsync();
+        Assert.Empty(await HeldInRoundAsync(bank.Client));
+        Assert.Equal("conn-round-other", await HeldInRoundAsync(other.Client));
+    }
+
+    private static async Task HasASpaceAsync(HttpClient client)
+    {
+        var spaceId = Guid.NewGuid().ToString();
+        var name = new Dictionary<string, System.Text.Json.JsonElement> { ["name"] = System.Text.Json.JsonSerializer.SerializeToElement("Home") };
+        using var pushed = await client.PostAsJsonAsync(
+            $"/sync/{spaceId}/push", new PushRequest("dev1", [new(Guid.NewGuid().ToString("N"), spaceId, "space", spaceId, name, "000000100-0000-dev1")]), Ct);
+        Assert.True(pushed.IsSuccessStatusCode, pushed.StatusCode.ToString());
+    }
+
+    /// said once in the answer, whichever space carries it
+    private static async Task<string> HeldInRoundAsync(HttpClient client)
+    {
+        var heads = (await client.GetFromJsonAsync<List<SpaceHead>>("/sync/heads", Ct))!;
+        return string.Join(' ', Assert.Single(heads, h => h.HeldConnections is not null).HeldConnections!);
+    }
+
     [Fact]
     public async Task A_run_that_began_before_the_hold_brings_nothing_in()
     {

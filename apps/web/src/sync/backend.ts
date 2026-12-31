@@ -59,6 +59,8 @@ export interface SpaceHead {
   readsOlder?: boolean;
   /** q8: a feed's accounts no connection fetches any more, with the last fetch; absent for a space that is no feed */
   attention?: { accountId: string; since?: string | null }[] | null;
+  /** #890: this identity's own connections waiting for their word after a restore, on one head of the answer; empty: none */
+  heldConnections?: string[] | null;
 }
 
 /** transport to the sync server; demo/offline identities never get an engine */

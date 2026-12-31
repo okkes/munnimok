@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CLIENT_PROTOCOL } from '@/lib/protocol';
 import { useEvicted } from '@/app/evicted';
+import { HELD_CONNECTIONS_KEY } from '@/application/heldConnections';
 import { cursorKey } from './drain';
 import { SyncEngine } from './engine';
 import { DELETED_HERE_KEY, GENERATION_KEY, NO_GENERATION, modeFor, readAwaiting, readRecovery, readRestoredNotice } from './generation';
@@ -599,6 +600,23 @@ describe('#829: a server put back from a backup', () => {
     await b.engine.syncAll();
     expect(await readRestoredNotice(a.store)).toMatchObject({ mode: 'recover', sent: 0, checkAccess: true });
     expect(await readRestoredNotice(b.store)).toBeNull();
+  });
+
+  it('#890: a restore that changed nothing here still leaves its notice for the person whose connection waits, and for nobody else', async () => {
+    const { a, b } = await household(server);
+    server.putBack(server.backup());
+    server.held.set('ann', ['conn-bank']);
+    await a.engine.syncAll();
+    await b.engine.syncAll();
+    expect(await readRestoredNotice(a.store)).toMatchObject({ mode: 'recover', sent: 0, kept: [], removed: [] });
+    expect((await a.store.metaGet(HELD_CONNECTIONS_KEY))?.value).toEqual(['conn-bank']);
+    expect(await readRestoredNotice(b.store)).toBeNull();
+    expect(await b.store.metaGet(HELD_CONNECTIONS_KEY)).toBeUndefined();
+
+    // kept on another device: the next round is how this one hears of it
+    server.held.delete('ann');
+    await a.engine.syncAll();
+    expect(await a.store.metaGet(HELD_CONNECTIONS_KEY)).toBeUndefined();
   });
 
   describe('what was deleted stays deleted', () => {
