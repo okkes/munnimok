@@ -158,7 +158,7 @@ public sealed class JobOutcomeService(
         }
 
         await transaction.CommitAsync(ct);
-        logger.LogInformation("job {JobId} was stopped while it ran: the sign-in it had renewed is kept, its records are not", jobId);
+        logger.LogInformation("job {JobId} was stopped while it ran: the sign-in it had renewed is kept, its records are not", LogSafe.Line(jobId));
     }
 
     // none of the records is kept; the caller answers from the rows as the other outcome left them
