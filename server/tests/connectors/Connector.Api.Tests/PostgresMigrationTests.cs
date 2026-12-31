@@ -1,10 +1,14 @@
+using Connector.Kit.Errors;
 using Connector.Kit.Hosting;
 using Connector.Kit.Hosting.Data;
+using Connector.Kit.Hosting.Infrastructure;
 using Connector.Kit.Hosting.Jobs;
 using Connector.Kit.Hosting.Sessions;
 using Connector.Kit.Jobs;
 using Connector.Kit.Sessions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -40,6 +44,38 @@ public sealed class PostgresMigrationTests
         Assert.Empty(await db.Database.GetPendingMigrationsAsync(Ct));
         Assert.False(db.Database.HasPendingModelChanges());
         Assert.Null(await Record.ExceptionAsync(() => db.EnsureCreatedOrMigrateAsync(Ct)));
+    }
+
+    // what deploy/nas/restore.sh writes into a night, one from before the table included: the statements are that script's own
+    [Fact]
+    public async Task A_night_the_restore_procedure_marked_migrates_and_holds_its_connections_until_it_is_released()
+    {
+        await using var db = Db();
+        await db.GetService<IMigrator>().MigrateAsync("HistoryRunIds", Ct);
+        var night = DateTimeOffset.UtcNow.AddHours(-9);
+        db.Sessions.Add(new SessionRow { Id = "ses_night", ProviderId = "mock-store", Subject = "u_1", State = SessionState.Active, ExpiresAt = night.AddDays(30), CreatedAt = night, UpdatedAt = night });
+        db.Jobs.Add(new JobRow { Id = "job_night", SessionId = "ses_night", ProviderId = "mock-store", Kind = JobKind.Fetch, State = JobState.Queued, MaterialJson = "sealed", CreatedAt = night, UpdatedAt = night });
+        await db.SaveChangesAsync(Ct);
+        await db.Database.ExecuteSqlRawAsync(
+            """
+            create table if not exists restores ("Id" character varying(128) not null, "MarkedAt" character varying(28) not null, "ReleasedAt" character varying(28), constraint "PK_restores" primary key ("Id"));
+            insert into restores ("Id", "MarkedAt") values (to_char(now() at time zone 'utc', 'YYYYMMDD"T"HH24MISS"Z"') || '-run1', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.US') || '0Z')
+            """, Ct);
+
+        await db.EnsureCreatedOrMigrateAsync(Ct);
+        db.ChangeTracker.Clear();
+
+        Assert.False(db.Database.HasPendingModelChanges());
+        var guard = new RestoreGuard(db, new ConnectorSignals(), TimeProvider.System, NullLogger<RestoreGuard>.Instance);
+        var restore = await guard.OpenAsync(Ct);
+        Assert.InRange(restore!.MarkedAt, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddMinutes(5));
+        await guard.EndJobsOfTheNightAsync(Ct);
+        var job = await db.Jobs.AsNoTracking().SingleAsync(Ct);
+        Assert.Equal((JobState.Failed, ErrorCode.WorkHeld, null), (job.State, job.ErrorCode, job.MaterialJson));
+        Assert.True(await guard.HoldsAsync("ses_night", Ct));
+
+        Assert.True(await guard.ReleaseAsync(restore.Id, Ct));
+        Assert.False(await guard.HoldsAsync("ses_night", Ct));
     }
 
     [Fact]

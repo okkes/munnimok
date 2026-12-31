@@ -88,6 +88,7 @@ public static partial class ConnectorRelayEndpoints
         var bound = await relay.Db.ConnectorSessions.FirstOrDefaultAsync(
             s => s.UserId == userId && s.Provider == provider && s.ConnectionId == request.ConnectionId, ct);
         if (bound?.KeptBundle is not null || bound?.HeldAt is not null) return Results.NoContent();
+        await ConnectorGate.RequireSettledAsync(relay.Db, ct);
 
         var resumed = await sync.ResumeAsync(relay.SubjectOf(http), provider, request.Bundle, ct);
         if (bound is not null && bound.Id != resumed.Text(SessionIdField)) return Results.NoContent();

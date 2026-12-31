@@ -92,7 +92,7 @@ public static partial class ConnectorRelayEndpoints
     internal const string SessionIdField = "session_id";
     internal const string StateField = "state";
     internal const string LabelField = "label";
-    private const string ActiveState = "active";
+    internal const string ActiveState = "active";
 
     /// <summary>Session states in which nothing is running any more; every other state has a stream worth following.</summary>
     private static readonly HashSet<string> SettledSessionStates = new(StringComparer.Ordinal)

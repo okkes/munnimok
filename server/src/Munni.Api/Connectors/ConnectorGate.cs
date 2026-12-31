@@ -24,6 +24,14 @@ internal static class ConnectorGate
         {
             throw Refusal(HttpStatusCode.Conflict, HeldCode);
         }
+        await RequireSettledAsync(db, ct);
+    }
+
+    /// <summary>While the control plane's database is another copy than the one it was, nobody's connection is known to stand
+    /// there. It passes by itself: nothing is asked of the person.</summary>
+    public static async Task RequireSettledAsync(AppDbContext db, CancellationToken ct)
+    {
+        if (await ConnectorRestores.WaitsAsync(db, ct)) throw new ConnectorReplyException(new ConnectorReply(HttpStatusCode.ServiceUnavailable, null, null, null, null, null, MunniSide.Error));
     }
 
     public static async Task RequireNotEndedAsync(AppDbContext db, string sessionId, CancellationToken ct)
@@ -32,8 +40,9 @@ internal static class ConnectorGate
     }
 
     /// <summary>Whether the session still stands here and may fetch, for work that chose it a while ago.</summary>
-    public static Task<bool> IsOpenAsync(AppDbContext db, string sessionId, CancellationToken ct) =>
-        db.ConnectorSessions.AsNoTracking().AnyAsync(s => s.Id == sessionId && s.HeldAt == null, ct);
+    public static async Task<bool> IsOpenAsync(AppDbContext db, string sessionId, CancellationToken ct) =>
+        await db.ConnectorSessions.AsNoTracking().AnyAsync(s => s.Id == sessionId && s.HeldAt == null, ct)
+        && !await ConnectorRestores.WaitsAsync(db, ct);
 
     /// <summary>Puts a connection on hold with the caller's save, and owes the control plane the stop of its work. The run over
     /// a shop's older receipts is let go: the days it had left stay on the row, for a run of their own once the owner has

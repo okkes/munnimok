@@ -10,6 +10,7 @@ public class ConnectorTracingTests
 
     [Theory]
     [InlineData("GET /v1/health")]
+    [InlineData("GET /v1/restore")]
     [InlineData("POST /agent/v1/heartbeat")]
     [InlineData("GET /v1/{provider}/login/{sessionId}/challenges/{challengeId}/live/stream")]
     [InlineData("POST /agent/v1/jobs/lease")]

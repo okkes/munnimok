@@ -40,6 +40,8 @@ public static class ConnectorSetup
         services.AddScoped<ConnectorEnds>();
         services.AddScoped<Owed.IOwedStepHandler>(sp => sp.GetRequiredService<ConnectorEnds>());
         services.AddScoped<Owed.IOwedStepHandler, ConnectorStops>();
+        services.AddScoped<ConnectorRestores>();
+        services.AddHostedService<ConnectorRestoreService>();
         services.AddScoped<ConnectorDisconnector>();
         // the scheduler for household-agent custody (§5.5): the one place a
         // sync starts without a device holding the bundle

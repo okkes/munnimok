@@ -13,7 +13,8 @@ public sealed class ConnectorEnds(ConnectorClient client, SubjectMinter minter, 
 
     /// <param name="Provider">the party</param>
     /// <param name="Bundle">the pointer the relay kept to sign out with; never a bundle only a device holds</param>
-    private sealed record Detail(string Provider, string? Bundle);
+    /// <param name="Subject">whose it is at the control plane, where no row here says so any more</param>
+    private sealed record Detail(string Provider, string? Bundle, string? Subject = null);
 
     public string Kind => StepKind;
 
@@ -30,6 +31,10 @@ public sealed class ConnectorEnds(ConnectorClient client, SubjectMinter minter, 
         }, now, ct);
     }
 
+    /// <summary>The same for a session only the control plane still has, known here by its pseudonyms alone.</summary>
+    public static Task OweAsync(AppDbContext db, string sessionId, string provider, string subject, DateTimeOffset now, CancellationToken ct) =>
+        OwedSteps.OweAsync(db, new OwedStep { Kind = StepKind, Key = sessionId, DetailJson = JsonSerializer.Serialize(new Detail(provider, null, subject)) }, now, ct);
+
     public Task<StepAnswer> TryAsync(OwedStep step, CancellationToken ct) => TryAsync(step, null, null, ct);
 
     /// <param name="step">the end that is owed</param>
@@ -44,7 +49,7 @@ public sealed class ConnectorEnds(ConnectorClient client, SubjectMinter minter, 
         {
             var reply = await client.DeleteAsync($"v1/{detail.Provider}/sessions/{step.Key}", new ConnectorCall
             {
-                Subject = minter.For(step.UserId!.Value),
+                Subject = detail.Subject ?? minter.For(step.UserId!.Value),
                 Body = new WireDisconnect(bundle ?? detail.Bundle),
             }, ct);
             if (reply.IsSuccess)

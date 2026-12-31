@@ -24,8 +24,18 @@ public sealed class HeldConnectionFactory : HistoryApiFactory
         base.ConfigureWebHost(builder);
         builder.ConfigureServices(services =>
         {
-            foreach (var hosted in services.Where(d => d.ImplementationType == typeof(OwedStepService)).ToList()) services.Remove(hosted);
+            foreach (var hosted in services.Where(d => d.ImplementationType == typeof(OwedStepService) || d.ImplementationType == typeof(ConnectorRestoreService)).ToList())
+            {
+                services.Remove(hosted);
+            }
         });
+    }
+
+    /// <summary>The minute's look whether the control plane was put back; true when that was settled and released.</summary>
+    public async Task<bool> LookAsync()
+    {
+        using var scope = Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ConnectorRestores>().RunOnceAsync(TestContext.Current.CancellationToken);
     }
 
     /// <summary>The background round of a process that has just started; the number of steps it finished.</summary>

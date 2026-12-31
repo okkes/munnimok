@@ -75,6 +75,7 @@ public sealed class ConnectorDisconnector(ConnectorRelay relay, ConnectorEnds en
             if (reply.IsSuccess)
             {
                 relay.Db.OwedSteps.RemoveRange(await relay.Db.OwedSteps.Where(s => s.Kind == ConnectorEnds.StepKind && s.UserId == userId).ToListAsync(ct));
+                await ConnectorRestores.ForgetNewestAsync(relay.Db, ct);
                 await relay.Db.SaveChangesAsync(ct);
                 return true;
             }

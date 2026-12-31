@@ -324,6 +324,26 @@ along with its end. The row lets go of its run (`HistoryJobId`,
 starts a run from the last day that is in. Nothing is fetched at the keeping
 itself.
 
+**The control plane put back.** Its database can be put back from a backup
+under a relay that runs on. `ConnectorRestoreService` asks `GET /v1/restore` at a
+start and every minute. A restore that waits there, or a `newest` that lies
+before the one kept in `connector-newest` (put back by hand: the relay then marks
+it, `POST /v1/restore`), is settled by `ConnectorRestores`:
+
+1. `connector-restore` in `AppSettings` shuts `ConnectorGate` for every
+   connection (`munni_unavailable`, 503: it passes by itself).
+2. One save settles it. Bound here and active there: it stands. Not bound here:
+   removed since, or never bound; its end is owed (`ConnectorEnds`). Bound here
+   and not usable there: `needs_reauth`, because the sign-in a device holds opens
+   nothing there any more. On hold: stays so; the same id under another person or
+   party: put on hold. Every row lets go of its run, and finished account
+   erasures ask the control plane once more. `connector-restored:<id>` goes with
+   that save, so it happens once.
+3. The control plane is released, and the gate opens.
+
+A restart anywhere goes on at the next look. A restore of the relay's own
+database settles its own connections first, before the api answers anybody.
+
 `ConnectorGate` is asked wherever a fetch can start: a sync, each resource
 of a walk, a job's answer and its collect, a custody hand-over, the
 schedule. A session whose end is owed answers as one the control plane

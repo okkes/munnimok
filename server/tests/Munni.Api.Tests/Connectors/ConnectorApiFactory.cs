@@ -41,6 +41,37 @@ public sealed class ControlPlaneHost : IAsyncDisposable
         _app = await _start();
     }
 
+    /// <summary>A backup of its database as it is now.</summary>
+    public async Task BackUpAsync()
+    {
+        File.Delete(Path.Combine(_root, "night.db"));
+        await ReadAsync(db => db.Database.ExecuteSqlRawAsync("VACUUM INTO {0}", Path.Combine(_root, "night.db")));
+    }
+
+    /// <summary>The backup takes the place of the database while the process is down, and another process starts on it.</summary>
+    /// <param name="mark">the id the restore procedure leaves in it; null for one put back by hand</param>
+    public async Task PutBackAsync(string? mark)
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        var live = Path.Combine(_root, "connector.db");
+        foreach (var file in new[] { live, live + "-wal", live + "-shm" }) File.Delete(file);
+        File.Copy(Path.Combine(_root, "night.db"), live);
+        var options = new DbContextOptionsBuilder<Connector.Kit.Hosting.Data.ConnectorDbContext>().UseSqlite($"Data Source={live}").Options;
+        await using (var db = new Connector.Kit.Hosting.Data.ConnectorDbContext(options))
+        {
+            // a copy does not take this along, and without it a reader and a writer refuse each other
+            await db.Database.ExecuteSqlRawAsync("PRAGMA journal_mode=WAL");
+            if (mark is not null)
+            {
+                db.Restores.Add(new Connector.Kit.Hosting.Data.RestoreRow { Id = mark, MarkedAt = DateTimeOffset.UtcNow });
+                await db.SaveChangesAsync();
+            }
+        }
+        _app = await _start();
+    }
+
     /// <summary>Until this process takes no new run any more because it is to stop.</summary>
     public Task ToldToStop() => Task.WhenAny(
         _app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().OfType<Connector.Kit.Hosting.Jobs.InlineJobPump>().Single().ExecuteTask!);
