@@ -373,6 +373,7 @@ its first start after the swap, before it answers anybody, the API reads
 that database and takes away again what was taken away since the night:
 
 - an account that was erased, with its data and its sign-in;
+- a person whose access was suspended in the admin console;
 - a member who left a space or was removed from it, and a role that was
   narrowed;
 - a device that was disconnected, a withdrawn invitation, an ended
@@ -408,11 +409,22 @@ spent: invite again. The apps are told whether everything was taken over
 owner of a shared space is asked to check who is in it.
 
 Keep `<name>__before_<id>` until the row `restore-carried:<id>` is
-there. If that database cannot be read the API starts all the same,
-writes one error line (`restore access: the database from before the
-restore could not be used …`) and tries again at its next start; until
-then access stands as the night had it. To stop it trying, delete the
-row `restore-before:<id>`.
+there. If that database cannot be read the API starts, lets nobody in
+(every app reads "munni isn't available right now", keeps everything and
+comes back by itself), writes one error line (`restore access: the
+database from before the restore could not be used …`) and asks again
+every minute. The same holds for the sign-in service's database
+(`restore-before-sign-in:<id>`), and where the pass finished but names a
+permission it could not read. When it can never be read, look at who has
+access by hand and then let people in with one row, written on the
+server itself:
+
+```sh
+docker compose --env-file .env -f <compose file> exec -T <postgres service> \
+  psql -U munni -d munni -c "insert into \"AppSettings\" (\"Key\", \"Value\") select replace(\"Key\", 'restore:', 'restore-open:'), 'by hand' from \"AppSettings\" where \"Key\" like 'restore:%' order by \"Key\" desc limit 1 on conflict do nothing"
+```
+
+It counts at once, needs no restart, and holds for that restore only.
 
 **Bank and shop connections.** The connector's database is put back to
 the night as well, so it again knows connections that were removed
@@ -428,7 +440,10 @@ night. The mark says so (`restore-hold:<id>`), and the API's first start
 puts **every** bank and shop connection on hold: nothing is fetched from
 any of them. Each person sees "On hold after a restore" on the
 connection's card, under Connected services or All accounts, and keeps
-or removes it there; signing in again on it counts as keeping it. The
+or removes it there; signing in again on it counts as keeping it. Its
+owner, and nobody else, is also told by the notice an app shows once
+after a restore and by the sync button on Home, until every connection
+of theirs is kept or removed, on whichever device. The
 admin console's Bank connections page counts how many still wait. The
 hold is put on once (`restore-held:<id>`): a restart does not repeat it.
 The same happens after a `swap` whose database from before cannot be
@@ -482,7 +497,8 @@ interface to take away again what was taken away since:
 - an operator's role. Until the service has confirmed it, and for tokens
   it handed out before that, the API refuses that person as an operator
   by itself (`operator-ended:<person>`);
-- a sign-in that was suspended;
+- a sign-in that was suspended: the API refuses that person on every
+  device from the first start on, before the service has heard of it;
 - a sign-in that was deleted: it is suspended, not deleted, unless an
   invitation made it and nobody ever signed in to it. An account erased
   in munni is erased by the pass above;
@@ -493,9 +509,8 @@ again like the connections above. `restore-carried-sign-in:<id>` holds the
 counts, and the log says them in lines that begin with `restore access:`.
 Nothing is given: a role, a lifted suspension or an invitation from after
 the night is given again by hand. Keep `logto__before_<id>` until that row
-is there; where it cannot be read, one error line says so, the API tries
-again at its next start, and roles, suspended sign-ins and invitations
-are looked at by hand until then.
+is there; where it cannot be read, nobody is let in, as above, until it
+can be read or the row `restore-open:<id>` is written.
 
 One thing cannot be carried: people who changed their password or
 sign-in method since the backup change it again. Until then the old one
