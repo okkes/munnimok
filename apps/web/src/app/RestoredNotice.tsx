@@ -77,8 +77,9 @@ export function RestoredNotice() {
     { id: 'connections', open: connections > 0, label: t('restored.toConnections'), go: leaveForConnections },
     { id: 'spaces', open: notice?.checkAccess === true, label: t('restored.toSpaces'), go: () => leaveFor('/spaces') },
   ].filter((door) => door.open);
+  // no named height: on a phone a fixed one left the last buttons under the edge once every line and door was there
   return (
-    <Sheet open={lines.length > 0} onOpenChange={(next) => !next && dismiss()} title={t(back ? 'restored.backTitle' : 'restored.title')} size="compact">
+    <Sheet open={lines.length > 0} onOpenChange={(next) => !next && dismiss()} title={t(back ? 'restored.backTitle' : 'restored.title')}>
       {lines.length > 0 && (
         <div className="flex flex-col gap-3 pt-1" data-testid="server-restored-sheet">
           {lines.map((line) => (
