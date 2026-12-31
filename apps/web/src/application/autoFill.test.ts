@@ -8,7 +8,7 @@ import { Repo } from '@/db/repo';
 import { visibleTransactions, writeTxTransform } from '@/db/joined';
 import { HlcClock } from '@/sync/hlc';
 import { readMark, stillOwnFill, writeMark } from '@/domain/autoFill';
-import { mintId, receiptLinkId } from '@/domain/feedIds';
+import { mintId, receiptLinkId, txMetaId } from '@/domain/feedIds';
 import { merchantKey } from '@/domain/merchantKey';
 import { lineMark } from '@/domain/receiptLineCats';
 import type { LineCat, ReceiptItem } from '@/db/types';
@@ -545,5 +545,131 @@ describe('#565: a transaction is filled with what munni works out the moment it 
     await prepareReviewSuggestions(reader.store, [SPACE]);
     expect(await autoFillSpaces(reader.store, reader.repo.upkeep())).toBe(0);
     expect((await reader.row('t10')).catId ?? null).toBeNull();
+  });
+});
+
+describe('a fetched payment opens on the server\'s keyword guess only while this device has nothing better', () => {
+  /** the stamp and the fields of the overlay the server writes beside a fetched row (ConnectorIngest.OverlayOp) */
+  const SERVER_FLOOR = '000000000-0000-server';
+
+  async function bankFixture() {
+    const base = await fixture();
+    const { store, seed, repo } = base;
+    await seed.upsert('account', 'feed', 'bank', { name: 'Bank', type: 'checking', currency: 'EUR', balanceCents: 0, source: 'connector' });
+    const attach = (spaceId: string) => seed.upsert('accountLink', spaceId, `link-${spaceId}`, { feedSpaceId: 'feed', accountId: 'bank' });
+    await attach(SPACE);
+    const guessIn = (spaceId: string, id: string, catId: string) =>
+      seed.upsertStamped(spaceId, [
+        { entity: 'txMeta', entityId: txMetaId(spaceId, id), fields: { txId: id, catId, txType: 'expense', needsReview: 1 }, hlc: SERVER_FLOOR, asWritten: true },
+      ]);
+    const fetched = async (id: string, catId: string, raw: Record<string, unknown> = {}, spaces = [SPACE]) => {
+      await seed.upsert('transaction', 'feed', id, { accountId: 'bank', date: '2026-11-20', amountCents: -2300, currency: 'EUR', merchant: 'Corner Market', ...raw } as never);
+      for (const spaceId of spaces) await guessIn(spaceId, id, catId);
+    };
+    /** what a person's other device wrote, as the pull lays it here */
+    const fromAPerson = (id: string, fields: Record<string, unknown>) =>
+      new Repo(store, new HlcClock('other'), { trackOutbox: false }).upsert('txMeta', SPACE, txMetaId(SPACE, id), { txId: id, ...fields } as never);
+    const passIn = async (spaceId: string) => {
+      await prepareReviewSuggestions(store, [spaceId]);
+      return autoFillSpace(store, repo.upkeep(), spaceId);
+    };
+    return { ...base, attach, fetched, fromAPerson, passIn };
+  }
+
+  it('money going out: the category this shop was filed under before replaces it, marked as munni\'s own, still in the review', async () => {
+    const { fetched, pass, row } = await bankFixture();
+    await fetched('b1', 'homeGoods');
+    expect(await pass()).toBe(1);
+    const filled = await row('b1');
+    expect(filled).toMatchObject({ catId: 'groceries', needsReview: 1 });
+    expect(stillOwnFill(filled)).toBe(true);
+    expect(await pass()).toBe(0);
+  });
+
+  it('money coming in: the same', async () => {
+    const { land, fetched, pass, row } = await bankFixture();
+    const client = { merchant: 'Example Works', amountCents: 90_000 };
+    await land('p1', { ...client, catId: 'freelance', needsReview: 0 });
+    await fetched('b1', 'salary', client);
+    await pass();
+    expect(await row('b1')).toMatchObject({ catId: 'freelance', needsReview: 1 });
+  });
+
+  it('the device answers the same: nothing is written', async () => {
+    const { fetched, pass, row } = await bankFixture();
+    await fetched('b1', 'groceries');
+    expect(await pass()).toBe(0);
+    expect(await row('b1')).toMatchObject({ catId: 'groceries', needsReview: 1 });
+  });
+
+  it('the device has no answer: the guess is taken off, and the payment stays in the review', async () => {
+    const { fetched, pass, row } = await bankFixture();
+    await fetched('b1', 'homeGoods', { merchant: 'Zorbelix' });
+    expect(await pass()).toBe(1);
+    const open = await row('b1');
+    expect(open.catId ?? 'uncategorized').toBe('uncategorized');
+    expect(open.needsReview).toBe(1);
+    expect(await pass()).toBe(0);
+  });
+
+  it('a person chose that very category on another device: it stands, whatever this device\'s history says', async () => {
+    const { fetched, fromAPerson, pass, row } = await bankFixture();
+    await fetched('b1', 'homeGoods');
+    await fromAPerson('b1', { catId: 'homeGoods' });
+    expect(await pass()).toBe(0);
+    expect(await row('b1')).toMatchObject({ catId: 'homeGoods', needsReview: 1 });
+  });
+
+  it('a person\'s choice of it that lands after the pass read the payment stands too, and the next pass reads it', async () => {
+    const { store, repo, fetched, fromAPerson, row } = await bankFixture();
+    await fetched('b1', 'homeGoods');
+    await prepareReviewSuggestions(store);
+    await fromAPerson('b1', { catId: 'homeGoods' });
+    expect(await autoFillSpace(store, repo.upkeep(), SPACE)).toBe(0);
+    expect((await row('b1')).catId).toBe('homeGoods');
+    expect(await prepareReviewSuggestions(store)).toMatchObject({ prepared: 1 });
+    expect(await autoFillSpace(store, repo.upkeep(), SPACE)).toBe(0);
+    expect((await row('b1')).catId).toBe('homeGoods');
+  });
+
+  it('a counterparty a person named stays with the payment, and the guess beside it gives way to the movement', async () => {
+    const { fetched, fromAPerson, pass, row } = await bankFixture();
+    await fetched('b1', 'homeGoods');
+    await fromAPerson('b1', { linkedAccountId: 'pot' });
+    await pass();
+    expect(await row('b1')).toMatchObject({ linkedAccountId: 'pot', catId: 'savingDeposit', needsReview: 1 });
+  });
+
+  it('a confirmed payment is never touched, also when the Confirm lands between the pass and its fill', async () => {
+    const { store, repo, fetched, fromAPerson, pass, row } = await bankFixture();
+    await fetched('b1', 'homeGoods');
+    await fetched('b2', 'homeGoods');
+    await fromAPerson('b1', { needsReview: 0 });
+    await prepareReviewSuggestions(store, [SPACE]);
+    await fromAPerson('b2', { needsReview: 0 });
+    expect(await autoFillSpace(store, repo.upkeep(), SPACE)).toBe(0);
+    expect(await pass()).toBe(0);
+    for (const id of ['b1', 'b2']) expect(await row(id)).toMatchObject({ catId: 'homeGoods', needsReview: 0 });
+  });
+
+  it('out of reach until a sync round is whole: nothing is written', async () => {
+    const { store, repo, fetched, row } = await bankFixture();
+    await fetched('b1', 'homeGoods');
+    await prepareReviewSuggestions(store, [SPACE]);
+    expect(await autoFillSpace(store, repo.upkeep(), SPACE, undefined, new Set())).toBe(0);
+    expect((await row('b1')).catId).toBe('homeGoods');
+  });
+
+  it('one payment in two spaces takes each space\'s own history', async () => {
+    const { store, seed, attach, fetched, passIn, row } = await bankFixture();
+    await seed.upsert('space', 's2', 's2', { name: 'Shared', kind: 'shared', currency: 'EUR', periodType: 'month', periodDay: 1 });
+    await attach('s2');
+    await seed.upsert('account', 's2', 'main2', { name: 'Main', type: 'checking', currency: 'EUR', balanceCents: 0, source: 'manual' });
+    await seed.upsert('transaction', 's2', 'past2', { accountId: 'main2', date: '2026-10-02', amountCents: -1250, currency: 'EUR', merchant: 'Corner Market', catId: 'restaurants', needsReview: 0 });
+    await fetched('b1', 'homeGoods', {}, [SPACE, 's2']);
+    await passIn(SPACE);
+    await passIn('s2');
+    expect((await row('b1')).catId).toBe('groceries');
+    expect((await visibleTransactions(store, 's2')).find((tx) => tx.id === 'b1')?.catId).toBe('restaurants');
   });
 });

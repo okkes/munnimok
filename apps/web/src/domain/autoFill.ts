@@ -80,6 +80,15 @@ export function opinionBeforeFill(tx: Opinionated & { autoFill?: string | null }
   return mark?.hash === opinionHash(own) ? without(own, mark.parts) : own;
 }
 
+/** the row read as if munni had filled its category: the server's keyword guess is no more than that, and a better answer
+ *  may replace it. A row changed since munni filled it stays somebody's own */
+export function withGuessedCategory<T extends Opinionated & { autoFill?: string | null }>(tx: T): T {
+  const own = opinionOf(tx);
+  const mark = readMark(tx.autoFill);
+  if (mark && mark.hash !== opinionHash(own)) return tx;
+  return { ...tx, autoFill: writeMark([...(mark?.parts ?? []), 'c'], own) };
+}
+
 export interface FillPlan {
   /** the parts to write, a part to clear as null */
   fields: { catId?: string | null; cats?: TxSplitCat[] | null; linkedAccountId?: string | null; recurringId?: string | null; eventId?: string | null; autoFill: string | null };

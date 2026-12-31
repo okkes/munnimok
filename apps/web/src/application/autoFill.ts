@@ -3,7 +3,7 @@ import type { StorageBackend } from '@/db/backend';
 import type { Repo } from '@/db/repo';
 import { writeTxTransform } from '@/db/joined';
 import type { SpaceTx, TxTransformFields } from '@/db/joined';
-import { fillPlan, opinionHash, opinionOf, readMark, stillOwnFill } from '@/domain/autoFill';
+import { fillPlan, opinionHash, opinionOf, readMark, stillOwnFill, withGuessedCategory } from '@/domain/autoFill';
 import { receiptLinkId, txMetaId } from '@/domain/feedIds';
 import { attachedFields, firstTxId } from '@/domain/receiptLink';
 import { offeredByItself } from '@/domain/storeReceipts';
@@ -13,6 +13,7 @@ import { memoViews } from './prediction';
 import type { SpaceViews } from './prediction';
 import { awaitsOpinion, storedSuggestions, suggestionFor } from './reviewPass';
 import type { ReviewSuggestion } from './reviewPass';
+import { isServerGuess } from './serverGuess';
 import type { Reach } from './wholeRounds';
 
 // #565 (user 2026-11-26): what munni works out about a transaction — its title, its category, its counterparty (with
@@ -36,13 +37,15 @@ type Stored = Parameters<typeof opinionOf>[0] & { needsReview: 0 | 1; titleOverr
 
 const stateOf = (row: Stored): string => [row.needsReview, opinionHash(opinionOf(row)), row.titleOverride ?? '', row.splits?.length ?? 0].join('|');
 
-/** a space's first fill runs for a while beside the person: a row confirmed or changed since the pass read it is theirs */
-async function stillAsRead(store: StorageBackend, tx: SpaceTx): Promise<boolean> {
+/** a space's first fill runs for a while beside the person: a row confirmed or changed since the pass read it is theirs,
+ *  and so is one whose category was the server's guess then and a person's choice of the same category now */
+async function stillAsRead(store: StorageBackend, tx: SpaceTx, overGuess: boolean): Promise<boolean> {
   if (!tx.feedSpaceId) {
     const row = await store.get('transaction', tx.id);
     return row?.deleted === 0 && stateOf(row) === stateOf(tx);
   }
   const meta = await store.get('txMeta', txMetaId(tx.spaceId, tx.id));
+  if (isServerGuess(meta) !== overGuess) return false;
   const held: Stored = meta?.deleted === 0 ? meta : { needsReview: 1 };
   // the view reads a reserved charge as reviewed, whatever its overlay says
   return stateOf({ ...held, needsReview: tx.pending === 1 ? tx.needsReview : held.needsReview }) === stateOf(tx);
@@ -51,7 +54,7 @@ async function stillAsRead(store: StorageBackend, tx: SpaceTx): Promise<boolean>
 /** writes one row's fill where this device may; says whether it filed the row, whether it wrote, and its answer for the record */
 async function fillRow(repo: Repo, tx: SpaceTx, suggestion: ReviewSuggestion, seen: string | undefined): Promise<{ filed: boolean; wrote: boolean; answer?: string }> {
   const answer = suggestion.fill && opinionHash(suggestion.fill);
-  const plan = suggestion.fill && fillPlan(tx, suggestion.fill);
+  const plan = suggestion.fill && fillPlan(suggestion.overGuess ? withGuessedCategory(tx) : tx, suggestion.fill);
   const othersFill = !!readMark(tx.autoFill) && seen === undefined;
   const sameAnswer = seen === answer && stillOwnFill(tx);
   const filing = plan && !othersFill && !sameAnswer ? (plan.fields as TxTransformFields) : undefined;
@@ -160,7 +163,7 @@ export async function autoFillSpace(
   const fillOne = async (tx: SpaceTx): Promise<void> => {
     const suggestion = within(reach, tx.id) ? suggestionFor(suggestions, tx) : undefined;
     // #802: the check and the fill stand in one set: a Confirm lands before it (and the row is left) or after it
-    const done = suggestion && (await repo.atomic(async (set) => ((await stillAsRead(set.store, tx)) ? settleRow(set, run, tx, suggestion, seen[tx.id]) : null)));
+    const done = suggestion && (await repo.atomic(async (set) => ((await stillAsRead(set.store, tx, !!suggestion.overGuess)) ? settleRow(set, run, tx, suggestion, seen[tx.id]) : null)));
     // out of reach, not suggested on the row as it stands, or changed meanwhile: the next pass speaks for it, and the
     // last answer is kept
     if (!done) {

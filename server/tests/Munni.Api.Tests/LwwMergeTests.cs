@@ -5,6 +5,10 @@ namespace Munni.Api.Tests;
 
 public class LwwMergeTests
 {
+    // apps/web/src/application/serverGuess.ts knows the server's guess by this very stamp
+    [Fact]
+    public void The_floor_stamp_is_the_one_the_app_reads_as_a_guess() => Assert.Equal("000000000-0000-server", ServerHlc.Floor);
+
     [Fact]
     public void Server_stamps_taken_inside_one_millisecond_each_outrank_the_one_before()
     {

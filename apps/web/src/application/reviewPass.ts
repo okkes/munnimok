@@ -2,7 +2,7 @@ import type { StorageBackend } from '@/db/backend';
 import { spaceAccountLinks, txRederiver, visibleAccounts } from '@/db/joined';
 import type { SpaceTx } from '@/db/joined';
 import { fnv1a } from '@/db/repo';
-import { opinionBeforeFill, stillOwnFill } from '@/domain/autoFill';
+import { opinionBeforeFill, stillOwnFill, withGuessedCategory } from '@/domain/autoFill';
 import type { Opinion } from '@/domain/autoFill';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
 import type { CatalogDoc } from '@/domain/catalogDoc';
@@ -34,6 +34,7 @@ import { outsideAccounts } from './outsideAccounts';
 import { eventsOfSpace } from './eventStore';
 import { buildSpaceMerchantMemory } from './prediction';
 import type { SpaceViews } from './prediction';
+import { serverGuessed } from './serverGuess';
 import { buildTitleMemory, rememberedTitle } from './titleMemory';
 
 // #802: the review's suggestion pass with nothing of the page in it, so the service worker runs the very same pass
@@ -57,6 +58,8 @@ export interface ReviewSuggestion {
   receiptId?: string;
   /** the link by which the matcher asks whether a receipt is this row's */
   proposalId?: string;
+  /** composed over the server's keyword guess: it says nothing about a row whose category is somebody's own by now */
+  overGuess?: true;
   /** what the row should hold: the draft's filing — by the lines of its receipt where those say it — and the recurring
    *  cost and event where that filing can carry them */
   fill?: Opinion;
@@ -68,7 +71,7 @@ export interface ReviewSuggestion {
 export type ReviewSuggestions = Record<string, ReviewSuggestion>;
 
 /** bumped whenever the stored shape or the rules change — an older map is simply prepared again */
-const VERSION = 10;
+const VERSION = 11;
 const keyFor = (spaceId: string) => `reviewSuggest:${spaceId}`;
 const receiptsKey = (spaceId: string) => `reviewSuggestReceipts:${spaceId}`;
 
@@ -114,7 +117,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
   const all = await views(spaceId);
   const queue = all.filter(queued);
   if (queue.length === 0) return { byTx: {}, receipts: {} };
-  const [accounts, outside, spaces, categories, doc, recurrings, events, memory, receipts, links, rederive, preferences] = await Promise.all([
+  const [accounts, outside, spaces, categories, doc, recurrings, events, memory, receipts, links, rederive, preferences, guessed] = await Promise.all([
     visibleAccounts(store, spaceId),
     outsideAccounts(store, spaceId),
     store.allRows('space'),
@@ -127,6 +130,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
     store.bySpace('receiptLink', spaceId),
     txRederiver(store, spaceId),
     linePreferencesOf(store, spaceId),
+    serverGuessed(store, spaceId, queue),
   ]);
   const visible = visibleCategoryRows(spaces, categories, spaceId);
   const cats = buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, (doc?.value as CatalogDoc | undefined) ?? CATALOG_BASELINE);
@@ -144,7 +148,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
 
   const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
   const reading: LineReading = { known, preferences };
-  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, reading, accounts, reachable: [...accounts, ...outside.map((entry) => entry.account)], typeOf, liveRecurrings, spaceCurrency, liveEvents, tied, rederive, foreign };
+  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, reading, accounts, reachable: [...accounts, ...outside.map((entry) => entry.account)], typeOf, liveRecurrings, spaceCurrency, liveEvents, tied, rederive, guessed, foreign };
   return {
     byTx: Object.fromEntries(queue.map((tx) => [tx.id, suggestRow(tx, ctx)])),
     receipts: Object.fromEntries(queue.map((tx) => [tx.id, receiptStamp(tied.get(tx.id), preferences)])),
@@ -227,6 +231,8 @@ interface RowContext {
   liveEvents: ReadonlySet<string>;
   tied: ReadonlyMap<string, TiedReceipt>;
   rederive: (row: SpaceTx) => SpaceTx;
+  /** the rows that wear the server's keyword guess */
+  guessed: ReadonlySet<string>;
   foreign?: ForeignMoney;
 }
 
@@ -263,7 +269,8 @@ function fillOf(tx: SpaceTx, draft: ReviewDraft, counterType: AccountType | unde
 }
 
 function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
-  const tx = beforeOwnFill(row, ctx);
+  const guessed = ctx.guessed.has(row.id);
+  const tx = beforeOwnFill(guessed ? withGuessedCategory(row) : row, ctx);
   const sourceType = ctx.typeOf.get(tx.accountId);
   const title = rememberedTitle(ctx.titles, tx);
   const prediction = predictTx({
@@ -305,6 +312,7 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
     basis: storyBasis(row),
     draft,
     title,
+    overGuess: guessed || undefined,
     predictedCatId: prediction?.catId,
     source: prediction?.source,
     evidence: prediction?.evidence,
@@ -345,7 +353,7 @@ export async function preparePass(store: StorageBackend, { spaceIds, always, pre
   for (const space of spaces) {
     const stored = (await store.metaGet(keyFor(space.id)))?.value as StoredSuggestions | undefined;
     const current = !spaceIds && !always.includes(space.id) && stored?.v === VERSION && stored.inputs === inputs;
-    if (current && (await views(space.id)).filter(queued).every((tx) => suggestionFor(stored.byTx, tx))) continue;
+    if (current && (await speaksForAll(store, space.id, stored.byTx, (await views(space.id)).filter(queued)))) continue;
     const { byTx, receipts } = await prepareSpace(store, space.id, views, rates);
     await store.metaPut(keyFor(space.id), { v: VERSION, inputs: whole ? inputs : undefined, byTx } satisfies StoredSuggestions);
     await store.metaPut(receiptsKey(space.id), receipts);
@@ -354,6 +362,14 @@ export async function preparePass(store: StorageBackend, { spaceIds, always, pre
     outcome.rows += Object.keys(byTx).length;
   }
   return outcome;
+}
+
+async function speaksForAll(store: StorageBackend, spaceId: string, map: ReviewSuggestions, queue: readonly SpaceTx[]): Promise<boolean> {
+  const guessed = await serverGuessed(store, spaceId, queue);
+  return queue.every((tx) => {
+    const suggestion = suggestionFor(map, tx);
+    return !!suggestion && !!suggestion.overGuess === guessed.has(tx.id);
+  });
 }
 
 /** a space's prepared map as it is stored; empty when none was prepared by these rules */
