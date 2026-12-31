@@ -1,4 +1,7 @@
+import type { Catalog } from './catalog';
+import type { CatalogDoc, CatalogKeywordRule } from './catalogDoc';
 import { CATEGORY_BY_ID, REIMBURSED_ID } from './categories';
+import type { CatDirection } from './categories';
 import { ALL_KEYWORD_RULES } from './keyword-extras';
 import type { KeywordRule } from './keyword-categories';
 import { keywordFinder } from './keyword-match';
@@ -29,7 +32,7 @@ export function predictCategory(
   text: string,
   direction: 'credit' | 'debit',
   rules: readonly { catId: string; keywords: string[] }[] = activeRules,
-  catById: { get: (id: string) => { direction: 'credit' | 'debit' | 'both' } | undefined } = CATEGORY_BY_ID,
+  catById: { get: (id: string) => { direction: CatDirection } | undefined } = CATEGORY_BY_ID,
 ): string | null {
   const candidates: { keyword: string; catId: string }[] = [];
   for (const rule of rules) {
@@ -60,6 +63,24 @@ export interface LayeredMemory {
   others: MerchantMemory;
 }
 
+/** what a guess for one space may draw on besides history */
+export interface GuessScope {
+  /** the category as this space's catalogue holds it */
+  find: (catId: string) => { direction: CatDirection } | undefined;
+  /** the operator's published keywords: they stand in front of the bundled ones, so they win ties */
+  keywords: readonly CatalogKeywordRule[];
+}
+
+export function guessScope(cats: Catalog, doc: CatalogDoc | null | undefined): GuessScope {
+  return {
+    find: (catId) => {
+      const cat = cats.byId(catId);
+      return cat.id === catId ? cat : undefined;
+    },
+    keywords: doc?.keywords ?? [],
+  };
+}
+
 export interface PredictInput {
   memory?: LayeredMemory;
   merchant: string;
@@ -67,8 +88,7 @@ export interface PredictInput {
   titleOverride?: string;
   description?: string;
   amountCents: number;
-  /** operator-published rules (catalog document), merged in front of the bundled set so they win ties */
-  keywordRules?: readonly { catId: string; keywords: string[] }[];
+  scope: GuessScope;
   /** #564: the memory reads this account type's own ledger only; a special category obeys the picker's matrix */
   sourceAccountType?: AccountType;
 }
@@ -106,7 +126,8 @@ function predictTxRaw(input: PredictInput): TxPrediction | null {
   const keyword = predictCategory(
     `${input.merchant} ${input.titleOverride ?? ''} ${input.description ?? ''}`,
     direction,
-    input.keywordRules ? [...input.keywordRules, ...activeRules] : activeRules,
+    [...input.scope.keywords, ...activeRules],
+    { get: input.scope.find },
   );
   const catId = keyword ? fitToMatrix(keyword, input.sourceAccountType, direction) : null;
   if (!catId) return null;

@@ -3,7 +3,10 @@ import { writeMark } from './autoFill';
 import { merchantKey } from './merchantKey';
 import { buildMerchantMemory, predictFromMemory } from './merchantMemory';
 import type { MemoryInput } from './merchantMemory';
-import { predictTx } from './predictCategory';
+import { guessScope, predictTx } from './predictCategory';
+import { buildCatalog } from './catalog';
+
+const scope = guessScope(buildCatalog([], false), null);
 
 const confirmed = (over: Partial<MemoryInput>): MemoryInput => ({
   merchant: 'Albert Heijn 1470',
@@ -108,7 +111,7 @@ describe('merchant memory', () => {
       confirmed({ merchant: 'Hr ABC Voorbeeld', catId: 'reimbursed', amountCents: 2500, date: '2026-09-01' }),
     ]);
     expect(predictFromMemory(memory, 'Hr ABC Voorbeeld', 1391)).toBeNull();
-    expect(predictTx({ memory: { own: memory, others: new Map() }, merchant: 'Hr ABC Voorbeeld', amountCents: 1391 })).toBeNull();
+    expect(predictTx({ scope, memory: { own: memory, others: new Map() }, merchant: 'Hr ABC Voorbeeld', amountCents: 1391 })).toBeNull();
   });
 });
 
@@ -121,17 +124,17 @@ describe('predictTx layering', () => {
       confirmed({ merchant: 'Albert Heijn', catId: 'sport', date: '2026-06-10' }),
     ]);
     // "albert heijn" is also a groceries KEYWORD — history must win
-    const history = predictTx({ memory: layered(memory), merchant: 'Albert Heijn 1470', amountCents: -1500 });
+    const history = predictTx({ scope, memory: layered(memory), merchant: 'Albert Heijn 1470', amountCents: -1500 });
     expect(history?.catId).toBe('sport');
     expect(history?.source).toBe('history');
 
-    const cold = predictTx({ memory: layered(buildMerchantMemory([])), merchant: 'Albert Heijn', amountCents: -1500 });
+    const cold = predictTx({ scope, memory: layered(buildMerchantMemory([])), merchant: 'Albert Heijn', amountCents: -1500 });
     expect(cold?.source).toBe('keyword');
   });
 
   it('single-occurrence history predicts too (2026-10-09: no prediction skips the review any more)', () => {
     const memory = buildMerchantMemory([confirmed({ merchant: 'Padelbaan Zuid', catId: 'sport' })]);
-    const p = predictTx({ memory: layered(memory), merchant: 'Padelbaan Zuid', amountCents: -1200 });
+    const p = predictTx({ scope, memory: layered(memory), merchant: 'Padelbaan Zuid', amountCents: -1200 });
     expect(p?.catId).toBe('sport');
     expect(p?.source).toBe('history');
   });
@@ -143,9 +146,9 @@ describe('predictTx layering', () => {
       confirmed({ catId: 'movie', date: '2026-07-08' }),
       confirmed({ merchant: 'Cinema City', catId: 'movie', date: '2026-07-01' }),
     ]);
-    expect(predictTx({ memory: { own, others }, merchant: 'Albert Heijn', amountCents: -1500 })?.catId).toBe('groceries');
+    expect(predictTx({ scope, memory: { own, others }, merchant: 'Albert Heijn', amountCents: -1500 })?.catId).toBe('groceries');
     // a merchant the own space never saw falls through to the others
-    expect(predictTx({ memory: { own, others }, merchant: 'Cinema City', amountCents: -1500 })?.catId).toBe('movie');
+    expect(predictTx({ scope, memory: { own, others }, merchant: 'Cinema City', amountCents: -1500 })?.catId).toBe('movie');
   });
 
   it('#161: a dominant pct spread and a recent event ride the prediction', () => {
@@ -157,7 +160,7 @@ describe('predictTx layering', () => {
       confirmed({ date: '2026-06-01', cats: spread, eventId: 'ev1' }),
       confirmed({ date: '2026-06-08', cats: spread, eventId: 'ev1' }),
     ]);
-    const p = predictTx({ memory: layered(memory), merchant: 'Albert Heijn', amountCents: -3000 });
+    const p = predictTx({ scope, memory: layered(memory), merchant: 'Albert Heijn', amountCents: -3000 });
     expect(p?.cats).toEqual([
       { catId: 'groceries', pct: 60 },
       { catId: 'alcohol', pct: 40 },
@@ -169,6 +172,6 @@ describe('predictTx layering', () => {
       confirmed({ date: '2026-06-08' }),
       confirmed({ date: '2026-06-15', cats: spread }),
     ]);
-    expect(predictTx({ memory: layered(occasional), merchant: 'Albert Heijn', amountCents: -3000 })?.cats).toBeUndefined();
+    expect(predictTx({ scope, memory: layered(occasional), merchant: 'Albert Heijn', amountCents: -3000 })?.cats).toBeUndefined();
   });
 });

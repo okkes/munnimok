@@ -26,11 +26,12 @@ export async function openEngine() {
     ['categories', 'catalog', 'merchantKey', 'merchantMemory', 'predictCategory', 'reviewSuggest'].map(load),
   );
   const cats = catalog.buildCatalog([], false);
+  const scope = prediction.guessScope(cats, null);
 
   /** what the review pass would file a payment under, for a person with one checking account and nothing else */
   function answer(row, own) {
     const facts = { merchant: row.merchant, description: row.description, amountCents: row.amountCents };
-    const found = prediction.predictTx({ ...facts, memory: { own, others: new Map() }, sourceAccountType: 'checking' });
+    const found = prediction.predictTx({ ...facts, scope, memory: { own, others: new Map() }, sourceAccountType: 'checking' });
     const tx = { ...facts, id: row.id, accountId: 'bench', txType: row.amountCents < 0 ? 'expense' : 'income' };
     const draft = suggest.suggestDraft(tx, { cats, accounts: [], sourceType: 'checking', prediction: found });
     return draft.catId ?? categories.UNCATEGORIZED_ID;

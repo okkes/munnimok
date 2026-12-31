@@ -213,6 +213,20 @@ describe('#565 the review suggestions are prepared when rows land', () => {
     expect(suggestionFor(await storedMap(store), await waiting(store, 'k2'))?.fill?.catId).toBe('household');
   });
 
+  it('a keyword the operator published reaches the review, also for a category of the operator\'s own', async () => {
+    const { store, repo } = await seed();
+    await repo.upsert('transaction', SPACE, 'p1', { accountId: 'chk', currency: 'EUR', date: '2026-10-31', amountCents: -2500, merchant: 'Padelbaan Zorbel', catId: 'uncategorized', needsReview: 1 });
+    await prepareReviewSuggestions(store);
+    expect((await storedMap(store)).p1.predictedCatId).toBeUndefined();
+    const before = await suggestionInputFingerprint(store);
+
+    const names = { en: 'Padel', nl: 'Padel', tr: 'Padel' };
+    await store.metaPut('catalog', { version: 7, categories: [{ id: 'padelClub', parentId: 'sport', names, icon: 'tennis' }], keywords: [{ catId: 'padelClub', keywords: ['padelbaan'] }] });
+    expect(await suggestionInputFingerprint(store)).not.toBe(before);
+    expect(await prepareReviewSuggestions(store)).toMatchObject({ prepared: 1 });
+    expect((await storedMap(store)).p1).toMatchObject({ source: 'keyword', draft: { catId: 'padelClub' }, fill: { catId: 'padelClub' } });
+  });
+
   it('an edited recurring cost moves the fingerprint and its row is prepared again; a balance that moved does not', async () => {
     const { store, repo } = await seed();
     await prepareReviewSuggestions(store);

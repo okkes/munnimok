@@ -5,11 +5,11 @@ import { fnv1a } from '@/db/repo';
 import { opinionBeforeFill, stillOwnFill, withGuessedCategory } from '@/domain/autoFill';
 import type { Opinion } from '@/domain/autoFill';
 import { buildCatalog, visibleCategoryRows } from '@/domain/catalog';
-import type { CatalogDoc } from '@/domain/catalogDoc';
 import { normalizeIban, receiptLinkId } from '@/domain/feedIds';
 import { merchantKey } from '@/domain/merchantKey';
 import { isPaypalAccount, isPaypalFunding } from '@/domain/paypal';
-import { predictTx } from '@/domain/predictCategory';
+import { guessScope, predictTx } from '@/domain/predictCategory';
+import type { GuessScope } from '@/domain/predictCategory';
 import { canBeRecurringCost, recurringAmountMatches, recurringCurrency } from '@/domain/recurring';
 import { storyBasis, suggestDraft } from '@/domain/reviewSuggest';
 import { receiptsFiling } from '@/domain/receiptCats';
@@ -21,7 +21,6 @@ import type { ConvertOnDay } from '@/domain/storeReceipts';
 import { withCategory, withCats } from '@/domain/reviewDraft';
 import type { DraftCatalog, ReviewDraft } from '@/domain/reviewDraft';
 import { EXPECTED_REIMBURSE_ID, UNCATEGORIZED_ID, specialCatType } from '@/domain/categories';
-import { CATALOG_BASELINE } from '@/generated/catalogBaseline';
 import type { SyncEnvelope } from '@/sync/merge';
 import type { AccountRow, AccountType, ReceiptLinkRow, ReceiptPick, ReceiptRow, RecurringRow } from '@/db/types';
 import { cardRowGates } from '@/features/review/cardRows';
@@ -32,7 +31,7 @@ import { attachableReceiptsOf, isLinkedTo, linkedReceipts, linkedTxIds, proposed
 import type { AttachableReceipts } from './receiptLinkRows';
 import { outsideAccounts } from './outsideAccounts';
 import { eventsOfSpace } from './eventStore';
-import { buildSpaceMerchantMemory } from './prediction';
+import { buildSpaceMerchantMemory, storedCatalogDoc } from './prediction';
 import type { SpaceViews } from './prediction';
 import { serverGuessed } from './serverGuess';
 import { buildTitleMemory, rememberedTitle } from './titleMemory';
@@ -122,7 +121,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
     outsideAccounts(store, spaceId),
     store.allRows('space'),
     store.allRows('category'),
-    store.metaGet('catalog'),
+    storedCatalogDoc(store),
     store.bySpace('recurring', spaceId),
     eventsOfSpace(store, spaceId),
     buildSpaceMerchantMemory(store, spaceId, views),
@@ -133,7 +132,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
     serverGuessed(store, spaceId, queue),
   ]);
   const visible = visibleCategoryRows(spaces, categories, spaceId);
-  const cats = buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, (doc?.value as CatalogDoc | undefined) ?? CATALOG_BASELINE);
+  const cats = buildCatalog(visible.rows, visible.sharedScope, visible.hiddenMains, doc);
   const typeOf = new Map(accounts.map((a) => [a.id, a.type]));
   const liveRecurrings = recurrings.filter((r) => r.deleted === 0 && r.active === 1 && !!r.merchantKey);
   const spaceCurrency = spaces.find((s) => s.id === spaceId)?.currency ?? 'EUR';
@@ -148,7 +147,7 @@ async function prepareSpace(store: StorageBackend, spaceId: string, views: Space
 
   const known = (catId: string) => catId !== UNCATEGORIZED_ID && cats.byId(catId).id === catId;
   const reading: LineReading = { known, preferences };
-  const ctx: RowContext = { memory, titles: buildTitleMemory(all), cats, reading, accounts, reachable: [...accounts, ...outside.map((entry) => entry.account)], typeOf, liveRecurrings, spaceCurrency, liveEvents, tied, rederive, guessed, foreign };
+  const ctx: RowContext = { memory, scope: guessScope(cats, doc), titles: buildTitleMemory(all), cats, reading, accounts, reachable: [...accounts, ...outside.map((entry) => entry.account)], typeOf, liveRecurrings, spaceCurrency, liveEvents, tied, rederive, guessed, foreign };
   return {
     byTx: Object.fromEntries(queue.map((tx) => [tx.id, suggestRow(tx, ctx)])),
     receipts: Object.fromEntries(queue.map((tx) => [tx.id, receiptStamp(tied.get(tx.id), preferences)])),
@@ -217,6 +216,7 @@ async function foreignMoney(
 
 interface RowContext {
   memory: Awaited<ReturnType<typeof buildSpaceMerchantMemory>>;
+  scope: GuessScope;
   titles: ReadonlyMap<string, string>;
   cats: DraftCatalog;
   /** a category this space's catalogue holds */
@@ -279,6 +279,7 @@ function suggestRow(row: SpaceTx, ctx: RowContext): ReviewSuggestion {
     titleOverride: tx.titleOverride || title,
     description: tx.description,
     amountCents: tx.amountCents,
+    scope: ctx.scope,
     sourceAccountType: sourceType,
   });
   const own = ownCounterFor(tx, ctx.reachable);
@@ -419,6 +420,7 @@ async function fingerprints(store: StorageBackend): Promise<{ inputs: string; ro
     store.allRows('category'),
   ]);
   inputs.push(`e:${stampOf(accounts, BALANCE_FIELDS)},${stampOf(accountLinks)},${stampOf(recurrings)},${stampOf(categories)}`);
+  inputs.push(`k:${(await storedCatalogDoc(store))?.version ?? ''}`);
   return { inputs: `v${VERSION}|${inputs.join('|')}`, rows: rows.join('|') };
 }
 

@@ -1,11 +1,14 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { predictCategory, predictTx, rulesFor, setPredictionCountry } from './predictCategory';
+import { predictCategory, guessScope, predictTx, rulesFor, setPredictionCountry } from './predictCategory';
+import { buildCatalog } from './catalog';
 import { ALL_KEYWORD_RULES } from './keyword-extras';
 import { CATEGORY_BY_ID } from './categories';
 import { buildMerchantMemory } from './merchantMemory';
 import type { MemoryInput } from './merchantMemory';
+
+const scope = guessScope(buildCatalog([], false), null);
 
 // the server's KeywordPredictor reads the same cases: the two answer alike
 const CASES = (
@@ -89,9 +92,9 @@ describe('predictCategory', () => {
       paid({ amountCents: 2_000_00 }),
       paid({ date: '2026-07-01', amountCents: 2_000_00 }),
     ]);
-    const credit = predictTx({ memory: layered(memory), merchant: 'Mw P Vries', amountCents: 2_000_00 });
+    const credit = predictTx({ scope, memory: layered(memory), merchant: 'Mw P Vries', amountCents: 2_000_00 });
     expect(credit?.source).toBe('history-amount');
-    const debit = predictTx({ memory: layered(memory), merchant: 'Mw P Vries', amountCents: -2_000_00 });
+    const debit = predictTx({ scope, memory: layered(memory), merchant: 'Mw P Vries', amountCents: -2_000_00 });
     expect(debit?.source ?? 'none').not.toMatch(/history/);
   });
 
@@ -102,14 +105,14 @@ describe('predictCategory', () => {
     });
     // the pot's own ledger files money IN as Set aside — it never teaches the checking account's rows
     const potSide = buildMerchantMemory([row({ ledger: 'saving' }), row({ date: '2026-08-15', ledger: 'saving' })]);
-    const fromPot = predictTx({ memory: layered(potSide), merchant: 'Oranje spaarrekening M10614086', amountCents: 500_00, sourceAccountType: 'checking' });
+    const fromPot = predictTx({ scope, memory: layered(potSide), merchant: 'Oranje spaarrekening M10614086', amountCents: 500_00, sourceAccountType: 'checking' });
     expect(fromPot?.catId).not.toBe('savingDeposit');
     expect(fromPot?.source ?? 'none').not.toMatch(/history/);
-    const onPot = predictTx({ memory: layered(potSide), merchant: 'Oranje spaarrekening M10614086', amountCents: 500_00, sourceAccountType: 'savings' });
+    const onPot = predictTx({ scope, memory: layered(potSide), merchant: 'Oranje spaarrekening M10614086', amountCents: 500_00, sourceAccountType: 'savings' });
     expect(onPot?.catId).toBe('savingDeposit');
     // a credit once confirmed as Set aside on the checking account: the family stands, the side is the matrix's
     const misfiled = buildMerchantMemory([row({})]);
-    const back = predictTx({ memory: layered(misfiled), merchant: 'Oranje spaarrekening M10614086', amountCents: 500_00, sourceAccountType: 'checking' });
+    const back = predictTx({ scope, memory: layered(misfiled), merchant: 'Oranje spaarrekening M10614086', amountCents: 500_00, sourceAccountType: 'checking' });
     expect(back).toMatchObject({ catId: 'savingWithdraw', source: 'history-amount' });
   });
 });

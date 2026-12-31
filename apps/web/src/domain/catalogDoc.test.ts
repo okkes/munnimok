@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildCatalog } from './catalog';
 import { mergedBuiltins, tombstonedIds } from './catalogDoc';
 import type { CatalogDoc } from './catalogDoc';
-import { predictTx } from './predictCategory';
+import { guessScope, predictTx } from './predictCategory';
 
 const doc = (over: Partial<CatalogDoc> = {}): CatalogDoc => ({
   version: 3,
@@ -52,10 +52,20 @@ describe('catalog document overlay (admin-catalog AC1)', () => {
   });
 
   it('published keyword rules merge in front of the bundled set (predictTx)', () => {
-    const rules = [{ catId: 'hobby', keywords: ['padelbaan'] }];
-    const padel = predictTx({ merchant: 'PADELBAAN AMSTERDAM', amountCents: -1500, keywordRules: rules });
-    expect(padel?.catId).toBe('hobby');
-    const groceries = predictTx({ merchant: 'albert heijn', amountCents: -1500, keywordRules: rules });
-    expect(groceries?.catId).toBeTruthy();
+    const d = doc({ keywords: [{ catId: 'hobby', keywords: ['Padelbaan'] }] });
+    const scope = guessScope(buildCatalog([], false, [], d), d);
+    expect(predictTx({ merchant: 'PADELBAAN AMSTERDAM', amountCents: -1500, scope })?.catId).toBe('hobby');
+    expect(predictTx({ merchant: 'albert heijn', amountCents: -1500, scope })?.catId).toBe('groceries');
+  });
+
+  it('a published keyword names a category the operator added, on its own side of the money', () => {
+    const names = { en: 'Padel', nl: 'Padel', tr: 'Padel' };
+    const d = doc({
+      categories: [{ id: 'padelClub', parentId: 'sport', names, icon: 'tennis', direction: 'debit' }],
+      keywords: [{ catId: 'padelClub', keywords: ['padelbaan'] }],
+    });
+    const scope = guessScope(buildCatalog([], false, [], d), d);
+    expect(predictTx({ merchant: 'PADELBAAN AMSTERDAM', amountCents: -1500, scope })?.catId).toBe('padelClub');
+    expect(predictTx({ merchant: 'PADELBAAN AMSTERDAM', amountCents: 1500, scope })).toBeNull();
   });
 });

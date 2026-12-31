@@ -10,9 +10,9 @@ import {
 } from '@/domain/feedIds';
 import type { ParsedStatement } from '@/lib/statements/parseStatement';
 import { predictTx } from '@/domain/predictCategory';
-import { cachedCatalog } from '@/sync/catalogSync';
+import type { GuessScope } from '@/domain/predictCategory';
 import type { SpaceMemory } from '@/application/prediction';
-import { buildSpaceMerchantMemory } from '@/application/prediction';
+import { buildSpaceMerchantMemory, guessScopeOf } from '@/application/prediction';
 import { UNCATEGORIZED_ID, isMovementCat } from '@/domain/categories';
 import { defaultFamilyFor } from '@/domain/defaultAccounts';
 import { matchCounterAccount } from '@/domain/counterClue';
@@ -159,7 +159,7 @@ async function createStatementAccount(
 function predictEntry(
   memory: SpaceMemory,
   entry: ParsedStatement['entries'][number],
-  keywordRules?: readonly { catId: string; keywords: string[] }[],
+  scope: GuessScope,
   sourceAccountType?: AccountType,
 ): { catId: string; needsReview: 0 | 1 } {
   const prediction = predictTx({
@@ -167,7 +167,7 @@ function predictEntry(
     merchant: entry.counterpartyName ?? entry.description.slice(0, 40),
     description: entry.description,
     amountCents: entry.amountCents,
-    keywordRules,
+    scope,
     sourceAccountType,
   });
   return {
@@ -184,7 +184,7 @@ interface EntryContext {
   accountId: string;
   iban: string;
   memory: SpaceMemory;
-  keywordRules?: readonly { catId: string; keywords: string[] }[];
+  scope: GuessScope;
   /** #228 r3: the space's tracked accounts — the transfer clue-matcher's pool */
   counterCandidates: readonly ClueAccount[];
   /** one id per statement per run: rollback's unit */
@@ -262,7 +262,7 @@ function resolveEntryPrediction(
   entry: ParsedStatement['entries'][number],
 ): { predicted: { catId: string; needsReview: 0 | 1 }; matchedId?: string } {
   // #564: the imported account's type decides the side a suggested movement reads from
-  const predicted = predictEntry(ctx.memory, entry, ctx.keywordRules, ctx.counterCandidates.find((a) => a.id === ctx.accountId)?.type);
+  const predicted = predictEntry(ctx.memory, entry, ctx.scope, ctx.counterCandidates.find((a) => a.id === ctx.accountId)?.type);
   if (defaultFamilyFor(predicted.catId) !== 'transfer') return { predicted };
   const match = matchCounterAccount(
     {
@@ -389,7 +389,7 @@ async function importMerged(
 ): Promise<ImportResult> {
   const memory = await buildSpaceMerchantMemory(store, spaceId);
   const importedBy = await uploaderName(store);
-  const keywordRules = (await cachedCatalog(store))?.keywords;
+  const scope = await guessScopeOf(store, spaceId);
   const counterCandidates = await visibleAccounts(store, spaceId);
   const existing = (await store.bySpace('account', spaceId)).filter((a) => a.deleted === 0);
   const byIban = new Map(existing.flatMap((a) => (a.iban ? [[normalizeIban(a.iban), a] as const] : [])));
@@ -409,7 +409,7 @@ async function importMerged(
     let txCount = 0;
     const seen = statementSeen({ iban }, stmt.entries);
     for (const entry of stmt.entries) {
-      if (await importEntry({ repo, store, spaceId, accountId, iban, memory, keywordRules, counterCandidates, batchId, importedBy, seen }, entry)) {
+      if (await importEntry({ repo, store, spaceId, accountId, iban, memory, scope, counterCandidates, batchId, importedBy, seen }, entry)) {
         imported++;
         txCount++;
       } else {
@@ -508,7 +508,7 @@ interface FeedRunBase {
 
 interface FeedRun extends FeedRunBase {
   memory: SpaceMemory;
-  keywordRules?: readonly { catId: string; keywords: string[] }[];
+  scope: GuessScope;
   counterCandidates: readonly ClueAccount[];
   importedBy?: string;
   /** rows written, rows already there, rows left to the bank: all three move the progress count */
@@ -525,8 +525,8 @@ interface EntryTarget {
 }
 
 async function importEntries(run: FeedRun, target: EntryTarget, entries: ParsedStatement['entries'], batchId: string): Promise<number> {
-  const { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, tally } = run;
-  const ctx = { repo, store, spaceId, memory, keywordRules, counterCandidates, importedBy, ...target, batchId, seen: statementSeen(target, entries) };
+  const { repo, store, spaceId, memory, scope, counterCandidates, importedBy, tally } = run;
+  const ctx = { repo, store, spaceId, memory, scope, counterCandidates, importedBy, ...target, batchId, seen: statementSeen(target, entries) };
   let txCount = 0;
   for (const entry of entries) {
     if (await importFeedEntry(ctx, target.feedId, entry)) {
@@ -609,7 +609,7 @@ async function importIntoFeeds(base: FeedRunBase, statements: ParsedStatement[],
     ...base,
     memory: await buildSpaceMerchantMemory(store, spaceId),
     importedBy: await uploaderName(store),
-    keywordRules: (await cachedCatalog(store))?.keywords,
+    scope: await guessScopeOf(store, spaceId),
     counterCandidates: await visibleAccounts(store, spaceId),
     tally: { imported: 0, skipped: 0, left: 0 },
   };
