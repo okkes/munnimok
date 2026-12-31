@@ -182,6 +182,7 @@ tr.stale td { background: var(--warn-soft); }
 .cell-sub { color: var(--ink3); font-family: ui-monospace, monospace; font-size: 11px; margin-top: 2px; }
 .cell-actions { text-align: right; white-space: nowrap; }
 .cell-actions button { margin-left: 6px; }
+.cell-actions .confirm-inline { margin-left: 12px; }
 td.warn { color: var(--warn); font-weight: 700; }
 .kw-words { color: var(--ink2); font-size: 13px; }
 em { color: var(--warn); font-style: normal; font-size: 10.5px; font-weight: 700; text-transform: uppercase; margin-left: 6px; letter-spacing: 0.04em; }
