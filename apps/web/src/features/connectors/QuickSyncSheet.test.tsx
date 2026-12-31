@@ -3,6 +3,9 @@ import 'fake-indexeddb/auto';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { USER_TEST_DB, renderAppAsUser } from '@/test/harness';
+import { DexieBackend } from '@/db/backend';
+import { identityDbName, MunniDB } from '@/db/schema';
+import { HELD_CONNECTIONS_KEY } from '@/application/heldConnections';
 import { NO_INGEST, catalogueOf, manifestOf } from '@/test/connectorFixtures';
 import { usePendingLogins } from './pendingLogins';
 import { useSyncActivity } from './syncActivity';
@@ -382,4 +385,114 @@ describe('the quick sync on Home (#548)', () => {
     expect(await screen.findByTestId('connect-field-username', {}, { timeout: 5000 })).toBeTruthy();
     expect(screen.queryByTestId('connect-saved-login')).toBeNull();
   }, 15_000);
+});
+
+describe('Home points at a connection on hold after a restore (#890)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    indexedDB.deleteDatabase(USER_TEST_DB);
+    usePendingLogins.setState({ logins: {} });
+    useSyncActivity.setState({ activity: {} });
+  });
+  afterEach(() => waitFor(() => expect(Object.values(useSyncActivity.getState().activity).every((sync) => sync.phase === 'done')).toBe(true), { timeout: 8000 }));
+
+  const bound = (held: boolean) => ({ sessionId: 'ses-c-shop', provider: SHOP.id, connectionId: 'c-shop', state: 'active', createdAt: '2026-09-01T00:00:00Z', lastSeenAt: '2026-09-01T00:00:00Z', scheduled: false, held });
+
+  async function remember(ids: string[], database = USER_TEST_DB) {
+    const db = new MunniDB(database);
+    await new DexieBackend(db).metaPut(HELD_CONNECTIONS_KEY, ids);
+    db.close();
+  }
+
+  it('a hold the list of connections told shows the button without a request of Home’s own, and it goes once the owner keeps the connection', async () => {
+    await seed([{ id: 'c-shop', manifest: SHOP, device: {} }]);
+    let held = true;
+    const { router, fetchMock } = renderAppAsUser('/connections', {
+      api: {
+        ...catalogue(SHOP),
+        'GET /connectors/sessions': () => [bound(held)],
+        [`POST /connectors/${SHOP.id}/sessions/ses-c-shop/confirm`]: () => {
+          held = false;
+          return new Response(null, { status: 204 });
+        },
+      },
+    });
+    await screen.findByTestId('conn-held-check-c-shop', {}, { timeout: 5000 });
+    const relayCalls = () => fetchMock.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).includes('/connectors')).length;
+    const before = relayCalls();
+    await act(() => router.navigate({ to: '/' }));
+    const button = await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 });
+    expect(relayCalls()).toBe(before);
+
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByTestId('quick-sync-held-c-shop', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('conn-held-check-c-shop', {}, { timeout: 5000 }));
+    fireEvent.click(await screen.findByTestId('conn-held-keep', {}, { timeout: 5000 }));
+    await screen.findByTestId('conn-sync-c-shop', {}, { timeout: 5000 });
+    await act(() => router.navigate({ to: '/' }));
+    await screen.findByTestId('screen-home', {}, { timeout: 5000 });
+    await waitFor(() => expect(screen.queryByTestId('home-quick-sync')).toBeNull(), { timeout: 5000 });
+  }, 30_000);
+
+  it('a sync refused for the hold tells the device too', async () => {
+    await seed([{ id: 'c-shop', manifest: SHOP, device: { lastSyncAt: daysAgo(2) } }]);
+    let listed = 0;
+    renderAppAsUser('/', {
+      api: {
+        ...catalogue(SHOP),
+        'GET /connectors/sessions': () => {
+          listed += 1;
+          return [bound(true)];
+        },
+        [`POST /connectors/${SHOP.id}/sync`]: () =>
+          new Response(JSON.stringify({ error: { code: 'connection_held', retriable: false, userAction: 'none', messageKey: 'connect.error.connection_held' } }), { status: 409, headers: { 'Content-Type': 'application/json' } }),
+      },
+    });
+    await screen.findByTestId('home-quick-sync', {}, { timeout: 8000 });
+    expect(listed).toBe(0);
+  }, 20_000);
+
+  it('a hold lifted on another device goes with the next answer that says so', async () => {
+    await seed([{ id: 'c-shop', manifest: SHOP, device: {} }]);
+    await remember(['c-shop']);
+    renderAppAsUser('/', { api: { ...catalogue(SHOP), 'GET /connectors/sessions': () => [bound(false)] } });
+    fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
+    await screen.findByTestId('quick-sync-none', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('quick-sync-c-shop')).toBeNull();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByTestId('home-quick-sync')).toBeNull(), { timeout: 5000 });
+  }, 20_000);
+
+  it('the row stands without a connection to the server, and says what the wait is for', async () => {
+    await seed([{ id: 'c-shop', manifest: SHOP, device: {} }]);
+    await remember(['c-shop']);
+    renderAppAsUser('/', { api: { ...catalogue(SHOP), 'GET /connectors/sessions': () => Promise.reject(new TypeError('Failed to fetch')) } });
+    fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 5000 }));
+    await screen.findByTestId('quick-sync-held-c-shop', {}, { timeout: 5000 });
+    expect(screen.getByTestId('quick-sync').textContent).toContain('Nothing is fetched from these connections until you say they are still wanted.');
+  }, 20_000);
+
+  it('nobody is told of a connection that is not theirs: a member’s shared account, or another person’s on this device', async () => {
+    await seed([{ id: 'c-shop', manifest: SHOP, device: {} }]);
+    const others = new MunniDB(identityDbName('user_someone-else'));
+    await new DexieBackend(others).metaPut(HELD_CONNECTIONS_KEY, ['c-shop']);
+    others.close();
+    const { Repo } = await import('@/db/repo');
+    const { HlcClock } = await import('@/sync/hlc');
+    const db = new MunniDB(USER_TEST_DB);
+    const repo = new Repo(new DexieBackend(db), new HlcClock('qs4'), { trackOutbox: false });
+    await repo.upsert('account', 's-user', 'acc-theirs', { name: 'Gedeeld', type: 'checking', source: 'connector', provider: EB.id, connectionId: 'c-theirs', currency: 'EUR', balanceCents: 0 });
+    await repo.upsert('storeConnLink', 's-user', 'link-theirs', { instanceId: 'c-theirs', store: SHOP.id, displayName: 'Van een ander', feedSpaceId: 'feed-theirs' });
+    db.close();
+    await remember(['c-theirs']);
+    renderAppAsUser('/', { api: catalogue(SHOP, EB) });
+    await screen.findByTestId('screen-home', {}, { timeout: 8000 });
+    expect(screen.queryByTestId('home-quick-sync')).toBeNull();
+    // the button does follow what is remembered: the person's own connection brings it
+    await remember(['c-shop', 'c-theirs']);
+    fireEvent.click(await screen.findByTestId('home-quick-sync', {}, { timeout: 12_000 }));
+    await screen.findByTestId('quick-sync-c-shop', {}, { timeout: 5000 });
+    expect(screen.queryByTestId('quick-sync-c-theirs')).toBeNull();
+  }, 30_000);
 });

@@ -3586,6 +3586,7 @@ export const en = {
   'quicksync.open': 'Sync connections',
   'quicksync.title': 'Sync now',
   'quicksync.intro': 'These connections need you to sync: a sign-in, an approval in the bank’s app or a code.',
+  'quicksync.introHeld': 'munni was put back from a backup. Nothing is fetched from these connections until you say they are still wanted.',
   'quicksync.sync': 'Sync',
   'quicksync.others': 'Your other connections sync by themselves — you find them all under Connected services and All accounts.',
   'quicksync.none': 'Nothing needs you right now — your connections sync by themselves. You find them all under Connected services and All accounts.',

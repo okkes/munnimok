@@ -3588,6 +3588,7 @@ export const nl: Partial<Record<TranslationKey, string>> = {
   'quicksync.open': 'Koppelingen synchroniseren',
   'quicksync.title': 'Nu synchroniseren',
   'quicksync.intro': 'Deze koppelingen hebben jou nodig om te synchroniseren: een inlog, een goedkeuring in de app van je bank of een code.',
+  'quicksync.introHeld': 'munni is teruggezet vanuit een back-up. Er wordt niets opgehaald van deze koppelingen tot je zegt dat je ze nog wilt.',
   'quicksync.sync': 'Synchroniseren',
   'quicksync.others': 'Je andere koppelingen synchroniseren vanzelf — je vindt ze allemaal onder Gekoppelde diensten en Alle rekeningen.',
   'quicksync.none': 'Er is nu niets dat jou nodig heeft — je koppelingen synchroniseren vanzelf. Je vindt ze allemaal onder Gekoppelde diensten en Alle rekeningen.',

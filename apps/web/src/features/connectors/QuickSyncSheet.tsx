@@ -4,7 +4,7 @@ import { useLang } from '@/i18n';
 import type { TranslationKey } from '@/i18n';
 import { useData } from '@/app/data';
 import { useQuery } from '@/db/useQuery';
-import { connectorsAvailable, useConnectionOps, useConnections, useConnectorAccounts } from '@/application/connections';
+import { connectorsAvailable, useConnectionOps, useConnections, useConnectorAccounts, useHeldConnections } from '@/application/connections';
 import type { ConnectionView } from '@/application/connections';
 import { fetchingConnectionIds } from '@/domain/accountCoverage';
 import { fmtTimeAgo } from '@/lib/text';
@@ -20,6 +20,7 @@ import type { FlowRequest } from './ConnectSteps';
 import { latestOf, manageRouteFor, personNeed, sessionOver } from './connectionRules';
 import type { PersonNeed } from './connectionRules';
 import { kindIcon, partyLogo, partyName } from './logos';
+import { useQuickSyncAsk } from './quickSyncAsk';
 import { resultStillFresh, useSyncActivity } from './syncActivity';
 import { SyncLog } from './SyncLog';
 import { busyLine, resultLine } from './syncText';
@@ -33,6 +34,7 @@ export function QuickSyncButton() {
   const { store } = useData();
   const [open, setOpen] = useState(false);
   const signedIn = connectorsAvailable();
+  const held = useHeldConnections();
   // the cached catalogue and this device's rows answer without a call — Home is opened far more often than this sheet
   const state = useQuery(
     store,
@@ -66,8 +68,14 @@ export function QuickSyncButton() {
       await refreshCatalogueCache(store, cached);
     })().catch(() => undefined);
   }, [store, unknown]);
+  const { asked: askedFor, taken } = useQuickSyncAsk();
+  useEffect(() => {
+    if (!askedFor) return;
+    taken();
+    setOpen(true);
+  }, [askedFor, taken]);
   // an open sheet outlives the last need: it is the sheet that says nothing needs the person any more
-  if (!state?.due && !open) return null;
+  if (!state?.due && held.size === 0 && !open) return null;
   return (
     <>
       <IconButton label={t('quicksync.open')} testId="home-quick-sync" onClick={() => setOpen(true)}>
@@ -105,7 +113,9 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
   const [flow, setFlow] = useState<FlowRequest | null>(null);
   const [ask, setAsk] = useState<JobAsk | null>(null);
   const navigate = useNavigate();
-  const isHeld = (view: ConnectionView) => bindings?.get(view.meta.id)?.held === true;
+  // what the device remembers, which the list read above has just told it: the row stands offline too, and goes with the hold
+  const held = useHeldConnections();
+  const isHeld = (view: ConnectionView) => held.has(view.meta.id);
   // on hold after a restore: no sync and no sign-in is asked for before its owner said it is still wanted
   const needOf = (view: ConnectionView) => (isHeld(view) ? null : personNeed(view, catalogue.byId.get(view.meta.store), bindings?.get(view.meta.id)));
   const kindOf = (view: ConnectionView) => view.meta.kind ?? catalogue.byId.get(view.meta.store)?.kind;
@@ -216,7 +226,7 @@ export function QuickSyncSheet({ onClose }: Readonly<{ onClose: () => void }>) {
         <div className="flex flex-col gap-3 pt-1" data-testid="quick-sync">
           {rows.length > 0 ? (
             <>
-              <p className="px-1 text-[13px] leading-relaxed text-ink-2">{t('quicksync.intro')}</p>
+              <p className="px-1 text-[13px] leading-relaxed text-ink-2">{t(rows.every(isHeld) ? 'quicksync.introHeld' : 'quicksync.intro')}</p>
               <div className="overflow-hidden rounded-card border border-line bg-surface">{rows.map(renderRow)}</div>
               <p className="px-1 text-[12px] leading-relaxed text-ink-3" data-testid="quick-sync-others">
                 {t('quicksync.others')}

@@ -3588,6 +3588,7 @@ export const tr: Partial<Record<TranslationKey, string>> = {
   'quicksync.open': 'Bağlantıları eşitle',
   'quicksync.title': 'Şimdi eşitle',
   'quicksync.intro': 'Bu bağlantıların eşitlenmesi için sana ihtiyaç var: bir giriş, bankanın uygulamasında bir onay ya da bir kod.',
+  'quicksync.introHeld': 'munni bir yedekten geri yüklendi. Hâlâ istediğini söyleyene kadar bu bağlantılardan hiçbir şey getirilmez.',
   'quicksync.sync': 'Eşitle',
   'quicksync.others': 'Diğer bağlantıların kendiliğinden eşitlenir — hepsini Bağlı hizmetler ve Tüm hesaplar altında bulursun.',
   'quicksync.none': 'Şu an sana ihtiyaç duyan bir şey yok — bağlantıların kendiliğinden eşitlenir. Hepsini Bağlı hizmetler ve Tüm hesaplar altında bulursun.',
