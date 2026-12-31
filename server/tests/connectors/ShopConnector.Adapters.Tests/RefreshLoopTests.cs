@@ -149,6 +149,24 @@ public sealed class RefreshLoopTests
         Assert.Equal(0, upstream.TicketCalls);
     }
 
+    // the old refresh token is dead the moment the new one is out: a fetch that then fails must not take the new one with it
+    [Fact]
+    public async Task A_renewed_token_is_handed_over_before_the_fetch_goes_on_and_survives_its_failure()
+    {
+        var clock = new MovingClock(Day0);
+        var upstream = new TokenServer(clock);
+        var stored = Material(upstream.AccessToken, upstream.RefreshToken, clock.GetUtcNow().AddMinutes(-1));
+        using var ctx = Context(new StubHttpHandler((request, call) =>
+            request.Path.EndsWith("/connect/token", StringComparison.Ordinal) ? upstream.Route(request, call) : Stub.Status(HttpStatusCode.InternalServerError)), stored);
+
+        await Assert.ThrowsAsync<ConnectorException>(
+            () => Adapter(clock).FetchAsync(ctx, Requests.Receipts(since: Since), CancellationToken.None));
+
+        var renewed = Assert.Single(ctx.Renewed);
+        Assert.Equal(upstream.RefreshToken, renewed.RefreshToken);
+        Assert.Equal("NL", renewed.Extra["country"]);
+    }
+
     [Fact]
     public async Task A_401_on_a_live_looking_token_refreshes_once_and_gives_up_once()
     {

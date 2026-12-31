@@ -49,11 +49,16 @@ internal sealed class BearerSession
 {
     private readonly string _providerId;
     private readonly TimeProvider _time;
+    private readonly IJobContext _ctx;
 
-    public BearerSession(SessionMaterial? material, string providerId, TimeProvider time)
+    public BearerSession(IJobContext ctx, string providerId, TimeProvider time)
     {
+        ArgumentNullException.ThrowIfNull(ctx);
+
         _providerId = providerId;
         _time = time;
+        _ctx = ctx;
+        var material = ctx.Material;
 
         AccessToken = Tokens.Present(material?.AccessToken);
         RefreshToken = Tokens.Present(material?.RefreshToken);
@@ -98,8 +103,8 @@ internal sealed class BearerSession
         throw ConnectorException.SessionExpired($"{_providerId}: {what} still rejected after a refresh");
     }
 
-    public SessionMaterial? RefreshedMaterial(SessionMaterial? original) => Rotated
-        ? (original ?? new SessionMaterial()) with
+    public SessionMaterial? RefreshedMaterial() => Rotated
+        ? (_ctx.Material ?? new SessionMaterial()) with
         {
             AccessToken = AccessToken,
             RefreshToken = RefreshToken,
@@ -120,5 +125,6 @@ internal sealed class BearerSession
         RefreshToken = refreshed.RefreshToken ?? token;   // no re-issue means the old one still stands
         ExpiresAt = refreshed.ExpiresAt;
         Rotated = true;
+        await _ctx.RenewedAsync(RefreshedMaterial()!, ct).ConfigureAwait(false);
     }
 }

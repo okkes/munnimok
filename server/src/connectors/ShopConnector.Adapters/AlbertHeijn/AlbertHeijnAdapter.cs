@@ -92,7 +92,7 @@ public sealed class AlbertHeijnAdapter : IProviderAdapter
             throw ConnectorException.Unsupported($"ah: no resource '{request.ResourceId}'");
         }
 
-        var session = new BearerSession(ctx.Material, ProviderId, _time);
+        var session = new BearerSession(ctx, ProviderId, _time);
         ctx.Progress(JobStep.Downloading);
 
         var cap = _options.RecordCap ?? Manifest.Resource(ReceiptsResource)!.MaxRecordsPerFetch;
@@ -152,7 +152,7 @@ public sealed class AlbertHeijnAdapter : IProviderAdapter
         return new FetchResult
         {
             Receipts = receipts,
-            RefreshedMaterial = session.RefreshedMaterial(ctx.Material),
+            RefreshedMaterial = session.RefreshedMaterial(),
             Complete = complete,
             Via = "graphql",
             Raw = raw,

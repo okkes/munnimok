@@ -277,6 +277,22 @@ public sealed class AgentJobContext : IJobContext, IAsyncDisposable
         Tick();
     }
 
+    // a run that is being cut off still posts it: this machine holds the only copy
+    private static readonly TimeSpan RenewedPatience = TimeSpan.FromSeconds(10);
+
+    public async Task RenewedAsync(SessionMaterial material, CancellationToken ct)
+    {
+        try
+        {
+            using var patience = new CancellationTokenSource(RenewedPatience);
+            await _control.RenewedAsync(JobId, material, patience.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is ControlPlaneException or HttpRequestException or OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "job {JobId}: a renewed sign-in could not be kept yet; the run's result carries it", JobId);
+        }
+    }
+
     public async Task<ChallengeAnswer> AskAsync(Challenge challenge, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(challenge);

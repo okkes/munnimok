@@ -4,6 +4,7 @@ using System.Text;
 using Connector.Kit.Agent.Transport;
 using Connector.Kit.AgentProtocol;
 using Connector.Kit.Jobs;
+using Connector.Kit.Security;
 using Connector.Kit.Challenges;
 using Connector.Kit.Errors;
 
@@ -39,6 +40,14 @@ internal sealed class FakeControlPlane : HttpMessageHandler, IHttpClientFactory
     private readonly List<JobResultRequest> _results = [];
     private readonly List<PostedFrame> _frames = [];
     private readonly List<ProgressReport> _progress = [];
+    private readonly List<SessionMaterial> _renewedSignIns = [];
+
+    /// <summary>The sign-ins handed over in the middle of a run.</summary>
+    public IReadOnlyList<SessionMaterial> RenewedSignIns { get { lock (_gate) return [.. _renewedSignIns]; } }
+
+    /// <summary>What such a hand-over is answered; a control plane of an earlier build does not know the address.</summary>
+    public HttpStatusCode RenewedStatus { get; set; } = HttpStatusCode.NoContent;
+
     private readonly Queue<LiveInputBatch> _pendingInput = new();
 
     private int _challengesRaised;
@@ -325,6 +334,13 @@ internal sealed class FakeControlPlane : HttpMessageHandler, IHttpClientFactory
             var posted = await ReadAsync<ProgressReport>(request, ct);
             lock (_gate) _progress.Add(posted);
             return Empty(HttpStatusCode.NoContent);
+        }
+
+        if (path.EndsWith("/renewed", StringComparison.Ordinal))
+        {
+            var posted = await ReadAsync<RenewedSignInRequest>(request, ct);
+            lock (_gate) _renewedSignIns.Add(posted.SessionMaterial);
+            return Empty(RenewedStatus);
         }
 
         if (path.EndsWith("/challenge", StringComparison.Ordinal))

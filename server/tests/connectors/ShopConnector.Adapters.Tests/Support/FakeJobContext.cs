@@ -88,6 +88,17 @@ internal sealed class FakeJobContext : IJobContext, IDisposable
 
     public void Note(string message) => _notes.Add(message);
 
+    private readonly List<SessionMaterial> _renewed = [];
+
+    /// <summary>What the adapter handed over the moment the party renewed it.</summary>
+    public IReadOnlyList<SessionMaterial> Renewed => _renewed;
+
+    public Task RenewedAsync(SessionMaterial material, CancellationToken ct)
+    {
+        _renewed.Add(material);
+        return Task.CompletedTask;
+    }
+
     public Task<ChallengeAnswer> AskAsync(Challenge challenge, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(challenge);

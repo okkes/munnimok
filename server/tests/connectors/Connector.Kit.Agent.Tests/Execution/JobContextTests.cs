@@ -1,3 +1,4 @@
+using System.Net;
 using Connector.Kit.Challenges;
 using Connector.Kit.Errors;
 using Connector.Kit.Security;
@@ -50,6 +51,21 @@ public sealed class JobContextTests
         context.CredentialSubmitted();
 
         Assert.True(context.HasSubmittedCredential);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NoContent)]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task A_renewed_sign_in_is_handed_over_at_once_and_a_hand_over_that_fails_ends_no_run(HttpStatusCode answer)
+    {
+        using var rig = new TestRig(new DecidedAdapter());
+        rig.Control.RenewedStatus = answer;
+        await using var context = rig.Context(TestRig.Login(budgetSeconds: 60));
+
+        await context.RenewedAsync(new SessionMaterial { RefreshToken = "next" }, CancellationToken.None).WaitAsync(Patience);
+
+        Assert.Equal("next", Assert.Single(rig.Control.RenewedSignIns).RefreshToken);
     }
 
     [Fact]

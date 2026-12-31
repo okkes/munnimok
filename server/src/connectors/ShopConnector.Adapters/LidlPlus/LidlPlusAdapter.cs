@@ -119,7 +119,7 @@ public sealed class LidlPlusAdapter : IProviderAdapter
 
         var settings = LidlSettings.From(ctx.Config, ctx.Material);
         var zone = RetailZones.For(settings.Country);
-        var session = new BearerSession(ctx.Material, ProviderId, _time);
+        var session = new BearerSession(ctx, ProviderId, _time);
 
         ctx.Progress(JobStep.Downloading);
 
@@ -156,7 +156,7 @@ public sealed class LidlPlusAdapter : IProviderAdapter
         return new FetchResult
         {
             Receipts = receipts,
-            RefreshedMaterial = session.RefreshedMaterial(ctx.Material),
+            RefreshedMaterial = session.RefreshedMaterial(),
             Complete = complete,
             Via = "tickets-v2",
             Raw = raw,

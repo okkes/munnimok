@@ -7,6 +7,7 @@ using Connector.Kit.AgentProtocol;
 using Connector.Kit.Jobs;
 using Connector.Kit.Challenges;
 using Connector.Kit.Errors;
+using Connector.Kit.Security;
 using Connector.Kit.Tracing;
 using Microsoft.Extensions.Logging;
 
@@ -120,6 +121,13 @@ public sealed class ControlPlaneClient
     {
         using var response = await PostAsync(JobPath(jobId, "progress"), report, ct).ConfigureAwait(false);
         EnsureSuccess(response, "progress");
+    }
+
+    public async Task RenewedAsync(string jobId, SessionMaterial material, CancellationToken ct)
+    {
+        using var response = await PostAsync(
+            JobPath(jobId, "renewed"), new RenewedSignInRequest { SessionMaterial = material }, ct).ConfigureAwait(false);
+        EnsureSuccess(response, "renewed");
     }
 
     public async Task<RaiseChallengeResponse> RaiseChallengeAsync(
