@@ -822,6 +822,44 @@ public sealed record ProviderHealthView
     public int PendingReports { get; init; }
 }
 
+public sealed record StopRequest
+{
+    /// <summary>When the hold was asked for: work that began later goes on.</summary>
+    public required DateTimeOffset Before { get; init; }
+}
+
+public sealed record RestoreMarkRequest
+{
+    public required string Id { get; init; }
+}
+
+public sealed record RestoreResponse
+{
+    /// <summary>The restore whose connections wait for munni's server; absent when none does.</summary>
+    public string? Id { get; init; }
+
+    /// <summary>The last moment any session here changed. It only grows, so an earlier one than was seen before is another
+    /// copy of this database.</summary>
+    public DateTimeOffset? Newest { get; init; }
+
+    /// <summary>Every session of a person while a restore waits, else none.</summary>
+    public IReadOnlyList<RestoredSession> Sessions { get; init; } = [];
+}
+
+public sealed record RestoredSession
+{
+    public required string SessionId { get; init; }
+
+    public required string Provider { get; init; }
+
+    public required string Subject { get; init; }
+
+    public required SessionState State { get; init; }
+
+    /// <summary>False for one made after this database was put back.</summary>
+    public required bool Restored { get; init; }
+}
+
 public sealed record HealthWindow
 {
     public int Total { get; init; }

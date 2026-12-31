@@ -15,6 +15,7 @@ namespace Connector.Kit.Hosting.Jobs;
 public sealed class HistoryRunService(
     ConnectorDbContext db,
     RowSecrets secrets,
+    ConnectorSignals signals,
     TimeProvider time,
     ILogger<HistoryRunService> logger)
 {
@@ -37,6 +38,25 @@ public sealed class HistoryRunService(
             first = before;
         }
         return first;
+    }
+
+    /// <summary>Ends what a session does or was to do and keeps the session: what its runs brought so far stands. A run that was
+    /// asked for later than <paramref name="before"/> is not meant, however late this arrives.</summary>
+    public Task<int> StopAsync(string sessionId, DateTimeOffset before, CancellationToken ct) => RunEnds.EndAsync(
+        db, signals, token => AskedForBeforeAsync(sessionId, before, token),
+        new ConnectorException(ErrorCode.WorkHeld, RunEnds.Stopped), time.GetUtcNow(), ct);
+
+    // a step is as old as the run it belongs to: a run of before queues its next step whenever the last one ends
+    private async Task<List<JobRow>> AskedForBeforeAsync(string sessionId, DateTimeOffset before, CancellationToken ct)
+    {
+        // signing out asks for no records, and is what an end that crossed the hold still owes the party
+        var open = await RunEnds.Open(db.Jobs.AsNoTracking().Where(j => j.SessionId == sessionId && j.Kind != JobKind.Logout)).ToListAsync(ct);
+        var meant = new List<JobRow>();
+        foreach (var job in open)
+        {
+            if ((await FirstStepAsync(job, ct)).CreatedAt <= before) meant.Add(job);
+        }
+        return meant;
     }
 
     /// stages, never saves: the caller's transaction carries it. Called before the job is completed, which clears its material

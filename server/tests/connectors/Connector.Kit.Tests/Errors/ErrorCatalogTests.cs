@@ -23,6 +23,7 @@ public sealed class ErrorCatalogTests
         (ErrorCode.InvalidRequest, "invalid_request", 400, false, UserAction.None),
         (ErrorCode.ConsentExpired, "consent_expired", 403, false, UserAction.Reconnect),
         (ErrorCode.ReconciliationFailed, "reconciliation_failed", 502, false, UserAction.Wait),
+        (ErrorCode.WorkHeld, "work_held", 503, true, UserAction.Wait),
         (ErrorCode.Internal, "internal", 500, true, UserAction.Retry),
     ];
 

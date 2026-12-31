@@ -451,7 +451,11 @@ internal static class AgentApiEndpoints
     {
         var agent = http.RequireAgent();
         // an acknowledgement that got lost on the way is asked for again: the answer is the same, and nothing is staged twice
-        if (await outcomes.HasEndedAsync(jobId, ct)) return ConnectorResults.Json(new AgentAckResponse { Cursor = string.Empty });
+        if (await outcomes.HasEndedAsync(jobId, ct))
+        {
+            await outcomes.KeepSignInAsync(jobId, agent.Id, result, ct);
+            return ConnectorResults.Json(new AgentAckResponse { Cursor = string.Empty });
+        }
         var outcome = await outcomes.SucceedAsync(jobId, agent.Id, result, ct);
         return ConnectorResults.Json(new AgentAckResponse { Cursor = outcome.Cursor });
     }

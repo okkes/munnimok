@@ -148,6 +148,8 @@ public sealed class ControlPlaneHost : IAsyncDisposable
             ["Connector:Bundle:Keys:test"] = key,
             // a loaded CI agent: the wait only makes a 202 deterministic
             ["Connector:Timeouts:LoginWaitSeconds"] = "15",
+            // no real party is asked here, so nothing is owed a pause between two requests
+            ["Connector:Timeouts:PolitenessMs"] = "1",
             // one second, so the slow mock outruns the window and the job path is exercised.
             // zero for the walk suite, where every fetch becomes a job
             ["Connector:Timeouts:FetchWaitSeconds"] = fetchWaitSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -171,6 +173,9 @@ public sealed class ControlPlaneHost : IAsyncDisposable
             foreach (var adapter in RegistryAdapters.All(new RegistryAdapterOptions())) platform.AddAdapter(adapter);
             foreach (var adapter in extra) platform.AddAdapter(adapter);
         });
+
+        builder.Services.AddHttpClient(Connector.Kit.Hosting.Jobs.InlineJobRunner.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new Connector.Api.Tests.Infrastructure.ShopDoor());
 
         var app = builder.Build();
         app.UseConnectorPlatform();

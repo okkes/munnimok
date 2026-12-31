@@ -189,6 +189,11 @@ public sealed class CanaryScheduler(
     // a paused provider is the kill switch, and a canary is work
     private static async Task<Hold?> HoldAsync(IServiceProvider provider, CanaryRow canary, CancellationToken ct)
     {
+        if (await provider.GetRequiredService<RestoreGuard>().OpenAsync(ct) is not null)
+        {
+            return new Hold("this database was put back and is not released yet", Quiet: true);
+        }
+
         if (canary.LastJobId is { } previous && canary.LastIntact is null)
         {
             var db = provider.GetRequiredService<ConnectorDbContext>();

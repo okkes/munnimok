@@ -40,6 +40,10 @@ public enum ErrorCode
 
     ReconciliationFailed,
 
+    // munni's own server keeps the connection's work back: it is on hold there, or this database was put back and which
+    // connections stand is not settled yet. Neither the provider nor the person did anything
+    WorkHeld,
+
     Internal,
 }
 

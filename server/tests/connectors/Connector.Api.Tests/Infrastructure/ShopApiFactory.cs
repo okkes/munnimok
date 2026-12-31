@@ -1,6 +1,7 @@
 using Connector.Kit.Adapters;
 using Connector.Kit.Hosting;
 using Connector.Kit.Hosting.Auth;
+using Connector.Kit.Hosting.Jobs;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -33,6 +34,9 @@ public sealed class ShopApiFactory : WebApplicationFactory<Program>
         // the captcha provider parks on a challenge; a wider wait only makes the 202 deterministic on a loaded CI agent
         Set("Connector__Timeouts__LoginWaitSeconds", "15");
 
+        // no real party is asked here, so nothing is owed a pause between two requests
+        Set("Connector__Timeouts__PolitenessMs", "1");
+
         // The pushed live view's keep-alive (#429) at a second rather than
         // ten, so a quiet stream proves it keeps itself open inside a test.
         Set("Connector__Timeouts__LiveStreamKeepAliveSeconds", "1");
@@ -58,6 +62,8 @@ public sealed class ShopApiFactory : WebApplicationFactory<Program>
         {
             // no registered mock rotates material, so rotates_on_use has nothing in the shipped fleet to exercise
             services.AddSingleton<IProviderAdapter>(new RotatingStoreAdapter());
+
+            services.AddHttpClient(InlineJobRunner.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ShopDoor());
 
             // a long history behind a sign-in that is good for one fetch: no mock spends its token or caps its page
             services.AddSingleton<IProviderAdapter>(new HistoryStoreAdapter());

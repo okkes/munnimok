@@ -42,6 +42,39 @@ public sealed class KeptResultTests(ShopApiFactory factory)
         Assert.Equal(SessionState.Active, Db.Read(factory, db => db.Sessions.AsNoTracking().Single(s => s.Id == sessionId).State));
     }
 
+    // the run was told to stop while the shop was answering: the sign-in it renewed is the only one that still works
+    [Fact]
+    public async Task A_result_of_a_run_that_was_stopped_leaves_its_sign_in_once_and_none_of_its_records()
+    {
+        var token = "cta_" + Guid.NewGuid().ToString("N");
+        var (jobId, sessionId) = LeasedFetch(token);
+        using (var scope = factory.Services.CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<HistoryRunService>().StopAsync(sessionId, DateTimeOffset.UtcNow, CancellationToken.None);
+        }
+        using var agent = factory.CreateClient();
+        agent.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        await HandOverAsync();
+        var left = PendingOf(sessionId);
+        Assert.NotNull(left);
+        Assert.Equal(0, Db.StagedRows(factory, sessionId));
+
+        // its owner took it, and the agent never heard that the result had arrived
+        Db.Write(factory, db => db.Sessions.Single(s => s.Id == sessionId).PendingBundle = null);
+        await HandOverAsync();
+        Assert.Null(PendingOf(sessionId));
+
+        async Task HandOverAsync()
+        {
+            using var request = Wire.Post($"/agent/v1/jobs/{jobId}/result", new { complete = true, session_material = new { refresh_token = "renewed" }, receipts = Array.Empty<object>() });
+            using var answer = await agent.SendAsync(request);
+            Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        }
+    }
+
+    private string? PendingOf(string sessionId) => Db.Read(factory, db => db.Sessions.AsNoTracking().Single(s => s.Id == sessionId).PendingBundle);
+
     // a credential went to the shop and the agent was lost: a sign-in is begun again, a fetch is munni's own trouble
     [Theory]
     [InlineData(JobKind.Fetch, ErrorCode.AgentUnavailable)]
@@ -129,6 +162,7 @@ public sealed class KeptResultTests(ShopApiFactory factory)
                 State = JobState.Running,
                 Attempts = 1,
                 LeaseOwner = agentId,
+                AgentId = agentId,
                 LeaseExpiresAt = now.AddMinutes(2),
                 CreatedAt = now,
                 UpdatedAt = now,

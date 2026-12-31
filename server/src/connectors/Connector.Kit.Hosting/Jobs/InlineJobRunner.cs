@@ -74,6 +74,8 @@ public sealed class InlineJobRunner(
         await using var context = new InlineJobContext(
             job, scopes, httpClients.CreateClient(HttpClientName), quotas, logger, budget.Token);
 
+        InlineRun.JobId = job.JobId;
+
         // holds its own lease like a remote agent, so the sweeper treats a wedged inline job as a dead machine
         // disposed before the budget (declaration order): the loop is stopped while every token it holds is alive
         await using var renewal = LeaseRenewal.Start(

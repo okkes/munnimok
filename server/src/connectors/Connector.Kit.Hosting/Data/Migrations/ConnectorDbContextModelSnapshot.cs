@@ -613,6 +613,28 @@ namespace Connector.Kit.Hosting.Data.Migrations
                     b.ToTable("provider_status", (string)null);
                 });
 
+            modelBuilder.Entity("Connector.Kit.Hosting.Data.RestoreRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)");
+
+                    b.Property<string>("MarkedAt")
+                        .IsRequired()
+                        .HasMaxLength(28)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(28)");
+
+                    b.Property<string>("ReleasedAt")
+                        .HasMaxLength(28)
+                        .IsUnicode(false)
+                        .HasColumnType("character varying(28)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("restores", (string)null);
+                });
+
             modelBuilder.Entity("Connector.Kit.Hosting.Data.ResultRow", b =>
                 {
                     b.Property<string>("Id")

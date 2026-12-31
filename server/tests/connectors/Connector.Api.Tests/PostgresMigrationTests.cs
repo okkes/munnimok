@@ -112,7 +112,7 @@ public sealed class PostgresMigrationTests
         db.Jobs.Add(new JobRow { Id = "job-1", SessionId = "session-1", ProviderId = "mock-store", HistoryRunId = "hr_1", NextJobId = "job-2", CreatedAt = now, UpdatedAt = now });
         db.Jobs.Add(new JobRow { Id = "job-2", SessionId = "session-1", ProviderId = "mock-store", HistoryStep = 1, CreatedAt = now, UpdatedAt = now });
         await db.SaveChangesAsync(Ct);
-        var runs = new HistoryRunService(db, null!, TimeProvider.System, NullLogger<HistoryRunService>.Instance);
+        var runs = new HistoryRunService(db, null!, null!, TimeProvider.System, NullLogger<HistoryRunService>.Instance);
         var sessions = new SessionService(db, null!, null!, null!, null!, Options.Create(new ConnectorOptions()), TimeProvider.System);
 
         Assert.Equal("job-1", (await runs.FindAsync("mock-store", "u_1", "hr_1", Ct))?.Id);

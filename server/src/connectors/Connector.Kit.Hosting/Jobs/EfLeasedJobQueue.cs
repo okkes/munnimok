@@ -43,6 +43,7 @@ public sealed class EfLeasedJobQueue(
     {
         ArgumentNullException.ThrowIfNull(job);
 
+        await RefuseIfHeldAsync(job, ct);
         await RefuseIfSwampedAsync(job, ct);
 
         var now = time.GetUtcNow();
@@ -77,6 +78,13 @@ public sealed class EfLeasedJobQueue(
 
         signals.Signal(ConnectorSignals.Queue);
         return row;
+    }
+
+    // what ends a connection is let through; everything else waits until munni's server has said that it stands
+    private async Task RefuseIfHeldAsync(NewJob job, CancellationToken ct)
+    {
+        if (job.Kind == JobKind.Logout || !await RestoreGuard.HeldIn(db).AnyAsync(s => s.Id == job.SessionId, ct)) return;
+        throw new ConnectorException(ErrorCode.WorkHeld, "this database was put back; munni's server has not said yet which connections stand");
     }
 
     // a logout is never refused: disconnecting must always succeed
@@ -234,6 +242,8 @@ public sealed class EfLeasedJobQueue(
                             || (wantsRefresh && j.Kind == JobKind.Refresh)
                             || (wantsLogout && j.Kind == JobKind.Logout))
                         && (j.ProfileId == null || ownedProfiles.Contains(j.ProfileId))
+                        // asked again here: a mark can come between a job's being queued and its being taken
+                        && (j.Kind == JobKind.Logout || !RestoreGuard.HeldIn(db).Any(s => s.Id == j.SessionId))
                         // per-session concurrency is 1: two runs against one account at once look like a bot
                         && !db.Jobs.Any(other => other.SessionId == j.SessionId
                                                  && other.Id != j.Id

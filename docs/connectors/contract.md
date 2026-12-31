@@ -44,6 +44,8 @@ omitted.
 | `POST /{provider}/sessions/resume` | `subject`, `bundle` → a ticket (15 min) |
 | `POST /{provider}/sessions/{sessionId}/stored` | `number` → 204: the caller has stored the sign-in of that number, so the waiting copy goes unless it is a newer one ([architecture.md](architecture.md), "The newest sign-in waits until it is stored") |
 | `DELETE /{provider}/sessions/{sessionId}` | disconnect, with an optional `bundle` for the upstream logout |
+| `POST /{provider}/sessions/{sessionId}/stop` | `before` → 204: munni's server put the connection on hold. See "Work that is held" |
+| `GET /restore`, `POST /restore`, `POST /restore/{id}/release` | what the two sides say to each other after this database was put back from a backup; no subject. See "Work that is held" |
 | `GET /{provider}/{resource}?…` | fetch with a ticket: 200 data page, 202 job handle, or a challenge; a fetch of a resource already in flight for the session is handed that job's 202 instead of a second run (prod 2026-10-06: a phone reopening the app queued four Amazon fetches behind one another) |
 | `POST /{provider}/{resource}:fetch` | one round trip: `subject`, `bundle`, `params`, `record` (#441 L3, the lab trigger only) |
 | `POST /{provider}/{resource}/ack` | `cursor` → purges the staged rows up to it |
@@ -110,6 +112,7 @@ kit's `ErrorCatalog`:
 | `invalid_request` | 400 | no | `none` |
 | `consent_expired` | 403 | no | `reconnect` |
 | `reconciliation_failed` | 502 | no | `wait` |
+| `work_held` | 503 | yes | `wait` |
 | `internal` | 500 | yes | `retry` |
 
 A thing that is not the caller's — somebody else's session, job, ticket or
@@ -248,6 +251,38 @@ that has to ask has read none of them.
   day up to it is read), `next_job_id`, `done` (it reached `since`) and `lapsed` (nobody
   read it within the retention and its records are gone: ask its window again).
 - **A step that fails** ends the run. What the steps before it brought stands.
+
+## Work that is held
+
+Munni's server knows which connections may be fetched from; this service would
+go on with what it has queued. Two things hold it back.
+
+**A stop.** `POST /{provider}/sessions/{sessionId}/stop` ends every job of the
+session that was asked for up to `before` (a step of a history run counts as old
+as its run) and keeps the session. A sign-out goes on. Asked again it changes
+nothing. A stopped job ends `work_held` and queues no next step. The machine that
+runs it sends the party nothing more: an inline run is held back before its next
+request, an agent learns it at its next lease renewal, at most a third of the
+lease later. An answer that still comes in is not kept, but the sign-in the party
+renewed with it is, once, for the session's next run: the older one is spent.
+
+**A restore.** A row in the table `restores` says that this database was put back
+from a backup. `deploy/nas/restore.sh` writes it before the database goes live;
+for one put back by hand munni's server does (`POST /restore`, `id`). Until that
+row is released:
+
+- the jobs of that night are ended at the start (`work_held`): the service that was
+  running went on with each of them after the backup was made, and the sign-in
+  they carry has been spent since;
+- nothing is queued or handed out for a session from before the row, a sign-out
+  excepted, and `sessions/resume` refuses it (`work_held`). A sign-in made since
+  goes on as ever. Canaries wait.
+
+`GET /restore` answers `newest`, the last moment any session changed (it only
+grows, so an earlier one than was seen before is another copy of this database),
+and while a restore waits its `id` and every session of a person: `session_id`,
+`provider`, `subject`, `state`, `restored`. `POST /restore/{id}/release` lets go of
+that restore and those before it.
 
 ## Idempotency and streams
 

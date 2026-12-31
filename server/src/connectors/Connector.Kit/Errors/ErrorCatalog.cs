@@ -23,6 +23,7 @@ public static class ErrorCatalog
         [ErrorCode.InvalidRequest] = new(400, Retriable: false, UserAction.None),
         [ErrorCode.ConsentExpired] = new(403, Retriable: false, UserAction.Reconnect),
         [ErrorCode.ReconciliationFailed] = new(502, Retriable: false, UserAction.Wait),
+        [ErrorCode.WorkHeld] = new(503, Retriable: true, UserAction.Wait),
         [ErrorCode.Internal] = new(500, Retriable: true, UserAction.Retry),
     };
 

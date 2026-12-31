@@ -230,6 +230,150 @@ public sealed class HistoryRunTests(ShopApiFactory factory)
     }
 
 
+    // ---- munni's server put the connection on hold
+
+    [Fact]
+    public async Task A_run_told_to_stop_reads_nothing_more_and_keeps_only_the_sign_in_its_last_answer_brought()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var connection = await ConnectAsync(http, "stop-midway");
+        var answer = HistoryStoreAdapter.HoldAnswer(connection.SessionId, read: 2);
+        var first = await StartAsync(http, await Flows.ResumeAsync(http, Provider, connection));
+        await ReadsAsync(connection, 2);
+
+        // asked again it is done as well
+        Assert.Equal(HttpStatusCode.NoContent, await StopAsync(http, connection));
+        Assert.Equal(HttpStatusCode.NoContent, await StopAsync(http, connection));
+        answer.SetResult();
+        var late = await KeptAsync(connection);
+
+        Assert.Equal((JobState.Failed, ErrorCode.WorkHeld, null), (late.State, late.ErrorCode, late.NextJobId));
+        Assert.Equal(0, Db.Read(factory, db => db.Results.Count(r => r.JobId == late.Id)));
+        Assert.Equal(2, HistoryStoreAdapter.ReadsOf(connection.SessionId).Count);
+        Assert.Equal(0, Db.Read(factory, db => db.Jobs.Count(j => j.SessionId == connection.SessionId && j.MaterialJson != null)));
+        var brought = IdsOf(await SettledAsync(http, first)).ToList();
+
+        // the caller's own sign-in was spent by the first read, and what the late answer left is the one that works
+        var again = await FollowAsync(http, await StartAsync(http, await Flows.ResumeAsync(http, Provider, connection)));
+        Assert.True(again[^1].GetProperty("history").GetProperty("done").GetBoolean());
+        Assert.Equal(HistoryStoreAdapter.Days(Today, Floor, Recent).Select(IdOf).Order(), brought.Concat(again.SelectMany(IdsOf)).Distinct().Order());
+    }
+
+    [Fact]
+    public async Task A_stop_ends_what_was_asked_for_before_it_and_never_a_run_of_later()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var connection = await ConnectAsync(http, "stop-late");
+        var before = DateTimeOffset.UtcNow;
+        var held = HistoryStoreAdapter.HoldAfter(connection.SessionId, 2);
+        var first = await StartAsync(http, await Flows.ResumeAsync(http, Provider, connection));
+        await ReadsAsync(connection, 2);
+
+        // the third step was queued long after the hold, by a run that began after it as well
+        Assert.Equal(HttpStatusCode.NoContent, await StopAsync(http, connection, before));
+        held.SetResult();
+
+        Assert.True((await FollowAsync(http, first))[^1].GetProperty("history").GetProperty("done").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_stop_reaches_only_its_own_persons_session()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var connection = await ConnectAsync(http, "stop-whose");
+        var held = HistoryStoreAdapter.HoldAfter(connection.SessionId, 1);
+        var first = await StartAsync(http, await Flows.ResumeAsync(http, Provider, connection));
+        await ReadsAsync(connection, 1);
+
+        http.ActAs(Flows.NewSubject("somebody-else"));
+        Assert.Equal(HttpStatusCode.BadRequest, await StopAsync(http, connection));
+        http.ActAs(connection.Subject);
+        Assert.Equal(HttpStatusCode.BadRequest, await StopAsync(http, connection with { SessionId = "ses_nobody" }));
+        held.SetResult();
+
+        Assert.True((await FollowAsync(http, first))[^1].GetProperty("history").GetProperty("done").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_connection_that_ends_takes_the_run_along_and_keeps_nothing_its_last_answer_brought()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var connection = await ConnectAsync(http, "end-midway");
+        var answer = HistoryStoreAdapter.HoldAnswer(connection.SessionId, read: 1);
+        await StartAsync(http, await Flows.ResumeAsync(http, Provider, connection));
+        await ReadsAsync(connection, 1);
+
+        using var ended = await http.DeleteAsync($"/v1/{Provider}/sessions/{connection.SessionId}");
+        Assert.Equal(HttpStatusCode.OK, ended.StatusCode);
+        answer.SetResult();
+
+        // the machine is free again once that late answer was turned away
+        var other = await ConnectAsync(http, "end-midway-next");
+        await FollowAsync(http, await StartAsync(http, await Flows.ResumeAsync(http, Provider, other)));
+        Assert.Single(HistoryStoreAdapter.ReadsOf(connection.SessionId));
+        Assert.Equal(0, Db.StagedRows(factory, connection.SessionId));
+        Assert.Null(Db.Read(factory, db => db.Sessions.AsNoTracking().Single(s => s.Id == connection.SessionId).PendingBundle));
+    }
+
+    [Fact]
+    public async Task An_inline_run_that_was_ended_sends_its_party_no_further_request()
+    {
+        var (jobId, sent) = ($"job_{Guid.NewGuid():N}", 0);
+        var now = DateTimeOffset.UtcNow;
+        Db.Write(factory, db => db.Jobs.Add(new JobRow
+        {
+            Id = jobId, SessionId = "ses_nobody", ProviderId = Provider, State = JobState.Running, LeaseOwner = InlineJobRunner.AgentId, CreatedAt = now, UpdatedAt = now,
+        }));
+        using var party = new HttpMessageInvoker(new EndedRunHandler(
+            factory.Services.GetRequiredService<IServiceScopeFactory>(), Microsoft.Extensions.Logging.Abstractions.NullLogger<EndedRunHandler>.Instance)
+        {
+            InnerHandler = new Party(() => sent++),
+        });
+        InlineRun.JobId = jobId;
+
+        await AskAsync();
+        Db.Write(factory, db => (db.Jobs.Single(j => j.Id == jobId).State, db.Jobs.Local.Single().LeaseOwner) = (JobState.Failed, null));
+        var refused = await Assert.ThrowsAsync<ConnectorException>(AskAsync);
+
+        Assert.Equal((ErrorCode.WorkHeld, 1), (refused.Code, sent));
+
+        async Task AskAsync()
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "https://shop.test/receipts");
+            using var response = await party.SendAsync(request, CancellationToken.None);
+        }
+    }
+
+    private sealed class Party(Action asked) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            asked();
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
+        }
+    }
+
+    private static async Task<HttpStatusCode> StopAsync(HttpClient http, Connection connection, DateTimeOffset? before = null)
+    {
+        using var request = Wire.Post($"/v1/{Provider}/sessions/{connection.SessionId}/stop", new { before = before ?? DateTimeOffset.UtcNow });
+        using var response = await http.SendAsync(request);
+        return response.StatusCode;
+    }
+
+    /// <summary>The stopped job, once the sign-in of its late answer was kept.</summary>
+    private async Task<JobRow> KeptAsync(Connection connection)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            var kept = Db.Read(factory, db => db.Jobs.AsNoTracking().FirstOrDefault(j =>
+                j.SessionId == connection.SessionId && j.ErrorCode == ErrorCode.WorkHeld && j.ErrorDetail != RunEnds.Stopped));
+            if (kept is not null) return kept;
+            Assert.True(clock.Elapsed < Flows.SettleBudget, "the late answer was never looked at");
+            await Task.Delay(20);
+        }
+    }
+
     private static async Task ReadsAsync(Connection connection, int count)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();

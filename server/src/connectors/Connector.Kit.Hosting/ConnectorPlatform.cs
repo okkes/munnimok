@@ -86,6 +86,7 @@ public static class ConnectorPlatform
 
         services.AddScoped<ILeasedJobQueue, EfLeasedJobQueue>();
         services.AddScoped<SessionService>();
+        services.AddScoped<RestoreGuard>();
         services.AddScoped<ChallengeService>();
         services.AddScoped<ResultService>();
         services.AddScoped<ProviderStatusService>();
@@ -109,7 +110,9 @@ public static class ConnectorPlatform
         // every outbound provider call passes the politeness limiter, registered on the named client, not left to adapters
         services.AddTransient<PolitenessHandler>();
         services.AddTransient(_ => new Connector.Kit.Tracing.TraceHttpHandler(() => Connector.Kit.Tracing.TraceScope.Book));
+        services.AddTransient<EndedRunHandler>();
         services.AddHttpClient(InlineJobRunner.HttpClientName)
+            .AddHttpMessageHandler<EndedRunHandler>()
             .AddHttpMessageHandler<Connector.Kit.Tracing.TraceHttpHandler>()
             .AddHttpMessageHandler<PolitenessHandler>();
 
@@ -184,6 +187,7 @@ public static class ConnectorPlatform
         AgentAdminEndpoints.Map(api, admin);
         PrivateAgentEndpoints.Map(api, admin);
         SubjectEndpoints.Map(api);
+        RestoreEndpoints.Map(api);
         OperatorEndpoints.Map(admin);
 
         return app;
@@ -227,6 +231,8 @@ public static class ConnectorPlatform
         var db = scope.ServiceProvider.GetRequiredService<ConnectorDbContext>();
         DatabaseStartup.WaitForServerAsync(db.Database, app.Logger, TimeSpan.FromMinutes(5)).GetAwaiter().GetResult();
         db.EnsureCreatedOrMigrateAsync().GetAwaiter().GetResult();
+
+        scope.ServiceProvider.GetRequiredService<RestoreGuard>().EndJobsOfTheNightAsync(CancellationToken.None).GetAwaiter().GetResult();
 
         // before any run is handed out: what a person typed into a run that crossed this start is sealed in place
         var sealedNow = scope.ServiceProvider.GetRequiredService<RowSecrets>()

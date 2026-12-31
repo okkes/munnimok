@@ -29,6 +29,7 @@ public sealed class JobOutcomeService(
     HistoryRunService history,
     RowSecrets secrets,
     ConnectorSignals signals,
+    TimeProvider time,
     ILogger<JobOutcomeService> logger)
 {
     private static readonly IReadOnlyDictionary<string, string> EmptyInputs =
@@ -49,6 +50,8 @@ public sealed class JobOutcomeService(
 
         var job = await db.Jobs.FirstOrDefaultAsync(j => j.Id == jobId, ct)
                   ?? throw ConnectorException.Unsupported($"unknown job '{jobId}'");
+
+        if (WasStopped(job)) return await EndedElsewhereAsync(job.Id, string.Empty, leaseOwner, result, ct);
 
         if (leaseOwner is not null && !string.Equals(job.LeaseOwner, leaseOwner, StringComparison.Ordinal))
         {
@@ -100,7 +103,7 @@ public sealed class JobOutcomeService(
         if (!await queue.CompleteAsync(job.Id, leaseOwner, ct))
         {
             await transaction.RollbackAsync(ct);
-            return await EndedElsewhereAsync(job.Id, cursor, result.Complete, ct);
+            return await EndedElsewhereAsync(job.Id, cursor, leaseOwner, result, ct);
         }
 
         await db.SaveChangesAsync(ct);
@@ -125,14 +128,48 @@ public sealed class JobOutcomeService(
         return new JobOutcome(job, session, cursor, result.Complete);
     }
 
-    // nothing of the result is kept; the caller answers from the rows as the other outcome left them
-    private async Task<JobOutcome> EndedElsewhereAsync(string jobId, string cursor, bool complete, CancellationToken ct)
+    private static bool WasStopped(JobRow job) => job is { State: JobState.Failed, ErrorCode: ErrorCode.WorkHeld, ErrorDetail: RunEnds.Stopped };
+
+    /// <summary>A run that was told to stop can have had the party's answer already, and with it the only sign-in that still
+    /// works. That is kept, once, for the connection's next run; the records are not, and are asked again.</summary>
+    public async Task KeepSignInAsync(string jobId, string? runBy, JobResultRequest result, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (result.SessionMaterial is not { } material) return;
+
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        // offered again after an answer that got lost, it would put a spent sign-in over the one its owner has by now
+        var first = await db.Jobs
+            .Where(j => j.Id == jobId && j.AgentId == runBy && j.State == JobState.Failed
+                        && j.ErrorCode == ErrorCode.WorkHeld && j.ErrorDetail == RunEnds.Stopped)
+            .ExecuteUpdateAsync(s => s.SetProperty(j => j.ErrorDetail, RunEnds.Stopped + "; the sign-in it had renewed was kept"), ct);
+        if (first == 0) return;
+
+        var session = await db.Jobs.Where(j => j.Id == jobId)
+            .Join(db.Sessions, j => j.SessionId, s => s.Id, (_, s) => s).FirstOrDefaultAsync(ct);
+        if (session is null || !SessionStateMachine.IsUsable(session.State)) return;
+
+        if (session.State == SessionState.Active)
+        {
+            // counted like every renewed sign-in, so the device's older one is told from it
+            await sessions.StageNewestAsync(session, material, result.Reachable, result.ExpiresAt, ct);
+            session.UpdatedAt = time.GetUtcNow();
+            await db.SaveChangesAsync(ct);
+        }
+
+        await transaction.CommitAsync(ct);
+        logger.LogInformation("job {JobId} was stopped while it ran: the sign-in it had renewed is kept, its records are not", jobId);
+    }
+
+    // none of the records is kept; the caller answers from the rows as the other outcome left them
+    private async Task<JobOutcome> EndedElsewhereAsync(string jobId, string cursor, string? runBy, JobResultRequest result, CancellationToken ct)
     {
         db.ChangeTracker.Clear();
+        await KeepSignInAsync(jobId, runBy, result, ct);
         var job = await db.Jobs.FirstAsync(j => j.Id == jobId, ct);
         var session = await db.Sessions.FirstAsync(s => s.Id == job.SessionId, ct);
         logger.LogInformation("job {JobId} had already ended as {State}: its result was not kept", job.Id, job.State);
-        return new JobOutcome(job, session, cursor, complete);
+        return new JobOutcome(job, session, cursor, result.Complete);
     }
 
     public async Task<JobRow> FailAsync(string jobId, string? leaseOwner, JobFailRequest failure, CancellationToken ct)

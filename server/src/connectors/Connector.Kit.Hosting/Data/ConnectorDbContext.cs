@@ -30,6 +30,8 @@ public sealed class ConnectorDbContext(DbContextOptions<ConnectorDbContext> opti
 
     public DbSet<JobTraceRow> JobTraces => Set<JobTraceRow>();
 
+    public DbSet<RestoreRow> Restores => Set<RestoreRow>();
+
     /// migrations are scaffolded for Npgsql only; other providers take EnsureCreated, which creates missing tables
     /// and touches nothing existing, hence AssertSchemaMatchesModelAsync follows it
     public async Task EnsureCreatedOrMigrateAsync(CancellationToken ct = default)
@@ -340,6 +342,13 @@ public sealed class ConnectorDbContext(DbContextOptions<ConnectorDbContext> opti
             e.HasIndex(x => x.ExpiresAt);
             e.HasIndex(x => x.SessionId);
             e.HasIndex(x => x.ProviderId);
+        });
+
+        modelBuilder.Entity<RestoreRow>(e =>
+        {
+            e.ToTable("restores");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasMaxLength(RestoreRow.IdLength);
         });
 
         modelBuilder.Entity<EnrollmentRow>(e =>

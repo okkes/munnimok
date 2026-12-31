@@ -11,6 +11,17 @@ namespace Connector.Api.Tests.Infrastructure;
 
 // a shop with a long history whose sign-in is good for one fetch: each one spends the token it was handed and issues the
 // next, and a spent token ends the session, as Albert Heijn's and Lidl's refresh tokens do
+internal sealed class ShopDoor : HttpMessageHandler
+{
+    public const string Host = "history-store.test";
+
+    // the one address behind the platform's client in a test: no real party is ever asked
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+        request.RequestUri?.Host == Host
+            ? Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK))
+            : throw new HttpRequestException("a test asks no party on the internet");
+}
+
 internal sealed class HistoryStoreAdapter : IProviderAdapter
 {
     public const string ProviderId = "test-history-store";
@@ -87,6 +98,8 @@ internal sealed class HistoryStoreAdapter : IProviderAdapter
             throw new ConnectorException(refusal.Code, "refused by the test");
         }
 
+        // through the platform's own client, which is where a run that was ended is held back
+        using (var door = await ctx.Http.GetAsync(new Uri($"https://{ShopDoor.Host}/receipts"), ct)) door.EnsureSuccessStatusCode();
         var current = Issued[ctx.SessionId];
         if (ctx.Material?.RefreshToken != Token(current).RefreshToken) throw ConnectorException.SessionExpired("a spent token");
         Issued[ctx.SessionId] = current + 1;

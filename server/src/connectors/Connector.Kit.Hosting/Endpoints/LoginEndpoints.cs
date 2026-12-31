@@ -122,8 +122,12 @@ internal static class LoginEndpoints
             ITicketStore tickets,
             IOptions<ConnectorOptions> options,
             TimeProvider time,
+            RestoreGuard restores,
             CancellationToken ct) => ResumeAsync(
-                http, provider, request, registry, statuses, sessions, tickets, options, time, ct));
+                http, provider, request, registry, statuses, sessions, tickets, options, time, restores, ct));
+
+        api.MapPost("/{provider}/sessions/{sessionId}/stop", StopAsync)
+            .Produces(StatusCodes.Status204NoContent);
 
         api.MapPost("/{provider}/sessions/{sessionId}/stored", async (
             HttpContext http,
@@ -458,6 +462,7 @@ internal static class LoginEndpoints
         ITicketStore tickets,
         IOptions<ConnectorOptions> options,
         TimeProvider time,
+        RestoreGuard restores,
         CancellationToken ct)
     {
         var manifest = registry.RequireManifest(provider);
@@ -466,6 +471,8 @@ internal static class LoginEndpoints
 
         RequestContext.RequireSubjectAgreement(http, request.Subject);
         var opened = await sessions.OpenAsync(manifest.Id, request.Subject, request.Bundle, ct);
+        // the caller binds what it is told stands here, also a connection that was removed since the backup
+        await restores.RequireReleasedAsync(opened.Session.Id, ct);
         var ttl = options.Value.Timeouts.TicketSeconds;
 
         var ticket = tickets.Mint(new TicketGrant
@@ -485,6 +492,25 @@ internal static class LoginEndpoints
             ExpiresIn = ttl,
             State = opened.Session.State,
         });
+    }
+
+    /// a connection munni's server put on hold: its work ends here, the session and what its runs brought stay
+    private static async Task<IResult> StopAsync(
+        HttpContext http,
+        string provider,
+        string sessionId,
+        StopRequest request,
+        IProviderRegistry registry,
+        SessionService sessions,
+        HistoryRunService runs,
+        CancellationToken ct)
+    {
+        var manifest = registry.RequireManifest(provider);
+        RequestContext.StampManifestVersion(http, manifest.ManifestVersion);
+
+        var session = await sessions.RequireAsync(manifest.Id, sessionId, RequestContext.RequireSubject(http), ct);
+        await runs.StopAsync(session.Id, request.Before, ct);
+        return Results.NoContent();
     }
 
     private static async Task<IResult> DisconnectAsync(

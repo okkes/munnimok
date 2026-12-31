@@ -368,6 +368,20 @@ public sealed class CanaryRow
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+/// one time this database was put back from a backup. The restore procedure (deploy/nas/restore.sh) makes this table itself in
+/// a night from before it, so its shape is written there too
+public sealed class RestoreRow
+{
+    public const int IdLength = 128;
+
+    public string Id { get; set; } = string.Empty;
+
+    public DateTimeOffset MarkedAt { get; set; }
+
+    /// <summary>When munni's server had settled which connections still stand; null while it has not.</summary>
+    public DateTimeOffset? ReleasedAt { get; set; }
+}
+
 /// a one-time agent enrollment code; only its hash is stored
 /// the subject rides along so a BYO agent serves only whoever enrolled it
 public sealed class EnrollmentRow
