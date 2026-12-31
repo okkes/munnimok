@@ -73,6 +73,23 @@ public sealed class WaitingSignInTests(ShopApiFactory factory)
         await FetchAsync(http, connection, renewed);
     }
 
+    // whoever reads the bundle stops asking and keeps the state beside it: both are of one look at the row
+    [Fact]
+    public async Task A_view_never_shows_a_sign_in_beside_a_state_from_before_it()
+    {
+        using var http = factory.CreateAuthorizedClient();
+        var (connection, first) = await ConnectAsync(http, "wait-one-look");
+        await FetchAsync(http, connection, first);
+        using var scope = factory.Services.CreateScope();
+        var looked = RowOf(connection);
+        (looked.State, looked.PendingBundle) = (SessionState.Running, null);
+
+        var view = await scope.ServiceProvider.GetRequiredService<Kit.Hosting.Endpoints.ViewBuilder>()
+            .SessionAsync(looked, deliverBundle: true, CancellationToken.None);
+
+        Assert.Equal((SessionState.Running, null), (view.State, view.Bundle));
+    }
+
     [Fact]
     public async Task Only_the_session_s_own_person_can_say_it_is_stored()
     {

@@ -72,9 +72,14 @@ public sealed partial class SessionService
     /// <summary>What waits for the session's holder; null when nothing does, or the session has ended.</summary>
     public async Task<WaitingSignIn?> WaitingAsync(string sessionId, CancellationToken ct)
     {
-        var now = time.GetUtcNow();
         var session = await db.Sessions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == sessionId, ct);
-        if (session is null || !MayHandOut(session.State) || session.ExpiresAt <= now) return null;
+        return session is null ? null : WaitingOf(session);
+    }
+
+    /// <summary>The same of a row at hand, as it was when it was read.</summary>
+    internal WaitingSignIn? WaitingOf(SessionRow session)
+    {
+        if (!MayHandOut(session.State) || session.ExpiresAt <= time.GetUtcNow()) return null;
         return session is { PendingBundle: null, PendingCredentialBundle: null }
             ? null
             : new WaitingSignIn(session.PendingBundle, session.BundleNumber, session.PendingCredentialBundle);

@@ -39,7 +39,8 @@ public sealed class ViewBuilder(
         var job = await LatestJobAsync(session.Id, ct);
         var pending = job is null ? null : await challenges.PendingAsync(job.Id, ct);
 
-        var waiting = deliverBundle ? await sessions.WaitingAsync(session.Id, ct) : null;
+        // of the same row as the state below: a bundle beside an older state left a finished sign-in looking busy
+        var waiting = deliverBundle ? sessions.WaitingOf(session) : null;
 
         return new SessionResponse
         {
